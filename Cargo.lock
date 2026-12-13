@@ -3,6 +3,26 @@
 version = 4
 
 [[package]]
+name = "aagedal-photo-agent"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "jxl-oxide",
+ "quick-xml",
+ "rawler",
+ "rayon",
+ "regex",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,6 +793,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -4308,21 +4329,6 @@ dependencies = [
  "rav1e",
  "rayon",
  "rgb",
-]
-
-[[package]]
-name = "raw-gpui-proto"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "gpui_platform",
- "image",
- "rawler",
- "rayon",
- "serde",
- "serde_json",
- "smallvec",
 ]
 
 [[package]]

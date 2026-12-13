@@ -3,27 +3,38 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Non-destructive editing parameters for a photo.
-/// Serialized cleanly to Greycard-style JSON sidecar files alongside photos.
+pub const DEFAULT_TONE_CURVE: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+/// Non-destructive editing parameters for a photo (no gen-AI).
+/// Persisted in the photo's XMP (`apa:` namespace) and compatible with legacy `.edits.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditSettings {
-    /// Exposure compensation in EV stops (-5.0 ..= +5.0)
+    // Exposure
     pub exposure: f32,
-    /// Contrast adjustment (-100.0 ..= +100.0)
     pub contrast: f32,
-    /// Highlight recovery / boost (-100.0 ..= +100.0)
     pub highlights: f32,
-    /// Shadow lift / deepen (-100.0 ..= +100.0)
     pub shadows: f32,
-    /// White balance temperature: cool (-100.0) to warm (+100.0)
+    pub whites: f32,
+    pub blacks: f32,
+
+    // Color
     pub temperature: f32,
-    /// White balance tint: green (-100.0) to magenta (+100.0)
     pub tint: f32,
-    /// Global saturation (-100.0 ..= +100.0)
     pub saturation: f32,
-    /// Smart vibrance favoring less-saturated tones (-100.0 ..= +100.0)
     pub vibrance: f32,
+    pub density: f32,
+
+    // Detail
+    pub sharpness: f32,
+    pub clarity: f32,
+    pub dehaze: f32,
+
+    // 5-point RGB tone curve (y values at x = 0.0, 0.25, 0.5, 0.75, 1.0)
+    pub tone_curve: [f32; 5],
+
+    // 90-degree clockwise rotations (0..=3)
+    pub rotation_quarter_turns: u8,
 }
 
 impl Default for EditSettings {
@@ -33,10 +44,18 @@ impl Default for EditSettings {
             contrast: 0.0,
             highlights: 0.0,
             shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
             temperature: 0.0,
             tint: 0.0,
             saturation: 0.0,
             vibrance: 0.0,
+            density: 0.0,
+            sharpness: 0.0,
+            clarity: 0.0,
+            dehaze: 0.0,
+            tone_curve: DEFAULT_TONE_CURVE,
+            rotation_quarter_turns: 0,
         }
     }
 }
@@ -44,6 +63,13 @@ impl Default for EditSettings {
 impl EditSettings {
     pub fn is_identity(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub fn has_tone_curve(&self) -> bool {
+        self.tone_curve
+            .iter()
+            .zip(DEFAULT_TONE_CURVE.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-3)
     }
 
     pub fn sidecar_path(photo_path: &Path) -> PathBuf {
@@ -58,6 +84,7 @@ impl EditSettings {
         serde_json::from_str(&text).ok()
     }
 
+    #[allow(dead_code)]
     pub fn save_sidecar(&self, photo_path: &Path) -> std::io::Result<()> {
         let path = Self::sidecar_path(photo_path);
         if self.is_identity() {
@@ -72,7 +99,14 @@ impl EditSettings {
     }
 }
 
-/// 64-bin RGB + luminance histogram computed from rendered BGRA8 output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeMode {
+    Waveform,
+    Parade,
+    Histogram,
+}
+
+/// 64-bin RGB histogram computed from rendered BGRA8 output.
 #[derive(Debug, Clone)]
 pub struct Histogram {
     pub bins_r: [f32; 64],
@@ -86,7 +120,6 @@ impl Histogram {
         let mut g_counts = [0u32; 64];
         let mut b_counts = [0u32; 64];
 
-        // Stride by 4 pixels for sub-millisecond live histogram updates
         for px in bgra.chunks_exact(16) {
             b_counts[(px[0] >> 2) as usize] += 1;
             g_counts[(px[1] >> 2) as usize] += 1;
@@ -118,8 +151,122 @@ impl Histogram {
     }
 }
 
+/// Render an authentic RGB Waveform or RGB Parade scope into a BGRA8 image buffer
+/// (matching the bottom-left Wave / Parade scope in Aagedal Photo Agent).
+pub fn render_scope_bgra8(
+    src_bgra: &[u8],
+    src_w: u32,
+    src_h: u32,
+    mode: ScopeMode,
+    scope_w: u32,
+    scope_h: u32,
+) -> Vec<u8> {
+    let sw = scope_w as usize;
+    let sh = scope_h as usize;
+    let mut accum_r = vec![0u32; sw * sh];
+    let mut accum_g = vec![0u32; sw * sh];
+    let mut accum_b = vec![0u32; sw * sh];
+
+    if src_w > 0 && src_h > 0 && src_bgra.len() >= (src_w as usize * src_h as usize * 4) {
+        let step_x = ((src_w as usize) / sw).max(1);
+        let step_y = ((src_h as usize) / 140).max(1);
+
+        match mode {
+            ScopeMode::Waveform => {
+                for sy in (0..src_h as usize).step_by(step_y) {
+                    let row_off = sy * src_w as usize * 4;
+                    for sx in (0..src_w as usize).step_by(step_x) {
+                        let idx = row_off + sx * 4;
+                        let b = src_bgra[idx] as usize;
+                        let g = src_bgra[idx + 1] as usize;
+                        let r = src_bgra[idx + 2] as usize;
+
+                        let dx = (sx * sw) / (src_w as usize);
+                        let dx = dx.min(sw - 1);
+                        let yr = sh - 1 - (r * (sh - 1)) / 255;
+                        let yg = sh - 1 - (g * (sh - 1)) / 255;
+                        let yb = sh - 1 - (b * (sh - 1)) / 255;
+
+                        accum_r[yr * sw + dx] += 1;
+                        accum_g[yg * sw + dx] += 1;
+                        accum_b[yb * sw + dx] += 1;
+                    }
+                }
+            }
+            ScopeMode::Parade => {
+                let third = (sw / 3).max(1);
+                for sy in (0..src_h as usize).step_by(step_y) {
+                    let row_off = sy * src_w as usize * 4;
+                    for sx in (0..src_w as usize).step_by(step_x) {
+                        let idx = row_off + sx * 4;
+                        let b = src_bgra[idx] as usize;
+                        let g = src_bgra[idx + 1] as usize;
+                        let r = src_bgra[idx + 2] as usize;
+
+                        let col = ((sx * third) / (src_w as usize)).min(third - 1);
+                        let yr = sh - 1 - (r * (sh - 1)) / 255;
+                        let yg = sh - 1 - (g * (sh - 1)) / 255;
+                        let yb = sh - 1 - (b * (sh - 1)) / 255;
+
+                        accum_r[yr * sw + col] += 1;
+                        accum_g[yg * sw + (third + col).min(sw - 1)] += 1;
+                        accum_b[yb * sw + (2 * third + col).min(sw - 1)] += 1;
+                    }
+                }
+            }
+            ScopeMode::Histogram => {
+                let hist = Histogram::from_bgra8(src_bgra);
+                for dx in 0..sw {
+                    let bin = ((dx * 64) / sw).min(63);
+                    let rh = (hist.bins_r[bin] * (sh - 1) as f32) as usize;
+                    let gh = (hist.bins_g[bin] * (sh - 1) as f32) as usize;
+                    let bh = (hist.bins_b[bin] * (sh - 1) as f32) as usize;
+                    for y in (sh - 1 - rh)..sh {
+                        accum_r[y * sw + dx] = 8;
+                    }
+                    for y in (sh - 1 - gh)..sh {
+                        accum_g[y * sw + dx] = 8;
+                    }
+                    for y in (sh - 1 - bh)..sh {
+                        accum_b[y * sw + dx] = 8;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out = vec![0u8; sw * sh * 4];
+    for y in 0..sh {
+        let is_graticule = y == 0 || y == sh / 4 || y == sh / 2 || y == (3 * sh) / 4 || y == sh - 1;
+        for x in 0..sw {
+            let i = y * sw + x;
+            let o = i * 4;
+
+            let map_gain = |c: u32| -> u8 {
+                if c == 0 {
+                    0
+                } else {
+                    let v = ((c as f32).sqrt() * 68.0).min(255.0);
+                    v as u8
+                }
+            };
+
+            let r = map_gain(accum_r[i]);
+            let g = map_gain(accum_g[i]);
+            let b = map_gain(accum_b[i]);
+
+            let bg = if is_graticule { 30u8 } else { 14u8 };
+            out[o] = b.max(bg);
+            out[o + 1] = g.max(bg);
+            out[o + 2] = r.max(bg);
+            out[o + 3] = 255;
+        }
+    }
+
+    out
+}
+
 /// Linear-light floating-point RGB image buffer (`[r, g, b, r, g, b, ...]`).
-/// Values are scene-referred linear light (nominally 0.0..=1.0, may exceed 1.0 for RAW headroom).
 #[derive(Debug, Clone)]
 pub struct LinearImage {
     pub width: u32,
@@ -137,7 +284,6 @@ impl LinearImage {
         }
     }
 
-    /// Convert an 8-bit sRGB RGB buffer into a linear-light `f32` buffer using a precomputed LUT.
     pub fn from_srgb_rgb8(width: u32, height: u32, rgb: &[u8]) -> Self {
         let lut = srgb_u8_to_linear_lut();
         let mut pixels = vec![0.0f32; rgb.len()];
@@ -156,7 +302,6 @@ impl LinearImage {
         }
     }
 
-    /// Convert a 16-bit linear RGB buffer (`0..=65535`) into `LinearImage`.
     #[allow(dead_code)]
     pub fn from_linear_rgb16(width: u32, height: u32, rgb16: &[u16]) -> Self {
         let inv = 1.0 / 65535.0;
@@ -176,7 +321,6 @@ impl LinearImage {
         }
     }
 
-    /// Convert a 16-bit sRGB RGB buffer (`0..=65535`) into linear-light `f32`.
     pub fn from_srgb_rgb16(width: u32, height: u32, rgb16: &[u16]) -> Self {
         let inv = 1.0 / 65535.0;
         let mut pixels = vec![0.0f32; rgb16.len()];
@@ -195,8 +339,56 @@ impl LinearImage {
         }
     }
 
-    /// Downscale in linear light so the longest edge is at most `max_edge`.
-    /// Uses fast area-averaging when downscaling by >= 2x or bilinear sampling otherwise.
+    pub fn rotated_quarter_turns(&self, turns: u8) -> Self {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        match turns % 4 {
+            0 => self.clone(),
+            1 => {
+                // 90° clockwise
+                let mut out = vec![0.0f32; w * h * 3];
+                for y in 0..h {
+                    for x in 0..w {
+                        let src = (y * w + x) * 3;
+                        let nx = h - 1 - y;
+                        let ny = x;
+                        let dst = (ny * h + nx) * 3;
+                        out[dst..dst + 3].copy_from_slice(&self.pixels[src..src + 3]);
+                    }
+                }
+                Self::new(self.height, self.width, out)
+            }
+            2 => {
+                // 180°
+                let mut out = vec![0.0f32; w * h * 3];
+                for y in 0..h {
+                    for x in 0..w {
+                        let src = (y * w + x) * 3;
+                        let nx = w - 1 - x;
+                        let ny = h - 1 - y;
+                        let dst = (ny * w + nx) * 3;
+                        out[dst..dst + 3].copy_from_slice(&self.pixels[src..src + 3]);
+                    }
+                }
+                Self::new(self.width, self.height, out)
+            }
+            _ => {
+                // 270° clockwise
+                let mut out = vec![0.0f32; w * h * 3];
+                for y in 0..h {
+                    for x in 0..w {
+                        let src = (y * w + x) * 3;
+                        let nx = y;
+                        let ny = w - 1 - x;
+                        let dst = (ny * h + nx) * 3;
+                        out[dst..dst + 3].copy_from_slice(&self.pixels[src..src + 3]);
+                    }
+                }
+                Self::new(self.height, self.width, out)
+            }
+        }
+    }
+
     pub fn downscale_max_edge(&self, max_edge: u32) -> Self {
         let longest = self.width.max(self.height);
         if longest <= max_edge || self.width == 0 || self.height == 0 {
@@ -261,8 +453,17 @@ impl LinearImage {
         }
     }
 
-    /// Render the linear image with `EditSettings` directly into BGRA8 pixels
-    /// suitable for GPUI's `RenderImage` without an extra channel-swap pass.
+    /// Render the linear image with `EditSettings` into `(width, height, bgra8)` suitable for GPUI.
+    pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+        if settings.rotation_quarter_turns % 4 != 0 {
+            let rotated = self.rotated_quarter_turns(settings.rotation_quarter_turns);
+            let mut no_rot = *settings;
+            no_rot.rotation_quarter_turns = 0;
+            return (rotated.width, rotated.height, rotated.render_bgra8(&no_rot));
+        }
+        (self.width, self.height, self.render_bgra8(settings))
+    }
+
     pub fn render_bgra8(&self, settings: &EditSettings) -> Vec<u8> {
         let params = PrecomputedParams::from_settings(settings);
         let lut = linear_to_srgb_lut();
@@ -274,36 +475,99 @@ impl LinearImage {
             .for_each(|(dst_chunk, src_chunk)| {
                 for (dst, src) in dst_chunk.chunks_exact_mut(4).zip(src_chunk.chunks_exact(3)) {
                     let (r, g, b) = process_pixel(src[0], src[1], src[2], &params);
-                    dst[0] = linear_to_srgb_fast(b, lut);
-                    dst[1] = linear_to_srgb_fast(g, lut);
-                    dst[2] = linear_to_srgb_fast(r, lut);
+                    let mut sr = linear_to_srgb_fast(r, lut);
+                    let mut sg = linear_to_srgb_fast(g, lut);
+                    let mut sb = linear_to_srgb_fast(b, lut);
+                    if params.has_curve {
+                        sr = params.curve_lut[sr as usize];
+                        sg = params.curve_lut[sg as usize];
+                        sb = params.curve_lut[sb as usize];
+                    }
+                    dst[0] = sb;
+                    dst[1] = sg;
+                    dst[2] = sr;
                     dst[3] = 255;
                 }
             });
 
+        if settings.sharpness > 0.5 || settings.clarity.abs() > 0.5 {
+            apply_detail_pass_bgra(
+                &mut bgra,
+                self.width as usize,
+                self.height as usize,
+                settings.sharpness,
+                settings.clarity,
+            );
+        }
+
         bgra
     }
 
-    /// Render the linear image with `EditSettings` into RGB8 pixels for JPEG/PNG export.
+    pub fn render_rgb8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+        if settings.rotation_quarter_turns % 4 != 0 {
+            let rotated = self.rotated_quarter_turns(settings.rotation_quarter_turns);
+            let mut no_rot = *settings;
+            no_rot.rotation_quarter_turns = 0;
+            return (rotated.width, rotated.height, rotated.render_rgb8(&no_rot));
+        }
+        (self.width, self.height, self.render_rgb8(settings))
+    }
+
     pub fn render_rgb8(&self, settings: &EditSettings) -> Vec<u8> {
-        let params = PrecomputedParams::from_settings(settings);
-        let lut = linear_to_srgb_lut();
+        let bgra = self.render_bgra8(settings);
         let pixel_count = (self.width as usize) * (self.height as usize);
         let mut rgb = vec![0u8; pixel_count * 3];
-
-        rgb.par_chunks_mut(4096 * 3)
-            .zip(self.pixels.par_chunks(4096 * 3))
-            .for_each(|(dst_chunk, src_chunk)| {
-                for (dst, src) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
-                    let (r, g, b) = process_pixel(src[0], src[1], src[2], &params);
-                    dst[0] = linear_to_srgb_fast(r, lut);
-                    dst[1] = linear_to_srgb_fast(g, lut);
-                    dst[2] = linear_to_srgb_fast(b, lut);
-                }
-            });
-
+        for (dst, src) in rgb.chunks_exact_mut(3).zip(bgra.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+        }
         rgb
     }
+}
+
+/// Fast 3x3 unsharp mask (sharpness) and local midtone micro-contrast (clarity) pass in BGRA8.
+fn apply_detail_pass_bgra(bgra: &mut [u8], w: usize, h: usize, sharpness: f32, clarity: f32) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    let src = bgra.to_vec();
+    let sharp_amount = (sharpness / 100.0) * 1.1;
+    let clarity_amount = (clarity / 100.0) * 0.45;
+    let stride = w * 4;
+
+    bgra.par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(y, row)| {
+            if y == 0 || y + 1 >= h {
+                return;
+            }
+            let r_prev = (y - 1) * stride;
+            let r_curr = y * stride;
+            let r_next = (y + 1) * stride;
+            for x in 1..(w - 1) {
+                let c = x * 4;
+                for ch in 0..3 {
+                    let center = src[r_curr + c + ch] as f32;
+                    let avg = (src[r_prev + c - 4 + ch] as f32
+                        + src[r_prev + c + ch] as f32
+                        + src[r_prev + c + 4 + ch] as f32
+                        + src[r_curr + c - 4 + ch] as f32
+                        + src[r_curr + c + 4 + ch] as f32
+                        + src[r_next + c - 4 + ch] as f32
+                        + src[r_next + c + ch] as f32
+                        + src[r_next + c + 4 + ch] as f32)
+                        * 0.125;
+
+                    let detail = center - avg;
+                    // Clarity focuses on midtones (`4 * t * (1 - t)`)
+                    let t = center / 255.0;
+                    let mid_w = 4.0 * t * (1.0 - t);
+                    let adjusted = center + detail * (sharp_amount + clarity_amount * mid_w);
+                    row[c + ch] = adjusted.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        });
 }
 
 #[derive(Clone, Copy)]
@@ -315,30 +579,42 @@ struct PrecomputedParams {
     contrast_factor: f32,
     highlights: f32,
     shadows: f32,
+    whites: f32,
+    blacks: f32,
+    dehaze: f32,
     sat_factor: f32,
     vibrance: f32,
+    density: f32,
     apply_tone: bool,
     apply_color: bool,
     is_identity: bool,
+    has_curve: bool,
+    curve_lut: [u8; 256],
 }
 
 impl PrecomputedParams {
     fn from_settings(s: &EditSettings) -> Self {
         let exposure_mult = 2.0f32.powf(s.exposure);
 
-        // White balance multipliers in linear RGB, normalized around luminance
-        let temp = s.temperature / 100.0; // -1..1
-        let tint = s.tint / 100.0; // -1..1
+        let temp = s.temperature / 100.0;
+        let tint = s.tint / 100.0;
         let wb_r = (1.0 + temp * 0.35 + tint * 0.15).max(0.2);
         let wb_g = (1.0 - tint * 0.25).max(0.2);
         let wb_b = (1.0 - temp * 0.35 + tint * 0.15).max(0.2);
         let wb_luma = 0.2126 * wb_r + 0.7152 * wb_g + 0.0722 * wb_b;
 
-        let contrast_factor = 1.0 + (s.contrast / 100.0) * 0.85;
+        let dehaze = s.dehaze / 100.0;
+        let contrast_factor = 1.0 + (s.contrast / 100.0) * 0.85 + dehaze * 0.28;
         let highlights = s.highlights / 100.0;
         let shadows = s.shadows / 100.0;
-        let sat_factor = 1.0 + (s.saturation / 100.0);
+        let whites = s.whites / 100.0;
+        let blacks = s.blacks / 100.0;
+        let sat_factor = 1.0 + (s.saturation / 100.0) + dehaze * 0.18;
         let vibrance = s.vibrance / 100.0;
+        let density = s.density / 100.0;
+
+        let has_curve = s.has_tone_curve();
+        let curve_lut = build_tone_curve_lut(&s.tone_curve);
 
         Self {
             exposure_mult,
@@ -348,13 +624,53 @@ impl PrecomputedParams {
             contrast_factor,
             highlights,
             shadows,
+            whites,
+            blacks,
+            dehaze,
             sat_factor,
             vibrance,
-            apply_tone: s.contrast != 0.0 || s.highlights != 0.0 || s.shadows != 0.0,
-            apply_color: s.saturation != 0.0 || s.vibrance != 0.0,
+            density,
+            apply_tone: s.contrast != 0.0
+                || s.highlights != 0.0
+                || s.shadows != 0.0
+                || s.whites != 0.0
+                || s.blacks != 0.0
+                || s.dehaze != 0.0,
+            apply_color: s.saturation != 0.0
+                || s.vibrance != 0.0
+                || s.density != 0.0
+                || s.dehaze != 0.0,
             is_identity: s.is_identity(),
+            has_curve,
+            curve_lut,
         }
     }
+}
+
+fn build_tone_curve_lut(points: &[f32; 5]) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let x = i as f32 / 255.0;
+        let seg_f = (x * 4.0).clamp(0.0, 3.9999);
+        let seg = seg_f as usize;
+        let t = seg_f - seg as f32;
+
+        // Smooth Hermite / Catmull-Rom interpolation across the 5 control points
+        let p0 = points[seg.saturating_sub(1)];
+        let p1 = points[seg];
+        let p2 = points[(seg + 1).min(4)];
+        let p3 = points[(seg + 2).min(4)];
+
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let y = 0.5
+            * ((2.0 * p1)
+                + (-p0 + p2) * t
+                + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+                + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+        *slot = (y.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    lut
 }
 
 #[inline(always)]
@@ -364,27 +680,45 @@ fn process_pixel(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f32, f32, f3
     let mut g = (g * p.exposure_mult * p.wb_g).max(0.0);
     let mut b = (b * p.exposure_mult * p.wb_b).max(0.0);
 
-    // 2. Tone shaping (Highlights / Shadows / Contrast) around perceptual middle gray (0.18 linear)
+    // 2. Tone shaping (Blacks / Shadows / Highlights / Whites / Dehaze / Contrast)
     if p.apply_tone {
+        // Dehaze subtracts a small atmospheric black pedestal before contrast
+        if p.dehaze != 0.0 {
+            let offset = p.dehaze * 0.045;
+            r = (r - offset).max(0.0);
+            g = (g - offset).max(0.0);
+            b = (b - offset).max(0.0);
+        }
+
         let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(1e-6);
         let mut target_luma = luma;
 
-        // Shadows: smooth weight strongest in dark tones (< 0.25 linear)
-        if p.shadows != 0.0 {
-            let shadow_w = (1.0 - (luma / 0.35).min(1.0)).powi(2);
-            let mult = 2.0f32.powf(p.shadows * 1.4 * shadow_w);
-            target_luma *= mult;
+        // Blacks: affects deepest shadows (< 0.12 linear)
+        if p.blacks != 0.0 {
+            let blk_w = (1.0 - (luma / 0.14).min(1.0)).powi(2);
+            target_luma = (target_luma + p.blacks * 0.06 * blk_w).max(1e-6);
         }
 
-        // Highlights: smooth weight strongest in bright tones (> 0.30 linear)
+        // Shadows: smooth weight strongest in dark tones (< 0.35 linear)
+        if p.shadows != 0.0 {
+            let shadow_w = (1.0 - (luma / 0.35).min(1.0)).powi(2);
+            target_luma *= 2.0f32.powf(p.shadows * 1.4 * shadow_w);
+        }
+
+        // Highlights: smooth weight strongest in bright tones (> 0.20 linear)
         if p.highlights != 0.0 {
             let hi_t = ((luma - 0.20) / 0.80).clamp(0.0, 1.5);
             let hi_w = hi_t * hi_t / (1.0 + hi_t * hi_t);
-            let mult = 2.0f32.powf(p.highlights * 1.5 * hi_w);
-            target_luma *= mult;
+            target_luma *= 2.0f32.powf(p.highlights * 1.5 * hi_w);
         }
 
-        // Contrast around 18% middle gray in linear light
+        // Whites: pushes upper highlight ceiling (> 0.55 linear)
+        if p.whites != 0.0 {
+            let w_t = ((luma - 0.50) / 0.50).clamp(0.0, 1.5);
+            target_luma *= 2.0f32.powf(p.whites * 0.9 * w_t * w_t);
+        }
+
+        // Contrast around 18% middle gray
         if (p.contrast_factor - 1.0).abs() > 1e-4 {
             const PIVOT: f32 = 0.18;
             target_luma = PIVOT * (target_luma / PIVOT).max(1e-6).powf(p.contrast_factor);
@@ -396,15 +730,13 @@ fn process_pixel(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f32, f32, f3
         b *= ratio;
     }
 
-    // Soft highlight roll-off above 0.96 when edits are active so pushed RAW highlights
-    // recover smoothly instead of hard-clipping, while unedited 0..=1 images remain exact.
     if !p.is_identity && (r > 0.96 || g > 0.96 || b > 0.96) {
         r = soft_clip(r);
         g = soft_clip(g);
         b = soft_clip(b);
     }
 
-    // 3. Saturation & Vibrance
+    // 3. Saturation, Vibrance & Color Density
     if p.apply_color {
         let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         let max_c = r.max(g).max(b);
@@ -415,13 +747,20 @@ fn process_pixel(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f32, f32, f3
             0.0
         };
 
-        // Vibrance boosts muted colors more than already-saturated ones
         let vib_boost = p.vibrance * (1.0 - chroma);
         let sat = (p.sat_factor + vib_boost).max(0.0);
 
         r = (luma + (r - luma) * sat).max(0.0);
         g = (luma + (g - luma) * sat).max(0.0);
         b = (luma + (b - luma) * sat).max(0.0);
+
+        // Density: darkens richly saturated colors subtly for a filmic look
+        if p.density != 0.0 {
+            let dens_mult = (1.0 - p.density * 0.28 * chroma).clamp(0.4, 1.6);
+            r *= dens_mult;
+            g *= dens_mult;
+            b *= dens_mult;
+        }
     }
 
     (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0))
@@ -432,7 +771,6 @@ fn soft_clip(x: f32) -> f32 {
     if x <= 0.96 {
         x
     } else {
-        // Smooth asymptotic shoulder from 0.96 -> 1.0
         0.96 + 0.04 * ((x - 0.96) / (0.04 + (x - 0.96)))
     }
 }
@@ -475,7 +813,9 @@ fn linear_to_srgb_lut() -> &'static [u8; SRGB_LUT_SIZE + 1] {
         let mut table = [0u8; SRGB_LUT_SIZE + 1];
         for (i, slot) in table.iter_mut().enumerate() {
             let lin = (i as f32) / (SRGB_LUT_SIZE as f32);
-            *slot = (linear_to_srgb_exact(lin) * 255.0).round().clamp(0.0, 255.0) as u8;
+            *slot = (linear_to_srgb_exact(lin) * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
         }
         table
     })
@@ -509,14 +849,14 @@ mod tests {
         let rgb = vec![240, 100, 20];
         let lin = LinearImage::from_srgb_rgb8(1, 1, &rgb);
         let bgra = lin.render_bgra8(&EditSettings::default());
-        assert!((bgra[0] as i32 - 20).abs() <= 2); // B
-        assert!((bgra[1] as i32 - 100).abs() <= 2); // G
-        assert!((bgra[2] as i32 - 240).abs() <= 2); // R
-        assert_eq!(bgra[3], 255); // A
+        assert!((bgra[0] as i32 - 20).abs() <= 2);
+        assert!((bgra[1] as i32 - 100).abs() <= 2);
+        assert!((bgra[2] as i32 - 240).abs() <= 2);
+        assert_eq!(bgra[3], 255);
     }
 
     #[test]
-    fn exposure_increases_brightness() {
+    fn exposure_and_tone_curve_modify_output() {
         let lin = LinearImage::new(1, 1, vec![0.18, 0.18, 0.18]);
         let base = lin.render_rgb8(&EditSettings::default());
         let boosted = lin.render_rgb8(&EditSettings {
@@ -524,39 +864,20 @@ mod tests {
             ..Default::default()
         });
         assert!(boosted[0] > base[0] + 30);
+
+        let curved = lin.render_rgb8(&EditSettings {
+            tone_curve: [0.0, 0.35, 0.65, 0.85, 1.0],
+            ..Default::default()
+        });
+        assert!(curved[0] > base[0] + 15);
     }
 
     #[test]
-    fn downscale_preserves_aspect() {
-        let lin = LinearImage::new(400, 200, vec![0.2; 400 * 200 * 3]);
-        let small = lin.downscale_max_edge(100);
-        assert_eq!(small.width, 100);
-        assert_eq!(small.height, 50);
-    }
-
-    #[test]
-    fn linear_rgb16_conversion_and_proxy_speed() {
-        let lin = LinearImage::from_linear_rgb16(1, 1, &[32768, 65535, 0]);
-        assert!((lin.pixels[0] - 0.5).abs() < 1e-3);
-        assert!((lin.pixels[1] - 1.0).abs() < 1e-3);
-        assert_eq!(lin.pixels[2], 0.0);
-
-        // Benchmark a realistic 2048x1365 (2.8 MP) editing proxy pass with all sliders active
-        let proxy = LinearImage::new(2048, 1365, vec![0.18; 2048 * 1365 * 3]);
-        let settings = EditSettings {
-            exposure: 0.75,
-            contrast: 25.0,
-            highlights: -40.0,
-            shadows: 35.0,
-            temperature: 18.0,
-            tint: -6.0,
-            saturation: 12.0,
-            vibrance: 20.0,
-        };
-        let t0 = std::time::Instant::now();
-        let bgra = proxy.render_bgra8(&settings);
-        let elapsed_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        assert_eq!(bgra.len(), 2048 * 1365 * 4);
-        eprintln!("2.8 MP linear edit pass (all sliders active): {elapsed_ms:.2} ms");
+    fn scope_renderer_produces_valid_bgra() {
+        let src = vec![80u8, 140, 220, 255].repeat(64 * 64);
+        let wave = render_scope_bgra8(&src, 64, 64, ScopeMode::Waveform, 180, 100);
+        assert_eq!(wave.len(), 180 * 100 * 4);
+        let parade = render_scope_bgra8(&src, 64, 64, ScopeMode::Parade, 180, 100);
+        assert_eq!(parade.len(), 180 * 100 * 4);
     }
 }

@@ -5,8 +5,8 @@ Cross-platform (macOS & Linux) pure-Rust photojournalism browser, IPTC/XMP metad
 ## Key Features
 
 - **Unified macOS-Style Toolbar, Native Menu Bar & Workspace Chrome (`src/ui/icons.rs`, `src/main.rs`)**:
-  - Transparent titlebar with integrated traffic lights and draggable unified 52px toolbar featuring inline vector SVG capsule pills: Action Bar (Ingest, `{}` Variables, Templates, Edit Sliders, Export), View & Tools dropdown, Aspect/Framing dropdown, **Multi-Select Color Label + Vector Star Filter pill** (including Unlabeled `○`), Metadata/Quick Filter dropdown, Sort Direction + Sort Field dropdown (`Name`, `Date Added`, `Date Captured`, `Rating`, `File Size`, `Similarity`), and Search capsule.
-  - Full native application menu bar (`Aagedal Photo Agent | File | Edit | View | Rating & Label | Metadata | Upload | Window | Help`).
+  - Transparent titlebar with integrated traffic lights and draggable unified 52px toolbar featuring a crisp **View Mode Segmented Controller** (distinct icons for Browser Grid, Loupe Preview, Side-by-Side Compare, and Edit / Develop), Aspect/Framing & Display Options dropdown, **Multi-Select Color Label + Vector Star Filter pill** (including Unlabeled `○`), Metadata/Quick Filter dropdown, Sort Direction + Sort Field dropdown (`Name`, `Date Added`, `Date Captured`, `Rating`, `File Size`, `Similarity`), and Search capsule.
+  - Full native application menu bar (`Aagedal Photo Agent | File | Edit | View | Rating & Label | Metadata | Upload | Window | Help`) and persistent workspace preferences (`settings.json`).
   - Left sidebar with **Favorites** (expanding active folder's subfolders inline), **Locations** (Home + mounted volumes/SD cards), and collapsible **Activity / Scopes & EXIF** footer.
   - Continuous draggable **Thumbnail Size Slider** in the bottom bar + circular Uploaded (blue ✓), Metadata (orange ≡), and Edited (purple ✳) status badges on grid thumbnails.
 - **Photo Ingest & Upload Delivery (`src/ingest.rs`, `src/upload.rs`)**:

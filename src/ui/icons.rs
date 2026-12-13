@@ -26,19 +26,28 @@ pub const SIDEBAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="2
 pub const INGEST: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8.5 10.5L12 14l3.5-3.5"/><path d="M4 13.5v4A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5v-4"/></svg>"##;
 
 // Curly braces { } (Variables)
+#[allow(dead_code)]
 pub const VARIABLES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5C7 5 6.5 5.8 6.5 7.2v2.6c0 1.1-.6 1.8-1.5 2.2.9.4 1.5 1.1 1.5 2.2v2.6c0 1.4.5 2.2 2 2.2"/><path d="M15.5 5c1.5 0 2 .8 2 2.2v2.6c0 1.1.6 1.8 1.5 2.2-.9.4-1.5 1.1-1.5 2.2v2.6c0 1.4-.5 2.2-2 2.2"/></svg>"##;
 
 // Metadata Template / Person ID card (person.text.rectangle)
+#[allow(dead_code)]
 pub const TEMPLATES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10.2" r="1.8"/><path d="M5.8 15.5c.6-1.5 1.7-2.2 2.7-2.2s2.1.7 2.7 2.2"/><line x1="13.5" y1="9.5" x2="18" y2="9.5"/><line x1="13.5" y1="12.5" x2="18" y2="12.5"/><line x1="13.5" y1="15.5" x2="16.5" y2="15.5"/></svg>"##;
 
 // Adjustment sliders (slider.horizontal.3)
 pub const SLIDERS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="#ffffff"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="#ffffff"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="10.5" cy="17" r="2" fill="#ffffff"/></svg>"##;
 
 // Photo with plus / Export & Delivery (photo.badge.plus)
+#[allow(dead_code)]
 pub const EXPORT_PHOTO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h11a2.5 2.5 0 0 0 2.5-2.5V12"/><circle cx="8" cy="10" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.5 16.5l4.2-4.2a1.2 1.2 0 0 1 1.7 0L13 16l2-2a1.2 1.2 0 0 1 1.6 0l2.2 2.2"/><line x1="18.5" y1="4.5" x2="18.5" y2="9.5"/><line x1="16" y1="7" x2="21" y2="7"/></svg>"##;
 
-// Photo frame (photo) for View / Mode dropdown
+// Photo frame (photo) for Loupe / Single Photo view
 pub const PHOTO_FRAME: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.2" cy="9.8" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.8 16.8l4.5-4.5a1.2 1.2 0 0 1 1.7 0l3.5 3.5 2.2-2.2a1.2 1.2 0 0 1 1.7 0l3 3"/></svg>"##;
+
+// Browser Grid view (2x2 rounded outline squares matching stroke weight of toolbar icons)
+pub const VIEW_GRID: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>"##;
+
+// Side-by-Side Compare view (two distinct frames side by side)
+pub const VIEW_COMPARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="5" width="7.8" height="14" rx="1.8"/><rect x="13.4" y="5" width="7.8" height="14" rx="1.8"/></svg>"##;
 
 // Aspect ratio / thumbnail framing (aspectratio)
 pub const ASPECT_RATIO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 11V8.5h2.5"/><path d="M17 13v2.5h-2.5"/></svg>"##;

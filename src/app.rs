@@ -4,7 +4,8 @@ use crate::decoder::{
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, DEFAULT_TONE_CURVE, EditSettings, MaskKind, MaskLayer,
-    RedactRegion, RedactStyle, ScopeMode, apply_post_layers_bgra, render_scope_bgra8,
+    RedactRegion, RedactStyle, ScopeMode, apply_post_layers_bgra, eval_tone_curve,
+    render_scope_bgra8,
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, WatermarkPosition,
@@ -28,10 +29,10 @@ use crate::shortcuts::{
 };
 use crate::similarity::VisualFingerprint;
 use crate::templates::{
-    KeywordCategory, MetadataTemplate, VARIABLE_CATALOG, apply_structured_keyword,
-    load_custom_variables, load_favorites, load_keyword_tree, load_templates,
-    resolve_metadata_in_place, save_custom_variables, save_favorites, save_keyword_tree,
-    save_templates,
+    KeywordCategory, MetadataTemplate, VARIABLE_CATALOG, WorkspaceSettings,
+    apply_structured_keyword, load_custom_variables, load_favorites, load_keyword_tree,
+    load_templates, load_workspace_settings, resolve_metadata_in_place, save_custom_variables,
+    save_favorites, save_keyword_tree, save_templates, save_workspace_settings,
 };
 use crate::trash::{TrashBatch, move_photo_to_trash, restore_trashed_photo};
 use crate::ui::icons;
@@ -44,9 +45,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyView, AppContext, Bounds, ClipboardItem, Context, ElementId, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea,
-    canvas, div, img, px, relative, rgb, rgba,
+    MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions, Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, Window, WindowControlArea, canvas, div, img, point, px, relative, rgb, rgba,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -169,16 +170,35 @@ impl SortField {
             Self::Similarity => Self::Name,
         }
     }
+
+    fn as_key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::DateAdded => "date_added",
+            Self::Date => "date",
+            Self::Rating => "rating",
+            Self::Size => "size",
+            Self::Similarity => "name",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "date_added" => Self::DateAdded,
+            "date" => Self::Date,
+            "rating" => Self::Rating,
+            "size" => Self::Size,
+            _ => Self::Name,
+        }
+    }
 }
 
 const THUMB_WIDTH_MIN: f32 = 132.0;
 const THUMB_WIDTH_MAX: f32 = 340.0;
-const THUMB_WIDTH_DEFAULT: f32 = 204.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarPopover {
     None,
-    ViewMode,
     Framing,
     MetaFilter,
     SortField,
@@ -805,6 +825,37 @@ fn star_from_x(bounds: Bounds<Pixels>, mouse_x: Pixels) -> u8 {
     ((t * 5.0).floor() as u8 + 1).clamp(1, 5)
 }
 
+fn tone_curve_hit(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> (usize, f32) {
+    let bx: f32 = bounds.origin.x.into();
+    let by: f32 = bounds.origin.y.into();
+    let bw: f32 = bounds.size.width.into();
+    let bh: f32 = bounds.size.height.into();
+    let mx: f32 = pos.x.into();
+    let my: f32 = pos.y.into();
+    let nx = if bw > 1.0 {
+        ((mx - bx) / bw).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let ny = if bh > 1.0 {
+        (1.0 - (my - by) / bh).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let idx = (nx * 4.0).round().clamp(0.0, 4.0) as usize;
+    (idx, ny)
+}
+
+fn tone_curve_y_from_pointer(bounds: Bounds<Pixels>, mouse_y: Pixels) -> f32 {
+    let by: f32 = bounds.origin.y.into();
+    let bh: f32 = bounds.size.height.into();
+    let my: f32 = mouse_y.into();
+    if bh <= 1.0 {
+        return 0.5;
+    }
+    (1.0 - (my - by) / bh).clamp(0.0, 1.0)
+}
+
 pub struct PhotoApp {
     focus_handle: FocusHandle,
     decoder: Arc<dyn PhotoDecoder>,
@@ -821,6 +872,9 @@ pub struct PhotoApp {
     auto_advance: bool,
     active_drawer: ActiveDrawer,
     toolbar_popover: ToolbarPopover,
+    framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    meta_filter_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    sort_field_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_card_width: f32,
     thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_slider_dragging: bool,
@@ -980,9 +1034,11 @@ pub struct PhotoApp {
     redact_drag_current: Option<(f32, f32)>,
     edit_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
 
-    // Slider drag state
+    // Slider & Tone Curve drag state
     slider_bounds: HashMap<SliderParam, Rc<Cell<Bounds<Pixels>>>>,
     active_drag: Option<ActiveSliderDrag>,
+    tone_curve_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tone_curve_drag: Option<usize>,
 
     // Activity & Status
     context_menu: Option<PhotoContextMenu>,
@@ -1007,27 +1063,36 @@ impl PhotoApp {
         let ingest_config = IngestConfig::default();
         let upload_destinations = load_upload_destinations();
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
+        let ws = load_workspace_settings();
+        let startup_dir = initial_dir.or_else(|| {
+            ws.last_dir
+                .clone()
+                .filter(|p| p.is_dir())
+        });
 
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
             mode: ViewMode::Browser,
-            show_sidebar: true,
-            show_inspector: true,
-            show_face_bar: true,
+            show_sidebar: ws.show_sidebar,
+            show_inspector: ws.show_inspector,
+            show_face_bar: ws.show_face_bar,
             show_loupe_hud: true,
             show_face_boxes: false,
             show_shortcuts_help: false,
-            show_sidebar_scopes: false,
-            auto_advance: false,
+            show_sidebar_scopes: ws.show_sidebar_scopes,
+            auto_advance: ws.auto_advance,
             active_drawer: ActiveDrawer::None,
             toolbar_popover: ToolbarPopover::None,
-            thumb_card_width: THUMB_WIDTH_DEFAULT,
+            framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            meta_filter_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            sort_field_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            thumb_card_width: ws.thumb_card_width.clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX),
             thumb_slider_bounds: Rc::new(Cell::new(Bounds::default())),
             thumb_slider_dragging: false,
-            thumb_fill: false,
-            show_format_badge: false,
-            show_filename: true,
+            thumb_fill: ws.thumb_fill,
+            show_format_badge: ws.show_format_badge,
+            show_filename: ws.show_filename,
             grid_width: Rc::new(Cell::new(820.0)),
             loupe_viewport_size: Rc::new(Cell::new((960.0, 640.0))),
             favorites: load_favorites(),
@@ -1037,8 +1102,8 @@ impl PhotoApp {
             filter_min_rating: 0,
             filter_face_cluster: None,
             quick_filter: QuickFilter::All,
-            sort_field: SortField::Name,
-            sort_ascending: true,
+            sort_field: SortField::from_key(&ws.sort_field),
+            sort_ascending: ws.sort_ascending,
             search_input: TextFieldBuffer::single_line(""),
             color_filter_bounds: Rc::new(Cell::new(Bounds::default())),
             color_filter_drag: None,
@@ -1158,6 +1223,8 @@ impl PhotoApp {
             edit_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
             slider_bounds,
             active_drag: None,
+            tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
+            tone_curve_drag: None,
             context_menu: None,
             activity_text: "Idle".to_string(),
             status_message:
@@ -1165,11 +1232,28 @@ impl PhotoApp {
                     .to_string(),
         };
 
-        if let Some(dir) = initial_dir {
+        if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
 
         app
+    }
+
+    fn save_workspace_settings(&self) {
+        save_workspace_settings(&WorkspaceSettings {
+            last_dir: self.current_dir.clone(),
+            thumb_card_width: self.thumb_card_width,
+            thumb_fill: self.thumb_fill,
+            show_filename: self.show_filename,
+            show_format_badge: self.show_format_badge,
+            show_sidebar: self.show_sidebar,
+            show_inspector: self.show_inspector,
+            show_face_bar: self.show_face_bar,
+            show_sidebar_scopes: self.show_sidebar_scopes,
+            auto_advance: self.auto_advance,
+            sort_field: self.sort_field.as_key().to_string(),
+            sort_ascending: self.sort_ascending,
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -1292,6 +1376,7 @@ impl PhotoApp {
                     dir.display()
                 );
                 self.current_dir = Some(dir.clone());
+                self.save_workspace_settings();
                 self.photos = entries;
                 self.sync_form_from_selection();
                 cx.notify();
@@ -1857,6 +1942,21 @@ impl PhotoApp {
             self.status_message = format!("Zoom: {:.0}%", self.zoom_level * 100.0);
         }
         cx.notify();
+    }
+
+    fn handle_viewport_scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        let (dx, dy) = match ev.delta {
+            ScrollDelta::Lines(pt) => (pt.x * 28.0, pt.y * 28.0),
+            ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+        };
+        if ev.modifiers.shift && self.zoom_level > 1.05 {
+            self.pan_x = (self.pan_x + dx).clamp(-1600.0, 1600.0);
+            self.pan_y = (self.pan_y + dy).clamp(-1200.0, 1200.0);
+            cx.notify();
+        } else if dy.abs() > 0.01 {
+            let zoom_delta = (dy / 160.0).clamp(-0.35, 0.35);
+            self.adjust_zoom(zoom_delta, cx);
+        }
     }
 
     fn open_in_loupe(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -5583,6 +5683,7 @@ impl PhotoApp {
 
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         const TB_BG: u32 = 0x1f1f22;
+        const TB_SEG_BG: u32 = 0x242429;
         const TB_PILL_BG: u32 = 0x2b2b30;
         const TB_PILL_HOVER: u32 = 0x36363c;
         const TB_PILL_ACTIVE: u32 = 0x253858;
@@ -5596,13 +5697,6 @@ impl PhotoApp {
             .unwrap_or("Aagedal Photo Agent")
             .to_string();
 
-        let ingest_open = self.active_drawer == ActiveDrawer::Ingest;
-        let vars_open = self.active_drawer == ActiveDrawer::Variables;
-        let tpls_open = self.active_drawer == ActiveDrawer::Templates;
-        let is_edit = self.mode == ViewMode::Edit;
-        let exp_open =
-            self.active_drawer == ActiveDrawer::Export || self.active_drawer == ActiveDrawer::Upload;
-        let view_pop = self.toolbar_popover == ToolbarPopover::ViewMode;
         let frame_pop = self.toolbar_popover == ToolbarPopover::Framing;
         let meta_pop = self.toolbar_popover == ToolbarPopover::MetaFilter;
         let sort_pop = self.toolbar_popover == ToolbarPopover::SortField;
@@ -5636,19 +5730,20 @@ impl PhotoApp {
             .on_click(cx.listener(|app, _, _, cx| {
                 app.show_sidebar = !app.show_sidebar;
                 app.toolbar_popover = ToolbarPopover::None;
+                app.save_workspace_settings();
                 cx.notify();
             }))
             .tooltip(make_tooltip("Toggle Sidebar (B)"))
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
-        let pill_icon_btn = |id: &'static str,
-                             svg_data: &'static [u8],
-                             tip: &'static str,
-                             active: bool,
-                             cx_handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+        let view_seg_btn = |id: &'static str,
+                            svg_data: &'static [u8],
+                            tip: &'static str,
+                            active: bool,
+                            cx_handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
             div()
                 .id(id)
-                .w(px(30.0))
+                .w(px(34.0))
                 .h(px(26.0))
                 .rounded_full()
                 .flex()
@@ -5658,8 +5753,9 @@ impl PhotoApp {
                 .bg(if active {
                     rgb(TB_PILL_ACTIVE)
                 } else {
-                    rgb(TB_PILL_BG)
+                    rgb(TB_SEG_BG)
                 })
+                .when(active, |d| d.border_1().border_color(rgb(0x4b74b8)))
                 .hover(|s| {
                     s.bg(if active {
                         rgb(0x2c4670)
@@ -5675,7 +5771,7 @@ impl PhotoApp {
                 .child(icons::icon(
                     svg_data,
                     15.0,
-                    if active { 0x93c5fd } else { TEXT_PRIMARY },
+                    if active { 0xdbeafe } else { TEXT_SECONDARY },
                 ))
         };
 
@@ -5733,50 +5829,15 @@ impl PhotoApp {
                 .child(sidebar_btn)
         };
 
-        let mode_pill = if self.mode != ViewMode::Browser {
-            let mode_label = match self.mode {
-                ViewMode::Loupe => "Loupe",
-                ViewMode::Compare => "Compare",
-                ViewMode::Edit => "Edit",
-                ViewMode::Browser => "",
-            };
-            Some(
-                div()
-                    .id("btn-back-browser")
-                    .ml_2()
-                    .px_2()
-                    .py(px(3.0))
-                    .rounded_full()
-                    .bg(rgb(TB_PILL_ACTIVE))
-                    .border_1()
-                    .border_color(rgb(ACCENT_BLUE))
-                    .text_xs()
-                    .text_color(rgb(0xbfdbfe))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x2c4670)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if app.mode == ViewMode::Edit {
-                            app.persist_current_edits_to_xmp();
-                        }
-                        app.mode = ViewMode::Browser;
-                        app.reset_zoom_pan();
-                        cx.notify();
-                    }))
-                    .child(format!("← {mode_label}")),
-            )
-        } else {
-            None
-        };
-
         let sort_display_label = if self.is_analyzing_similarity {
             format!("Sim {}/{}", self.similarity_done, self.similarity_total)
         } else {
             self.sort_field.label().to_string()
         };
 
+        let framing_bounds_cell = self.framing_btn_bounds.clone();
+        let meta_bounds_cell = self.meta_filter_btn_bounds.clone();
+        let sort_bounds_cell = self.sort_field_btn_bounds.clone();
         let color_bounds_cell = self.color_filter_bounds.clone();
         let star_bounds_cell = self.star_filter_bounds.clone();
 
@@ -5801,7 +5862,7 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(8.0))
                     .overflow_hidden()
-                    // Folder Title + optional back-to-browser mode pill
+                    // Folder Title (draggable titlebar area)
                     .child(
                         div()
                             .h_full()
@@ -5819,8 +5880,7 @@ impl PhotoApp {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .child(folder_name),
-                            )
-                            .children(mode_pill),
+                            ),
                     )
                     // Flexible draggable window titlebar space
                     .child(
@@ -5831,76 +5891,67 @@ impl PhotoApp {
                             .window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(MouseButton::Left, start_titlebar_drag),
                     )
-                    // Pill 1: Action Bar Capsule (Ingest | {} Vars | Templates | Edit Sliders | Export)
+                    // View Mode Segmented Controller (Browser Grid | Loupe | Compare | Edit)
                     .child(
                         div()
+                            .id("tb-view-segmented")
                             .h(px(32.0))
-                            .px(px(4.0))
+                            .px(px(3.0))
                             .rounded_full()
-                            .bg(rgb(TB_PILL_BG))
+                            .bg(rgb(TB_SEG_BG))
                             .border_1()
                             .border_color(rgb(TB_PILL_BORDER))
                             .flex()
                             .items_center()
                             .gap(px(2.0))
                             .flex_shrink_0()
-                            .child(pill_icon_btn(
-                                "tb-ingest",
-                                icons::INGEST,
-                                "Ingest / Import Photos (Cmd+Shift+I)",
-                                ingest_open,
+                            .child(view_seg_btn(
+                                "tb-mode-browser",
+                                icons::VIEW_GRID,
+                                "Browser Grid (G)",
+                                self.mode == ViewMode::Browser,
                                 Box::new(|app, _, cx| {
-                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Ingest
-                                    {
-                                        ActiveDrawer::None
-                                    } else {
-                                        ActiveDrawer::Ingest
-                                    };
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(pill_icon_btn(
-                                "tb-vars",
-                                icons::VARIABLES,
-                                "Metadata Variables { } (V)",
-                                vars_open,
-                                Box::new(|app, _, cx| {
-                                    app.active_drawer =
-                                        if app.active_drawer == ActiveDrawer::Variables {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Variables
-                                        };
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(pill_icon_btn(
-                                "tb-templates",
-                                icons::TEMPLATES,
-                                "Metadata Templates (T)",
-                                tpls_open,
-                                Box::new(|app, _, cx| {
-                                    app.active_drawer =
-                                        if app.active_drawer == ActiveDrawer::Templates {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Templates
-                                        };
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(pill_icon_btn(
-                                "tb-edit",
-                                icons::SLIDERS,
-                                "Edit / Develop Photo (D)",
-                                is_edit,
-                                Box::new(|app, window, cx| {
                                     if app.mode == ViewMode::Edit {
                                         app.persist_current_edits_to_xmp();
-                                        app.mode = ViewMode::Browser;
-                                        app.reset_zoom_pan();
-                                        cx.notify();
-                                    } else if let Some(idx) = app
+                                    }
+                                    app.mode = ViewMode::Browser;
+                                    app.reset_zoom_pan();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(view_seg_btn(
+                                "tb-mode-loupe",
+                                icons::PHOTO_FRAME,
+                                "Loupe Preview (Space)",
+                                self.mode == ViewMode::Loupe,
+                                Box::new(|app, window, cx| {
+                                    if let Some(idx) = app
+                                        .primary_index
+                                        .or_else(|| app.visible_indices().first().copied())
+                                    {
+                                        app.open_in_loupe(idx, window, cx);
+                                    }
+                                }),
+                            ))
+                            .child(view_seg_btn(
+                                "tb-mode-compare",
+                                icons::VIEW_COMPARE,
+                                "Side-by-Side Compare (C)",
+                                self.mode == ViewMode::Compare,
+                                Box::new(|app, window, cx| {
+                                    app.open_in_compare(window, cx);
+                                }),
+                            ))
+                            .child(view_seg_btn(
+                                "tb-mode-edit",
+                                icons::SLIDERS,
+                                "Edit / Develop (D)",
+                                self.mode == ViewMode::Edit,
+                                Box::new(|app, window, cx| {
+                                    if app.mode == ViewMode::Edit {
+                                        return;
+                                    }
+                                    if let Some(idx) = app
                                         .primary_index
                                         .or_else(|| app.visible_indices().first().copied())
                                     {
@@ -5908,64 +5959,13 @@ impl PhotoApp {
                                         app.open_in_editor(idx, window, cx);
                                     }
                                 }),
-                            ))
-                            .child(pill_icon_btn(
-                                "tb-export",
-                                icons::EXPORT_PHOTO,
-                                "Export Studio (E)",
-                                exp_open,
-                                Box::new(|app, _, cx| {
-                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Export
-                                    {
-                                        ActiveDrawer::None
-                                    } else {
-                                        ActiveDrawer::Export
-                                    };
-                                    cx.notify();
-                                }),
                             )),
                     )
-                    // Pill 2: View & Tools Dropdown (Photo icon + chevron)
-                    .child(
-                        div()
-                            .id("tb-view-menu")
-                            .h(px(32.0))
-                            .px(px(9.0))
-                            .rounded_full()
-                            .bg(if view_pop {
-                                rgb(TB_PILL_ACTIVE)
-                            } else {
-                                rgb(TB_PILL_BG)
-                            })
-                            .border_1()
-                            .border_color(if view_pop {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .flex_shrink_0()
-                            .tooltip(make_tooltip("View Modes & Tools"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toolbar_popover =
-                                    if app.toolbar_popover == ToolbarPopover::ViewMode {
-                                        ToolbarPopover::None
-                                    } else {
-                                        ToolbarPopover::ViewMode
-                                    };
-                                cx.notify();
-                            }))
-                            .child(icons::icon(icons::PHOTO_FRAME, 15.0, TEXT_PRIMARY))
-                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                    )
-                    // Pill 3: Aspect / Framing Dropdown (Aspect ratio icon + chevron)
+                    // Aspect / Framing & Display Options Dropdown
                     .child(
                         div()
                             .id("tb-framing-menu")
+                            .relative()
                             .h(px(32.0))
                             .px(px(9.0))
                             .rounded_full()
@@ -5996,10 +5996,20 @@ impl PhotoApp {
                                     };
                                 cx.notify();
                             }))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        framing_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
                             .child(icons::icon(icons::ASPECT_RATIO, 15.0, TEXT_PRIMARY))
                             .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                     )
-                    // Pill 4: Unified Multi-Color Label + Star Rating Filter Capsule (click or drag to paint/scrub)
+                    // Unified Multi-Color Label + Star Rating Filter Capsule (click or drag to paint/scrub)
                     .child(
                         div()
                             .id("tb-filter-capsule")
@@ -6146,10 +6156,11 @@ impl PhotoApp {
                                     })),
                             ),
                     )
-                    // Pill 5: Metadata / Quick Filter Dropdown (circle lines icon + chevron)
+                    // Metadata / Quick Filter Dropdown (circle lines icon + chevron)
                     .child(
                         div()
                             .id("tb-meta-filter")
+                            .relative()
                             .h(px(32.0))
                             .px(px(9.0))
                             .rounded_full()
@@ -6182,6 +6193,16 @@ impl PhotoApp {
                                     };
                                 cx.notify();
                             }))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        meta_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
                             .child(icons::icon(
                                 icons::META_FILTER_CIRCLE,
                                 15.0,
@@ -6193,7 +6214,7 @@ impl PhotoApp {
                             ))
                             .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                     )
-                    // Pill 6: Sort Direction Circle Button
+                    // Sort Direction Circle Button
                     .child(
                         div()
                             .id("btn-sort-dir")
@@ -6211,6 +6232,7 @@ impl PhotoApp {
                             .tooltip(make_tooltip("Reverse Sort Order (Shift+S)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.sort_ascending = !app.sort_ascending;
+                                app.save_workspace_settings();
                                 cx.notify();
                             }))
                             .child(icons::icon(
@@ -6223,10 +6245,11 @@ impl PhotoApp {
                                 TEXT_PRIMARY,
                             )),
                     )
-                    // Pill 7: Sort Field Dropdown Capsule ("Name ▾", "Date Added ▾", ...)
+                    // Sort Field Dropdown Capsule ("Name ▾", "Date Added ▾", ...)
                     .child(
                         div()
                             .id("btn-sort-field")
+                            .relative()
                             .h(px(32.0))
                             .px(px(11.0))
                             .rounded_full()
@@ -6257,6 +6280,16 @@ impl PhotoApp {
                                 cx.notify();
                             }))
                             .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        sort_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
@@ -6266,7 +6299,7 @@ impl PhotoApp {
                             )
                             .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                     )
-                    // Pill 8: Search Capsule
+                    // Search Capsule
                     .child(
                         div()
                             .id("tb-search-pill")
@@ -6384,150 +6417,11 @@ impl PhotoApp {
 
         let pop_sep = || div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE));
 
-        let (right_offset, width, content) = match self.toolbar_popover {
+        let (trigger_bounds, width_f, content) = match self.toolbar_popover {
             ToolbarPopover::None => return None,
-            ToolbarPopover::ViewMode => (
-                px(520.0),
-                px(236.0),
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(pop_item(
-                        "pop-v-browser",
-                        "Browser Grid".to_string(),
-                        "G",
-                        self.mode == ViewMode::Browser,
-                        Box::new(|app, _, cx| {
-                            if app.mode == ViewMode::Edit {
-                                app.persist_current_edits_to_xmp();
-                            }
-                            app.mode = ViewMode::Browser;
-                            app.reset_zoom_pan();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-v-loupe",
-                        "Loupe Preview".to_string(),
-                        "Space",
-                        self.mode == ViewMode::Loupe,
-                        Box::new(|app, window, cx| {
-                            if let Some(idx) = app
-                                .primary_index
-                                .or_else(|| app.visible_indices().first().copied())
-                            {
-                                app.open_in_loupe(idx, window, cx);
-                            }
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-v-compare",
-                        "Side-by-Side Compare".to_string(),
-                        "C",
-                        self.mode == ViewMode::Compare,
-                        Box::new(|app, window, cx| {
-                            app.open_in_compare(window, cx);
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-v-edit",
-                        "Edit / Develop".to_string(),
-                        "D",
-                        self.mode == ViewMode::Edit,
-                        Box::new(|app, window, cx| {
-                            if let Some(idx) = app
-                                .primary_index
-                                .or_else(|| app.visible_indices().first().copied())
-                            {
-                                app.reset_zoom_pan();
-                                app.open_in_editor(idx, window, cx);
-                            }
-                        }),
-                    ))
-                    .child(pop_sep())
-                    .child(pop_item(
-                        "pop-t-upload",
-                        "Upload & Delivery Queue...".to_string(),
-                        "U",
-                        self.active_drawer == ActiveDrawer::Upload,
-                        Box::new(|app, _, cx| {
-                            app.active_drawer = ActiveDrawer::Upload;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-rename",
-                        "Batch Rename...".to_string(),
-                        "F2",
-                        self.active_drawer == ActiveDrawer::Rename,
-                        Box::new(|app, _, cx| {
-                            app.active_drawer = ActiveDrawer::Rename;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-keywords",
-                        "Structured Keywords...".to_string(),
-                        "⇧K",
-                        self.active_drawer == ActiveDrawer::Keywords,
-                        Box::new(|app, _, cx| {
-                            app.active_drawer = ActiveDrawer::Keywords;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_sep())
-                    .child(pop_item(
-                        "pop-t-auto",
-                        "Auto-Advance on Rating".to_string(),
-                        "⇧A",
-                        self.auto_advance,
-                        Box::new(|app, _, cx| {
-                            app.auto_advance = !app.auto_advance;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-faces",
-                        "Show Face Strip".to_string(),
-                        "F",
-                        self.show_face_bar,
-                        Box::new(|app, _, cx| {
-                            app.show_face_bar = !app.show_face_bar;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-open",
-                        "Open Photo Folder...".to_string(),
-                        "⌘O",
-                        false,
-                        Box::new(|app, window, cx| {
-                            app.open_folder_picker(window, cx);
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-demo",
-                        "Load Demo Assignment".to_string(),
-                        "",
-                        false,
-                        Box::new(|app, window, cx| {
-                            app.load_demo_samples(window, cx);
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-t-keys",
-                        "Keyboard Shortcuts...".to_string(),
-                        "?",
-                        self.show_shortcuts_help,
-                        Box::new(|app, _, cx| {
-                            app.show_shortcuts_help = !app.show_shortcuts_help;
-                            cx.notify();
-                        }),
-                    )),
-            ),
             ToolbarPopover::Framing => (
-                px(470.0),
-                px(220.0),
+                self.framing_btn_bounds.get(),
+                232.0_f32,
                 div()
                     .flex()
                     .flex_col()
@@ -6538,6 +6432,7 @@ impl PhotoApp {
                         !self.thumb_fill,
                         Box::new(|app, _, cx| {
                             app.thumb_fill = false;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     ))
@@ -6548,6 +6443,7 @@ impl PhotoApp {
                         self.thumb_fill,
                         Box::new(|app, _, cx| {
                             app.thumb_fill = true;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     ))
@@ -6559,6 +6455,7 @@ impl PhotoApp {
                         self.show_filename,
                         Box::new(|app, _, cx| {
                             app.show_filename = !app.show_filename;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     ))
@@ -6569,6 +6466,30 @@ impl PhotoApp {
                         self.show_format_badge,
                         Box::new(|app, _, cx| {
                             app.show_format_badge = !app.show_format_badge;
+                            app.save_workspace_settings();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-f-faces",
+                        "Show Face Strip".to_string(),
+                        "F",
+                        self.show_face_bar,
+                        Box::new(|app, _, cx| {
+                            app.show_face_bar = !app.show_face_bar;
+                            app.save_workspace_settings();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-f-auto",
+                        "Auto-Advance on Rating".to_string(),
+                        "⇧A",
+                        self.auto_advance,
+                        Box::new(|app, _, cx| {
+                            app.auto_advance = !app.auto_advance;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     ))
@@ -6580,6 +6501,7 @@ impl PhotoApp {
                         self.show_inspector,
                         Box::new(|app, _, cx| {
                             app.show_inspector = !app.show_inspector;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     ))
@@ -6590,13 +6512,14 @@ impl PhotoApp {
                         self.show_sidebar_scopes,
                         Box::new(|app, _, cx| {
                             app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                            app.save_workspace_settings();
                             cx.notify();
                         }),
                     )),
             ),
             ToolbarPopover::MetaFilter => (
-                px(280.0),
-                px(224.0),
+                self.meta_filter_btn_bounds.get(),
+                224.0_f32,
                 div()
                     .flex()
                     .flex_col()
@@ -6640,8 +6563,8 @@ impl PhotoApp {
                     )),
             ),
             ToolbarPopover::SortField => (
-                px(180.0),
-                px(206.0),
+                self.sort_field_btn_bounds.get(),
+                206.0_f32,
                 div()
                     .flex()
                     .flex_col()
@@ -6666,6 +6589,7 @@ impl PhotoApp {
                                     app.activate_similarity_sort(window, cx);
                                 } else {
                                     app.sort_field = sf;
+                                    app.save_workspace_settings();
                                     app.status_message = format!("Sorted by {}", sf.label());
                                     cx.notify();
                                 }
@@ -6690,6 +6614,10 @@ impl PhotoApp {
             ),
         };
 
+        let trigger_x: f32 = trigger_bounds.origin.x.into();
+        let trigger_w: f32 = trigger_bounds.size.width.into();
+        let left_offset = (trigger_x + trigger_w - width_f).max(8.0);
+
         Some(
             div()
                 .id("toolbar-popover-backdrop")
@@ -6707,8 +6635,8 @@ impl PhotoApp {
                         .id("toolbar-popover-card")
                         .absolute()
                         .top(px(54.0))
-                        .right(right_offset)
-                        .w(width)
+                        .left(px(left_offset))
+                        .w(px(width_f))
                         .p_1p5()
                         .rounded_lg()
                         .bg(rgb(0x26262b))
@@ -8063,6 +7991,7 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width - 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
+                                app.save_workspace_settings();
                                 cx.notify();
                             }))
                             .child(icons::icon(icons::GRID_SMALL, 12.0, TEXT_MUTED)),
@@ -8128,6 +8057,7 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width + 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
+                                app.save_workspace_settings();
                                 cx.notify();
                             }))
                             .child(icons::icon(icons::GRID_LARGE, 12.0, TEXT_MUTED)),
@@ -9057,6 +8987,46 @@ impl PhotoApp {
     fn render_tone_curve_widget(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let curve = self.current_edits().tone_curve;
         let labels = ["Blk", "Shd", "Mid", "Hi", "Wht"];
+        let active_pt = self.tone_curve_drag;
+        let bounds_cell = self.tone_curve_bounds.clone();
+        const PAD: f32 = 8.0;
+
+        let preset_btn = |id: &'static str,
+                          label: &'static str,
+                          target: [f32; 5],
+                          cx: &mut Context<Self>| {
+            let is_match = curve
+                .iter()
+                .zip(target.iter())
+                .all(|(a, b)| (a - b).abs() < 0.015);
+            div()
+                .id(id)
+                .px_1p5()
+                .py(px(1.0))
+                .rounded_sm()
+                .text_size(px(9.5))
+                .cursor_pointer()
+                .bg(if is_match {
+                    rgb(0x253858)
+                } else {
+                    rgb(0x222228)
+                })
+                .text_color(if is_match {
+                    rgb(0x93c5fd)
+                } else {
+                    rgb(TEXT_SECONDARY)
+                })
+                .hover(|s| s.bg(rgb(0x2e2e37)).text_color(rgb(TEXT_PRIMARY)))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.update_current_edits(
+                        |s| s.tone_curve = target,
+                        true,
+                        window,
+                        cx,
+                    );
+                }))
+                .child(label)
+        };
 
         div()
             .p_1p5()
@@ -9066,27 +9036,36 @@ impl PhotoApp {
             .border_color(rgb(0x2d2d34))
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px_1()
-                    .text_size(px(10.0))
+                    .px_0p5()
                     .child(
                         div()
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded_sm()
-                            .bg(rgb(0x2b2b32))
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("RGB"),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(preset_btn("tc-pre-lin", "Linear", DEFAULT_TONE_CURVE, cx))
+                            .child(preset_btn(
+                                "tc-pre-s",
+                                "S-Curve",
+                                [0.0, 0.20, 0.50, 0.80, 1.0],
+                                cx,
+                            ))
+                            .child(preset_btn(
+                                "tc-pre-matte",
+                                "Matte",
+                                [0.06, 0.25, 0.52, 0.78, 0.96],
+                                cx,
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-reset-curve")
+                            .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
                             .hover(|s| s.text_color(rgb(ACCENT_BLUE)))
                             .cursor_pointer()
@@ -9101,91 +9080,188 @@ impl PhotoApp {
                             .child("Reset"),
                     ),
             )
+            // Interactive Draggable Curve Canvas
             .child(
                 div()
-                    .h(px(64.0))
+                    .id("tone-curve-graph")
+                    .h(px(136.0))
+                    .w_full()
+                    .relative()
+                    .rounded_sm()
+                    .bg(rgb(0x101013))
+                    .border_1()
+                    .border_color(rgb(0x2a2a32))
+                    .cursor(gpui::CursorStyle::Crosshair)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                            let bounds = app.tone_curve_bounds.get();
+                            let (idx, val) = tone_curve_hit(bounds, ev.position);
+                            if ev.click_count >= 2 {
+                                let default_v = DEFAULT_TONE_CURVE[idx];
+                                app.update_current_edits(
+                                    |s| s.tone_curve[idx] = default_v,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                app.drag_start_edits = Some(app.current_edits());
+                                app.tone_curve_drag = Some(idx);
+                                app.update_current_edits(
+                                    |s| s.tone_curve[idx] = val,
+                                    false,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
+                    )
+                    // Inner padded coordinate space for both painted curve and draggable handles
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(px(PAD))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        bounds_cell.set(bounds);
+                                        bounds
+                                    },
+                                    move |bounds, _, window, _| {
+                                        let bx: f32 = bounds.origin.x.into();
+                                        let by: f32 = bounds.origin.y.into();
+                                        let bw: f32 = bounds.size.width.into();
+                                        let bh: f32 = bounds.size.height.into();
+                                        if bw <= 2.0 || bh <= 2.0 {
+                                            return;
+                                        }
+
+                                        // 4x4 darkroom grid lines
+                                        let mut grid = PathBuilder::stroke(px(1.0));
+                                        for step in 1..4 {
+                                            let f = step as f32 * 0.25;
+                                            let gx = bx + f * bw;
+                                            let gy = by + f * bh;
+                                            grid.move_to(point(px(gx), px(by)));
+                                            grid.line_to(point(px(gx), px(by + bh)));
+                                            grid.move_to(point(px(bx), px(gy)));
+                                            grid.line_to(point(px(bx + bw), px(gy)));
+                                        }
+                                        if let Ok(path) = grid.build() {
+                                            window.paint_path(path, rgba(0xffffff12));
+                                        }
+
+                                        // Diagonal linear identity guide
+                                        let mut diag = PathBuilder::stroke(px(1.0));
+                                        diag.move_to(point(px(bx), px(by + bh)));
+                                        diag.line_to(point(px(bx + bw), px(by)));
+                                        if let Ok(path) = diag.build() {
+                                            window.paint_path(path, rgba(0xffffff22));
+                                        }
+
+                                        // Filled translucent area under the tone curve
+                                        let steps = 48usize;
+                                        let mut area = PathBuilder::fill();
+                                        area.move_to(point(px(bx), px(by + bh)));
+                                        for i in 0..=steps {
+                                            let t = i as f32 / steps as f32;
+                                            let y = eval_tone_curve(&curve, t);
+                                            let px_x = bx + t * bw;
+                                            let px_y = by + (1.0 - y) * bh;
+                                            area.line_to(point(px(px_x), px(px_y)));
+                                        }
+                                        area.line_to(point(px(bx + bw), px(by + bh)));
+                                        area.close();
+                                        if let Ok(path) = area.build() {
+                                            window.paint_path(path, rgba(0x3b82f626));
+                                        }
+
+                                        // Smooth stroked Catmull-Rom curve
+                                        let mut stroke = PathBuilder::stroke(px(1.8));
+                                        for i in 0..=steps {
+                                            let t = i as f32 / steps as f32;
+                                            let y = eval_tone_curve(&curve, t);
+                                            let pt = point(px(bx + t * bw), px(by + (1.0 - y) * bh));
+                                            if i == 0 {
+                                                stroke.move_to(pt);
+                                            } else {
+                                                stroke.line_to(pt);
+                                            }
+                                        }
+                                        if let Ok(path) = stroke.build() {
+                                            window.paint_path(path, rgb(0x93c5fd));
+                                        }
+                                    },
+                                )
+                                .size_full(),
+                            )
+                            // 5 Draggable Control Point Nodes
+                            .children((0..5).map(|i| {
+                                let x_frac = i as f32 * 0.25;
+                                let y_frac = 1.0 - curve[i].clamp(0.0, 1.0);
+                                let is_dragging = active_pt == Some(i);
+                                let is_modified = (curve[i] - DEFAULT_TONE_CURVE[i]).abs() > 0.01;
+                                let dot_sz = if is_dragging { 11.0 } else { 9.0 };
+                                let half = dot_sz * 0.5;
+                                div()
+                                    .absolute()
+                                    .left(relative(x_frac))
+                                    .top(relative(y_frac))
+                                    .ml(px(-half))
+                                    .mt(px(-half))
+                                    .size(px(dot_sz))
+                                    .rounded_full()
+                                    .bg(if is_dragging {
+                                        rgb(0xffffff)
+                                    } else if is_modified {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x1f2937)
+                                    })
+                                    .border_2()
+                                    .border_color(if is_dragging {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0xe5e7eb)
+                                    })
+                            })),
+                    ),
+            )
+            // Compact label + value readout row
+            .child(
+                div()
                     .w_full()
                     .flex()
-                    .items_end()
+                    .items_center()
                     .justify_between()
-                    .gap_1()
+                    .px_0p5()
                     .children((0..5).map(|i| {
-                        let v = curve[i].clamp(0.0, 1.0);
-                        let bar_h = (v * 38.0).clamp(3.0, 38.0);
+                        let v = (curve[i].clamp(0.0, 1.0) * 100.0).round() as i32;
+                        let is_active = active_pt == Some(i);
                         div()
-                            .flex_1()
-                            .h_full()
                             .flex()
                             .flex_col()
                             .items_center()
-                            .justify_end()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .w(px(7.0))
-                                    .h(px(bar_h))
-                                    .rounded_sm()
-                                    .bg(rgb(ACCENT_BLUE)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "tc-dn-{i}"
-                                            ))))
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(rgb(0x25252b))
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_SECONDARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        s.tone_curve[i] =
-                                                            (s.tone_curve[i] - 0.04).clamp(0.0, 1.0);
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("-"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "tc-up-{i}"
-                                            ))))
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(rgb(0x25252b))
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_SECONDARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        s.tone_curve[i] =
-                                                            (s.tone_curve[i] + 0.04).clamp(0.0, 1.0);
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("+"),
-                                    ),
-                            )
                             .child(
                                 div()
                                     .text_size(px(9.5))
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(if is_active {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
                                     .child(labels[i]),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(9.0))
+                                    .text_color(if is_active {
+                                        rgb(TEXT_PRIMARY)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .child(format!("{v}")),
                             )
                     })),
             )
@@ -9324,6 +9400,9 @@ impl PhotoApp {
                     app.open_photo_context_menu(idx, ev.position, window, cx);
                 }),
             )
+            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                app.handle_viewport_scroll(ev, cx);
+            }))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -9714,6 +9793,9 @@ impl PhotoApp {
                         }
                     }),
                 )
+                .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                    app.handle_viewport_scroll(ev, cx);
+                }))
                 .child(match img_arc {
                     Some(arc) => {
                         if zoomed {
@@ -10164,6 +10246,9 @@ impl PhotoApp {
                     }
                 }),
             )
+            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                app.handle_viewport_scroll(ev, cx);
+            }))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -14620,6 +14705,26 @@ impl Render for PhotoApp {
                     } else {
                         app.thumb_slider_dragging = false;
                     }
+                } else if let Some(pt_idx) = app.tone_curve_drag {
+                    if ev.dragging() {
+                        let val =
+                            tone_curve_y_from_pointer(app.tone_curve_bounds.get(), ev.position.y);
+                        app.update_current_edits(
+                            |s| s.tone_curve[pt_idx] = val,
+                            false,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        app.tone_curve_drag = None;
+                        if let Some(prev) = app.drag_start_edits.take()
+                            && let Some(path) = app.editing_path.clone()
+                        {
+                            app.push_edit_undo(&path, prev);
+                            app.invalidate_preview_cache(&path, window);
+                        }
+                        app.persist_current_edits_to_xmp();
+                    }
                 } else if let Some(drag) = app.active_drag.clone() {
                     if ev.dragging() {
                         app.apply_slider_pointer(
@@ -14703,7 +14808,10 @@ impl Render for PhotoApp {
                 cx.listener(|app, _ev: &MouseUpEvent, window, cx| {
                     app.color_filter_drag = None;
                     app.star_filter_drag = None;
-                    app.thumb_slider_dragging = false;
+                    if app.thumb_slider_dragging {
+                        app.thumb_slider_dragging = false;
+                        app.save_workspace_settings();
+                    }
                     app.pan_drag_start = None;
                     if app.layer_canvas_dragging {
                         app.layer_canvas_dragging = false;
@@ -14719,6 +14827,16 @@ impl Render for PhotoApp {
                     }
                     if app.redact_drag_start.is_some() {
                         app.commit_redact_drag(window, cx);
+                    }
+                    if app.tone_curve_drag.take().is_some() {
+                        if let Some(prev) = app.drag_start_edits.take()
+                            && let Some(path) = app.editing_path.clone()
+                        {
+                            app.push_edit_undo(&path, prev);
+                            app.invalidate_preview_cache(&path, window);
+                        }
+                        app.persist_current_edits_to_xmp();
+                        cx.notify();
                     }
                     if app.active_drag.take().is_some() {
                         if let Some(prev) = app.drag_start_edits.take()
@@ -14787,5 +14905,15 @@ mod toolbar_drag_tests {
         assert_eq!(star_from_x(star_bounds, px(338.0)), 3);
         assert_eq!(star_from_x(star_bounds, px(375.0)), 5);
         assert_eq!(star_from_x(star_bounds, px(420.0)), 5);
+    }
+
+    #[test]
+    fn tone_curve_hit_and_vertical_mapping() {
+        let bounds = Bounds::new(point(px(20.0), px(40.0)), size(px(200.0), px(120.0)));
+        assert_eq!(tone_curve_hit(bounds, point(px(20.0), px(160.0))), (0, 0.0));
+        assert_eq!(tone_curve_hit(bounds, point(px(120.0), px(100.0))), (2, 0.5));
+        assert_eq!(tone_curve_hit(bounds, point(px(220.0), px(40.0))), (4, 1.0));
+        assert_eq!(tone_curve_y_from_pointer(bounds, px(10.0)), 1.0);
+        assert_eq!(tone_curve_y_from_pointer(bounds, px(220.0)), 0.0);
     }
 }

@@ -77,6 +77,8 @@ pub struct PhotoEntry {
     pub extension: String,
     pub is_raw: bool,
     pub file_size_bytes: u64,
+    /// Unix timestamp (seconds) from filesystem creation or modification time (for "Date Added" sorting).
+    pub date_added_secs: i64,
 }
 
 /// Decoder abstraction so `RawlerDecoder` (pure Rust) and future backends
@@ -628,13 +630,21 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_uppercase();
-            let file_size_bytes = item.metadata().map(|m| m.len()).unwrap_or(0);
+            let fs_meta = item.metadata().ok();
+            let file_size_bytes = fs_meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let date_added_secs = fs_meta
+                .as_ref()
+                .and_then(|m| m.created().ok().or_else(|| m.modified().ok()))
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
             entries.push(PhotoEntry {
                 is_raw: is_raw_path(&path),
                 path,
                 file_name,
                 extension,
                 file_size_bytes,
+                date_added_secs,
             });
         }
     }
@@ -673,6 +683,103 @@ pub fn list_subdirectories(dir: &Path) -> Vec<PathBuf> {
             )
     });
     dirs
+}
+
+/// System location entry displayed in the left sidebar's "Locations" section.
+#[derive(Debug, Clone)]
+pub struct SystemLocation {
+    pub label: String,
+    pub path: PathBuf,
+    pub is_home: bool,
+}
+
+/// Discover user Home directory and mounted drives/volumes (including camera SD cards).
+pub fn list_system_locations() -> Vec<SystemLocation> {
+    let mut locs = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        let label = home
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Home")
+            .to_string();
+        locs.push(SystemLocation {
+            label,
+            path: home,
+            is_home: true,
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(rd) = std::fs::read_dir("/Volumes") {
+            let mut vols: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_dir()
+                        && !p
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|n| n.starts_with('.'))
+                            .unwrap_or(true)
+                })
+                .collect();
+            vols.sort_by(|a, b| {
+                let na = a.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let nb = b.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                na.to_lowercase().cmp(&nb.to_lowercase())
+            });
+            for v in vols {
+                let label = v
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Volume")
+                    .to_string();
+                locs.push(SystemLocation {
+                    label,
+                    path: v,
+                    is_home: false,
+                });
+            }
+        }
+        if locs.iter().all(|l| l.is_home) {
+            locs.push(SystemLocation {
+                label: "Macintosh HD".to_string(),
+                path: PathBuf::from("/"),
+                is_home: false,
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        locs.push(SystemLocation {
+            label: "Root (/)".to_string(),
+            path: PathBuf::from("/"),
+            is_home: false,
+        });
+        for mount_root in ["/media", "/mnt", "/run/media"] {
+            if let Ok(rd) = std::fs::read_dir(mount_root) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        let label = p
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Drive")
+                            .to_string();
+                        locs.push(SystemLocation {
+                            label,
+                            path: p,
+                            is_home: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    locs
 }
 
 fn intermediate_to_linear(intermediate: Intermediate) -> LinearImage {

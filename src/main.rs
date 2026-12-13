@@ -3,6 +3,7 @@ mod decoder;
 mod edits;
 mod export;
 mod faces;
+mod ingest;
 mod metadata;
 mod rename;
 mod shortcuts;
@@ -10,15 +11,177 @@ mod similarity;
 mod templates;
 mod trash;
 mod ui;
+mod upload;
 
 use app::PhotoApp;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions, px,
-    size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions,
+    WindowBounds, WindowOptions, point, px, size,
 };
 use std::path::PathBuf;
 
-actions!(aagedal_photo_agent, [Quit]);
+pub mod menu_actions {
+    use gpui::actions;
+
+    actions!(
+        aagedal_photo_agent,
+        [
+            Quit,
+            OpenFolder,
+            LoadDemo,
+            RefreshFolder,
+            ToggleIngest,
+            ToggleExport,
+            QuickExport,
+            ToggleUpload,
+            ToggleRename,
+            MoveToTrash,
+            Undo,
+            Redo,
+            SelectAll,
+            DeselectOthers,
+            CopyMetadata,
+            PasteMetadata,
+            CopyEdits,
+            PasteEdits,
+            CopyImagePaths,
+            AutoTone,
+            ResetEdits,
+            ViewBrowser,
+            ViewLoupe,
+            ViewCompare,
+            ViewEdit,
+            ToggleSidebar,
+            ToggleInspector,
+            ToggleFaceBar,
+            SortBySimilarity,
+            Rate0,
+            Rate1,
+            Rate2,
+            Rate3,
+            Rate4,
+            Rate5,
+            LabelNone,
+            LabelRed,
+            LabelOrange,
+            LabelYellow,
+            LabelGreen,
+            LabelCyan,
+            LabelBlue,
+            LabelPurple,
+            LabelPink,
+            LabelGray,
+            ToggleAutoAdvance,
+            ClearFilters,
+            SaveMetadata,
+            SaveAndExpandMetadata,
+            ToggleVariables,
+            ToggleTemplates,
+            ToggleKeywords,
+            ScanFaces,
+            ApplyFaces,
+            ShowShortcuts,
+            MinimizeWindow,
+            ZoomWindow,
+        ]
+    );
+}
+
+fn build_app_menus() -> Vec<Menu> {
+    use menu_actions::*;
+    vec![
+        Menu::new("Aagedal Photo Agent").items([
+            MenuItem::action("Keyboard Shortcuts...", ShowShortcuts),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Quit Aagedal Photo Agent", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("Open Folder...", OpenFolder),
+            MenuItem::action("Ingest / Import Photos...", ToggleIngest),
+            MenuItem::action("Load Demo Assignment", LoadDemo),
+            MenuItem::action("Refresh Folder", RefreshFolder),
+            MenuItem::separator(),
+            MenuItem::action("Batch Rename...", ToggleRename),
+            MenuItem::action("Export Studio...", ToggleExport),
+            MenuItem::action("Quick Export Selection", QuickExport),
+            MenuItem::separator(),
+            MenuItem::action("Move to Trash", MoveToTrash),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", Undo),
+            MenuItem::action("Redo", Redo),
+            MenuItem::separator(),
+            MenuItem::action("Select All Visible", SelectAll),
+            MenuItem::action("Deselect Others", DeselectOthers),
+            MenuItem::separator(),
+            MenuItem::action("Copy Metadata", CopyMetadata),
+            MenuItem::action("Paste Metadata", PasteMetadata),
+            MenuItem::action("Copy Edit Adjustments", CopyEdits),
+            MenuItem::action("Paste Edit Adjustments", PasteEdits),
+            MenuItem::action("Copy Image Path(s)", CopyImagePaths),
+            MenuItem::separator(),
+            MenuItem::action("Auto Tone", AutoTone),
+            MenuItem::action("Reset Edits", ResetEdits),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Browser Grid", ViewBrowser),
+            MenuItem::action("Loupe Preview", ViewLoupe),
+            MenuItem::action("Side-by-Side Compare", ViewCompare),
+            MenuItem::action("Edit / Develop", ViewEdit),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Left Sidebar", ToggleSidebar),
+            MenuItem::action("Toggle Right Inspector", ToggleInspector),
+            MenuItem::action("Toggle Face Strip", ToggleFaceBar),
+            MenuItem::separator(),
+            MenuItem::action("Sort by Visual Similarity", SortBySimilarity),
+            MenuItem::action("Clear All Filters", ClearFilters),
+        ]),
+        Menu::new("Rating & Label").items([
+            MenuItem::action("Clear Rating (0)", Rate0),
+            MenuItem::action("★  1 Star", Rate1),
+            MenuItem::action("★★  2 Stars", Rate2),
+            MenuItem::action("★★★  3 Stars", Rate3),
+            MenuItem::action("★★★★  4 Stars", Rate4),
+            MenuItem::action("★★★★★  5 Stars", Rate5),
+            MenuItem::separator(),
+            MenuItem::action("Label: None", LabelNone),
+            MenuItem::action("Label: Red", LabelRed),
+            MenuItem::action("Label: Orange", LabelOrange),
+            MenuItem::action("Label: Yellow", LabelYellow),
+            MenuItem::action("Label: Green", LabelGreen),
+            MenuItem::action("Label: Cyan", LabelCyan),
+            MenuItem::action("Label: Blue", LabelBlue),
+            MenuItem::action("Label: Purple", LabelPurple),
+            MenuItem::action("Label: Pink", LabelPink),
+            MenuItem::action("Label: Gray", LabelGray),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Auto-Advance", ToggleAutoAdvance),
+        ]),
+        Menu::new("Metadata").items([
+            MenuItem::action("Save Metadata", SaveMetadata),
+            MenuItem::action("Save & Expand {Variables}", SaveAndExpandMetadata),
+            MenuItem::separator(),
+            MenuItem::action("Variables { }...", ToggleVariables),
+            MenuItem::action("Metadata Templates...", ToggleTemplates),
+            MenuItem::action("Structured Keywords...", ToggleKeywords),
+            MenuItem::separator(),
+            MenuItem::action("Scan Faces in Folder", ScanFaces),
+            MenuItem::action("Apply Named Faces (L→R)", ApplyFaces),
+        ]),
+        Menu::new("Upload").items([
+            MenuItem::action("Upload / Delivery Queue...", ToggleUpload),
+            MenuItem::action("Export Studio...", ToggleExport),
+            MenuItem::action("Quick Export Selection", QuickExport),
+        ]),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", MinimizeWindow),
+            MenuItem::action("Zoom", ZoomWindow),
+        ]),
+        Menu::new("Help").items([MenuItem::action("Keyboard Shortcuts", ShowShortcuts)]),
+    ]
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,21 +202,22 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &menu_actions::Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([KeyBinding::new("cmd-q", menu_actions::Quit, None)]);
         #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
-        cx.set_menus(vec![Menu {
-            name: "Aagedal Photo Agent".into(),
-            items: vec![MenuItem::action("Quit Aagedal Photo Agent", Quit)],
-            disabled: false,
-        }]);
+        cx.bind_keys([KeyBinding::new("ctrl-q", menu_actions::Quit, None)]);
+        cx.set_menus(build_app_menus());
         cx.activate(true);
 
         let bounds = Bounds::centered(None, size(px(1480.0), px(920.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Aagedal Photo Agent".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.0), px(18.0))),
+            }),
             ..Default::default()
         };
 

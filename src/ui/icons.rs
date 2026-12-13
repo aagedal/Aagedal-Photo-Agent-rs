@@ -1,0 +1,105 @@
+use gpui::{Pixels, Svg, Styled, px, rgb, svg};
+
+/// Helper to build a crisp monochrome SVG icon tinted to `color`.
+pub fn icon(data: &'static [u8], size_px: f32, color: u32) -> Svg {
+    svg()
+        .data(data)
+        .size(px(size_px))
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+
+/// Helper with explicit `Pixels` size.
+#[allow(dead_code)]
+pub fn icon_px(data: &'static [u8], size: Pixels, color: u32) -> Svg {
+    svg()
+        .data(data)
+        .size(size)
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+
+// Sidebar toggle (macOS sidebar.left)
+pub const SIDEBAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="8.5" x2="6.8" y2="8.5"/><line x1="5.5" y1="11.5" x2="6.8" y2="11.5"/><line x1="5.5" y1="14.5" x2="6.8" y2="14.5"/></svg>"##;
+
+// Ingest / Import tray with downward arrow (tray.and.arrow.down)
+pub const INGEST: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8.5 10.5L12 14l3.5-3.5"/><path d="M4 13.5v4A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5v-4"/></svg>"##;
+
+// Curly braces { } (Variables)
+pub const VARIABLES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5C7 5 6.5 5.8 6.5 7.2v2.6c0 1.1-.6 1.8-1.5 2.2.9.4 1.5 1.1 1.5 2.2v2.6c0 1.4.5 2.2 2 2.2"/><path d="M15.5 5c1.5 0 2 .8 2 2.2v2.6c0 1.1.6 1.8 1.5 2.2-.9.4-1.5 1.1-1.5 2.2v2.6c0 1.4-.5 2.2-2 2.2"/></svg>"##;
+
+// Metadata Template / Person ID card (person.text.rectangle)
+pub const TEMPLATES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10.2" r="1.8"/><path d="M5.8 15.5c.6-1.5 1.7-2.2 2.7-2.2s2.1.7 2.7 2.2"/><line x1="13.5" y1="9.5" x2="18" y2="9.5"/><line x1="13.5" y1="12.5" x2="18" y2="12.5"/><line x1="13.5" y1="15.5" x2="16.5" y2="15.5"/></svg>"##;
+
+// Adjustment sliders (slider.horizontal.3)
+pub const SLIDERS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="#ffffff"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="#ffffff"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="10.5" cy="17" r="2" fill="#ffffff"/></svg>"##;
+
+// Photo with plus / Export & Delivery (photo.badge.plus)
+pub const EXPORT_PHOTO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h11a2.5 2.5 0 0 0 2.5-2.5V12"/><circle cx="8" cy="10" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.5 16.5l4.2-4.2a1.2 1.2 0 0 1 1.7 0L13 16l2-2a1.2 1.2 0 0 1 1.6 0l2.2 2.2"/><line x1="18.5" y1="4.5" x2="18.5" y2="9.5"/><line x1="16" y1="7" x2="21" y2="7"/></svg>"##;
+
+// Photo frame (photo) for View / Mode dropdown
+pub const PHOTO_FRAME: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.2" cy="9.8" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.8 16.8l4.5-4.5a1.2 1.2 0 0 1 1.7 0l3.5 3.5 2.2-2.2a1.2 1.2 0 0 1 1.7 0l3 3"/></svg>"##;
+
+// Aspect ratio / thumbnail framing (aspectratio)
+pub const ASPECT_RATIO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 11V8.5h2.5"/><path d="M17 13v2.5h-2.5"/></svg>"##;
+
+// Metadata circle filter (line.3.horizontal.decrease.circle)
+pub const META_FILTER_CIRCLE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="7.5" y1="9" x2="16.5" y2="9"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="10.8" y1="15" x2="13.2" y2="15"/></svg>"##;
+
+// Sort arrow down / up
+pub const ARROW_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="7 14 12 19 17 14"/></svg>"##;
+
+pub const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="7 10 12 5 17 10"/></svg>"##;
+
+// Chevrons
+pub const CHEVRON_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>"##;
+
+pub const CHEVRON_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 9 18 15"/></svg>"##;
+
+pub const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>"##;
+
+// Search magnifying glass
+pub const SEARCH: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="20.5" y2="20.5"/></svg>"##;
+
+// Stars (filled and outline)
+pub const STAR_FILLED: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#ffffff"><path d="M12 2.4l2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 16.96 6.3 19.96l1.09-6.35-4.62-4.5 6.38-.93L12 2.4z"/></svg>"##;
+
+pub const STAR_OUTLINE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.9l2.7 5.48 6.05.88-4.38 4.27 1.03 6.02L12 16.71l-5.4 2.84 1.03-6.02L3.25 9.26l6.05-.88L12 2.9z"/></svg>"##;
+
+// Face scan viewfinder (faceid)
+pub const FACE_SCAN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><line x1="9.2" y1="9.2" x2="9.2" y2="10.8"/><line x1="14.8" y1="9.2" x2="14.8" y2="10.8"/><path d="M12 9.5v3.2h-1"/><path d="M9 15.2c.8.9 1.8 1.3 3 1.3s2.2-.4 3-1.3"/></svg>"##;
+
+// Refine / Refresh arrows (arrow.triangle.2.circlepath)
+pub const REFINE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.2-4.8"/><polyline points="5 3.5 5.5 7 9 6.5"/><path d="M4 13a8 8 0 0 0 14.2 4.8"/><polyline points="19 20.5 18.5 17 15 17.5"/></svg>"##;
+
+// Apply person (person.badge.plus)
+pub const PERSON_PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 19c.7-3.2 3.2-5 6.5-5 1.5 0 2.8.4 3.9 1"/><line x1="18" y1="13" x2="18" y2="19"/><line x1="15" y1="16" x2="21" y2="16"/></svg>"##;
+
+// More / Gear-face options
+pub const FACE_MORE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="1.5" fill="#ffffff"/><circle cx="12" cy="12" r="1.5" fill="#ffffff"/><circle cx="18" cy="12" r="1.5" fill="#ffffff"/></svg>"##;
+
+// Upload / Cloud arrow up
+pub const UPLOAD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5"/><path d="M8.5 8.5L12 5l3.5 3.5"/><path d="M4 14.5v3A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5v-3"/></svg>"##;
+
+// Folder / Home / Drive (for Sidebar Favorites & Locations)
+pub const FOLDER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.2l2 2.2H18.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10z"/></svg>"##;
+
+pub const HOME: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11L12 4l8.5 7"/><path d="M6 9.5V19a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V9.5"/></svg>"##;
+
+pub const DRIVE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><line x1="3" y1="14" x2="21" y2="14"/><circle cx="17" cy="16.2" r="0.8" fill="#ffffff" stroke="none"/></svg>"##;
+
+// Grid density small / large icons (for bottom thumbnail slider)
+pub const GRID_SMALL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#ffffff"><rect x="3" y="3" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/><rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/></svg>"##;
+
+pub const GRID_LARGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#ffffff"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>"##;
+
+// Info circle, Activity clock, Checkmark, Sparkle/Edited
+pub const INFO_CIRCLE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.9" fill="#ffffff" stroke="none"/></svg>"##;
+
+pub const CLOCK_ACTIVITY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7.5 12 12 15.2 13.8"/></svg>"##;
+
+pub const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 12.5 9.8 17.2 19 7.5"/></svg>"##;
+
+pub const LINES_BADGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="8.5" x2="18" y2="8.5"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="6" y1="15.5" x2="14" y2="15.5"/></svg>"##;
+
+pub const EDIT_SPARK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/><line x1="7.2" y1="7.2" x2="16.8" y2="16.8"/><line x1="16.8" y1="7.2" x2="7.2" y2="16.8"/></svg>"##;

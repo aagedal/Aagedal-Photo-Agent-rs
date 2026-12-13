@@ -1,6 +1,6 @@
 use crate::decoder::{
-    DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, bgra8_to_render_image,
-    ensure_demo_folder, list_subdirectories, scan_directory,
+    DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
+    ensure_demo_folder, list_subdirectories, list_system_locations, scan_directory,
 };
 use crate::edits::{
     CropPreset, CropRect, DEFAULT_TONE_CURVE, EditSettings, RedactRegion, RedactStyle, ScopeMode,
@@ -12,6 +12,10 @@ use crate::export::{
     resolve_export_filename, save_export_presets,
 };
 use crate::faces::{FaceDatabase, crop_face_avatar, detect_faces_in_image};
+use crate::ingest::{
+    IngestConfig, IngestMode, resolve_ingest_dest_dir, run_ingest_batch, scan_ingest_sources,
+};
+use crate::menu_actions;
 use crate::metadata::{
     ColorLabel, DigitalSourceType, PhotoMetadata, TechnicalMeta, read_metadata, write_metadata,
 };
@@ -30,14 +34,19 @@ use crate::templates::{
     save_templates,
 };
 use crate::trash::{TrashBatch, move_photo_to_trash, restore_trashed_photo};
+use crate::ui::icons;
 use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
+use crate::upload::{
+    UploadDestination, UploadProtocol, UploadedTracker, load_upload_destinations,
+    save_upload_destinations, upload_file_to_destination,
+};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Bounds, ClipboardItem, Context, ElementId, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px, relative, rgb,
-    rgba,
+    StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea, canvas, div, img,
+    px, relative, rgb, rgba,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -89,23 +98,32 @@ pub enum QuickFilter {
     All,
     RawOnly,
     EditedOnly,
+    HasMetadata,
     MissingCaption,
+    HasFaces,
+    UploadedOnly,
 }
 
 impl QuickFilter {
-    const ALL: [QuickFilter; 4] = [
+    const ALL: [QuickFilter; 7] = [
         Self::All,
         Self::RawOnly,
         Self::EditedOnly,
+        Self::HasMetadata,
         Self::MissingCaption,
+        Self::HasFaces,
+        Self::UploadedOnly,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::RawOnly => "RAW",
-            Self::EditedOnly => "Edited",
-            Self::MissingCaption => "No Caption",
+            Self::All => "All Images",
+            Self::RawOnly => "RAW Only",
+            Self::EditedOnly => "Edited Only",
+            Self::HasMetadata => "Has Metadata",
+            Self::MissingCaption => "Missing Caption",
+            Self::HasFaces => "Has Detected Faces",
+            Self::UploadedOnly => "Uploaded / Delivered",
         }
     }
 }
@@ -113,6 +131,7 @@ impl QuickFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortField {
     Name,
+    DateAdded,
     Date,
     Rating,
     Size,
@@ -120,19 +139,30 @@ pub enum SortField {
 }
 
 impl SortField {
+    const ALL: [SortField; 6] = [
+        Self::Name,
+        Self::DateAdded,
+        Self::Date,
+        Self::Rating,
+        Self::Size,
+        Self::Similarity,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
-            Self::Date => "Date",
+            Self::DateAdded => "Date Added",
+            Self::Date => "Date Captured",
             Self::Rating => "Rating",
-            Self::Size => "Size",
-            Self::Similarity => "Similar",
+            Self::Size => "File Size",
+            Self::Similarity => "Similarity",
         }
     }
 
     fn next(self) -> Self {
         match self {
-            Self::Name => Self::Date,
+            Self::Name => Self::DateAdded,
+            Self::DateAdded => Self::Date,
             Self::Date => Self::Rating,
             Self::Rating => Self::Size,
             Self::Size => Self::Similarity,
@@ -141,43 +171,17 @@ impl SortField {
     }
 }
 
+const THUMB_WIDTH_MIN: f32 = 132.0;
+const THUMB_WIDTH_MAX: f32 = 340.0;
+const THUMB_WIDTH_DEFAULT: f32 = 204.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GridSize {
-    Small,
-    Medium,
-    Large,
-}
-
-impl GridSize {
-    fn card_width(self) -> f32 {
-        match self {
-            GridSize::Small => 164.0,
-            GridSize::Medium => 216.0,
-            GridSize::Large => 286.0,
-        }
-    }
-
-    fn thumb_height(self) -> f32 {
-        match self {
-            GridSize::Small => 112.0,
-            GridSize::Medium => 148.0,
-            GridSize::Large => 196.0,
-        }
-    }
-
-    fn larger(self) -> Self {
-        match self {
-            GridSize::Small => GridSize::Medium,
-            GridSize::Medium | GridSize::Large => GridSize::Large,
-        }
-    }
-
-    fn smaller(self) -> Self {
-        match self {
-            GridSize::Large => GridSize::Medium,
-            GridSize::Medium | GridSize::Small => GridSize::Small,
-        }
-    }
+pub enum ToolbarPopover {
+    None,
+    ViewMode,
+    Framing,
+    MetaFilter,
+    SortField,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -195,6 +199,8 @@ pub enum ActiveDrawer {
     Keywords,
     Rename,
     Export,
+    Ingest,
+    Upload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -240,6 +246,13 @@ pub enum InputFieldId {
     ExportPresetName,
     NewKeywordCategory,
     NewKeywordTag,
+    IngestSubfolder,
+    IngestRenamePattern,
+    IngestStartSeq,
+    UploadDestName,
+    UploadTarget,
+    UploadUsername,
+    UploadPassword,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -640,16 +653,24 @@ pub struct PhotoApp {
     show_loupe_hud: bool,
     show_face_boxes: bool,
     show_shortcuts_help: bool,
+    show_sidebar_scopes: bool,
     auto_advance: bool,
     active_drawer: ActiveDrawer,
-    grid_size: GridSize,
+    toolbar_popover: ToolbarPopover,
+    thumb_card_width: f32,
+    thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
+    thumb_slider_dragging: bool,
+    thumb_fill: bool,
+    show_format_badge: bool,
+    show_filename: bool,
     grid_width: Rc<Cell<f32>>,
     loupe_viewport_size: Rc<Cell<(f32, f32)>>,
     favorites: Vec<PathBuf>,
     subfolders: Vec<PathBuf>,
+    locations: Vec<SystemLocation>,
 
     // Filters & sorting
-    filter_color: Option<ColorLabel>,
+    filter_colors: HashSet<ColorLabel>,
     filter_min_rating: u8,
     filter_face_cluster: Option<u64>,
     quick_filter: QuickFilter,
@@ -726,6 +747,24 @@ pub struct PhotoApp {
     export_watermark_buf: TextFieldBuffer,
     export_preset_name_buf: TextFieldBuffer,
 
+    // Photo Ingest state
+    ingest_config: IngestConfig,
+    ingest_sources: Vec<PathBuf>,
+    ingest_subfolder_buf: TextFieldBuffer,
+    ingest_rename_buf: TextFieldBuffer,
+    ingest_start_seq_buf: TextFieldBuffer,
+    is_ingesting: bool,
+
+    // Upload / Delivery state
+    upload_destinations: Vec<UploadDestination>,
+    upload_dest_index: usize,
+    upload_dest_name_buf: TextFieldBuffer,
+    upload_target_buf: TextFieldBuffer,
+    upload_username_buf: TextFieldBuffer,
+    upload_password_buf: TextFieldBuffer,
+    uploaded_tracker: UploadedTracker,
+    is_uploading: bool,
+
     // Visual Similarity state
     fingerprints: HashMap<PathBuf, VisualFingerprint>,
     similarity_ref: Option<PathBuf>,
@@ -785,6 +824,9 @@ impl PhotoApp {
         let rename_recipe = rename_recipes.first().cloned().unwrap_or_default();
         let export_presets = load_export_presets();
         let export_preset = export_presets.first().cloned().unwrap_or_default();
+        let ingest_config = IngestConfig::default();
+        let upload_destinations = load_upload_destinations();
+        let active_upload = upload_destinations.first().cloned().unwrap_or_default();
 
         let mut app = Self {
             focus_handle,
@@ -796,14 +838,22 @@ impl PhotoApp {
             show_loupe_hud: true,
             show_face_boxes: false,
             show_shortcuts_help: false,
+            show_sidebar_scopes: false,
             auto_advance: false,
             active_drawer: ActiveDrawer::None,
-            grid_size: GridSize::Medium,
+            toolbar_popover: ToolbarPopover::None,
+            thumb_card_width: THUMB_WIDTH_DEFAULT,
+            thumb_slider_bounds: Rc::new(Cell::new(Bounds::default())),
+            thumb_slider_dragging: false,
+            thumb_fill: false,
+            show_format_badge: false,
+            show_filename: true,
             grid_width: Rc::new(Cell::new(820.0)),
             loupe_viewport_size: Rc::new(Cell::new((960.0, 640.0))),
             favorites: load_favorites(),
             subfolders: Vec::new(),
-            filter_color: None,
+            locations: list_system_locations(),
+            filter_colors: HashSet::new(),
             filter_min_rating: 0,
             filter_face_cluster: None,
             quick_filter: QuickFilter::All,
@@ -867,6 +917,24 @@ impl PhotoApp {
             export_preset_name_buf: TextFieldBuffer::single_line(""),
             export_presets,
             export_preset,
+            ingest_subfolder_buf: TextFieldBuffer::single_line(
+                ingest_config.subfolder_pattern.clone(),
+            ),
+            ingest_rename_buf: TextFieldBuffer::single_line(ingest_config.rename_pattern.clone()),
+            ingest_start_seq_buf: TextFieldBuffer::single_line(
+                ingest_config.start_sequence.to_string(),
+            ),
+            ingest_config,
+            ingest_sources: Vec::new(),
+            is_ingesting: false,
+            upload_dest_name_buf: TextFieldBuffer::single_line(active_upload.name.clone()),
+            upload_target_buf: TextFieldBuffer::single_line(active_upload.target.clone()),
+            upload_username_buf: TextFieldBuffer::single_line(active_upload.username.clone()),
+            upload_password_buf: TextFieldBuffer::single_line(active_upload.password.clone()),
+            upload_destinations,
+            upload_dest_index: 0,
+            uploaded_tracker: UploadedTracker::default(),
+            is_uploading: false,
             fingerprints: HashMap::new(),
             similarity_ref: None,
             similarity_scores: HashMap::new(),
@@ -1007,7 +1075,10 @@ impl PhotoApp {
         self.reset_zoom_pan();
 
         self.subfolders = list_subdirectories(&dir);
+        self.locations = list_system_locations();
         self.face_db = FaceDatabase::load(&dir).unwrap_or_else(FaceDatabase::new);
+        self.uploaded_tracker = UploadedTracker::load(&dir);
+        self.toolbar_popover = ToolbarPopover::None;
 
         match scan_directory(&dir) {
             Ok(entries) => {
@@ -1163,9 +1234,9 @@ impl PhotoApp {
             .enumerate()
             .filter(|(_, entry)| {
                 let meta = self.metadata_map.get(&entry.path);
-                if let Some(color) = self.filter_color {
+                if !self.filter_colors.is_empty() {
                     let item_color = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);
-                    if item_color != color {
+                    if !self.filter_colors.contains(&item_color) {
                         return false;
                     }
                 }
@@ -1197,6 +1268,14 @@ impl PhotoApp {
                             return false;
                         }
                     }
+                    QuickFilter::HasMetadata => {
+                        let has_meta = meta
+                            .map(|m| m.has_saved_metadata || m.has_descriptive_content())
+                            .unwrap_or(false);
+                        if !has_meta {
+                            return false;
+                        }
+                    }
                     QuickFilter::MissingCaption => {
                         let has_caption = meta
                             .map(|m| {
@@ -1204,6 +1283,21 @@ impl PhotoApp {
                             })
                             .unwrap_or(false);
                         if has_caption {
+                            return false;
+                        }
+                    }
+                    QuickFilter::HasFaces => {
+                        let has_face = self
+                            .face_db
+                            .detections
+                            .iter()
+                            .any(|f| f.photo_name == entry.file_name);
+                        if !has_face {
+                            return false;
+                        }
+                    }
+                    QuickFilter::UploadedOnly => {
+                        if !self.uploaded_tracker.is_uploaded(&entry.file_name) {
                             return false;
                         }
                     }
@@ -1228,6 +1322,7 @@ impl PhotoApp {
                     .file_name
                     .to_lowercase()
                     .cmp(&eb.file_name.to_lowercase()),
+                SortField::DateAdded => ea.date_added_secs.cmp(&eb.date_added_secs),
                 SortField::Size => ea.file_size_bytes.cmp(&eb.file_size_bytes),
                 SortField::Rating => {
                     let ra = self.metadata_map.get(&ea.path).map(|m| m.rating).unwrap_or(0);
@@ -1327,9 +1422,46 @@ impl PhotoApp {
     }
 
     fn grid_columns(&self) -> usize {
-        let available = (self.grid_width.get() - 24.0).max(self.grid_size.card_width());
-        let step = self.grid_size.card_width() + 12.0;
-        ((available + 12.0) / step).floor().max(1.0) as usize
+        let card_w = self.thumb_card_width;
+        let available = (self.grid_width.get() - 28.0).max(card_w);
+        let step = card_w + 14.0;
+        ((available + 14.0) / step).floor().max(1.0) as usize
+    }
+
+    fn thumb_height(&self) -> f32 {
+        (self.thumb_card_width * 0.68).round()
+    }
+
+    fn has_active_filters(&self) -> bool {
+        !self.filter_colors.is_empty()
+            || self.filter_min_rating > 0
+            || self.filter_face_cluster.is_some()
+            || self.quick_filter != QuickFilter::All
+            || !self.search_input.value.trim().is_empty()
+    }
+
+    fn clear_all_filters(&mut self, cx: &mut Context<Self>) {
+        self.filter_colors.clear();
+        self.filter_min_rating = 0;
+        self.filter_face_cluster = None;
+        self.quick_filter = QuickFilter::All;
+        self.search_input.clear();
+        self.status_message = "Cleared all filters".to_string();
+        cx.notify();
+    }
+
+    fn apply_thumb_slider_pointer(&mut self, mouse_x: Pixels, cx: &mut Context<Self>) {
+        let bounds = self.thumb_slider_bounds.get();
+        let w: f32 = bounds.size.width.into();
+        if w <= 1.0 {
+            return;
+        }
+        let x: f32 = mouse_x.into();
+        let left: f32 = bounds.origin.x.into();
+        let t = ((x - left) / w).clamp(0.0, 1.0);
+        self.thumb_card_width =
+            (THUMB_WIDTH_MIN + t * (THUMB_WIDTH_MAX - THUMB_WIDTH_MIN)).round();
+        cx.notify();
     }
 
     fn deselect_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3387,6 +3519,363 @@ impl PhotoApp {
     }
 
     // -------------------------------------------------------------------------
+    // Photo Ingest (Memory Card / Folder Import)
+    // -------------------------------------------------------------------------
+
+    fn sync_ingest_from_inputs(&mut self) {
+        self.ingest_config.subfolder_pattern = self.ingest_subfolder_buf.value.clone();
+        self.ingest_config.rename_pattern = self.ingest_rename_buf.value.clone();
+        self.ingest_config.start_sequence = self
+            .ingest_start_seq_buf
+            .value
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(1)
+            .max(1);
+    }
+
+    fn pick_ingest_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Source Folder or Memory Card".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.set_ingest_source(dir, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_ingest_source(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.ingest_config.source_dir = dir.clone();
+        let recursive = self.ingest_config.recursive;
+        self.activity_text = format!("Scanning {}...", dir.display());
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { scan_ingest_sources(&dir, recursive) })
+                .await;
+            let _ = this.update_in(cx, |app, _window, cx| {
+                app.ingest_sources = found;
+                app.activity_text = "Idle".to_string();
+                app.status_message = format!(
+                    "Found {} photo(s) ready to ingest from {}",
+                    app.ingest_sources.len(),
+                    app.ingest_config.source_dir.display()
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pick_ingest_dest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Ingest Destination Root".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.ingest_config.dest_root = dir;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn execute_ingest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_ingesting {
+            return;
+        }
+        self.sync_ingest_from_inputs();
+        if self.ingest_sources.is_empty() {
+            self.status_message = "Select a source folder with photos to ingest first".to_string();
+            cx.notify();
+            return;
+        }
+        let cfg = self.ingest_config.clone();
+        let sources = self.ingest_sources.clone();
+        let template = cfg
+            .template_name
+            .as_ref()
+            .and_then(|name| self.templates.iter().find(|t| &t.name == name))
+            .cloned();
+        let custom_vars = self.custom_vars.clone();
+
+        self.is_ingesting = true;
+        self.activity_text = format!("Ingesting {} photo(s)...", sources.len());
+        self.status_message = self.activity_text.clone();
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    run_ingest_batch(&cfg, &sources, template.as_ref(), &custom_vars)
+                })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.is_ingesting = false;
+                app.activity_text = "Idle".to_string();
+                match res {
+                    Ok(summary) => {
+                        let dest_dir = summary.dest_dir.clone();
+                        app.status_message = format!(
+                            "Ingested {} photo(s) ({} skipped, {} failed) into {}",
+                            summary.ingested,
+                            summary.skipped,
+                            summary.failed,
+                            dest_dir.display()
+                        );
+                        app.active_drawer = ActiveDrawer::None;
+                        if dest_dir.is_dir() && (summary.ingested > 0 || summary.skipped > 0) {
+                            app.load_directory(dest_dir, window, cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                    Err(err) => {
+                        app.status_message = format!("Ingest failed: {err}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    // -------------------------------------------------------------------------
+    // Upload / Delivery Queue (Local / NAS / FTP / FTPS / SFTP)
+    // -------------------------------------------------------------------------
+
+    fn active_upload_destination(&self) -> UploadDestination {
+        self.upload_destinations
+            .get(self.upload_dest_index)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn select_upload_destination(&mut self, idx: usize) {
+        if let Some(d) = self.upload_destinations.get(idx).cloned() {
+            self.upload_dest_index = idx;
+            self.upload_dest_name_buf.set_value(d.name);
+            self.upload_target_buf.set_value(d.target);
+            self.upload_username_buf.set_value(d.username);
+            self.upload_password_buf.set_value(d.password);
+        }
+    }
+
+    fn sync_upload_from_inputs(&mut self) {
+        if let Some(d) = self.upload_destinations.get_mut(self.upload_dest_index) {
+            let name = self.upload_dest_name_buf.value.trim();
+            if !name.is_empty() {
+                d.name = name.to_string();
+            }
+            d.target = self.upload_target_buf.value.trim().to_string();
+            d.username = self.upload_username_buf.value.trim().to_string();
+            d.password = self.upload_password_buf.value.clone();
+        }
+    }
+
+    fn pick_upload_local_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Upload Destination Folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.upload_target_buf
+                        .set_value(dir.to_string_lossy().to_string());
+                    app.sync_upload_from_inputs();
+                    save_upload_destinations(&app.upload_destinations);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn execute_upload_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_uploading {
+            return;
+        }
+        self.sync_upload_from_inputs();
+        self.sync_export_preset_from_inputs();
+        save_upload_destinations(&self.upload_destinations);
+
+        let dest = self.active_upload_destination();
+        let indices: Vec<usize> = if !self.selected_indices.is_empty() {
+            self.selected_indices.iter().copied().collect()
+        } else if let Some(p) = self.primary_index {
+            vec![p]
+        } else {
+            Vec::new()
+        };
+        if indices.is_empty() {
+            self.status_message = "Select at least one photo to upload".to_string();
+            cx.notify();
+            return;
+        }
+
+        let jobs: Vec<(PathBuf, String, EditSettings, PhotoMetadata, TechnicalMeta)> = indices
+            .into_iter()
+            .filter_map(|idx| self.photos.get(idx))
+            .map(|entry| {
+                let edits = self.edits.get(&entry.path).cloned().unwrap_or_default();
+                let meta = self
+                    .metadata_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default();
+                let tech = self
+                    .technical_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default();
+                (entry.path.clone(), entry.file_name.clone(), edits, meta, tech)
+            })
+            .collect();
+
+        let total = jobs.len();
+        let decoder = self.decoder.clone();
+        let export_preset = self.export_preset.clone();
+        let custom_vars = self.custom_vars.clone();
+        let current_dir = self.current_dir.clone();
+
+        self.is_uploading = true;
+        self.activity_text = format!("Uploading {total} photo(s) to {}...", dest.name);
+        self.status_message = self.activity_text.clone();
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let staging_dir = std::env::temp_dir().join(format!(
+                        "apa_upload_stage_{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos())
+                            .unwrap_or(0)
+                    ));
+                    if dest.export_before_upload {
+                        let _ = std::fs::create_dir_all(&staging_dir);
+                    }
+
+                    let mut uploaded_records: Vec<(String, String)> = Vec::new();
+                    let mut failed = 0usize;
+                    let mut first_err: Option<String> = None;
+
+                    for (idx, (src_path, orig_name, edits, meta, tech)) in
+                        jobs.into_iter().enumerate()
+                    {
+                        let file_to_send = if dest.export_before_upload {
+                            let out_name = resolve_export_filename(
+                                &export_preset,
+                                &src_path,
+                                &meta,
+                                &tech,
+                                &custom_vars,
+                                idx + 1,
+                            );
+                            let staged = staging_dir.join(&out_name);
+                            match export_single_photo(
+                                &*decoder,
+                                &src_path,
+                                &staged,
+                                &edits,
+                                &meta,
+                                &tech,
+                                &custom_vars,
+                                idx + 1,
+                                &export_preset,
+                            ) {
+                                Ok(_) => staged,
+                                Err(e) => {
+                                    failed += 1;
+                                    if first_err.is_none() {
+                                        first_err = Some(format!("{orig_name}: {e}"));
+                                    }
+                                    continue;
+                                }
+                            }
+                        } else {
+                            src_path.clone()
+                        };
+
+                        let sent_name = file_to_send
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&orig_name)
+                            .to_string();
+
+                        match upload_file_to_destination(&file_to_send, &dest) {
+                            Ok(_) => uploaded_records.push((orig_name, sent_name)),
+                            Err(e) => {
+                                failed += 1;
+                                if first_err.is_none() {
+                                    first_err = Some(format!("{orig_name}: {e}"));
+                                }
+                            }
+                        }
+                    }
+
+                    if dest.export_before_upload {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                    }
+
+                    (dest.name, uploaded_records, failed, first_err)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, _window, cx| {
+                let (dest_name, uploaded_records, failed, first_err) = outcome;
+                app.is_uploading = false;
+                app.activity_text = "Idle".to_string();
+                let ok_count = uploaded_records.len();
+                for (orig_name, sent_name) in uploaded_records {
+                    app.uploaded_tracker
+                        .mark_uploaded(&orig_name, &dest_name, &sent_name);
+                }
+                if let Some(ref dir) = current_dir {
+                    let _ = app.uploaded_tracker.save(dir);
+                }
+                if failed == 0 {
+                    app.status_message =
+                        format!("Uploaded {ok_count} photo(s) to '{dest_name}'");
+                } else {
+                    app.status_message = format!(
+                        "Uploaded {ok_count}, {failed} failed ({})",
+                        first_err.unwrap_or_else(|| "error".to_string())
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // -------------------------------------------------------------------------
     // Input routing & Keyboard shortcuts
     // -------------------------------------------------------------------------
 
@@ -3433,6 +3922,13 @@ impl PhotoApp {
             InputFieldId::ExportPresetName => &mut self.export_preset_name_buf,
             InputFieldId::NewKeywordCategory => &mut self.new_kw_cat,
             InputFieldId::NewKeywordTag => &mut self.new_kw_tag,
+            InputFieldId::IngestSubfolder => &mut self.ingest_subfolder_buf,
+            InputFieldId::IngestRenamePattern => &mut self.ingest_rename_buf,
+            InputFieldId::IngestStartSeq => &mut self.ingest_start_seq_buf,
+            InputFieldId::UploadDestName => &mut self.upload_dest_name_buf,
+            InputFieldId::UploadTarget => &mut self.upload_target_buf,
+            InputFieldId::UploadUsername => &mut self.upload_username_buf,
+            InputFieldId::UploadPassword => &mut self.upload_password_buf,
         })
     }
 
@@ -3454,6 +3950,13 @@ impl PhotoApp {
                 | InputFieldId::ExportPresetName
                 | InputFieldId::NewKeywordCategory
                 | InputFieldId::NewKeywordTag
+                | InputFieldId::IngestSubfolder
+                | InputFieldId::IngestRenamePattern
+                | InputFieldId::IngestStartSeq
+                | InputFieldId::UploadDestName
+                | InputFieldId::UploadTarget
+                | InputFieldId::UploadUsername
+                | InputFieldId::UploadPassword
         )
     }
 
@@ -3783,7 +4286,10 @@ impl PhotoApp {
             }
             ShortcutAction::SwapCompareCandidate => self.swap_compare_candidate(cx),
             ShortcutAction::Escape => {
-                if self.context_menu.take().is_some() {
+                if self.toolbar_popover != ToolbarPopover::None {
+                    self.toolbar_popover = ToolbarPopover::None;
+                    cx.notify();
+                } else if self.context_menu.take().is_some() {
                     cx.notify();
                 } else if self.active_drawer != ActiveDrawer::None {
                     self.active_drawer = ActiveDrawer::None;
@@ -3823,25 +4329,23 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::FilterColor(c) => {
-                self.filter_color = if self.filter_color == Some(c) {
-                    None
+                if !self.filter_colors.remove(&c) {
+                    self.filter_colors.insert(c);
+                }
+                self.status_message = if self.filter_colors.is_empty() {
+                    "Cleared color label filter".to_string()
                 } else {
-                    Some(c)
-                };
-                self.status_message = match self.filter_color {
-                    Some(col) => format!("Filtering by color: {}", col.display_name()),
-                    None => "Cleared color label filter".to_string(),
+                    let names: Vec<&str> = self
+                        .filter_colors
+                        .iter()
+                        .map(|col| col.display_name())
+                        .collect();
+                    format!("Filtering by color: {}", names.join(", "))
                 };
                 cx.notify();
             }
             ShortcutAction::ClearFilters => {
-                self.filter_color = None;
-                self.filter_min_rating = 0;
-                self.filter_face_cluster = None;
-                self.quick_filter = QuickFilter::All;
-                self.search_input.clear();
-                self.status_message = "Cleared all filters".to_string();
-                cx.notify();
+                self.clear_all_filters(cx);
             }
             ShortcutAction::ToggleAutoAdvance => {
                 self.auto_advance = !self.auto_advance;
@@ -3947,6 +4451,22 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
+            ShortcutAction::ToggleIngestDrawer => {
+                self.active_drawer = if self.active_drawer == ActiveDrawer::Ingest {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Ingest
+                };
+                cx.notify();
+            }
+            ShortcutAction::ToggleUploadDrawer => {
+                self.active_drawer = if self.active_drawer == ActiveDrawer::Upload {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Upload
+                };
+                cx.notify();
+            }
             ShortcutAction::ApplyTemplateSlot(slot) => {
                 if slot < self.templates.len() {
                     self.apply_template_to_selection(slot, cx);
@@ -3993,7 +4513,8 @@ impl PhotoApp {
             }
             ShortcutAction::ZoomInOrGridLarger => {
                 if self.mode == ViewMode::Browser {
-                    self.grid_size = self.grid_size.larger();
+                    self.thumb_card_width =
+                        (self.thumb_card_width + 24.0).clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
                     cx.notify();
                 } else {
                     self.adjust_zoom(0.5, cx);
@@ -4001,7 +4522,8 @@ impl PhotoApp {
             }
             ShortcutAction::ZoomOutOrGridSmaller => {
                 if self.mode == ViewMode::Browser {
-                    self.grid_size = self.grid_size.smaller();
+                    self.thumb_card_width =
+                        (self.thumb_card_width - 24.0).clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
                     cx.notify();
                 } else {
                     self.adjust_zoom(-0.5, cx);
@@ -4242,6 +4764,23 @@ impl PhotoApp {
                 }
                 cx.notify();
             }
+            InputFieldId::IngestSubfolder
+            | InputFieldId::IngestRenamePattern
+            | InputFieldId::IngestStartSeq => {
+                self.sync_ingest_from_inputs();
+                self.active_input = None;
+                cx.notify();
+            }
+            InputFieldId::UploadDestName
+            | InputFieldId::UploadTarget
+            | InputFieldId::UploadUsername
+            | InputFieldId::UploadPassword => {
+                self.sync_upload_from_inputs();
+                save_upload_destinations(&self.upload_destinations);
+                self.active_input = None;
+                self.status_message = "Saved upload destination settings".to_string();
+                cx.notify();
+            }
             InputFieldId::Search => {
                 self.active_input = None;
                 cx.notify();
@@ -4324,6 +4863,13 @@ impl PhotoApp {
     // -------------------------------------------------------------------------
 
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        const TB_BG: u32 = 0x1f1f22;
+        const TB_PILL_BG: u32 = 0x2b2b30;
+        const TB_PILL_HOVER: u32 = 0x36363c;
+        const TB_PILL_ACTIVE: u32 = 0x253858;
+        const TB_PILL_BORDER: u32 = 0x3d3d45;
+        const TB_DIVIDER: u32 = 0x2d2d33;
+
         let folder_name = self
             .current_dir
             .as_ref()
@@ -4331,348 +4877,446 @@ impl PhotoApp {
             .unwrap_or("Aagedal Photo Agent")
             .to_string();
 
-        let is_browser = self.mode == ViewMode::Browser;
-        let is_loupe = self.mode == ViewMode::Loupe;
-        let is_compare = self.mode == ViewMode::Compare;
-        let is_edit = self.mode == ViewMode::Edit;
+        let ingest_open = self.active_drawer == ActiveDrawer::Ingest;
         let vars_open = self.active_drawer == ActiveDrawer::Variables;
         let tpls_open = self.active_drawer == ActiveDrawer::Templates;
-        let kw_open = self.active_drawer == ActiveDrawer::Keywords;
-        let ren_open = self.active_drawer == ActiveDrawer::Rename;
-        let exp_open = self.active_drawer == ActiveDrawer::Export;
-        let sel_count = self.selected_indices.len();
+        let is_edit = self.mode == ViewMode::Edit;
+        let exp_open =
+            self.active_drawer == ActiveDrawer::Export || self.active_drawer == ActiveDrawer::Upload;
+        let view_pop = self.toolbar_popover == ToolbarPopover::ViewMode;
+        let frame_pop = self.toolbar_popover == ToolbarPopover::Framing;
+        let meta_pop = self.toolbar_popover == ToolbarPopover::MetaFilter;
+        let sort_pop = self.toolbar_popover == ToolbarPopover::SortField;
+        let meta_filter_active =
+            self.quick_filter != QuickFilter::All || self.filter_face_cluster.is_some();
+        let any_color_filter = !self.filter_colors.is_empty();
+        let search_focused = self.active_input == Some(InputFieldId::Search);
+        let search_has_text = !self.search_input.value.is_empty();
 
-        div()
-            .h(px(44.0))
-            .w_full()
-            .px_3()
+        #[cfg(target_os = "macos")]
+        let traffic_light_inset = 76.0_f32;
+        #[cfg(not(target_os = "macos"))]
+        let traffic_light_inset = 10.0_f32;
+
+        let sidebar_btn = div()
+            .id("btn-toggle-sidebar")
+            .size(px(32.0))
+            .rounded_full()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .bg(rgb(BG_SURFACE))
+            .justify_center()
+            .cursor_pointer()
+            .bg(if self.show_sidebar {
+                rgb(TB_PILL_BG)
+            } else {
+                rgb(0x252529)
+            })
+            .border_1()
+            .border_color(rgb(TB_PILL_BORDER))
+            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.show_sidebar = !app.show_sidebar;
+                app.toolbar_popover = ToolbarPopover::None;
+                cx.notify();
+            }))
+            .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
+
+        let pill_icon_btn = |id: &'static str,
+                             svg_data: &'static [u8],
+                             active: bool,
+                             cx_handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+            div()
+                .id(id)
+                .w(px(30.0))
+                .h(px(26.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(if active {
+                    rgb(TB_PILL_ACTIVE)
+                } else {
+                    rgb(TB_PILL_BG)
+                })
+                .hover(|s| {
+                    s.bg(if active {
+                        rgb(0x2c4670)
+                    } else {
+                        rgb(TB_PILL_HOVER)
+                    })
+                })
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.toolbar_popover = ToolbarPopover::None;
+                    cx_handler(app, window, cx);
+                }))
+                .child(icons::icon(
+                    svg_data,
+                    15.0,
+                    if active { 0x93c5fd } else { TEXT_PRIMARY },
+                ))
+        };
+
+        // Left sidebar-aligned header zone (traffic lights + sidebar toggle)
+        let left_zone = if self.show_sidebar {
+            div()
+                .w(px(236.0))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .pr_2p5()
+                .border_r_1()
+                .border_color(rgb(TB_DIVIDER))
+                .child(
+                    div()
+                        .w(px(traffic_light_inset))
+                        .h_full()
+                        .flex_shrink_0()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(sidebar_btn)
+        } else {
+            div()
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pr_1()
+                .child(
+                    div()
+                        .w(px(traffic_light_inset))
+                        .h_full()
+                        .flex_shrink_0()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(sidebar_btn)
+        };
+
+        let mode_pill = if self.mode != ViewMode::Browser {
+            let mode_label = match self.mode {
+                ViewMode::Loupe => "Loupe",
+                ViewMode::Compare => "Compare",
+                ViewMode::Edit => "Edit",
+                ViewMode::Browser => "",
+            };
+            Some(
+                div()
+                    .id("btn-back-browser")
+                    .ml_2()
+                    .px_2()
+                    .py(px(3.0))
+                    .rounded_full()
+                    .bg(rgb(TB_PILL_ACTIVE))
+                    .border_1()
+                    .border_color(rgb(ACCENT_BLUE))
+                    .text_xs()
+                    .text_color(rgb(0xbfdbfe))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x2c4670)))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if app.mode == ViewMode::Edit {
+                            app.persist_current_edits_to_xmp();
+                        }
+                        app.mode = ViewMode::Browser;
+                        app.reset_zoom_pan();
+                        cx.notify();
+                    }))
+                    .child(format!("← {mode_label}")),
+            )
+        } else {
+            None
+        };
+
+        let sort_display_label = if self.is_analyzing_similarity {
+            format!("Sim {}/{}", self.similarity_done, self.similarity_total)
+        } else {
+            self.sort_field.label().to_string()
+        };
+
+        div()
+            .h(px(52.0))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .bg(rgb(TB_BG))
             .border_b_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            // Left: Sidebar toggle + Folder title + Mode toggle
+            .border_color(rgb(TB_DIVIDER))
+            // Left traffic lights + Sidebar button
+            .child(left_zone)
+            // Main unified toolbar body
             .child(
                 div()
+                    .flex_1()
+                    .h_full()
+                    .px_3()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.0))
+                    .overflow_hidden()
+                    // Folder Title + optional back-to-browser mode pill
                     .child(
                         div()
-                            .id("btn-toggle-sidebar")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if self.show_sidebar {
-                                rgb(BG_CARD_HOVER)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_sidebar = !app.show_sidebar;
-                                cx.notify();
-                            }))
-                            .child("Sidebar"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(folder_name),
-                    )
-                    .child(
-                        div()
-                            .ml_2()
                             .flex()
                             .items_center()
-                            .bg(rgb(BG_CANVAS))
-                            .rounded_md()
-                            .p(px(2.0))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .flex_shrink_0()
+                            .max_w(px(220.0))
+                            .window_control_area(WindowControlArea::Drag)
                             .child(
                                 div()
-                                    .id("mode-browser")
-                                    .px_2p5()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_browser {
-                                        rgb(ACCENT_BLUE)
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(folder_name),
+                            )
+                            .children(mode_pill),
+                    )
+                    // Flexible draggable window titlebar space
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(12.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                    // Pill 1: Action Bar Capsule (Ingest | {} Vars | Templates | Edit Sliders | Export)
+                    .child(
+                        div()
+                            .h(px(32.0))
+                            .px(px(4.0))
+                            .rounded_full()
+                            .bg(rgb(TB_PILL_BG))
+                            .border_1()
+                            .border_color(rgb(TB_PILL_BORDER))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .flex_shrink_0()
+                            .child(pill_icon_btn(
+                                "tb-ingest",
+                                icons::INGEST,
+                                ingest_open,
+                                Box::new(|app, _, cx| {
+                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Ingest
+                                    {
+                                        ActiveDrawer::None
                                     } else {
-                                        rgb(BG_CANVAS)
-                                    })
-                                    .text_color(if is_browser {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        if app.mode == ViewMode::Edit {
-                                            app.persist_current_edits_to_xmp();
-                                        }
+                                        ActiveDrawer::Ingest
+                                    };
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(pill_icon_btn(
+                                "tb-vars",
+                                icons::VARIABLES,
+                                vars_open,
+                                Box::new(|app, _, cx| {
+                                    app.active_drawer =
+                                        if app.active_drawer == ActiveDrawer::Variables {
+                                            ActiveDrawer::None
+                                        } else {
+                                            ActiveDrawer::Variables
+                                        };
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(pill_icon_btn(
+                                "tb-templates",
+                                icons::TEMPLATES,
+                                tpls_open,
+                                Box::new(|app, _, cx| {
+                                    app.active_drawer =
+                                        if app.active_drawer == ActiveDrawer::Templates {
+                                            ActiveDrawer::None
+                                        } else {
+                                            ActiveDrawer::Templates
+                                        };
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(pill_icon_btn(
+                                "tb-edit",
+                                icons::SLIDERS,
+                                is_edit,
+                                Box::new(|app, window, cx| {
+                                    if app.mode == ViewMode::Edit {
+                                        app.persist_current_edits_to_xmp();
                                         app.mode = ViewMode::Browser;
                                         app.reset_zoom_pan();
                                         cx.notify();
-                                    }))
-                                    .child("Browser"),
-                            )
-                            .child(
-                                div()
-                                    .id("mode-loupe")
-                                    .px_2p5()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_loupe {
-                                        rgb(ACCENT_BLUE)
+                                    } else if let Some(idx) = app
+                                        .primary_index
+                                        .or_else(|| app.visible_indices().first().copied())
+                                    {
+                                        app.reset_zoom_pan();
+                                        app.open_in_editor(idx, window, cx);
+                                    }
+                                }),
+                            ))
+                            .child(pill_icon_btn(
+                                "tb-export",
+                                icons::EXPORT_PHOTO,
+                                exp_open,
+                                Box::new(|app, _, cx| {
+                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Export
+                                    {
+                                        ActiveDrawer::None
                                     } else {
-                                        rgb(BG_CANVAS)
-                                    })
-                                    .text_color(if is_loupe {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        if let Some(idx) = app
-                                            .primary_index
-                                            .or_else(|| app.visible_indices().first().copied())
-                                        {
-                                            app.open_in_loupe(idx, window, cx);
-                                        }
-                                    }))
-                                    .child("Loupe"),
-                            )
-                            .child(
-                                div()
-                                    .id("mode-compare")
-                                    .px_2p5()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_compare {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BG_CANVAS)
-                                    })
-                                    .text_color(if is_compare {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.open_in_compare(window, cx);
-                                    }))
-                                    .child("Compare"),
-                            )
-                            .child(
-                                div()
-                                    .id("mode-edit")
-                                    .px_2p5()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_edit {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BG_CANVAS)
-                                    })
-                                    .text_color(if is_edit {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        if let Some(idx) = app
-                                            .primary_index
-                                            .or_else(|| app.visible_indices().first().copied())
-                                        {
-                                            app.reset_zoom_pan();
-                                            app.open_in_editor(idx, window, cx);
-                                        }
-                                    }))
-                                    .child("Edit"),
-                            ),
+                                        ActiveDrawer::Export
+                                    };
+                                    cx.notify();
+                                }),
+                            )),
                     )
+                    // Pill 2: View & Tools Dropdown (Photo icon + chevron)
                     .child(
                         div()
-                            .id("btn-vars-drawer")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
+                            .id("tb-view-menu")
+                            .h(px(32.0))
+                            .px(px(9.0))
+                            .rounded_full()
+                            .bg(if view_pop {
+                                rgb(TB_PILL_ACTIVE)
+                            } else {
+                                rgb(TB_PILL_BG)
+                            })
                             .border_1()
-                            .border_color(if vars_open {
+                            .border_color(if view_pop {
                                 rgb(ACCENT_BLUE)
                             } else {
-                                rgb(BORDER_SUBTLE)
+                                rgb(TB_PILL_BORDER)
                             })
-                            .bg(if vars_open {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Variables
-                                {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Variables
-                                };
-                                cx.notify();
-                            }))
-                            .child("{ } Variables"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-templates-drawer")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
                             .cursor_pointer()
-                            .border_1()
-                            .border_color(if tpls_open {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .bg(if tpls_open {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Templates
-                                {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Templates
-                                };
-                                cx.notify();
-                            }))
-                            .child("Templates"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-keywords-drawer")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if kw_open {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .bg(if kw_open {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Keywords
-                                };
-                                cx.notify();
-                            }))
-                            .child("Keywords"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-rename-drawer")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if ren_open {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .bg(if ren_open {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Rename {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Rename
-                                };
-                                cx.notify();
-                            }))
-                            .child("Rename"),
-                    ),
-            )
-            // Center: Color Label Filter Dots + Star Rating Filter
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
+                            .gap(px(4.0))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::ViewMode {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::ViewMode
+                                    };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::PHOTO_FRAME, 15.0, TEXT_PRIMARY))
+                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                    )
+                    // Pill 3: Aspect / Framing Dropdown (Aspect ratio icon + chevron)
+                    .child(
+                        div()
+                            .id("tb-framing-menu")
+                            .h(px(32.0))
+                            .px(px(9.0))
                             .rounded_full()
-                            .bg(rgb(BG_CANVAS))
+                            .bg(if frame_pop {
+                                rgb(TB_PILL_ACTIVE)
+                            } else {
+                                rgb(TB_PILL_BG)
+                            })
                             .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .border_color(if frame_pop {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(TB_PILL_BORDER)
+                            })
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::Framing {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::Framing
+                                    };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::ASPECT_RATIO, 15.0, TEXT_PRIMARY))
+                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                    )
+                    // Pill 4: Unified Multi-Color Label + Star Rating Filter Capsule
+                    .child(
+                        div()
+                            .h(px(32.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(TB_PILL_BG))
+                            .border_1()
+                            .border_color(if any_color_filter || self.filter_min_rating > 0 {
+                                rgb(0x525260)
+                            } else {
+                                rgb(TB_PILL_BORDER)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_shrink_0()
+                            // Unlabeled / None outline circle
+                            .child({
+                                let active = self.filter_colors.contains(&ColorLabel::None);
+                                div()
+                                    .id("fcol-None")
+                                    .size(px(11.0))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(if active {
+                                        rgb(0xffffff)
+                                    } else if any_color_filter {
+                                        rgb(0x4b4b54)
+                                    } else {
+                                        rgb(0x747480)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        if !app.filter_colors.remove(&ColorLabel::None) {
+                                            app.filter_colors.insert(ColorLabel::None);
+                                        }
+                                        cx.notify();
+                                    }))
+                            })
+                            // 9 Color label dots (multi-select toggle)
                             .children(ColorLabel::ALL.iter().skip(1).copied().map(|color| {
-                                let active = self.filter_color == Some(color);
+                                let active = self.filter_colors.contains(&color);
+                                let dimmed = any_color_filter && !active;
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "fcol-{color:?}"
                                     ))))
-                                    .size(px(12.0))
+                                    .size(px(11.5))
                                     .rounded_full()
                                     .bg(rgb(color.rgb_hex()))
-                                    .border_2()
-                                    .border_color(if active {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(BG_CANVAS)
+                                    .when(dimmed, |d| d.opacity(0.32))
+                                    .when(active, |d| {
+                                        d.border_2().border_color(rgb(0xffffff))
                                     })
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.filter_color = if app.filter_color == Some(color) {
-                                            None
-                                        } else {
-                                            Some(color)
-                                        };
+                                        if !app.filter_colors.remove(&color) {
+                                            app.filter_colors.insert(color);
+                                        }
                                         cx.notify();
                                     }))
                             }))
+                            // Star rating filter (5 crisp vector stars)
                             .child(
                                 div()
-                                    .ml_1p5()
+                                    .ml(px(6.0))
                                     .flex()
                                     .items_center()
                                     .gap(px(2.0))
@@ -4682,13 +5326,11 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "fstar-{star}"
                                             ))))
-                                            .text_xs()
+                                            .size(px(14.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
-                                            .text_color(if active {
-                                                rgb(ACCENT_STAR)
-                                            } else {
-                                                rgb(TEXT_MUTED)
-                                            })
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.filter_min_rating =
                                                     if app.filter_min_rating == star {
@@ -4698,229 +5340,587 @@ impl PhotoApp {
                                                     };
                                                 cx.notify();
                                             }))
-                                            .child("★")
+                                            .child(if active {
+                                                icons::icon(icons::STAR_FILLED, 12.5, ACCENT_STAR)
+                                            } else {
+                                                icons::icon(icons::STAR_OUTLINE, 12.5, 0x7a7a88)
+                                            })
                                     })),
                             ),
                     )
-                    // Sort selector + direction
+                    // Pill 5: Metadata / Quick Filter Dropdown (circle lines icon + chevron)
+                    .child(
+                        div()
+                            .id("tb-meta-filter")
+                            .h(px(32.0))
+                            .px(px(9.0))
+                            .rounded_full()
+                            .bg(if meta_pop || meta_filter_active {
+                                rgb(TB_PILL_ACTIVE)
+                            } else {
+                                rgb(TB_PILL_BG)
+                            })
+                            .border_1()
+                            .border_color(if meta_filter_active {
+                                rgb(ACCENT_ORANGE)
+                            } else if meta_pop {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(TB_PILL_BORDER)
+                            })
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::MetaFilter {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::MetaFilter
+                                    };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::META_FILTER_CIRCLE,
+                                15.0,
+                                if meta_filter_active {
+                                    ACCENT_ORANGE
+                                } else {
+                                    TEXT_PRIMARY
+                                },
+                            ))
+                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                    )
+                    // Pill 6: Sort Direction Circle Button
                     .child(
                         div()
                             .id("btn-sort-dir")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
+                            .size(px(32.0))
+                            .rounded_full()
+                            .bg(rgb(TB_PILL_BG))
                             .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .border_color(rgb(TB_PILL_BORDER))
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
                             .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.sort_ascending = !app.sort_ascending;
                                 cx.notify();
                             }))
-                            .child(if self.sort_ascending { "↑" } else { "↓" }),
+                            .child(icons::icon(
+                                if self.sort_ascending {
+                                    icons::ARROW_UP
+                                } else {
+                                    icons::ARROW_DOWN
+                                },
+                                14.0,
+                                TEXT_PRIMARY,
+                            )),
                     )
+                    // Pill 7: Sort Field Dropdown Capsule ("Name ▾", "Date Added ▾", ...)
                     .child(
                         div()
                             .id("btn-sort-field")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(if self.sort_field == SortField::Similarity {
-                                rgb(0x1f3254)
+                            .h(px(32.0))
+                            .px(px(11.0))
+                            .rounded_full()
+                            .bg(if sort_pop || self.sort_field == SortField::Similarity {
+                                rgb(TB_PILL_ACTIVE)
                             } else {
-                                rgb(BG_CARD)
+                                rgb(TB_PILL_BG)
                             })
                             .border_1()
-                            .border_color(if self.sort_field == SortField::Similarity {
+                            .border_color(if sort_pop || self.sort_field == SortField::Similarity {
                                 rgb(ACCENT_BLUE)
                             } else {
-                                rgb(BORDER_SUBTLE)
+                                rgb(TB_PILL_BORDER)
                             })
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
                             .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                let next = app.sort_field.next();
-                                if next == SortField::Similarity {
-                                    app.activate_similarity_sort(window, cx);
-                                } else {
-                                    app.sort_field = next;
-                                    cx.notify();
-                                }
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::SortField {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::SortField
+                                    };
+                                cx.notify();
                             }))
-                            .child(if self.is_analyzing_similarity {
-                                format!("Sim {}/{}", self.similarity_done, self.similarity_total)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .whitespace_nowrap()
+                                    .child(sort_display_label),
+                            )
+                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                    )
+                    // Pill 8: Search Capsule
+                    .child(
+                        div()
+                            .id("tb-search-pill")
+                            .h(px(32.0))
+                            .w(px(164.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(0x26262a))
+                            .border_1()
+                            .border_color(if search_focused {
+                                rgb(ACCENT_BLUE)
                             } else {
-                                self.sort_field.label().to_string()
+                                rgb(TB_PILL_BORDER)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .cursor_text()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.active_input = Some(InputFieldId::Search);
+                                app.toolbar_popover = ToolbarPopover::None;
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::SEARCH,
+                                13.0,
+                                if search_focused {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_xs()
+                                    .text_color(if search_has_text || search_focused {
+                                        rgb(TEXT_PRIMARY)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .child(if !search_has_text && !search_focused {
+                                        "Search".to_string()
+                                    } else {
+                                        self.search_input.display_with_caret(search_focused)
+                                    }),
+                            )
+                            .when(search_has_text, |row| {
+                                row.child(
+                                    div()
+                                        .id("btn-clear-search")
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.search_input.clear();
+                                            cx.notify();
+                                        }))
+                                        .child("×"),
+                                )
                             }),
                     ),
             )
-            // Right: Search + Export + Demo + Open Folder
-            .child(
+    }
+
+    fn render_toolbar_popover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.toolbar_popover == ToolbarPopover::None {
+            return None;
+        }
+
+        let pop_item = |id: &'static str,
+                        label: String,
+                        shortcut: &'static str,
+                        checked: bool,
+                        handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+            div()
+                .id(id)
+                .w_full()
+                .px_2p5()
+                .py(px(5.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .text_xs()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
+                .text_color(rgb(TEXT_PRIMARY))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.toolbar_popover = ToolbarPopover::None;
+                    handler(app, window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .w(px(12.0))
+                                .text_color(rgb(ACCENT_BLUE))
+                                .child(if checked { "✓" } else { "" }),
+                        )
+                        .child(label),
+                )
+                .when(!shortcut.is_empty(), |row| {
+                    row.child(div().text_color(rgb(TEXT_MUTED)).child(shortcut))
+                })
+        };
+
+        let pop_sep = || div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE));
+
+        let (right_offset, width, content) = match self.toolbar_popover {
+            ToolbarPopover::None => return None,
+            ToolbarPopover::ViewMode => (
+                px(520.0),
+                px(236.0),
                 div()
                     .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(div().w(px(148.0)).child(self.render_text_box(
-                        InputFieldId::Search,
-                        &self.search_input,
-                        "Search metadata...",
+                    .flex_col()
+                    .child(pop_item(
+                        "pop-v-browser",
+                        "Browser Grid".to_string(),
+                        "G",
+                        self.mode == ViewMode::Browser,
+                        Box::new(|app, _, cx| {
+                            if app.mode == ViewMode::Edit {
+                                app.persist_current_edits_to_xmp();
+                            }
+                            app.mode = ViewMode::Browser;
+                            app.reset_zoom_pan();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-v-loupe",
+                        "Loupe Preview".to_string(),
+                        "Space",
+                        self.mode == ViewMode::Loupe,
+                        Box::new(|app, window, cx| {
+                            if let Some(idx) = app
+                                .primary_index
+                                .or_else(|| app.visible_indices().first().copied())
+                            {
+                                app.open_in_loupe(idx, window, cx);
+                            }
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-v-compare",
+                        "Side-by-Side Compare".to_string(),
+                        "C",
+                        self.mode == ViewMode::Compare,
+                        Box::new(|app, window, cx| {
+                            app.open_in_compare(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-v-edit",
+                        "Edit / Develop".to_string(),
+                        "D",
+                        self.mode == ViewMode::Edit,
+                        Box::new(|app, window, cx| {
+                            if let Some(idx) = app
+                                .primary_index
+                                .or_else(|| app.visible_indices().first().copied())
+                            {
+                                app.reset_zoom_pan();
+                                app.open_in_editor(idx, window, cx);
+                            }
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-t-upload",
+                        "Upload & Delivery Queue...".to_string(),
+                        "U",
+                        self.active_drawer == ActiveDrawer::Upload,
+                        Box::new(|app, _, cx| {
+                            app.active_drawer = ActiveDrawer::Upload;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-rename",
+                        "Batch Rename...".to_string(),
+                        "F2",
+                        self.active_drawer == ActiveDrawer::Rename,
+                        Box::new(|app, _, cx| {
+                            app.active_drawer = ActiveDrawer::Rename;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-keywords",
+                        "Structured Keywords...".to_string(),
+                        "⇧K",
+                        self.active_drawer == ActiveDrawer::Keywords,
+                        Box::new(|app, _, cx| {
+                            app.active_drawer = ActiveDrawer::Keywords;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-t-auto",
+                        "Auto-Advance on Rating".to_string(),
+                        "⇧A",
+                        self.auto_advance,
+                        Box::new(|app, _, cx| {
+                            app.auto_advance = !app.auto_advance;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-faces",
+                        "Show Face Strip".to_string(),
+                        "F",
+                        self.show_face_bar,
+                        Box::new(|app, _, cx| {
+                            app.show_face_bar = !app.show_face_bar;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-open",
+                        "Open Photo Folder...".to_string(),
+                        "⌘O",
                         false,
-                        cx,
-                    )))
-                    .when(!self.photos.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .id("btn-export")
-                                .px_2p5()
-                                .py_1()
-                                .rounded_sm()
-                                .text_xs()
-                                .cursor_pointer()
-                                .border_1()
-                                .border_color(if exp_open {
-                                    rgb(0x93c5fd)
-                                } else {
-                                    rgb(ACCENT_BLUE)
-                                })
-                                .bg(rgb(ACCENT_BLUE))
-                                .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.active_drawer =
-                                        if app.active_drawer == ActiveDrawer::Export {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Export
-                                        };
-                                    cx.notify();
-                                }))
-                                .child(if self.mode == ViewMode::Browser && sel_count > 1 {
-                                    format!("Export ({sel_count})")
-                                } else {
-                                    "Export".to_string()
-                                }),
-                        )
-                    })
-                    .child(
+                        Box::new(|app, window, cx| {
+                            app.open_folder_picker(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-demo",
+                        "Load Demo Assignment".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.load_demo_samples(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-t-keys",
+                        "Keyboard Shortcuts...".to_string(),
+                        "?",
+                        self.show_shortcuts_help,
+                        Box::new(|app, _, cx| {
+                            app.show_shortcuts_help = !app.show_shortcuts_help;
+                            cx.notify();
+                        }),
+                    )),
+            ),
+            ToolbarPopover::Framing => (
+                px(470.0),
+                px(220.0),
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(pop_item(
+                        "pop-f-fit",
+                        "Fit to Aspect Ratio".to_string(),
+                        "",
+                        !self.thumb_fill,
+                        Box::new(|app, _, cx| {
+                            app.thumb_fill = false;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-f-fill",
+                        "Fill Thumbnail Frame".to_string(),
+                        "",
+                        self.thumb_fill,
+                        Box::new(|app, _, cx| {
+                            app.thumb_fill = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-f-name",
+                        "Show Filenames".to_string(),
+                        "",
+                        self.show_filename,
+                        Box::new(|app, _, cx| {
+                            app.show_filename = !app.show_filename;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-f-ext",
+                        "Show Format Badges".to_string(),
+                        "",
+                        self.show_format_badge,
+                        Box::new(|app, _, cx| {
+                            app.show_format_badge = !app.show_format_badge;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-f-insp",
+                        "Show Right Inspector".to_string(),
+                        "I",
+                        self.show_inspector,
+                        Box::new(|app, _, cx| {
+                            app.show_inspector = !app.show_inspector;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-f-scopes",
+                        "Show Sidebar Scopes & EXIF".to_string(),
+                        "",
+                        self.show_sidebar_scopes,
+                        Box::new(|app, _, cx| {
+                            app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                            cx.notify();
+                        }),
+                    )),
+            ),
+            ToolbarPopover::MetaFilter => (
+                px(280.0),
+                px(224.0),
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(QuickFilter::ALL.into_iter().map(|qf| {
+                        let active = self.quick_filter == qf;
                         div()
-                            .id("btn-auto-advance")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if self.auto_advance {
-                                rgb(0x2a3b2a)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.auto_advance {
-                                rgb(ACCENT_GREEN)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .text_color(if self.auto_advance {
-                                rgb(0x86efac)
-                            } else {
-                                rgb(TEXT_MUTED)
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.auto_advance = !app.auto_advance;
-                                app.status_message = if app.auto_advance {
-                                    "Auto-Advance ON: rating/labeling jumps to next photo"
-                                        .to_string()
-                                } else {
-                                    "Auto-Advance OFF".to_string()
-                                };
-                                cx.notify();
-                            }))
-                            .child("Auto→"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-demo")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_demo_samples(window, cx);
-                            }))
-                            .child("Demo"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-open-folder")
+                            .id(ElementId::Name(SharedString::from(format!("pop-qf-{qf:?}"))))
+                            .w_full()
                             .px_2p5()
-                            .py_1()
+                            .py(px(5.0))
                             .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
                             .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.open_folder_picker(window, cx);
-                            }))
-                            .child("Open..."),
-                    )
-                    .child(
-                        div()
-                            .id("btn-shortcuts-help")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if self.show_shortcuts_help {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_shortcuts_help = !app.show_shortcuts_help;
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.quick_filter = qf;
+                                app.toolbar_popover = ToolbarPopover::None;
                                 cx.notify();
                             }))
-                            .child("?"),
-                    )
-                    .child(
+                            .child(
+                                div()
+                                    .w(px(12.0))
+                                    .text_color(rgb(ACCENT_BLUE))
+                                    .child(if active { "✓" } else { "" }),
+                            )
+                            .child(qf.label())
+                    }))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-qf-clear",
+                        "Clear All Filters".to_string(),
+                        "⌥X",
+                        false,
+                        Box::new(|app, _, cx| {
+                            app.clear_all_filters(cx);
+                        }),
+                    )),
+            ),
+            ToolbarPopover::SortField => (
+                px(180.0),
+                px(206.0),
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(SortField::ALL.into_iter().map(|sf| {
+                        let active = self.sort_field == sf;
                         div()
-                            .id("btn-toggle-inspector")
-                            .px_2()
-                            .py_1()
+                            .id(ElementId::Name(SharedString::from(format!("pop-sf-{sf:?}"))))
+                            .w_full()
+                            .px_2p5()
+                            .py(px(5.0))
                             .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_between()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(if self.show_inspector {
-                                rgb(BG_CARD_HOVER)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
                             .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_inspector = !app.show_inspector;
-                                cx.notify();
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.toolbar_popover = ToolbarPopover::None;
+                                if sf == SortField::Similarity {
+                                    app.activate_similarity_sort(window, cx);
+                                } else {
+                                    app.sort_field = sf;
+                                    app.status_message = format!("Sorted by {}", sf.label());
+                                    cx.notify();
+                                }
                             }))
-                            .child("Inspector"),
-                    ),
-            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .w(px(12.0))
+                                            .text_color(rgb(ACCENT_BLUE))
+                                            .child(if active { "✓" } else { "" }),
+                                    )
+                                    .child(sf.label()),
+                            )
+                            .when(sf == SortField::Similarity, |row| {
+                                row.child(div().text_color(rgb(TEXT_MUTED)).child("⇧V"))
+                            })
+                    })),
+            ),
+        };
+
+        Some(
+            div()
+                .id("toolbar-popover-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.toolbar_popover = ToolbarPopover::None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("toolbar-popover-card")
+                        .absolute()
+                        .top(px(54.0))
+                        .right(right_offset)
+                        .w(width)
+                        .p_1p5()
+                        .rounded_lg()
+                        .bg(rgb(0x26262b))
+                        .border_1()
+                        .border_color(rgb(0x45454f))
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(content),
+                ),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -4937,6 +5937,13 @@ impl PhotoApp {
             .and_then(|p| self.technical_map.get(p))
             .cloned()
             .unwrap_or_default();
+
+        let show_scopes_panel = self.show_sidebar_scopes || self.mode == ViewMode::Edit;
+        let current_in_favorites = self
+            .current_dir
+            .as_ref()
+            .map(|c| self.favorites.contains(c))
+            .unwrap_or(false);
 
         let scope_tab = |id: &'static str, label: &'static str, target: ScopeMode, cx: &mut Context<Self>| {
             let active = self.scope_mode == target;
@@ -5009,33 +6016,36 @@ impl PhotoApp {
             .w(px(236.0))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(BG_SIDEBAR))
+            .bg(rgb(0x1b1b1e))
             .border_r_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(0x2d2d33))
             .flex()
             .flex_col()
             .overflow_hidden()
-            // Top section: Favorites + Subfolders
+            // Top section: Favorites (with inline nested subfolders) + Locations
             .child(
                 div()
                     .id("sidebar-folders")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_2p5()
+                    .px_2()
+                    .py_2p5()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(2.0))
+                    // Favorites section header
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .px_1p5()
                             .mb_1()
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(rgb(TEXT_MUTED))
                                     .child("Favorites"),
                             )
                             .when_some(self.current_dir.clone(), |d, cur| {
@@ -5062,6 +6072,7 @@ impl PhotoApp {
                                 })
                             }),
                     )
+                    // Favorites list (active folder expands its subfolders inline)
                     .children(self.favorites.iter().enumerate().map(|(i, fav)| {
                         let is_active = self.current_dir.as_ref() == Some(fav);
                         let name = fav
@@ -5070,33 +6081,118 @@ impl PhotoApp {
                             .unwrap_or("/")
                             .to_string();
                         let path_clone = fav.clone();
+                        let inline_subs: Vec<PathBuf> = if is_active {
+                            self.subfolders.iter().take(24).cloned().collect()
+                        } else {
+                            Vec::new()
+                        };
+
                         div()
-                            .id(ElementId::Name(SharedString::from(format!("fav-{i}"))))
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if is_active {
-                                rgb(0x23385c)
-                            } else {
-                                rgb(BG_SIDEBAR)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD)))
-                            .text_color(if is_active {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.load_directory(path_clone.clone(), window, cx);
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("fav-{i}"))))
+                                    .px_1p5()
+                                    .py(px(4.0))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .bg(if is_active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .hover(|s| {
+                                        s.bg(if is_active {
+                                            rgb(0x2d4364)
+                                        } else {
+                                            rgb(0x25252a)
+                                        })
+                                    })
+                                    .text_color(if is_active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.load_directory(path_clone.clone(), window, cx);
+                                    }))
+                                    .child(icons::icon(
+                                        if is_active && !inline_subs.is_empty() {
+                                            icons::CHEVRON_DOWN
+                                        } else {
+                                            icons::CHEVRON_RIGHT
+                                        },
+                                        10.0,
+                                        if is_active {
+                                            0xdbeafe
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                    ))
+                                    .child(icons::icon(
+                                        icons::FOLDER,
+                                        13.0,
+                                        if is_active {
+                                            0x93c5fd
+                                        } else {
+                                            TEXT_SECONDARY
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(name),
+                                    ),
+                            )
+                            .children(inline_subs.into_iter().enumerate().map(|(si, sub)| {
+                                let sname = sub
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let sub_clone = sub.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "fav-sub-{i}-{si}"
+                                    ))))
+                                    .pl(px(28.0))
+                                    .pr_2()
+                                    .py(px(3.5))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .hover(|s| s.bg(rgb(0x25252a)))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.load_directory(sub_clone.clone(), window, cx);
+                                    }))
+                                    .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(sname),
+                                    )
                             }))
-                            .child(format!("▸  {name}"))
                     }))
-                    .when(!self.subfolders.is_empty(), |col| {
+                    // Subfolders for non-favorited active folder
+                    .when(!current_in_favorites && !self.subfolders.is_empty(), |col| {
                         col.child(
                             div()
                                 .mt_2()
+                                .px_1p5()
                                 .mb_1()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -5115,104 +6211,207 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!("sub-{i}"))))
                                     .pl_4()
                                     .pr_2()
-                                    .py(px(3.0))
-                                    .rounded_sm()
+                                    .py(px(3.5))
+                                    .rounded_md()
                                     .text_xs()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(BG_CARD)))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .hover(|s| s.bg(rgb(0x25252a)))
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
-                                    .child(name)
+                                    .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(name),
+                                    )
                             },
                         ))
-                    }),
+                    })
+                    // Locations section (Home + Mounted Volumes / SD Cards)
+                    .child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
+                    .child(
+                        div()
+                            .px_1p5()
+                            .mb_1()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Locations"),
+                    )
+                    .children(self.locations.iter().enumerate().map(|(i, loc)| {
+                        let is_active = self.current_dir.as_ref() == Some(&loc.path);
+                        let loc_path = loc.path.clone();
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
+                            .px_1p5()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .text_xs()
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .bg(if is_active {
+                                rgb(0x283a56)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x25252a)))
+                            .text_color(if is_active {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(TEXT_PRIMARY)
+                            })
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.load_directory(loc_path.clone(), window, cx);
+                            }))
+                            .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_MUTED))
+                            .child(icons::icon(
+                                if loc.is_home {
+                                    icons::HOME
+                                } else {
+                                    icons::DRIVE
+                                },
+                                13.0,
+                                TEXT_SECONDARY,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(loc.label.clone()),
+                            )
+                    })),
             )
-            // Bottom section: Activity + Live Scopes + Technical Metadata
+            // Collapsible Scopes + Technical EXIF drawer (auto-shown in Edit mode or via toggle)
+            .when(show_scopes_panel, |col| {
+                col.child(
+                    div()
+                        .border_t_1()
+                        .border_color(rgb(0x2d2d33))
+                        .p_2p5()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(scope_tab("sc-wave", "Wave", ScopeMode::Waveform, cx))
+                                .child(scope_tab("sc-parade", "Parade", ScopeMode::Parade, cx))
+                                .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(102.0))
+                                .rounded_sm()
+                                .overflow_hidden()
+                                .bg(rgb(0x0e0e10))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(match &self.scope_image {
+                                    Some(sc) => img(sc.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Fill)
+                                        .into_any_element(),
+                                    None => div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("No Scope")
+                                        .into_any_element(),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .children(tech_row("Camera", tech.camera))
+                                .children(tech_row("Serial No.", tech.serial_number))
+                                .children(tech_row("Lens", tech.lens))
+                                .children(tech_row("Captured", tech.captured))
+                                .children(tech_row("Modified", tech.modified))
+                                .children(tech_row("Focal Length", tech.focal_length))
+                                .children(tech_row("Aperture", tech.aperture))
+                                .children(tech_row("Shutter", tech.shutter))
+                                .children(tech_row("ISO", tech.iso.map(|v| v.to_string())))
+                                .children(tech_row("White Bal.", tech.white_balance))
+                                .children(tech_row("Resolution", res_str))
+                                .children(tech_row(
+                                    "Bit Depth",
+                                    tech.bit_depth.map(|b| format!("{b}-bit")),
+                                ))
+                                .children(tech_row("Color Space", tech.color_space))
+                                .children(tech_row("File Size", size_str)),
+                        ),
+                )
+            })
+            // Sleek bottom Activity footer (matches screenshots; click toggles Scopes/EXIF)
             .child(
                 div()
+                    .id("sidebar-activity-footer")
+                    .h(px(30.0))
+                    .px_2p5()
                     .border_t_1()
-                    .border_color(rgb(BORDER_SUBTLE))
-                    .p_2p5()
+                    .border_color(rgb(0x2d2d33))
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    // Activity row
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x242429)))
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                        if app.show_sidebar_scopes {
+                            app.refresh_scope_from_selection(window);
+                        }
+                        cx.notify();
+                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .child(div().text_color(rgb(TEXT_SECONDARY)).child("Activity"))
+                            .gap_1p5()
+                            .child(icons::icon(
+                                icons::CLOCK_ACTIVITY,
+                                13.0,
+                                if self.activity_text == "Idle" {
+                                    TEXT_SECONDARY
+                                } else {
+                                    ACCENT_ORANGE
+                                },
+                            ))
                             .child(
                                 div()
                                     .text_color(if self.activity_text == "Idle" {
-                                        rgb(TEXT_MUTED)
+                                        rgb(TEXT_SECONDARY)
                                     } else {
                                         rgb(ACCENT_ORANGE)
                                     })
-                                    .child(self.activity_text.clone()),
+                                    .child(if self.activity_text == "Idle" {
+                                        "Activity".to_string()
+                                    } else {
+                                        self.activity_text.clone()
+                                    }),
                             ),
                     )
-                    // Scopes selector + rendered waveform/parade
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(scope_tab("sc-wave", "Wave", ScopeMode::Waveform, cx))
-                            .child(scope_tab("sc-parade", "Parade", ScopeMode::Parade, cx))
-                            .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(108.0))
-                            .rounded_sm()
-                            .overflow_hidden()
-                            .bg(rgb(0x0e0e10))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(match &self.scope_image {
-                                Some(sc) => img(sc.clone())
-                                    .size_full()
-                                    .object_fit(ObjectFit::Fill)
-                                    .into_any_element(),
-                                None => div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("No Scope")
-                                    .into_any_element(),
-                            }),
-                    )
-                    // Technical EXIF readout
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .children(tech_row("Camera", tech.camera))
-                            .children(tech_row("Serial No.", tech.serial_number))
-                            .children(tech_row("Lens", tech.lens))
-                            .children(tech_row("Captured", tech.captured))
-                            .children(tech_row("Modified", tech.modified))
-                            .children(tech_row("Focal Length", tech.focal_length))
-                            .children(tech_row("Aperture", tech.aperture))
-                            .children(tech_row("Shutter", tech.shutter))
-                            .children(tech_row("ISO", tech.iso.map(|v| v.to_string())))
-                            .children(tech_row("White Bal.", tech.white_balance))
-                            .children(tech_row("Resolution", res_str))
-                            .children(tech_row(
-                                "Bit Depth",
-                                tech.bit_depth.map(|b| format!("{b}-bit")),
-                            ))
-                            .children(tech_row("Color Space", tech.color_space))
-                            .children(tech_row("File Size", size_str)),
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(if show_scopes_panel { "▾" } else { "▴" }),
                     ),
             )
     }
@@ -5224,21 +6423,21 @@ impl PhotoApp {
     fn render_face_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.show_face_bar {
             return div()
-                .h(px(28.0))
+                .h(px(26.0))
                 .w_full()
                 .px_3()
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(rgb(BG_SURFACE))
+                .bg(rgb(0x1b1b1e))
                 .border_b_1()
-                .border_color(rgb(BORDER_SUBTLE))
+                .border_color(rgb(0x2d2d33))
                 .child(
                     div()
                         .text_xs()
                         .text_color(rgb(TEXT_MUTED))
                         .child(format!(
-                            "Faces: {} clusters ({} named)",
+                            "Faces: {} groups ({} named)",
                             self.face_db.clusters.iter().filter(|c| !c.ignored).count(),
                             self.face_db
                                 .clusters
@@ -5250,6 +6449,9 @@ impl PhotoApp {
                 .child(
                     div()
                         .id("btn-show-faces")
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_xs()
                         .text_color(rgb(TEXT_SECONDARY))
                         .cursor_pointer()
@@ -5257,7 +6459,8 @@ impl PhotoApp {
                             app.show_face_bar = true;
                             cx.notify();
                         }))
-                        .child("Show Faces ▾"),
+                        .child("Show Faces")
+                        .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                 )
                 .into_any_element();
         }
@@ -5269,6 +6472,7 @@ impl PhotoApp {
             .filter(|c| !c.ignored)
             .cloned()
             .collect();
+        let has_clusters = !visible_clusters.is_empty();
 
         div()
             .h(px(94.0))
@@ -5278,68 +6482,128 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_3()
-            .bg(rgb(BG_SURFACE))
+            .bg(rgb(0x1b1b1e))
             .border_b_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            // Left controls: Faces scan + Apply
+            .border_color(rgb(0x2d2d33))
+            // Left stacked icon+label actions (matching macOS Face Strip!)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .flex_shrink_0()
                     .child(
                         div()
                             .id("btn-scan-faces")
-                            .px_2p5()
-                            .py_2()
+                            .px_1p5()
+                            .py_1()
                             .rounded_md()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(if self.is_scanning_faces {
-                                rgb(ACCENT_ORANGE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .hover(|s| s.bg(rgb(0x28282f)))
                             .cursor_pointer()
                             .flex()
                             .flex_col()
                             .items_center()
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .gap(px(4.0))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.scan_faces_in_folder(window, cx);
                             }))
-                            .child(if self.is_scanning_faces {
-                                "Scanning..."
-                            } else {
-                                "Scan Faces"
-                            }),
+                            .child(icons::icon(
+                                if has_clusters {
+                                    icons::REFINE
+                                } else {
+                                    icons::FACE_SCAN
+                                },
+                                20.0,
+                                if self.is_scanning_faces {
+                                    ACCENT_ORANGE
+                                } else if has_clusters {
+                                    0x38bdf8
+                                } else {
+                                    TEXT_PRIMARY
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(if self.is_scanning_faces {
+                                        "Scanning"
+                                    } else if has_clusters {
+                                        "Refine"
+                                    } else {
+                                        "Faces"
+                                    }),
+                            ),
                     )
                     .child(
                         div()
                             .id("btn-apply-faces")
-                            .px_2p5()
-                            .py_2()
+                            .px_1p5()
+                            .py_1()
                             .rounded_md()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .hover(|s| s.bg(rgb(0x28282f)))
                             .cursor_pointer()
                             .flex()
                             .flex_col()
                             .items_center()
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .gap(px(4.0))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_named_faces_to_metadata(cx);
                             }))
-                            .child("Apply L→R"),
-                    ),
+                            .child(icons::icon(
+                                icons::PERSON_PLUS,
+                                20.0,
+                                if has_clusters {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if has_clusters {
+                                        rgb(TEXT_SECONDARY)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .child("Apply"),
+                            ),
+                    )
+                    .when(has_clusters, |row| {
+                        row.child(
+                            div()
+                                .id("btn-faces-more")
+                                .px_1p5()
+                                .py_1()
+                                .rounded_md()
+                                .hover(|s| s.bg(rgb(0x28282f)))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.0))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    if app.filter_face_cluster.take().is_some() {
+                                        app.status_message = "Cleared face filter".to_string();
+                                    } else {
+                                        for c in &mut app.face_db.clusters {
+                                            c.ignored = false;
+                                        }
+                                        if let Some(d) = &app.current_dir {
+                                            let _ = app.face_db.save(d);
+                                        }
+                                        app.status_message =
+                                            "Restored all hidden face groups".to_string();
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::FACE_MORE, 20.0, TEXT_PRIMARY))
+                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("More")),
+                        )
+                    }),
             )
-            // Middle: scrollable face cluster avatars
+            // Middle: scrollable square-rounded portrait cards with count pill
             .child(
                 div()
                     .id("face-clusters-scroll")
@@ -5348,59 +6612,41 @@ impl PhotoApp {
                     .overflow_x_scroll()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .when(visible_clusters.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child("Click 'Scan Faces' to detect & group people across this folder, name clusters, then click 'Apply L→R' to populate Person Shown."),
-                        )
-                    })
+                    .gap_2p5()
                     .children(visible_clusters.into_iter().map(|cluster| {
                         let cid = cluster.id;
                         let is_filtered = self.filter_face_cluster == Some(cid);
                         let is_renaming =
                             self.active_input == Some(InputFieldId::RenameFaceCluster(cid));
                         let avatar = self.face_avatars.get(&cid).cloned();
-                        let label = cluster
-                            .name
-                            .clone()
-                            .unwrap_or_else(|| format!("Person #{cid}"));
+                        let label = cluster.name.clone().unwrap_or_else(|| "?".to_string());
                         let count = cluster.face_ids.len();
 
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "face-card-{cid}"
                             ))))
-                            .w(px(96.0))
+                            .w(px(64.0))
                             .flex_shrink_0()
-                            .p_1()
-                            .rounded_md()
-                            .bg(if is_filtered {
-                                rgb(0x23385c)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if is_filtered {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
                             .flex()
                             .flex_col()
                             .items_center()
-                            .gap_1()
+                            .gap(px(3.0))
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "face-av-{cid}"
                                     ))))
-                                    .size(px(46.0))
-                                    .rounded_full()
+                                    .size(px(56.0))
+                                    .rounded_md()
                                     .overflow_hidden()
-                                    .bg(rgb(BG_CANVAS))
+                                    .bg(rgb(0x26262c))
+                                    .border_2()
+                                    .border_color(if is_filtered {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x2a2a31)
+                                    })
                                     .relative()
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -5412,6 +6658,22 @@ impl PhotoApp {
                                             };
                                         cx.notify();
                                     }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |app, _, _, cx| {
+                                            app.face_db.set_ignored(cid, true);
+                                            if app.filter_face_cluster == Some(cid) {
+                                                app.filter_face_cluster = None;
+                                            }
+                                            if let Some(d) = &app.current_dir {
+                                                let _ = app.face_db.save(d);
+                                            }
+                                            app.status_message =
+                                                "Hidden face group (click More to restore)"
+                                                    .to_string();
+                                            cx.notify();
+                                        }),
+                                    )
                                     .child(match avatar {
                                         Some(av) => img(av)
                                             .size_full()
@@ -5427,18 +6689,20 @@ impl PhotoApp {
                                             .child(format!("{count}"))
                                             .into_any_element(),
                                     })
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .bottom_0()
-                                            .right_0()
-                                            .px_1()
-                                            .rounded_full()
-                                            .bg(rgba(0x161618d0))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!("{count}")),
-                                    ),
+                                    .when(count > 1, |box_el| {
+                                        box_el.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(2.0))
+                                                .right(px(2.0))
+                                                .px(px(4.0))
+                                                .rounded_full()
+                                                .bg(rgba(0x161618e0))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .child(format!("{count}")),
+                                        )
+                                    }),
                             )
                             .child(if is_renaming {
                                 div()
@@ -5458,69 +6722,42 @@ impl PhotoApp {
                                 let name_for_edit = cluster.name.clone().unwrap_or_default();
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
-                                        "face-lbl-{cid}"
+                                        "face-edit-{cid}"
                                     ))))
                                     .w_full()
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "face-edit-{cid}"
-                                            ))))
-                                            .flex_1()
-                                            .text_xs()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_color(if cluster.name.is_some() {
-                                                rgb(TEXT_PRIMARY)
-                                            } else {
-                                                rgb(TEXT_MUTED)
-                                            })
-                                            .cursor_text()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.face_rename_buf
-                                                    .set_value(name_for_edit.clone());
-                                                app.active_input =
-                                                    Some(InputFieldId::RenameFaceCluster(cid));
-                                                cx.notify();
-                                            }))
-                                            .child(label),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "face-ign-{cid}"
-                                            ))))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .hover(|s| s.text_color(rgb(0xe5484d)))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.face_db.set_ignored(cid, true);
-                                                if app.filter_face_cluster == Some(cid) {
-                                                    app.filter_face_cluster = None;
-                                                }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("×"),
-                                    )
+                                    .justify_center()
+                                    .text_xs()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_color(if cluster.name.is_some() {
+                                        rgb(TEXT_PRIMARY)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .cursor_text()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.face_rename_buf.set_value(name_for_edit.clone());
+                                        app.active_input =
+                                            Some(InputFieldId::RenameFaceCluster(cid));
+                                        cx.notify();
+                                    }))
+                                    .child(label)
                                     .into_any_element()
                             })
                     })),
             )
-            // Right: Hide button
+            // Right: Hide button (matching screenshots)
             .child(
                 div()
                     .id("btn-hide-faces")
                     .px_2()
                     .py_1()
                     .rounded_sm()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.0))
                     .text_xs()
                     .text_color(rgb(TEXT_MUTED))
                     .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
@@ -5529,7 +6766,8 @@ impl PhotoApp {
                         app.show_face_bar = false;
                         cx.notify();
                     }))
-                    .child("Hide ▴"),
+                    .child(icons::icon(icons::CHEVRON_UP, 11.0, TEXT_MUTED))
+                    .child("Hide"),
             )
             .into_any_element()
     }
@@ -5557,7 +6795,7 @@ impl PhotoApp {
                         .max_w(px(560.0))
                         .text_sm()
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("Fast photojournalism culling, pure-Rust IPTC/XMP embedding (JPEG/PNG/RAW sidecars), metadata variables & templates, cross-platform face clustering, and non-destructive RAW/JXL editing."),
+                        .child("Fast photojournalism culling, pure-Rust IPTC/XMP embedding (JPEG/PNG/RAW sidecars), photo ingest & upload delivery, metadata variables & templates, cross-platform face clustering, and non-destructive RAW/JXL editing."),
                 )
                 .child(
                     div()
@@ -5578,6 +6816,25 @@ impl PhotoApp {
                                     app.open_folder_picker(window, cx);
                                 }))
                                 .child("Open Photo Folder"),
+                        )
+                        .child(
+                            div()
+                                .id("empty-ingest")
+                                .px_4()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_sm()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.active_drawer = ActiveDrawer::Ingest;
+                                    cx.notify();
+                                }))
+                                .child("Ingest from Card..."),
                         )
                         .child(
                             div()
@@ -5602,34 +6859,10 @@ impl PhotoApp {
         }
 
         let visible = self.visible_indices();
-        let card_w = self.grid_size.card_width();
-        let thumb_h = self.grid_size.thumb_height();
-
-        let size_btn = |id: &'static str, label: &'static str, target: GridSize, cx: &mut Context<Self>| {
-            let active = self.grid_size == target;
-            div()
-                .id(id)
-                .px_2()
-                .py(px(2.0))
-                .rounded_sm()
-                .text_xs()
-                .cursor_pointer()
-                .bg(if active {
-                    rgb(BG_CARD_HOVER)
-                } else {
-                    rgb(BG_SURFACE)
-                })
-                .text_color(if active {
-                    rgb(TEXT_PRIMARY)
-                } else {
-                    rgb(TEXT_MUTED)
-                })
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.grid_size = target;
-                    cx.notify();
-                }))
-                .child(label)
-        };
+        let total_photos = self.photos.len();
+        let card_w = self.thumb_card_width;
+        let thumb_h = self.thumb_height();
+        let thumb_fill = self.thumb_fill;
 
         let grid_width_cell = self.grid_width.clone();
         let grid = div()
@@ -5638,8 +6871,8 @@ impl PhotoApp {
             .w_full()
             .overflow_y_scroll()
             .relative()
-            .p_3()
-            .bg(rgb(BG_CANVAS))
+            .p_3p5()
+            .bg(rgb(0x1b1b1d))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -5658,7 +6891,7 @@ impl PhotoApp {
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .gap_3()
+                    .gap(px(14.0))
                     .children(visible.iter().copied().map(|idx| {
                         let entry = &self.photos[idx];
                         let is_selected = self.selected_indices.contains(&idx);
@@ -5674,6 +6907,7 @@ impl PhotoApp {
                             .get(&entry.path)
                             .map(|e| !e.is_identity())
                             .unwrap_or(false);
+                        let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
                         let sim_badge = if self.sort_field == SortField::Similarity {
                             if self.similarity_ref.as_ref() == Some(&entry.path) {
                                 Some(("REF".to_string(), true))
@@ -5692,28 +6926,28 @@ impl PhotoApp {
                             .w(px(card_w))
                             .flex()
                             .flex_col()
+                            .gap(px(5.0))
+                            .p(px(4.0))
                             .rounded_md()
-                            .overflow_hidden()
                             .bg(if is_selected {
-                                rgb(0x222c3d)
+                                rgb(0x232d3f)
                             } else {
-                                rgb(BG_CARD)
+                                rgb(0x1b1b1d)
                             })
-                            .border_2()
-                            .border_color(if is_primary {
-                                rgb(ACCENT_BLUE)
-                            } else if is_selected {
-                                rgb(0x60a5fa)
-                            } else {
-                                rgb(0x28282d)
+                            .hover(|s| {
+                                s.bg(if is_selected {
+                                    rgb(0x283449)
+                                } else {
+                                    rgb(0x232327)
+                                })
                             })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
                                     app.active_input = None;
                                     app.context_menu = None;
+                                    app.toolbar_popover = ToolbarPopover::None;
                                     let cmd = ev.modifiers.platform || ev.modifiers.control;
                                     let shift = ev.modifiers.shift;
                                     if ev.click_count >= 2 && !cmd && !shift {
@@ -5726,6 +6960,7 @@ impl PhotoApp {
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    app.toolbar_popover = ToolbarPopover::None;
                                     app.open_photo_context_menu(idx, ev.position, window, cx);
                                 }),
                             )
@@ -5734,7 +6969,17 @@ impl PhotoApp {
                                 div()
                                     .w_full()
                                     .h(px(thumb_h))
+                                    .rounded_sm()
+                                    .overflow_hidden()
                                     .bg(rgb(0x111113))
+                                    .border_2()
+                                    .border_color(if is_primary {
+                                        rgb(ACCENT_BLUE)
+                                    } else if is_selected {
+                                        rgb(0x60a5fa)
+                                    } else {
+                                        rgb(0x1b1b1d)
+                                    })
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -5742,7 +6987,11 @@ impl PhotoApp {
                                     .child(match thumb {
                                         Some(t) => img(t.image.clone())
                                             .size_full()
-                                            .object_fit(ObjectFit::Contain)
+                                            .object_fit(if thumb_fill {
+                                                ObjectFit::Cover
+                                            } else {
+                                                ObjectFit::Contain
+                                            })
                                             .into_any_element(),
                                         None => div()
                                             .text_xs()
@@ -5756,59 +7005,81 @@ impl PhotoApp {
                                             )
                                             .into_any_element(),
                                     })
-                                    // Top-left format badge
+                                    // Optional top-left format badge
+                                    .when(self.show_format_badge, |box_el| {
+                                        box_el.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(5.0))
+                                                .left(px(5.0))
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(if entry.is_raw {
+                                                    rgba(0xd98a36d8)
+                                                } else {
+                                                    rgba(0x28282dc8)
+                                                })
+                                                .text_color(rgb(0xffffff))
+                                                .text_xs()
+                                                .child(entry.extension.clone()),
+                                        )
+                                    })
+                                    // Top-right status badges (Blue Uploaded Check + Orange IPTC + Purple Edited!)
                                     .child(
                                         div()
                                             .absolute()
                                             .top(px(5.0))
-                                            .left(px(5.0))
-                                            .px_1p5()
-                                            .py(px(1.0))
-                                            .rounded_sm()
-                                            .bg(if entry.is_raw {
-                                                rgba(0xd98a36d8)
-                                            } else {
-                                                rgba(0x28282dc8)
-                                            })
-                                            .text_color(rgb(0xffffff))
-                                            .text_xs()
-                                            .child(entry.extension.clone()),
-                                    )
-                                    // Top-right status badges (matching orange IPTC + green edit badges!)
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top(px(6.0))
-                                            .right(px(6.0))
+                                            .right(px(5.0))
                                             .flex()
                                             .flex_col()
-                                            .gap_1()
+                                            .gap(px(4.0))
+                                            .when(is_uploaded, |col| {
+                                                col.child(
+                                                    div()
+                                                        .size(px(18.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(ACCENT_BLUE))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(icons::icon(
+                                                            icons::CHECK,
+                                                            11.0,
+                                                            0xffffff,
+                                                        )),
+                                                )
+                                            })
                                             .when(has_meta, |col| {
                                                 col.child(
                                                     div()
-                                                        .size(px(16.0))
+                                                        .size(px(18.0))
                                                         .rounded_full()
                                                         .bg(rgb(ACCENT_ORANGE))
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .text_xs()
-                                                        .text_color(rgb(0x111111))
-                                                        .child("≡"),
+                                                        .child(icons::icon(
+                                                            icons::LINES_BADGE,
+                                                            11.0,
+                                                            0xffffff,
+                                                        )),
                                                 )
                                             })
                                             .when(is_edited, |col| {
                                                 col.child(
                                                     div()
-                                                        .size(px(16.0))
+                                                        .size(px(18.0))
                                                         .rounded_full()
-                                                        .bg(rgb(ACCENT_GREEN))
+                                                        .bg(rgb(0xd946ef))
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .text_xs()
-                                                        .text_color(rgb(0xffffff))
-                                                        .child("✎"),
+                                                        .child(icons::icon(
+                                                            icons::EDIT_SPARK,
+                                                            11.0,
+                                                            0xffffff,
+                                                        )),
                                                 )
                                             }),
                                     )
@@ -5832,188 +7103,234 @@ impl PhotoApp {
                                         )
                                     }),
                             )
-                            // Filename + Stars + Color Pill footer
+                            // Centered Filename + Stars + Color Pill footer (matching Screenshot 2)
                             .child(
                                 div()
-                                    .px_2()
-                                    .py_1p5()
+                                    .px_1()
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .child(entry.file_name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .h(px(14.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(1.0))
-                                                    .children((1u8..=5).map(|s| {
-                                                        let lit = rating >= s;
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(if lit {
-                                                                rgb(ACCENT_STAR)
-                                                            } else {
-                                                                rgb(0x3a3a42)
-                                                            })
-                                                            .child("★")
-                                                    })),
-                                            )
-                                            .when(color_label != ColorLabel::None, |row| {
-                                                row.child(
+                                    .gap(px(3.0))
+                                    .when(self.show_filename, |col| {
+                                        col.child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .justify_center()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(entry.file_name.clone()),
+                                        )
+                                    })
+                                    .when(rating > 0 || color_label != ColorLabel::None, |col| {
+                                        col.child(
+                                            div()
+                                                .h(px(14.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
                                                     div()
-                                                        .w(px(28.0))
-                                                        .h(px(8.0))
-                                                        .rounded_sm()
-                                                        .bg(rgb(color_label.rgb_hex())),
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(1.0))
+                                                        .children((1u8..=rating).map(|_| {
+                                                            icons::icon(
+                                                                icons::STAR_FILLED,
+                                                                11.0,
+                                                                ACCENT_STAR,
+                                                            )
+                                                        })),
                                                 )
-                                            }),
-                                    ),
+                                                .when(color_label != ColorLabel::None, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .w(px(38.0))
+                                                            .h(px(9.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(color_label.rgb_hex())),
+                                                    )
+                                                }),
+                                        )
+                                    }),
                             )
                     })),
             );
+
+        // Unified Bottom Footer matching Screenshot 1 & 2 ("2 of 18 images (i)" + Continuous Thumbnail Slider)
+        let count_text = if visible.len() == total_photos {
+            format!("{total_photos} images")
+        } else {
+            format!("{} of {total_photos} images", visible.len())
+        };
+        let total_faces = self.face_db.detections.len();
+        let active_groups = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored)
+            .count();
+        let face_summary = if total_faces > 0 {
+            Some(format!("{total_faces} faces in {active_groups} groups"))
+        } else {
+            None
+        };
+        let slider_ratio = ((self.thumb_card_width - THUMB_WIDTH_MIN)
+            / (THUMB_WIDTH_MAX - THUMB_WIDTH_MIN))
+            .clamp(0.0, 1.0);
+        let slider_bounds_cell = self.thumb_slider_bounds.clone();
 
         let footer = div()
             .h(px(30.0))
             .w_full()
             .px_3()
-            .bg(rgb(BG_SURFACE))
+            .bg(rgb(0x1b1b1e))
             .border_t_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(0x2d2d33))
             .flex()
             .items_center()
             .justify_between()
+            .gap_3()
             .text_xs()
+            // Left: image count + face summary + (i) + active status/clear-filters
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2p5()
+                    .overflow_hidden()
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(format!(
-                        "{} images  •  {} selected",
-                        visible.len(),
-                        self.selected_indices.len()
-                    ))
+                    .child(div().whitespace_nowrap().child(count_text))
+                    .when_some(face_summary, |row, fs| {
+                        row.child(
+                            div()
+                                .text_color(rgb(TEXT_MUTED))
+                                .whitespace_nowrap()
+                                .child(fs),
+                        )
+                    })
                     .child(
                         div()
-                            .id("btn-sel-all")
-                            .text_color(rgb(ACCENT_BLUE))
+                            .id("btn-bottom-info")
                             .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.select_all_visible(window, cx);
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_shortcuts_help = !app.show_shortcuts_help;
+                                cx.notify();
                             }))
-                            .child("Select All"),
+                            .child(icons::icon(icons::INFO_CIRCLE, 12.5, TEXT_MUTED)),
                     )
-                    .when(
-                        self.filter_color.is_some()
-                            || self.filter_min_rating > 0
-                            || self.filter_face_cluster.is_some()
-                            || self.quick_filter != QuickFilter::All
-                            || !self.search_input.value.is_empty(),
-                        |row| {
-                            row.child(
-                                div()
-                                    .id("btn-clear-filters")
-                                    .text_color(rgb(ACCENT_ORANGE))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.filter_color = None;
-                                        app.filter_min_rating = 0;
-                                        app.filter_face_cluster = None;
-                                        app.quick_filter = QuickFilter::All;
-                                        app.search_input.clear();
-                                        cx.notify();
-                                    }))
-                                    .child("Clear Filters"),
-                            )
-                        },
+                    .when(self.selected_indices.len() > 1, |row| {
+                        row.child(
+                            div()
+                                .text_color(rgb(0x93c5fd))
+                                .whitespace_nowrap()
+                                .child(format!("{} selected", self.selected_indices.len())),
+                        )
+                    })
+                    .when(self.has_active_filters(), |row| {
+                        row.child(
+                            div()
+                                .id("btn-clear-filters")
+                                .text_color(rgb(ACCENT_ORANGE))
+                                .cursor_pointer()
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.clear_all_filters(cx);
+                                }))
+                                .child("Clear Filters"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_color(rgb(TEXT_MUTED))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(self.status_message.clone()),
                     ),
             )
+            // Right: Continuous draggable Thumbnail Size Slider (matching screenshots)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .flex_shrink_0()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .children(QuickFilter::ALL.into_iter().map(|qf| {
-                                let active = self.quick_filter == qf;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!("qf-{qf:?}"))))
-                                    .px_1p5()
-                                    .py(px(1.0))
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .bg(if active {
-                                        rgb(0x23385c)
-                                    } else {
-                                        rgb(BG_SURFACE)
-                                    })
-                                    .text_color(if active {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.quick_filter = qf;
-                                        cx.notify();
-                                    }))
-                                    .child(qf.label())
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("btn-find-similar")
-                            .px_2()
-                            .py(px(1.0))
-                            .rounded_sm()
+                            .id("btn-grid-smaller")
                             .cursor_pointer()
-                            .bg(if self.sort_field == SortField::Similarity {
-                                rgb(0x23385c)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.sort_field == SortField::Similarity {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .text_color(if self.sort_field == SortField::Similarity {
-                                rgb(0x93c5fd)
-                            } else {
-                                rgb(TEXT_SECONDARY)
-                            })
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.activate_similarity_sort(window, cx);
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.thumb_card_width = (app.thumb_card_width - 28.0)
+                                    .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
+                                cx.notify();
                             }))
-                            .child("≈ Similar"),
+                            .child(icons::icon(icons::GRID_SMALL, 12.0, TEXT_MUTED)),
                     )
                     .child(
                         div()
+                            .id("thumb-size-slider")
+                            .w(px(116.0))
+                            .h(px(18.0))
+                            .relative()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .child(div().text_color(rgb(TEXT_MUTED)).mr_1().child("Size:"))
-                            .child(size_btn("gs-s", "S", GridSize::Small, cx))
-                            .child(size_btn("gs-m", "M", GridSize::Medium, cx))
-                            .child(size_btn("gs-l", "L", GridSize::Large, cx)),
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                    app.thumb_slider_dragging = true;
+                                    app.apply_thumb_slider_pointer(ev.position.x, cx);
+                                }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        slider_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            // Track background
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(4.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x3a3a42))
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(slider_ratio))
+                                            .bg(rgb(ACCENT_BLUE)),
+                                    ),
+                            )
+                            // Circular white thumb
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(relative(slider_ratio))
+                                    .ml(px(-6.0))
+                                    .size(px(12.0))
+                                    .rounded_full()
+                                    .bg(rgb(0xf4f4f8))
+                                    .border_1()
+                                    .border_color(rgb(0x27272f)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("btn-grid-larger")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.thumb_card_width = (app.thumb_card_width + 28.0)
+                                    .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::GRID_LARGE, 12.0, TEXT_MUTED)),
                     ),
             );
 
@@ -6034,6 +7351,24 @@ impl PhotoApp {
     // -------------------------------------------------------------------------
 
     fn render_metadata_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.primary_index.is_none() || self.photos.is_empty() {
+            return div()
+                .id("metadata-inspector-empty")
+                .w(px(332.0))
+                .h_full()
+                .flex_shrink_0()
+                .bg(rgb(0x1b1b1e))
+                .border_l_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(TEXT_MUTED))
+                .child("No image selected")
+                .into_any_element();
+        }
+
         let sel_count = self.selected_indices.len();
         let primary_meta = self
             .primary_index
@@ -6073,6 +7408,12 @@ impl PhotoApp {
                 })
         };
 
+        let uploaded_dest = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .and_then(|e| self.uploaded_tracker.last_destination(&e.file_name))
+            .map(str::to_string);
+
         div()
             .id("metadata-inspector")
             .w(px(332.0))
@@ -6086,6 +7427,24 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap_2()
+            .when_some(uploaded_dest, |col, dest_name| {
+                col.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(0x1b2d4a))
+                        .border_1()
+                        .border_color(rgb(ACCENT_BLUE))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(rgb(0xbfdbfe))
+                        .child(icons::icon(icons::CHECK, 11.0, 0x60a5fa))
+                        .child(format!("Delivered to {dest_name}")),
+                )
+            })
             // Top bar: Star rating + Color label dots
             .child(
                 div()
@@ -6685,6 +8044,7 @@ impl PhotoApp {
                         cx,
                     ))),
             )
+            .into_any_element()
     }
 
     // -------------------------------------------------------------------------
@@ -9923,6 +11283,828 @@ impl PhotoApp {
                     )
                     .into_any_element()
             }),
+            ActiveDrawer::Ingest => Some({
+                let mut preview_cfg = self.ingest_config.clone();
+                preview_cfg.subfolder_pattern = self.ingest_subfolder_buf.value.clone();
+                preview_cfg.rename_pattern = self.ingest_rename_buf.value.clone();
+                preview_cfg.start_sequence = self
+                    .ingest_start_seq_buf
+                    .value
+                    .trim()
+                    .parse::<usize>()
+                    .unwrap_or(1)
+                    .max(1);
+                let resolved_dest = resolve_ingest_dest_dir(&preview_cfg, &self.custom_vars);
+                let src_display = if self.ingest_config.source_dir.as_os_str().is_empty() {
+                    "No source card / folder selected".to_string()
+                } else {
+                    self.ingest_config.source_dir.display().to_string()
+                };
+                let src_count = self.ingest_sources.len();
+                let current_tpl = self.ingest_config.template_name.clone();
+
+                div()
+                    .id("drawer-ingest")
+                    .w(px(336.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_l_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::INGEST, 15.0, ACCENT_BLUE))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Ingest / Import Photos"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-close-ingest")
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer = ActiveDrawer::None;
+                                        cx.notify();
+                                    }))
+                                    .child("Close"),
+                            ),
+                    )
+                    // Source picker + mounted volumes quick buttons
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Source Card / Folder"),
+                            )
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(src_display),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-ingest-pick-src")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.pick_ingest_source(window, cx);
+                                            }))
+                                            .child("Browse..."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if src_count > 0 {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .child(if src_count > 0 {
+                                        format!("{src_count} supported photo(s) detected")
+                                    } else {
+                                        "Supports DCIM camera cards & nested RAW/JPEG/JXL folders"
+                                            .to_string()
+                                    }),
+                            ),
+                    )
+                    // Destination root + subfolder template
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Destination Root"),
+                            )
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(self.ingest_config.dest_root.display().to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-ingest-pick-dst")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.pick_ingest_dest(window, cx);
+                                            }))
+                                            .child("Browse..."),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Subfolder Template (supports {date:...}, {event})"),
+                            )
+                            .child(self.render_text_box(
+                                InputFieldId::IngestSubfolder,
+                                &self.ingest_subfolder_buf,
+                                "{date:YYYY-MM-DD}_{event}",
+                                false,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(format!("→ {}", resolved_dest.display())),
+                            ),
+                    )
+                    // Rename on ingest
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Rename Pattern (blank = keep original filename)"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1p5()
+                                    .child(div().flex_1().child(self.render_text_box(
+                                        InputFieldId::IngestRenamePattern,
+                                        &self.ingest_rename_buf,
+                                        "{dateCaptured:YYYYMMDD}_{seq:3}",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().w(px(58.0)).child(self.render_text_box(
+                                        InputFieldId::IngestStartSeq,
+                                        &self.ingest_start_seq_buf,
+                                        "1",
+                                        false,
+                                        cx,
+                                    ))),
+                            ),
+                    )
+                    // Options: Mode (Copy/Move), Recursive, Skip duplicates
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("btn-ingest-mode")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.mode = match app.ingest_config.mode {
+                                            IngestMode::Copy => IngestMode::Move,
+                                            IngestMode::Move => IngestMode::Copy,
+                                        };
+                                        cx.notify();
+                                    }))
+                                    .child(format!("Mode: {}", self.ingest_config.mode.label())),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-ingest-rec")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.recursive {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.recursive {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.ingest_config.recursive = !app.ingest_config.recursive;
+                                        if !app.ingest_config.source_dir.as_os_str().is_empty() {
+                                            let d = app.ingest_config.source_dir.clone();
+                                            app.set_ingest_source(d, window, cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child("Recursive"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-ingest-dedup")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.skip_duplicates {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.skip_duplicates {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.skip_duplicates =
+                                            !app.ingest_config.skip_duplicates;
+                                        cx.notify();
+                                    }))
+                                    .child("Skip Duplicates"),
+                            ),
+                    )
+                    // Metadata template to stamp on ingest
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Apply Metadata Template on Ingest"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("ing-tpl-none")
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .bg(if current_tpl.is_none() {
+                                                rgb(0x1f3254)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if current_tpl.is_none() {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.ingest_config.template_name = None;
+                                                cx.notify();
+                                            }))
+                                            .child("None"),
+                                    )
+                                    .children(self.templates.iter().enumerate().map(|(i, tpl)| {
+                                        let active =
+                                            current_tpl.as_deref() == Some(tpl.name.as_str());
+                                        let name = tpl.name.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "ing-tpl-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .bg(if active {
+                                                rgb(0x1f3254)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.ingest_config.template_name =
+                                                    Some(name.clone());
+                                                cx.notify();
+                                            }))
+                                            .child(tpl.name.clone())
+                                    })),
+                            ),
+                    )
+                    // Execute CTA
+                    .child(
+                        div()
+                            .id("btn-exec-ingest")
+                            .mt_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(if src_count > 0 && !self.is_ingesting {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if src_count > 0 && !self.is_ingesting {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .flex()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.execute_ingest(window, cx);
+                            }))
+                            .child(if self.is_ingesting {
+                                "Ingesting...".to_string()
+                            } else if src_count > 0 {
+                                format!(
+                                    "{} {src_count} Photo(s) & Open Folder",
+                                    if self.ingest_config.mode == IngestMode::Copy {
+                                        "Copy"
+                                    } else {
+                                        "Move"
+                                    }
+                                )
+                            } else {
+                                "Select Source Folder to Ingest".to_string()
+                            }),
+                    )
+                    .into_any_element()
+            }),
+            ActiveDrawer::Upload => Some({
+                let active_dest = self.active_upload_destination();
+                let is_local = active_dest.protocol == UploadProtocol::LocalFolder;
+                let sel_count = self
+                    .selected_indices
+                    .len()
+                    .max(usize::from(self.primary_index.is_some()));
+                let sel_metas: Vec<&PhotoMetadata> = self
+                    .selected_indices
+                    .iter()
+                    .filter_map(|&idx| self.photos.get(idx))
+                    .filter_map(|e| self.metadata_map.get(&e.path))
+                    .collect();
+                let req_report = check_required_fields(sel_metas);
+
+                div()
+                    .id("drawer-upload")
+                    .w(px(336.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_l_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::UPLOAD, 15.0, ACCENT_BLUE))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Upload & Delivery"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-close-upload")
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer = ActiveDrawer::None;
+                                        cx.notify();
+                                    }))
+                                    .child("Close"),
+                            ),
+                    )
+                    // Saved destination pills
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child("Destinations"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-add-upload-dest")
+                                            .text_xs()
+                                            .text_color(rgb(ACCENT_BLUE))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.sync_upload_from_inputs();
+                                                let mut d = UploadDestination::default();
+                                                d.name = format!(
+                                                    "Destination {}",
+                                                    app.upload_destinations.len() + 1
+                                                );
+                                                app.upload_destinations.push(d);
+                                                let idx = app.upload_destinations.len() - 1;
+                                                app.select_upload_destination(idx);
+                                                save_upload_destinations(&app.upload_destinations);
+                                                cx.notify();
+                                            }))
+                                            .child("+ New"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(self.upload_destinations.iter().enumerate().map(
+                                        |(i, dest)| {
+                                            let active = i == self.upload_dest_index;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "up-dest-{i}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .text_xs()
+                                                .cursor_pointer()
+                                                .bg(if active {
+                                                    rgb(0x1f3254)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.sync_upload_from_inputs();
+                                                    app.select_upload_destination(i);
+                                                    cx.notify();
+                                                }))
+                                                .child(dest.name.clone())
+                                        },
+                                    )),
+                            ),
+                    )
+                    // Protocol selector
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(UploadProtocol::ALL.into_iter().map(|proto| {
+                                let active = active_dest.protocol == proto;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "up-proto-{proto:?}"
+                                    ))))
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if let Some(d) = app
+                                            .upload_destinations
+                                            .get_mut(app.upload_dest_index)
+                                        {
+                                            d.protocol = proto;
+                                            save_upload_destinations(&app.upload_destinations);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(proto.label())
+                            })),
+                    )
+                    // Name & Target fields
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Name"))
+                            .child(self.render_text_box(
+                                InputFieldId::UploadDestName,
+                                &self.upload_dest_name_buf,
+                                "Destination name",
+                                false,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
+                                        if is_local {
+                                            "Destination Folder Path"
+                                        } else {
+                                            "Host / Remote Path (host/dir)"
+                                        },
+                                    ))
+                                    .when(is_local, |row| {
+                                        row.child(
+                                            div()
+                                                .id("btn-up-browse")
+                                                .text_xs()
+                                                .text_color(rgb(ACCENT_BLUE))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.pick_upload_local_folder(window, cx);
+                                                }))
+                                                .child("Browse..."),
+                                        )
+                                    }),
+                            )
+                            .child(self.render_text_box(
+                                InputFieldId::UploadTarget,
+                                &self.upload_target_buf,
+                                if is_local {
+                                    "~/Pictures/Uploaded"
+                                } else {
+                                    "ftp.agency.com/incoming"
+                                },
+                                false,
+                                cx,
+                            )),
+                    )
+                    .when(!is_local, |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("Username"),
+                                        )
+                                        .child(self.render_text_box(
+                                            InputFieldId::UploadUsername,
+                                            &self.upload_username_buf,
+                                            "user",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("Password / $ENV"),
+                                        )
+                                        .child(self.render_text_box(
+                                            InputFieldId::UploadPassword,
+                                            &self.upload_password_buf,
+                                            "$FTP_PASS",
+                                            false,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                    })
+                    // Export-before-upload toggle
+                    .child(
+                        div()
+                            .id("btn-up-export-toggle")
+                            .px_2()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(if active_dest.export_before_upload {
+                                rgb(0x1f3254)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if active_dest.export_before_upload {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                if let Some(d) =
+                                    app.upload_destinations.get_mut(app.upload_dest_index)
+                                {
+                                    d.export_before_upload = !d.export_before_upload;
+                                    save_upload_destinations(&app.upload_destinations);
+                                }
+                                cx.notify();
+                            }))
+                            .child(if active_dest.export_before_upload {
+                                format!(
+                                    "✓ Render with Export Preset ({}) before upload",
+                                    self.export_preset.name
+                                )
+                            } else {
+                                "Upload original files directly (no re-encode)".to_string()
+                            }),
+                    )
+                    .when(req_report.has_warnings(), |col| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x3a2a14))
+                                .border_1()
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .text_xs()
+                                .text_color(rgb(0xfcd34d))
+                                .child(format!("Editorial check: {}", req_report.summary_line())),
+                        )
+                    })
+                    // Upload CTA
+                    .child(
+                        div()
+                            .id("btn-exec-upload")
+                            .mt_1()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(if sel_count > 0 && !self.is_uploading {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if sel_count > 0 && !self.is_uploading {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .flex()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.execute_upload_selection(window, cx);
+                            }))
+                            .child(if self.is_uploading {
+                                "Uploading...".to_string()
+                            } else if sel_count > 1 {
+                                format!("Upload {sel_count} Selected Photos")
+                            } else if sel_count == 1 {
+                                "Upload Selected Photo".to_string()
+                            } else {
+                                "Select Photos to Upload".to_string()
+                            }),
+                    )
+                    .into_any_element()
+            }),
         }
     }
 
@@ -10317,6 +12499,23 @@ impl PhotoApp {
                                 cx.notify();
                             })),
                         )
+                        .child(
+                            menu_row(
+                                "ctx-upload",
+                                if sel_count > 1 {
+                                    format!("Upload / Deliver ({sel_count})...")
+                                } else {
+                                    "Upload / Deliver...".to_string()
+                                },
+                                "U",
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.context_menu = None;
+                                app.active_drawer = ActiveDrawer::Upload;
+                                cx.notify();
+                            })),
+                        )
                         .child(sep())
                         .child(
                             menu_row(
@@ -10514,11 +12713,270 @@ impl Render for PhotoApp {
             .flex_col()
             .bg(rgb(BG_CANVAS))
             .text_color(rgb(TEXT_PRIMARY))
+            // Native macOS / Cross-Platform Application Menu Bar Actions
+            .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
+                app.open_folder_picker(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LoadDemo, window, cx| {
+                app.load_demo_samples(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::RefreshFolder, window, cx| {
+                if let Some(dir) = app.current_dir.clone() {
+                    app.load_directory(dir, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleIngest, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Ingest {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Ingest
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleExport, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Export {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Export
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::QuickExport, window, cx| {
+                app.export_selected_photo(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleUpload, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Upload {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Upload
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleRename, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Rename {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Rename
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::MoveToTrash, window, cx| {
+                app.trash_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Undo, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.undo_edit(window, cx);
+                } else {
+                    app.undo_trash(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Redo, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.redo_edit(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SelectAll, window, cx| {
+                app.select_all_visible(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::DeselectOthers, window, cx| {
+                app.deselect_others(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyMetadata, _, cx| {
+                app.copied_metadata = Some(app.form.to_snapshot_metadata());
+                app.status_message = "Copied IPTC metadata".to_string();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::PasteMetadata, _, cx| {
+                if let Some(m) = app.copied_metadata.clone() {
+                    app.form.load_from(&m);
+                    app.form.dirty = true;
+                    app.apply_form_to_selection(false, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyEdits, _, cx| {
+                app.copy_edits_from_selection(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::PasteEdits, window, cx| {
+                app.paste_edits_to_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyImagePaths, _, cx| {
+                app.copy_selected_image_paths(false, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::AutoTone, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.apply_auto_tone(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ResetEdits, window, cx| {
+                if app.mode == ViewMode::Edit && app.editing_path.is_some() {
+                    app.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
+                    app.status_message = "Reset edits to default".to_string();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewBrowser, _, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.persist_current_edits_to_xmp();
+                }
+                app.mode = ViewMode::Browser;
+                app.reset_zoom_pan();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewLoupe, window, cx| {
+                if let Some(idx) = app
+                    .primary_index
+                    .or_else(|| app.visible_indices().first().copied())
+                {
+                    app.open_in_loupe(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewCompare, window, cx| {
+                app.open_in_compare(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewEdit, window, cx| {
+                if let Some(idx) = app
+                    .primary_index
+                    .or_else(|| app.visible_indices().first().copied())
+                {
+                    app.reset_zoom_pan();
+                    app.open_in_editor(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleSidebar, _, cx| {
+                app.show_sidebar = !app.show_sidebar;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleInspector, _, cx| {
+                app.show_inspector = !app.show_inspector;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleFaceBar, _, cx| {
+                app.show_face_bar = !app.show_face_bar;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SortBySimilarity, window, cx| {
+                app.activate_similarity_sort(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ClearFilters, _, cx| {
+                app.clear_all_filters(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate0, window, cx| {
+                app.set_rating_for_selection(0, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate1, window, cx| {
+                app.set_rating_for_selection(1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate2, window, cx| {
+                app.set_rating_for_selection(2, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate3, window, cx| {
+                app.set_rating_for_selection(3, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate4, window, cx| {
+                app.set_rating_for_selection(4, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate5, window, cx| {
+                app.set_rating_for_selection(5, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelNone, window, cx| {
+                app.set_color_for_selection(ColorLabel::None, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelRed, window, cx| {
+                app.set_color_for_selection(ColorLabel::Red, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelOrange, window, cx| {
+                app.set_color_for_selection(ColorLabel::Orange, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelYellow, window, cx| {
+                app.set_color_for_selection(ColorLabel::Yellow, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelGreen, window, cx| {
+                app.set_color_for_selection(ColorLabel::Green, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelCyan, window, cx| {
+                app.set_color_for_selection(ColorLabel::Cyan, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelBlue, window, cx| {
+                app.set_color_for_selection(ColorLabel::Blue, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelPurple, window, cx| {
+                app.set_color_for_selection(ColorLabel::Purple, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelPink, window, cx| {
+                app.set_color_for_selection(ColorLabel::Pink, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelGray, window, cx| {
+                app.set_color_for_selection(ColorLabel::Gray, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleAutoAdvance, _, cx| {
+                app.auto_advance = !app.auto_advance;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SaveMetadata, _, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.persist_current_edits_to_xmp();
+                    app.status_message = "Saved edits to photo's XMP".to_string();
+                    cx.notify();
+                } else {
+                    app.apply_form_to_selection(false, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::SaveAndExpandMetadata, _, cx| {
+                    app.apply_form_to_selection(true, cx);
+                }),
+            )
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleVariables, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Variables {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Variables
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTemplates, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Templates {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Templates
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleKeywords, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Keywords
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ScanFaces, window, cx| {
+                app.show_face_bar = true;
+                app.scan_faces_in_folder(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ApplyFaces, _, cx| {
+                app.apply_named_faces_to_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ShowShortcuts, _, cx| {
+                app.show_shortcuts_help = !app.show_shortcuts_help;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_, _: &menu_actions::MinimizeWindow, window, _| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_, _: &menu_actions::ZoomWindow, window, _| {
+                window.zoom_window();
+            }))
             .on_key_down(cx.listener(|app, ev, window, cx| {
                 app.handle_key_down(ev, window, cx);
             }))
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
-                if let Some(drag) = app.active_drag.clone() {
+                if app.thumb_slider_dragging {
+                    if ev.dragging() {
+                        app.apply_thumb_slider_pointer(ev.position.x, cx);
+                    } else {
+                        app.thumb_slider_dragging = false;
+                    }
+                } else if let Some(drag) = app.active_drag.clone() {
                     if ev.dragging() {
                         app.apply_slider_pointer(
                             drag.param,
@@ -10564,6 +13022,7 @@ impl Render for PhotoApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|app, _ev: &MouseUpEvent, window, cx| {
+                    app.thumb_slider_dragging = false;
                     app.pan_drag_start = None;
                     if app.redact_drag_start.is_some() {
                         app.commit_redact_drag(window, cx);
@@ -10605,7 +13064,10 @@ impl Render for PhotoApp {
                         })
                     }),
             )
-            .child(self.render_status_bar())
+            .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
+                col.child(self.render_status_bar())
+            })
+            .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
     }

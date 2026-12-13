@@ -67,6 +67,8 @@ pub enum ShortcutAction {
     ToggleKeywordsDrawer,
     ToggleRenameDrawer,
     ToggleExportDrawer,
+    ToggleIngestDrawer,
+    ToggleUploadDrawer,
     ApplyTemplateSlot(usize),
 
     // Editing, geometry, zoom & export
@@ -141,6 +143,8 @@ pub fn resolve_shortcut(
             ("q", false) => Some(ShortcutAction::Quit),
             ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
             ("e", true) => Some(ShortcutAction::ExportSelection),
+            ("i", true) => Some(ShortcutAction::ToggleIngestDrawer),
+            ("u", false) => Some(ShortcutAction::ToggleUploadDrawer),
             ("r", false) => Some(ShortcutAction::RefreshFolder),
             ("r", true) => Some(ShortcutAction::ToggleRenameDrawer),
             ("1", false) => Some(ShortcutAction::ApplyTemplateSlot(0)),
@@ -273,6 +277,7 @@ pub fn resolve_shortcut(
             "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
             "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
             "e" => return Some(ShortcutAction::ToggleExportDrawer),
+            "u" => return Some(ShortcutAction::ToggleUploadDrawer),
             "f2" => return Some(ShortcutAction::ToggleRenameDrawer),
 
             // Panels, sorting & folder
@@ -494,6 +499,14 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "S / Shift+S / Shift+V",
                 description: "Cycle Sort / Reverse order / Sort by Similarity",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + I",
+                description: "Open Photo Ingest / Import from folder or card",
+            },
+            ShortcutDoc {
+                keys: "U / Cmd/Ctrl + U",
+                description: "Open Upload & Delivery Queue (Local / FTP / FTPS / SFTP)",
             },
             ShortcutDoc {
                 keys: "O / Cmd/Ctrl + R",

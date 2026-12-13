@@ -1902,28 +1902,33 @@ impl PrecomputedParams {
     }
 }
 
+/// Evaluate the 5-point Catmull-Rom tone curve at normalized input `x` in `0.0..=1.0`.
+pub fn eval_tone_curve(points: &[f32; 5], x: f32) -> f32 {
+    let seg_f = (x.clamp(0.0, 1.0) * 4.0).clamp(0.0, 3.9999);
+    let seg = seg_f as usize;
+    let t = seg_f - seg as f32;
+
+    let p0 = points[seg.saturating_sub(1)];
+    let p1 = points[seg];
+    let p2 = points[(seg + 1).min(4)];
+    let p3 = points[(seg + 2).min(4)];
+
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let y = 0.5
+        * ((2.0 * p1)
+            + (-p0 + p2) * t
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+    y.clamp(0.0, 1.0)
+}
+
 fn build_tone_curve_lut(points: &[f32; 5]) -> [u8; 256] {
     let mut lut = [0u8; 256];
     for (i, slot) in lut.iter_mut().enumerate() {
         let x = i as f32 / 255.0;
-        let seg_f = (x * 4.0).clamp(0.0, 3.9999);
-        let seg = seg_f as usize;
-        let t = seg_f - seg as f32;
-
-        // Smooth Hermite / Catmull-Rom interpolation across the 5 control points
-        let p0 = points[seg.saturating_sub(1)];
-        let p1 = points[seg];
-        let p2 = points[(seg + 1).min(4)];
-        let p3 = points[(seg + 2).min(4)];
-
-        let t2 = t * t;
-        let t3 = t2 * t;
-        let y = 0.5
-            * ((2.0 * p1)
-                + (-p0 + p2) * t
-                + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
-        *slot = (y.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let y = eval_tone_curve(points, x);
+        *slot = (y * 255.0).round() as u8;
     }
     lut
 }

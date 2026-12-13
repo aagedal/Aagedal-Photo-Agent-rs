@@ -744,9 +744,91 @@ pub fn apply_structured_keyword(
     meta.has_saved_metadata = true;
 }
 
+/// Persistent workspace & browser display preferences stored in `app_config_dir()/settings.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WorkspaceSettings {
+    pub last_dir: Option<PathBuf>,
+    pub thumb_card_width: f32,
+    pub thumb_fill: bool,
+    pub show_filename: bool,
+    pub show_format_badge: bool,
+    pub show_sidebar: bool,
+    pub show_inspector: bool,
+    pub show_face_bar: bool,
+    pub show_sidebar_scopes: bool,
+    pub auto_advance: bool,
+    pub sort_field: String,
+    pub sort_ascending: bool,
+}
+
+impl Default for WorkspaceSettings {
+    fn default() -> Self {
+        Self {
+            last_dir: None,
+            thumb_card_width: 204.0,
+            thumb_fill: false,
+            show_filename: true,
+            show_format_badge: false,
+            show_sidebar: true,
+            show_inspector: true,
+            show_face_bar: true,
+            show_sidebar_scopes: false,
+            auto_advance: false,
+            sort_field: "name".to_string(),
+            sort_ascending: true,
+        }
+    }
+}
+
+pub fn load_workspace_settings() -> WorkspaceSettings {
+    let path = app_config_dir().join("settings.json");
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(settings) = serde_json::from_str::<WorkspaceSettings>(&text)
+    {
+        return settings;
+    }
+    WorkspaceSettings::default()
+}
+
+pub fn save_workspace_settings(settings: &WorkspaceSettings) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(settings) {
+        let _ = std::fs::write(dir.join("settings.json"), json);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_settings_roundtrip_and_defaults() {
+        let s = WorkspaceSettings {
+            last_dir: Some(PathBuf::from("/photos/2026-06-19")),
+            thumb_card_width: 260.0,
+            thumb_fill: true,
+            show_filename: false,
+            show_format_badge: true,
+            show_sidebar: false,
+            show_inspector: true,
+            show_face_bar: false,
+            show_sidebar_scopes: true,
+            auto_advance: true,
+            sort_field: "date".to_string(),
+            sort_ascending: false,
+        };
+        let json = serde_json::to_string_pretty(&s).unwrap();
+        let parsed: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, s);
+
+        // Partial JSON fills remaining fields with defaults
+        let partial: WorkspaceSettings = serde_json::from_str(r#"{"thumb_fill": true}"#).unwrap();
+        assert!(partial.thumb_fill);
+        assert!(partial.show_sidebar);
+        assert_eq!(partial.sort_field, "name");
+    }
 
     #[test]
     fn variable_expansion_handles_dates_people_camera_and_custom() {

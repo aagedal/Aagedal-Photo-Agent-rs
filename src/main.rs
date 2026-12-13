@@ -1,16 +1,24 @@
 mod app;
 mod decoder;
 mod edits;
+mod export;
 mod faces;
 mod metadata;
+mod rename;
 mod shortcuts;
+mod similarity;
 mod templates;
 mod trash;
 mod ui;
 
 use app::PhotoApp;
-use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions, px,
+    size,
+};
 use std::path::PathBuf;
+
+actions!(aagedal_photo_agent, [Quit]);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +39,18 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
+        cx.set_menus(vec![Menu {
+            name: "Aagedal Photo Agent".into(),
+            items: vec![MenuItem::action("Quit Aagedal Photo Agent", Quit)],
+            disabled: false,
+        }]);
+        cx.activate(true);
+
         let bounds = Bounds::centered(None, size(px(1480.0), px(920.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

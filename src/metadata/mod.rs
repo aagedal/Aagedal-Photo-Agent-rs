@@ -1,3 +1,4 @@
+pub mod cr3;
 pub mod exif;
 pub mod iptc;
 pub mod jpeg;
@@ -74,15 +75,19 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
             }
         }
         _ if is_raw_path(path) => {
-            if let Some(tech) = read_raw_technical(path) {
-                let fs_size = bundle.technical.file_size_bytes;
-                let fs_mod = bundle.technical.modified.clone();
+            let fs_size = bundle.technical.file_size_bytes;
+            let fs_mod = bundle.technical.modified.clone();
+            if cr3::is_cr3_path(path)
+                && let Some(parsed) = cr3::read_cr3_metadata(path)
+            {
+                bundle = parsed;
+            } else if let Some(tech) = read_raw_technical(path) {
                 bundle.technical = tech;
-                bundle.technical.file_size_bytes = fs_size;
-                bundle.technical.modified = fs_mod;
-                if bundle.metadata.date_created.is_none() {
-                    bundle.metadata.date_created = bundle.technical.captured.clone();
-                }
+            }
+            bundle.technical.file_size_bytes = fs_size;
+            bundle.technical.modified = fs_mod;
+            if bundle.metadata.date_created.is_none() {
+                bundle.metadata.date_created = bundle.technical.captured.clone();
             }
         }
         _ => {}
@@ -365,6 +370,13 @@ mod tests {
                 w: 0.8,
                 h: 0.9,
             },
+            redactions: vec![crate::edits::RedactRegion {
+                x: 0.25,
+                y: 0.15,
+                w: 0.18,
+                h: 0.22,
+                style: crate::edits::RedactStyle::Blur,
+            }],
         };
 
         let xml = xmp::serialize_xmp(&meta, Some(&edits));
@@ -395,6 +407,9 @@ mod tests {
         assert_eq!(rt_edits.rotation_quarter_turns, 1);
         assert!((rt_edits.crop.x - 0.1).abs() < 1e-3);
         assert!((rt_edits.crop.w - 0.8).abs() < 1e-3);
+        assert_eq!(rt_edits.redactions.len(), 1);
+        assert_eq!(rt_edits.redactions[0].style, crate::edits::RedactStyle::Blur);
+        assert!((rt_edits.redactions[0].x - 0.25).abs() < 1e-3);
     }
 
     #[test]

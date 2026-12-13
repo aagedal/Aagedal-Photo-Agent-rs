@@ -120,9 +120,159 @@ impl CropPreset {
     }
 }
 
+/// Visual style for a non-destructive privacy redaction region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RedactStyle {
+    #[default]
+    Mosaic,
+    Blur,
+    Blackout,
+}
+
+impl RedactStyle {
+    pub const ALL: [RedactStyle; 3] = [Self::Mosaic, Self::Blur, Self::Blackout];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mosaic => "Mosaic",
+            Self::Blur => "Blur",
+            Self::Blackout => "Blackout",
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Mosaic => "mosaic",
+            Self::Blur => "blur",
+            Self::Blackout => "blackout",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "blur" => Self::Blur,
+            "blackout" | "black" => Self::Blackout,
+            _ => Self::Mosaic,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Mosaic => Self::Blur,
+            Self::Blur => Self::Blackout,
+            Self::Blackout => Self::Mosaic,
+        }
+    }
+}
+
+/// Normalized non-destructive privacy redaction box (`0.0..=1.0`) in post-rotation image space.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RedactRegion {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub style: RedactStyle,
+}
+
+impl Default for RedactRegion {
+    fn default() -> Self {
+        Self {
+            x: 0.35,
+            y: 0.35,
+            w: 0.2,
+            h: 0.2,
+            style: RedactStyle::Mosaic,
+        }
+    }
+}
+
+impl RedactRegion {
+    pub fn sanitized(self) -> Self {
+        let x = self.x.clamp(0.0, 0.98);
+        let y = self.y.clamp(0.0, 0.98);
+        let w = self.w.clamp(0.02, 1.0 - x);
+        let h = self.h.clamp(0.02, 1.0 - y);
+        Self {
+            x,
+            y,
+            w,
+            h,
+            style: self.style,
+        }
+    }
+
+    /// Project this region into cropped image space (returns `None` if fully outside `crop`).
+    pub fn project_into_crop(self, crop: CropRect) -> Option<Self> {
+        let c = crop.sanitized();
+        let x0 = ((self.x - c.x) / c.w).clamp(0.0, 1.0);
+        let y0 = ((self.y - c.y) / c.h).clamp(0.0, 1.0);
+        let x1 = ((self.x + self.w - c.x) / c.w).clamp(0.0, 1.0);
+        let y1 = ((self.y + self.h - c.y) / c.h).clamp(0.0, 1.0);
+        if x1 - x0 < 0.005 || y1 - y0 < 0.005 {
+            return None;
+        }
+        Some(Self {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+            style: self.style,
+        })
+    }
+
+    pub fn serialize_list(list: &[Self]) -> String {
+        list.iter()
+            .map(|r| {
+                let s = r.sanitized();
+                format!(
+                    "{}:{:.4},{:.4},{:.4},{:.4}",
+                    s.style.code(),
+                    s.x,
+                    s.y,
+                    s.w,
+                    s.h
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    pub fn parse_list(raw: &str) -> Vec<Self> {
+        let mut out = Vec::new();
+        for item in raw.split(';') {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some((style_str, coords_str)) = trimmed.split_once(':') else {
+                continue;
+            };
+            let nums: Vec<f32> = coords_str
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() == 4 {
+                out.push(
+                    Self {
+                        x: nums[0],
+                        y: nums[1],
+                        w: nums[2],
+                        h: nums[3],
+                        style: RedactStyle::from_code(style_str),
+                    }
+                    .sanitized(),
+                );
+            }
+        }
+        out
+    }
+}
+
 /// Non-destructive editing parameters for a photo (no gen-AI).
 /// Persisted in the photo's XMP (`apa:` namespace) and compatible with legacy `.edits.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditSettings {
     // Exposure
@@ -153,6 +303,9 @@ pub struct EditSettings {
 
     // Normalized non-destructive crop in rotated image coordinates
     pub crop: CropRect,
+
+    // Non-destructive privacy redaction / anonymization regions (mosaic / blur / blackout)
+    pub redactions: Vec<RedactRegion>,
 }
 
 impl Default for EditSettings {
@@ -175,6 +328,7 @@ impl Default for EditSettings {
             tone_curve: DEFAULT_TONE_CURVE,
             rotation_quarter_turns: 0,
             crop: CropRect::default(),
+            redactions: Vec::new(),
         }
     }
 }
@@ -672,20 +826,28 @@ impl LinearImage {
         }
     }
 
-    /// Render the linear image with `EditSettings` (including rotation + crop) into `(width, height, bgra8)`.
+    /// Render the linear image with `EditSettings` (including rotation + crop + redactions) into `(width, height, bgra8)`.
     pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
         let mut working_owned = None;
         if settings.rotation_quarter_turns % 4 != 0 {
             working_owned = Some(self.rotated_quarter_turns(settings.rotation_quarter_turns));
         }
-        if !settings.crop.is_full() {
+        let cropped = !settings.crop.is_full();
+        if cropped {
             let src = working_owned.as_ref().unwrap_or(self);
             working_owned = Some(src.cropped(settings.crop));
         }
         if let Some(img) = working_owned {
-            let mut clean = *settings;
+            let mut clean = settings.clone();
             clean.rotation_quarter_turns = 0;
-            clean.crop = CropRect::default();
+            if cropped {
+                clean.redactions = settings
+                    .redactions
+                    .iter()
+                    .filter_map(|r| r.project_into_crop(settings.crop))
+                    .collect();
+                clean.crop = CropRect::default();
+            }
             return (img.width, img.height, img.render_bgra8(&clean));
         }
         (self.width, self.height, self.render_bgra8(settings))
@@ -727,6 +889,15 @@ impl LinearImage {
             );
         }
 
+        if !settings.redactions.is_empty() {
+            apply_redactions_bgra(
+                &mut bgra,
+                self.width as usize,
+                self.height as usize,
+                &settings.redactions,
+            );
+        }
+
         bgra
     }
 
@@ -735,14 +906,22 @@ impl LinearImage {
         if settings.rotation_quarter_turns % 4 != 0 {
             working_owned = Some(self.rotated_quarter_turns(settings.rotation_quarter_turns));
         }
-        if !settings.crop.is_full() {
+        let cropped = !settings.crop.is_full();
+        if cropped {
             let src = working_owned.as_ref().unwrap_or(self);
             working_owned = Some(src.cropped(settings.crop));
         }
         if let Some(img) = working_owned {
-            let mut clean = *settings;
+            let mut clean = settings.clone();
             clean.rotation_quarter_turns = 0;
-            clean.crop = CropRect::default();
+            if cropped {
+                clean.redactions = settings
+                    .redactions
+                    .iter()
+                    .filter_map(|r| r.project_into_crop(settings.crop))
+                    .collect();
+                clean.crop = CropRect::default();
+            }
             return (img.width, img.height, img.render_rgb8(&clean));
         }
         (self.width, self.height, self.render_rgb8(settings))
@@ -758,6 +937,149 @@ impl LinearImage {
             dst[2] = src[0];
         }
         rgb
+    }
+}
+
+/// Apply non-destructive privacy redactions (Mosaic pixelation, multi-pass Blur, or Blackout)
+/// directly onto the rendered BGRA8 image buffer.
+fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[RedactRegion]) {
+    if w < 2 || h < 2 {
+        return;
+    }
+    let stride = w * 4;
+
+    for raw_region in redactions {
+        let reg = raw_region.sanitized();
+        let x0 = ((reg.x * w as f32).floor() as usize).min(w - 1);
+        let y0 = ((reg.y * h as f32).floor() as usize).min(h - 1);
+        let x1 = (((reg.x + reg.w) * w as f32).ceil() as usize)
+            .max(x0 + 1)
+            .min(w);
+        let y1 = (((reg.y + reg.h) * h as f32).ceil() as usize)
+            .max(y0 + 1)
+            .min(h);
+        let rw = x1 - x0;
+        let rh = y1 - y0;
+        let min_dim = rw.min(rh);
+
+        match reg.style {
+            RedactStyle::Blackout => {
+                for y in y0..y1 {
+                    let row = y * stride;
+                    for x in x0..x1 {
+                        let o = row + x * 4;
+                        bgra[o] = 14;
+                        bgra[o + 1] = 12;
+                        bgra[o + 2] = 12;
+                        bgra[o + 3] = 255;
+                    }
+                }
+            }
+            RedactStyle::Mosaic => {
+                let block = (min_dim / 9).clamp(4, 40);
+                let mut by = y0;
+                while by < y1 {
+                    let by_end = (by + block).min(y1);
+                    let mut bx = x0;
+                    while bx < x1 {
+                        let bx_end = (bx + block).min(x1);
+                        let mut sum_b = 0u64;
+                        let mut sum_g = 0u64;
+                        let mut sum_r = 0u64;
+                        let mut cnt = 0u64;
+                        for y in by..by_end {
+                            let row = y * stride;
+                            for x in bx..bx_end {
+                                let o = row + x * 4;
+                                sum_b += bgra[o] as u64;
+                                sum_g += bgra[o + 1] as u64;
+                                sum_r += bgra[o + 2] as u64;
+                                cnt += 1;
+                            }
+                        }
+                        if cnt > 0 {
+                            let ab = (sum_b / cnt) as u8;
+                            let ag = (sum_g / cnt) as u8;
+                            let ar = (sum_r / cnt) as u8;
+                            for y in by..by_end {
+                                let row = y * stride;
+                                for x in bx..bx_end {
+                                    let o = row + x * 4;
+                                    bgra[o] = ab;
+                                    bgra[o + 1] = ag;
+                                    bgra[o + 2] = ar;
+                                }
+                            }
+                        }
+                        bx = bx_end;
+                    }
+                    by = by_end;
+                }
+            }
+            RedactStyle::Blur => {
+                // 3-pass separable box blur over the region (smooth Gaussian approximation)
+                let radius = (min_dim / 12).clamp(3, 28);
+                let mut patch = vec![0u8; rw * rh * 4];
+                for y in 0..rh {
+                    let src_off = (y0 + y) * stride + x0 * 4;
+                    let dst_off = y * rw * 4;
+                    patch[dst_off..dst_off + rw * 4]
+                        .copy_from_slice(&bgra[src_off..src_off + rw * 4]);
+                }
+                let mut tmp = vec![0u8; rw * rh * 4];
+
+                for _ in 0..3 {
+                    // Horizontal pass
+                    for y in 0..rh {
+                        let row = y * rw * 4;
+                        for x in 0..rw {
+                            let lx = x.saturating_sub(radius);
+                            let rx = (x + radius + 1).min(rw);
+                            let cnt = (rx - lx) as u32;
+                            let (mut sb, mut sg, mut sr) = (0u32, 0u32, 0u32);
+                            for sx in lx..rx {
+                                let o = row + sx * 4;
+                                sb += patch[o] as u32;
+                                sg += patch[o + 1] as u32;
+                                sr += patch[o + 2] as u32;
+                            }
+                            let dst = row + x * 4;
+                            tmp[dst] = (sb / cnt) as u8;
+                            tmp[dst + 1] = (sg / cnt) as u8;
+                            tmp[dst + 2] = (sr / cnt) as u8;
+                            tmp[dst + 3] = 255;
+                        }
+                    }
+                    // Vertical pass
+                    for y in 0..rh {
+                        let ty = y.saturating_sub(radius);
+                        let by = (y + radius + 1).min(rh);
+                        let cnt = (by - ty) as u32;
+                        for x in 0..rw {
+                            let (mut sb, mut sg, mut sr) = (0u32, 0u32, 0u32);
+                            for sy in ty..by {
+                                let o = (sy * rw + x) * 4;
+                                sb += tmp[o] as u32;
+                                sg += tmp[o + 1] as u32;
+                                sr += tmp[o + 2] as u32;
+                            }
+                            let dst = (y * rw + x) * 4;
+                            patch[dst] = (sb / cnt) as u8;
+                            patch[dst + 1] = (sg / cnt) as u8;
+                            patch[dst + 2] = (sr / cnt) as u8;
+                            patch[dst + 3] = 255;
+                        }
+                    }
+                }
+
+                for y in 0..rh {
+                    let dst_off = (y0 + y) * stride + x0 * 4;
+                    let src_off = y * rw * 4;
+                    bgra[dst_off..dst_off + rw * 4]
+                        .copy_from_slice(&patch[src_off..src_off + rw * 4]);
+                }
+            }
+        }
     }
 }
 
@@ -1135,5 +1457,50 @@ mod tests {
         let auto = lin.compute_auto_tone(settings);
         assert!(auto.exposure > 0.5, "dark image should lift exposure");
         assert_eq!(auto.crop, crop, "auto tone preserves crop");
+    }
+
+    #[test]
+    fn redaction_regions_render_and_serialize_roundtrip() {
+        let mut pixels = vec![0.5f32; 40 * 40 * 3];
+        // Put high-contrast stripe in top-left corner
+        for y in 0..20 {
+            for x in 0..20 {
+                let v = if (x + y) % 2 == 0 { 0.9 } else { 0.05 };
+                let o = (y * 40 + x) * 3;
+                pixels[o] = v;
+                pixels[o + 1] = v;
+                pixels[o + 2] = v;
+            }
+        }
+        let lin = LinearImage::new(40, 40, pixels);
+
+        let regions = vec![
+            RedactRegion {
+                x: 0.0,
+                y: 0.0,
+                w: 0.5,
+                h: 0.5,
+                style: RedactStyle::Blackout,
+            },
+            RedactRegion {
+                x: 0.5,
+                y: 0.5,
+                w: 0.5,
+                h: 0.5,
+                style: RedactStyle::Mosaic,
+            },
+        ];
+        let serialized = RedactRegion::serialize_list(&regions);
+        let parsed = RedactRegion::parse_list(&serialized);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].style, RedactStyle::Blackout);
+        assert_eq!(parsed[1].style, RedactStyle::Mosaic);
+
+        let bgra = lin.render_bgra8(&EditSettings {
+            redactions: regions,
+            ..Default::default()
+        });
+        // Top-left blackout pixel should be dark
+        assert!(bgra[0] <= 20 && bgra[1] <= 20 && bgra[2] <= 20);
     }
 }

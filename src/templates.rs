@@ -655,6 +655,95 @@ pub fn save_favorites(favorites: &[PathBuf]) {
     }
 }
 
+/// Hierarchical structured keyword category (Photo Mechanic / Aagedal Photo Agent style).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeywordCategory {
+    pub name: String,
+    pub tags: Vec<String>,
+}
+
+pub fn default_keyword_tree() -> Vec<KeywordCategory> {
+    vec![
+        KeywordCategory {
+            name: "News".to_string(),
+            tags: vec![
+                "politics".to_string(),
+                "parliament".to_string(),
+                "press conference".to_string(),
+                "breaking news".to_string(),
+                "economy".to_string(),
+                "demonstration".to_string(),
+            ],
+        },
+        KeywordCategory {
+            name: "Sports".to_string(),
+            tags: vec![
+                "football".to_string(),
+                "skiing".to_string(),
+                "athletics".to_string(),
+                "handball".to_string(),
+                "cycling".to_string(),
+                "celebration".to_string(),
+            ],
+        },
+        KeywordCategory {
+            name: "Culture".to_string(),
+            tags: vec![
+                "concert".to_string(),
+                "festival".to_string(),
+                "awards".to_string(),
+                "red carpet".to_string(),
+                "theater".to_string(),
+                "interview".to_string(),
+            ],
+        },
+        KeywordCategory {
+            name: "Editorial".to_string(),
+            tags: vec![
+                "editorial".to_string(),
+                "feature".to_string(),
+                "portrait".to_string(),
+                "documentary".to_string(),
+                "outdoor".to_string(),
+                "night".to_string(),
+            ],
+        },
+    ]
+}
+
+pub fn load_keyword_tree() -> Vec<KeywordCategory> {
+    let path = app_config_dir().join("keyword_tree.json");
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(list) = serde_json::from_str::<Vec<KeywordCategory>>(&text)
+        && !list.is_empty()
+    {
+        return list;
+    }
+    default_keyword_tree()
+}
+
+pub fn save_keyword_tree(tree: &[KeywordCategory]) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(tree) {
+        let _ = std::fs::write(dir.join("keyword_tree.json"), json);
+    }
+}
+
+/// Apply a structured keyword leaf (plus its parent category if `include_parent` is true).
+pub fn apply_structured_keyword(
+    meta: &mut PhotoMetadata,
+    category: &str,
+    tag: &str,
+    include_parent: bool,
+) {
+    if include_parent && !category.trim().is_empty() {
+        meta.add_keyword(&category.to_lowercase());
+    }
+    meta.add_keyword(tag);
+    meta.has_saved_metadata = true;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

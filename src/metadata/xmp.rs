@@ -1,4 +1,4 @@
-use crate::edits::EditSettings;
+use crate::edits::{EditSettings, RedactRegion};
 use crate::metadata::model::{ColorLabel, DigitalSourceType, PhotoMetadata};
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -247,6 +247,14 @@ fn apply_scalar_property(
         if loc == "RotationQuarterTurns" {
             if let Ok(rot) = value.parse::<u8>() {
                 edits.rotation_quarter_turns = rot % 4;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        if loc == "Redactions" {
+            let parsed = RedactRegion::parse_list(value);
+            if !parsed.is_empty() {
+                edits.redactions = parsed;
                 *has_apa_edits = true;
             }
             return;
@@ -635,6 +643,10 @@ pub fn serialize_xmp(meta: &PhotoMetadata, edits: Option<&EditSettings>) -> Stri
                 "\n    apa:CropX=\"{:.4}\"\n    apa:CropY=\"{:.4}\"\n    apa:CropW=\"{:.4}\"\n    apa:CropH=\"{:.4}\"",
                 c.x, c.y, c.w, c.h
             ));
+        }
+        if !e.redactions.is_empty() {
+            let encoded = RedactRegion::serialize_list(&e.redactions);
+            xml.push_str(&format!("\n    apa:Redactions=\"{}\"", escape_xml(&encoded)));
         }
     }
 

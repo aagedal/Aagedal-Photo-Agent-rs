@@ -120,6 +120,11 @@ impl PhotoDecoder for RawlerDecoder {
 
     fn load_preview_dynamic(&self, path: &Path, max_edge: u32) -> Result<DynamicImage> {
         if is_raw_path(path) {
+            if crate::metadata::cr3::is_cr3_path(path)
+                && let Some((oriented, _)) = decode_cr3_embedded(path, false)
+            {
+                return Ok(resize_dynamic_max_edge(&oriented, max_edge));
+            }
             let rawsource =
                 RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
             let decoder = rawler::get_decoder(&rawsource)
@@ -165,6 +170,22 @@ impl PhotoDecoder for RawlerDecoder {
     fn load_thumbnail(&self, path: &Path, max_edge: u32) -> Result<DecodedThumbnail> {
         let start = Instant::now();
         if is_raw_path(path) {
+            // Fast-path CR3 ISOBMFF box reader (works for ALL Canon CR3 cameras including EOS R1,
+            // and skips reading the 30MB+ sensor payload).
+            if crate::metadata::cr3::is_cr3_path(path)
+                && let Some((oriented, kind)) = decode_cr3_embedded(path, false)
+            {
+                let resized = resize_dynamic_max_edge(&oriented, max_edge);
+                let (w, h, bgra) = dynamic_to_bgra8(&resized);
+                return Ok(DecodedThumbnail {
+                    width: w,
+                    height: h,
+                    bgra,
+                    elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
+                    source_kind: kind,
+                });
+            }
+
             let rawsource =
                 RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
             let decoder = rawler::get_decoder(&rawsource)
@@ -255,6 +276,12 @@ impl PhotoDecoder for RawlerDecoder {
             return self.load_linear_working(path, max_edge);
         }
 
+        if crate::metadata::cr3::is_cr3_path(path)
+            && let Some(working) = load_cr3_working_fallback(path, max_edge, false, start)
+        {
+            return Ok(working);
+        }
+
         let rawsource =
             RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
         let decoder = rawler::get_decoder(&rawsource)
@@ -299,44 +326,59 @@ impl PhotoDecoder for RawlerDecoder {
         let total_start = Instant::now();
         if is_raw_path(path) {
             let t0 = Instant::now();
-            let rawsource =
-                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
-            let decoder = rawler::get_decoder(&rawsource)
-                .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
-            let params = RawDecodeParams::default();
-            let rawimage = decoder
-                .raw_image(&rawsource, &params, false)
-                .map_err(|e| anyhow!("decode raw {}: {e}", path.display()))?;
-            let md = decoder.raw_metadata(&rawsource, &params).ok();
-            let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let rawler_attempt = (|| -> Result<DecodedWorking> {
+                let rawsource =
+                    RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
+                let decoder = rawler::get_decoder(&rawsource)
+                    .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
+                let params = RawDecodeParams::default();
+                let rawimage = decoder
+                    .raw_image(&rawsource, &params, false)
+                    .map_err(|e| anyhow!("decode raw {}: {e}", path.display()))?;
+                let md = decoder.raw_metadata(&rawsource, &params).ok();
+                let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
-            let t1 = Instant::now();
-            let develop = Self::linear_develop_pipeline();
-            let intermediate = develop
-                .develop_intermediate(&rawimage)
-                .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
-            let full_linear = intermediate_to_linear(intermediate);
-            let oriented = apply_orientation_linear(full_linear, rawimage.orientation);
-            let orig_w = oriented.width;
-            let orig_h = oriented.height;
-            let develop_ms = t1.elapsed().as_secs_f32() * 1000.0;
+                let t1 = Instant::now();
+                let develop = Self::linear_develop_pipeline();
+                let intermediate = develop
+                    .develop_intermediate(&rawimage)
+                    .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
+                let full_linear = intermediate_to_linear(intermediate);
+                let oriented = apply_orientation_linear(full_linear, rawimage.orientation);
+                let orig_w = oriented.width;
+                let orig_h = oriented.height;
+                let develop_ms = t1.elapsed().as_secs_f32() * 1000.0;
 
-            let t2 = Instant::now();
-            let proxy = oriented.downscale_max_edge(max_edge);
-            let downscale_ms = t2.elapsed().as_secs_f32() * 1000.0;
-            let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
+                let t2 = Instant::now();
+                let proxy = oriented.downscale_max_edge(max_edge);
+                let downscale_ms = t2.elapsed().as_secs_f32() * 1000.0;
+                let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
 
-            let meta = meta_from_raw_metadata(path, md.as_ref(), orig_w, orig_h);
+                let meta = meta_from_raw_metadata(path, md.as_ref(), orig_w, orig_h);
 
-            return Ok(DecodedWorking {
-                linear: proxy,
-                meta,
-                unpack_ms,
-                develop_ms,
-                downscale_ms,
-                total_ms,
-                backend: "rawler (pure Rust)",
-            });
+                Ok(DecodedWorking {
+                    linear: proxy,
+                    meta,
+                    unpack_ms,
+                    develop_ms,
+                    downscale_ms,
+                    total_ms,
+                    backend: "rawler (pure Rust)",
+                })
+            })();
+
+            match rawler_attempt {
+                Ok(working) => return Ok(working),
+                Err(err) => {
+                    if crate::metadata::cr3::is_cr3_path(path)
+                        && let Some(fallback) =
+                            load_cr3_working_fallback(path, max_edge, true, total_start)
+                    {
+                        return Ok(fallback);
+                    }
+                    return Err(err);
+                }
+            }
         }
 
         if is_jxl_path(path) {
@@ -411,20 +453,39 @@ impl PhotoDecoder for RawlerDecoder {
 
     fn load_linear_full(&self, path: &Path) -> Result<LinearImage> {
         if is_raw_path(path) {
-            let rawsource =
-                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
-            let decoder = rawler::get_decoder(&rawsource)
-                .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
-            let params = RawDecodeParams::default();
-            let rawimage = decoder
-                .raw_image(&rawsource, &params, false)
-                .map_err(|e| anyhow!("decode raw {}: {e}", path.display()))?;
-            let develop = Self::linear_develop_pipeline();
-            let intermediate = develop
-                .develop_intermediate(&rawimage)
-                .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
-            let full_linear = intermediate_to_linear(intermediate);
-            return Ok(apply_orientation_linear(full_linear, rawimage.orientation));
+            let rawler_attempt = (|| -> Result<LinearImage> {
+                let rawsource =
+                    RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
+                let decoder = rawler::get_decoder(&rawsource)
+                    .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
+                let params = RawDecodeParams::default();
+                let rawimage = decoder
+                    .raw_image(&rawsource, &params, false)
+                    .map_err(|e| anyhow!("decode raw {}: {e}", path.display()))?;
+                let develop = Self::linear_develop_pipeline();
+                let intermediate = develop
+                    .develop_intermediate(&rawimage)
+                    .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
+                let full_linear = intermediate_to_linear(intermediate);
+                Ok(apply_orientation_linear(full_linear, rawimage.orientation))
+            })();
+
+            match rawler_attempt {
+                Ok(lin) => return Ok(lin),
+                Err(err) => {
+                    if crate::metadata::cr3::is_cr3_path(path)
+                        && let Some((oriented, _)) = decode_cr3_embedded(path, true)
+                    {
+                        let rgb = oriented.to_rgb8();
+                        return Ok(LinearImage::from_srgb_rgb8(
+                            rgb.width(),
+                            rgb.height(),
+                            rgb.as_raw(),
+                        ));
+                    }
+                    return Err(err);
+                }
+            }
         }
 
         if is_jxl_path(path) {
@@ -445,6 +506,52 @@ impl PhotoDecoder for RawlerDecoder {
             rgb.as_raw(),
         ))
     }
+}
+
+fn decode_cr3_embedded(path: &Path, want_full: bool) -> Option<(DynamicImage, &'static str)> {
+    let (jpeg_bytes, orient_u16, kind) = crate::metadata::cr3::extract_cr3_jpeg(path, want_full)?;
+    let img = image::load_from_memory(&jpeg_bytes).ok()?;
+    let oriented = apply_orientation_dynamic(img, Orientation::from_u16(orient_u16));
+    Some((oriented, kind))
+}
+
+fn load_cr3_working_fallback(
+    path: &Path,
+    max_edge: u32,
+    want_full: bool,
+    start: Instant,
+) -> Option<DecodedWorking> {
+    let (oriented, kind) = decode_cr3_embedded(path, want_full)?;
+    let orig_w = oriented.width();
+    let orig_h = oriented.height();
+    let resized = resize_dynamic_max_edge(&oriented, max_edge);
+    let rgb = resized.to_rgb8();
+    let linear = LinearImage::from_srgb_rgb8(rgb.width(), rgb.height(), rgb.as_raw());
+    let tech = crate::metadata::cr3::read_cr3_metadata(path)
+        .map(|b| b.technical)
+        .unwrap_or_default();
+    let meta = PhotoMeta {
+        camera: tech.camera,
+        lens: tech.lens,
+        iso: tech.iso,
+        shutter: tech.shutter,
+        aperture: tech.aperture,
+        focal_length: tech.focal_length,
+        orig_width: orig_w,
+        orig_height: orig_h,
+        is_raw: true,
+        format_label: "CR3".to_string(),
+    };
+    let total_ms = start.elapsed().as_secs_f32() * 1000.0;
+    Some(DecodedWorking {
+        linear,
+        meta,
+        unpack_ms: total_ms,
+        develop_ms: 0.0,
+        downscale_ms: 0.0,
+        total_ms,
+        backend: kind,
+    })
 }
 
 fn is_jxl_path(path: &Path) -> bool {

@@ -55,6 +55,7 @@ pub enum ShortcutAction {
     SaveAndExpandVariables,
     CopyMetadata,
     PasteMetadata,
+    CopyImagePaths,
     CopyEdits,
     PasteEdits,
     FocusSearch,
@@ -63,6 +64,10 @@ pub enum ShortcutAction {
     FocusAddPerson,
     ToggleTemplatesDrawer,
     ToggleVariablesDrawer,
+    ToggleKeywordsDrawer,
+    ToggleRenameDrawer,
+    ToggleExportDrawer,
+    ApplyTemplateSlot(usize),
 
     // Editing, geometry, zoom & export
     RotateCcw,
@@ -83,9 +88,11 @@ pub enum ShortcutAction {
     CycleScopeMode,
     CycleSortField,
     ToggleSortDirection,
+    SortBySimilarity,
     OpenFolder,
     RefreshFolder,
     ToggleShortcutsHelp,
+    Quit,
 }
 
 /// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.
@@ -111,6 +118,11 @@ pub fn resolve_shortcut(
         return Some(ShortcutAction::ToggleShortcutsHelp);
     }
 
+    // Primary + Alt shortcuts (macOS Finder standard: Cmd+Option+C = Copy Pathname)
+    if mods.primary && mods.alt && !mods.shift && k == "c" {
+        return Some(ShortcutAction::CopyImagePaths);
+    }
+
     // Primary modifier (Cmd on macOS, Ctrl on Linux/Windows) shortcuts
     if mods.primary && !mods.alt {
         return match (k.as_str(), mods.shift) {
@@ -126,8 +138,20 @@ pub fn resolve_shortcut(
             ("z", true) | ("y", false) => Some(ShortcutAction::Redo),
             ("f", false) => Some(ShortcutAction::FocusSearch),
             ("o", false) => Some(ShortcutAction::OpenFolder),
-            ("e", _) => Some(ShortcutAction::ExportSelection),
+            ("q", false) => Some(ShortcutAction::Quit),
+            ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
+            ("e", true) => Some(ShortcutAction::ExportSelection),
             ("r", false) => Some(ShortcutAction::RefreshFolder),
+            ("r", true) => Some(ShortcutAction::ToggleRenameDrawer),
+            ("1", false) => Some(ShortcutAction::ApplyTemplateSlot(0)),
+            ("2", false) => Some(ShortcutAction::ApplyTemplateSlot(1)),
+            ("3", false) => Some(ShortcutAction::ApplyTemplateSlot(2)),
+            ("4", false) => Some(ShortcutAction::ApplyTemplateSlot(3)),
+            ("5", false) => Some(ShortcutAction::ApplyTemplateSlot(4)),
+            ("6", false) => Some(ShortcutAction::ApplyTemplateSlot(5)),
+            ("7", false) => Some(ShortcutAction::ApplyTemplateSlot(6)),
+            ("8", false) => Some(ShortcutAction::ApplyTemplateSlot(7)),
+            ("9", false) => Some(ShortcutAction::ApplyTemplateSlot(8)),
             ("\\", false) => Some(ShortcutAction::ToggleSidebar),
             ("i", false) => Some(ShortcutAction::ToggleInspector),
             ("backspace", false) | ("delete", false) => Some(ShortcutAction::TrashSelection),
@@ -194,6 +218,8 @@ pub fn resolve_shortcut(
             ("9", _) | (_, "(") => return Some(ShortcutAction::SetColor(ColorLabel::Pink)),
             ("a", _) => return Some(ShortcutAction::ToggleAutoAdvance),
             ("s", _) => return Some(ShortcutAction::ToggleSortDirection),
+            ("k", _) => return Some(ShortcutAction::ToggleKeywordsDrawer),
+            ("v", _) => return Some(ShortcutAction::SortBySimilarity),
             ("i", _) => return Some(ShortcutAction::ToggleInspector),
             ("=", _) | ("+", _) | (_, "+") => return Some(ShortcutAction::ZoomInOrGridLarger),
             _ => {}
@@ -246,7 +272,8 @@ pub fn resolve_shortcut(
             "z" => return Some(ShortcutAction::ToggleZoom),
             "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
             "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
-            "e" => return Some(ShortcutAction::ExportSelection),
+            "e" => return Some(ShortcutAction::ToggleExportDrawer),
+            "f2" => return Some(ShortcutAction::ToggleRenameDrawer),
 
             // Panels, sorting & folder
             "b" => return Some(ShortcutAction::ToggleSidebar),
@@ -375,6 +402,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Copy / Paste IPTC metadata",
             },
             ShortcutDoc {
+                keys: "Cmd/Ctrl + Alt + C",
+                description: "Copy selected image file path(s) to clipboard",
+            },
+            ShortcutDoc {
                 keys: "M / K / P",
                 description: "Focus Headline / Keyword / Person input",
             },
@@ -387,8 +418,16 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Focus metadata search bar",
             },
             ShortcutDoc {
-                keys: "T / V",
-                description: "Toggle Templates / { } Variables drawer",
+                keys: "T / V / Shift+K",
+                description: "Toggle Templates / Variables / Keywords drawer",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + 1–9",
+                description: "Quick-apply Template #1–9 to selected photos",
+            },
+            ShortcutDoc {
+                keys: "F2 / Cmd+Shift+R",
+                description: "Open Batch Rename drawer (syncs XMP & pairs)",
             },
             ShortcutDoc {
                 keys: "Cmd/Ctrl + A / D",
@@ -428,8 +467,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle 100% Zoom / Zoom in-out (or Grid size)",
             },
             ShortcutDoc {
-                keys: "E / Cmd/Ctrl + E",
-                description: "Export photo (or batch export selected)",
+                keys: "E / Cmd+Shift+E",
+                description: "Open Export Studio / Quick Export with preset",
             },
         ],
     },
@@ -453,8 +492,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Cycle Scopes (Waveform → Parade → Histogram)",
             },
             ShortcutDoc {
-                keys: "S / Shift + S",
-                description: "Cycle Sort field / Reverse sort order",
+                keys: "S / Shift+S / Shift+V",
+                description: "Cycle Sort / Reverse order / Sort by Similarity",
             },
             ShortcutDoc {
                 keys: "O / Cmd/Ctrl + R",
@@ -463,6 +502,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "? or H",
                 description: "Show / Hide this Keyboard Shortcuts sheet",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Q",
+                description: "Quit Aagedal Photo Agent",
             },
         ],
     },
@@ -546,6 +589,43 @@ mod tests {
         assert_eq!(
             resolve_shortcut("/", Some("?"), ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
             Some(ShortcutAction::ToggleShortcutsHelp)
+        );
+        assert_eq!(
+            resolve_shortcut("1", None, primary, ShortcutContext::Browser),
+            Some(ShortcutAction::ApplyTemplateSlot(0))
+        );
+        assert_eq!(
+            resolve_shortcut("r", None, primary_shift, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleRenameDrawer)
+        );
+        assert_eq!(
+            resolve_shortcut("e", None, primary, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleExportDrawer)
+        );
+        assert_eq!(
+            resolve_shortcut("e", None, primary_shift, ShortcutContext::Browser),
+            Some(ShortcutAction::ExportSelection)
+        );
+        assert_eq!(
+            resolve_shortcut("v", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
+            Some(ShortcutAction::SortBySimilarity)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "c",
+                None,
+                ShortcutModifiers {
+                    primary: true,
+                    alt: true,
+                    shift: false,
+                },
+                ShortcutContext::Browser
+            ),
+            Some(ShortcutAction::CopyImagePaths)
+        );
+        assert_eq!(
+            resolve_shortcut("q", None, primary, ShortcutContext::Browser),
+            Some(ShortcutAction::Quit)
         );
     }
 }

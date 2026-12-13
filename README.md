@@ -9,22 +9,26 @@ Cross-platform (macOS & Linux) pure-Rust photojournalism browser, IPTC/XMP metad
   - **PNG**: Lossless embedded XMP via `iTXt` (`XML:com.adobe.xmp`).
   - **RAW & JXL** (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2`, `JXL`, etc.): Standards-compliant `<stem>.xmp` sidecar files (never modifying proprietary RAW sensor data).
   - Full **IPTC Core + IPTC Extension + XMP** coverage: Headline, Description, Keywords (`dc:subject`), Person Shown (`Iptc4xmpExt:PersonInImage`), Creators (`dc:creator`), Copyright, Rights Usage Terms, Credit, Source, Creator Contact Info, Location Created, Location Shown, IPTC NewsCodes `DigitalSourceType`, Star Ratings (`xmp:Rating`), Color Labels (`xmp:Label`), GPS, and non-destructive edit state (`apa:` namespace).
-- **Metadata Variables & Batch Templates (`src/templates.rs`)**:
+- **Metadata Variables, Structured Keywords & Batch Templates (`src/templates.rs`)**:
   - Multi-select batch metadata editing (`Click`, `Cmd/Ctrl+Click`, `Shift+Click`, `Cmd/Ctrl+A`).
   - Dynamic variable interpolation: `{dateCaptured:YYYY-MM-DD}`, `{dateCreated:YYYYMMDD}`, `{date:DD.MM.YYYY}`, `{persons}`, `{personsLeftToRight}`, `{city}`, `{country}`, `{sublocation}`, `{camera}`, `{lens}`, `{focalLength}`, `{aperture}`, `{shutter}`, `{iso}`, `{filename}`, `{folder}`, `{seq:3}`, plus persistent custom user variables (`{event}`, `{agency}`, `{venue}`, ...).
-  - Reusable Metadata Templates stored in your OS config directory (`~/.config/aagedal-photo-agent/` on Linux, `~/Library/Application Support/aagedal-photo-agent/` on macOS).
+  - Reusable Metadata Templates with `Cmd/Ctrl + 1–9` rapid-apply hotkeys, plus a customizable **Structured Keyword Tree** (`Shift+K`) stored in your OS config directory (`~/.config/aagedal-photo-agent/` on Linux, `~/Library/Application Support/aagedal-photo-agent/` on macOS).
+- **Batch Rename with Linked Sidecar & RAW+JPEG Pair Sync (`src/rename.rs`)**:
+  - Reusable rename recipes using `{variable}` patterns, find-and-replace, case transforms (`Keep`/`lower`/`UPPER`/`Title`), starting sequence numbers, and live Before → After preview (`F2` / `Cmd/Ctrl+Shift+R`).
+  - Two-phase atomic renaming with automatic rollback prevents cyclic collisions and automatically keeps `.xmp` sidecars, `.edits.json`, and linked RAW+JPEG pairs in sync.
 - **Cross-Platform Face Recognition & Left-to-Right Tagging (`src/faces.rs`)**:
   - Pure-Rust face detection, clustering, avatar cropping, inline person naming (with automatic merge on matching names), cluster filtering, `.face_data/faces.json` persistence, and 1-click **Apply L→R** to write recognized people into `Person Shown` in left-to-right order.
-- **Fast Photojournalism Culling Views (`Browser`, `Loupe`, `Compare`)**:
-  - **Browser Grid**: Quick filters (`All`, `RAW`, `Edited`, `No Caption`), star/color/face/text filtering, grid-aware arrow navigation, and `S`/`M`/`L` thumbnail sizing.
+- **Fast Photojournalism Culling & Visual Similarity Sorting (`Browser`, `Loupe`, `Compare`, `src/similarity.rs`)**:
+  - **Browser Grid**: Quick filters (`All`, `RAW`, `Edited`, `No Caption`), star/color/face/text filtering, local pixel-based **Visual Similarity Sorting (`Shift+V` / `≈ Similar`)** with live similarity percentage badges (`REF` / `94%`), grid-aware arrow navigation, and `S`/`M`/`L` thumbnail sizing.
   - **Loupe Full-Screen Preview (`Space`)**: Adjacent-photo background prefetching, zoom (`Fit` ↔ `100%`–`400%`) with drag-to-pan, toggleable Info HUD (`I`), face bounding box overlay (`F`), and Photo Mechanic-style **Auto-Advance** (`Shift+A`).
   - **Side-by-Side Compare (`C`)**: Pin a Select photo on the left while flipping Candidates on the right (`←`/`→`), swap (`Tab`), and inspect with synced zoom.
   - **Safe Reversible Trash (`src/trash.rs`)**: Press `X` / `Backspace` to move rejected photo(s) + sidecars into `<folder>/.apa_trash/`, and `Cmd/Ctrl+Z` to restore immediately.
-- **Non-Destructive RAW / JXL / JPEG Editing & Live Scopes (`src/edits.rs`, `src/decoder.rs`)** (no gen-AI):
+- **Non-Destructive RAW / JXL Editing, Redact Anonymizer & Export Studio (`src/edits.rs`, `src/export.rs`, `src/decoder.rs`)** (no gen-AI):
   - Fast embedded RAW preview culling + scene-referred linear `f32` development via `rawler`.
   - Color (Temperature, Tint, Saturation, Vibrance, Density), Exposure (Exposure, Contrast, Highlights, Shadows, Whites, Blacks), Detail (Sharpness, Clarity, Dehaze), 5-point RGB Tone Curve, **Auto Tone (`A`)**, **Non-Destructive Crop** (`Full`, `3:2`, `4:3`, `16:9`, `1:1`, `4:5`, `2:3`), 90° rotation (`[`/`]`), per-photo **Undo/Redo**, and **Copy/Paste Edits** — all persisted right in the photo's XMP.
+  - **Non-Destructive Redact / Anonymizer**: Draw custom **Mosaic**, **Blur**, or **Blackout** regions directly on the Edit canvas or 1-click **Redact Unnamed Faces / All Faces** from face detections — stored non-destructively in `apa:Redactions` XMP and baked cleanly into exports.
   - Live **RGB Waveform**, **RGB Parade**, and **Histogram** scopes + full technical EXIF readout in the left sidebar.
-  - Single-photo and **parallel Batch Export** (Rayon) to full-resolution JPEG/PNG with resolved IPTC + XMP embedded.
+  - **Export Studio (`E` / `Cmd/Ctrl+E`)**: Reusable export presets (`Wire Agency JPEG`, `Web / Social`, `Client Proof (Watermark)`, `Full-Res Archive (PNG)`), configurable **JPEG quality (75–100%) / PNG / TIFF**, max long-edge resize, `{variable}` filename templates, metadata embedding policy (`Full IPTC+XMP`, `Copyright Only`, `Strip All`), pre-delivery **Required-Fields Check** warning, optional pure-Rust **Text Watermark**, and parallel Rayon batch export.
 
 ## Running
 
@@ -73,10 +77,13 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 | `Cmd/Ctrl + S` | Save IPTC/XMP metadata (or edits in Edit mode) |
 | `Cmd/Ctrl + Shift + S` | Save & Expand `{variables}` across selected photos |
 | `Cmd/Ctrl + C` / `V` | Copy / Paste IPTC metadata |
+| `Cmd/Ctrl + Alt + C` | Copy selected image file path(s) to clipboard (also in Right-Click menu) |
 | `M` / `K` / `P` | Focus Headline / Add Keyword / Add Person input |
 | `Tab` / `Shift + Tab` | Move to next / previous field in Metadata Inspector |
 | `/` or `Cmd/Ctrl + F` | Focus metadata search bar |
-| `T` / `V` | Toggle Templates / `{ }` Variables drawer |
+| `T` / `V` / `Shift + K` | Toggle Templates / `{ }` Variables / Structured Keywords drawer |
+| `Cmd/Ctrl + 1`–`9` | Quick-apply Metadata Template #1–9 to selected photos |
+| `F2` / `Cmd/Ctrl + Shift + R` | Open Batch Rename drawer (syncs XMP sidecars & RAW+JPEG pairs) |
 | `Cmd/Ctrl + A` / `D` | Select all visible / Deselect extra photos |
 
 ### Editing, Zoom & Export
@@ -89,7 +96,8 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 | `Cmd/Ctrl + Shift + C` / `V` | Copy / Paste Edit adjustments across selected photos |
 | `Cmd/Ctrl + Shift + Z` | Redo Edit adjustment |
 | `Z` / `+` / `-` | Toggle 100% Zoom / Zoom in-out (or Grid thumbnail size in Browser) |
-| `E` / `Cmd/Ctrl + E` | Export full-resolution JPEG (or Batch Export when 2+ selected) |
+| `E` / `Cmd/Ctrl + E` | Open Export Studio drawer (presets, resize, quality, watermark) |
+| `Cmd/Ctrl + Shift + E` | Quick Export selected photo(s) with active preset |
 
 ### Workspace & Panels
 | Key | Action |
@@ -98,6 +106,6 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 | `I` / `Cmd/Ctrl + I` | Toggle Info HUD (Loupe/Compare) or Right Inspector |
 | `F` | Toggle Face Bar (Browser) or Face Bounding Boxes (Loupe) |
 | `W` | Cycle Scopes (Waveform → Parade → Histogram) |
-| `S` / `Shift + S` | Cycle Sort field / Reverse sort direction |
+| `S` / `Shift + S` / `Shift + V` | Cycle Sort field / Reverse sort order / Sort by Visual Similarity |
 | `O` / `Cmd/Ctrl + R` | Open photo folder / Refresh current folder |
 | `?` or `H` | Toggle in-app Keyboard Shortcuts Cheatsheet |

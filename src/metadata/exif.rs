@@ -12,6 +12,46 @@ pub fn parse_exif_app1(payload: &[u8]) -> Option<TechnicalMeta> {
 
 /// Parse a raw TIFF byte slice (starting with `II` or `MM`) for camera/EXIF/GPS tags.
 pub fn parse_tiff_exif(tiff: &[u8]) -> Option<TechnicalMeta> {
+    let (le, ifd0_offset) = parse_tiff_header(tiff)?;
+    let mut tech = TechnicalMeta::default();
+    let (exif_ifd_offset, gps_ifd_offset) = parse_ifd0_into(tiff, ifd0_offset, le, &mut tech);
+
+    if let Some(off) = exif_ifd_offset {
+        parse_exif_ifd_into(tiff, off, le, &mut tech);
+    }
+    if let Some(off) = gps_ifd_offset {
+        parse_gps_ifd_into(tiff, off, le, &mut tech);
+    }
+
+    Some(tech)
+}
+
+/// Parse Canon CR3 separate TIFF containers (`CMT1` = IFD0, `CMT2` = ExifIFD, `CMT4` = GPSIFD).
+pub fn parse_cr3_tiff_blocks(
+    cmt1: Option<&[u8]>,
+    cmt2: Option<&[u8]>,
+    cmt4: Option<&[u8]>,
+) -> TechnicalMeta {
+    let mut tech = TechnicalMeta::default();
+    if let Some(b) = cmt1
+        && let Some((le, off)) = parse_tiff_header(b)
+    {
+        parse_ifd0_into(b, off, le, &mut tech);
+    }
+    if let Some(b) = cmt2
+        && let Some((le, off)) = parse_tiff_header(b)
+    {
+        parse_exif_ifd_into(b, off, le, &mut tech);
+    }
+    if let Some(b) = cmt4
+        && let Some((le, off)) = parse_tiff_header(b)
+    {
+        parse_gps_ifd_into(b, off, le, &mut tech);
+    }
+    tech
+}
+
+fn parse_tiff_header(tiff: &[u8]) -> Option<(bool, usize)> {
     if tiff.len() < 8 {
         return None;
     }
@@ -25,16 +65,38 @@ pub fn parse_tiff_exif(tiff: &[u8]) -> Option<TechnicalMeta> {
         return None;
     }
     let ifd0_offset = read_u32(tiff, 4, le)? as usize;
+    Some((le, ifd0_offset))
+}
 
-    let mut tech = TechnicalMeta::default();
+fn parse_ifd0_into(
+    tiff: &[u8],
+    ifd0_offset: usize,
+    le: bool,
+    tech: &mut TechnicalMeta,
+) -> (Option<usize>, Option<usize>) {
     let mut make: Option<String> = None;
     let mut model: Option<String> = None;
     let mut exif_ifd_offset: Option<usize> = None;
     let mut gps_ifd_offset: Option<usize> = None;
 
-    // Parse IFD0
     for entry in iter_ifd(tiff, ifd0_offset, le) {
         match entry.tag {
+            0x0100 => {
+                if tech.width == 0
+                    && let Some(w) = read_first_u32(tiff, &entry, le)
+                        .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
+                {
+                    tech.width = w;
+                }
+            }
+            0x0101 => {
+                if tech.height == 0
+                    && let Some(h) = read_first_u32(tiff, &entry, le)
+                        .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
+                {
+                    tech.height = h;
+                }
+            }
             0x010F => make = read_ascii(tiff, &entry),
             0x0110 => model = read_ascii(tiff, &entry),
             0x0112 => tech.orientation = read_first_u16(tiff, &entry, le).unwrap_or(1),
@@ -62,127 +124,125 @@ pub fn parse_tiff_exif(tiff: &[u8]) -> Option<TechnicalMeta> {
         _ => None,
     };
 
-    // Parse ExifIFD
-    if let Some(off) = exif_ifd_offset {
-        for entry in iter_ifd(tiff, off, le) {
-            match entry.tag {
-                0x829A => {
-                    if let Some((num, den)) = read_first_urational(tiff, &entry, le)
-                        && den > 0
-                        && num > 0
-                    {
-                        let secs = num as f64 / den as f64;
-                        tech.shutter = Some(if secs >= 1.0 {
-                            format!("{secs:.1} s")
-                        } else {
-                            let denom = (1.0 / secs).round() as u32;
-                            format!("1/{denom} s")
-                        });
-                    }
+    (exif_ifd_offset, gps_ifd_offset)
+}
+
+fn parse_exif_ifd_into(tiff: &[u8], off: usize, le: bool, tech: &mut TechnicalMeta) {
+    for entry in iter_ifd(tiff, off, le) {
+        match entry.tag {
+            0x829A => {
+                if let Some((num, den)) = read_first_urational(tiff, &entry, le)
+                    && den > 0
+                    && num > 0
+                {
+                    let secs = num as f64 / den as f64;
+                    tech.shutter = Some(if secs >= 1.0 {
+                        format!("{secs:.1} s")
+                    } else {
+                        let denom = (1.0 / secs).round() as u32;
+                        format!("1/{denom} s")
+                    });
                 }
-                0x829D => {
-                    if let Some((num, den)) = read_first_urational(tiff, &entry, le)
-                        && den > 0
-                        && num > 0
-                    {
-                        let fnum = num as f64 / den as f64;
-                        tech.aperture = Some(if (fnum.fract()).abs() < 0.05 {
-                            format!("f/{:.0}", fnum)
-                        } else {
-                            format!("f/{:.1}", fnum)
-                        });
-                    }
-                }
-                0x8827 | 0x8833 => {
-                    if tech.iso.is_none() {
-                        tech.iso = read_first_u16(tiff, &entry, le)
-                            .map(|v| v as u32)
-                            .or_else(|| read_first_u32(tiff, &entry, le));
-                    }
-                }
-                0x9003 => {
-                    if let Some(dt) = read_ascii(tiff, &entry) {
-                        tech.captured = Some(normalize_exif_date(dt));
-                    }
-                }
-                0x920A => {
-                    if let Some((num, den)) = read_first_urational(tiff, &entry, le)
-                        && den > 0
-                        && num > 0
-                    {
-                        tech.focal_length = Some(format!("{:.0} mm", num as f64 / den as f64));
-                    }
-                }
-                0xA001 => {
-                    tech.color_space = match read_first_u16(tiff, &entry, le) {
-                        Some(1) => Some("sRGB".to_string()),
-                        Some(2) => Some("Adobe RGB".to_string()),
-                        Some(65535) => Some("Uncalibrated / Wide".to_string()),
-                        _ => None,
-                    };
-                }
-                0xA002 => {
-                    if let Some(w) = read_first_u32(tiff, &entry, le)
-                        .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
-                    {
-                        tech.width = w;
-                    }
-                }
-                0xA003 => {
-                    if let Some(h) = read_first_u32(tiff, &entry, le)
-                        .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
-                    {
-                        tech.height = h;
-                    }
-                }
-                0xA403 => {
-                    tech.white_balance = match read_first_u16(tiff, &entry, le) {
-                        Some(0) => Some("Auto".to_string()),
-                        Some(1) => Some("Manual".to_string()),
-                        _ => None,
-                    };
-                }
-                0xA431 => tech.serial_number = read_ascii(tiff, &entry),
-                0xA434 => tech.lens = read_ascii(tiff, &entry),
-                _ => {}
             }
+            0x829D => {
+                if let Some((num, den)) = read_first_urational(tiff, &entry, le)
+                    && den > 0
+                    && num > 0
+                {
+                    let fnum = num as f64 / den as f64;
+                    tech.aperture = Some(if (fnum.fract()).abs() < 0.05 {
+                        format!("f/{:.0}", fnum)
+                    } else {
+                        format!("f/{:.1}", fnum)
+                    });
+                }
+            }
+            0x8827 | 0x8833 => {
+                if tech.iso.is_none() {
+                    tech.iso = read_first_u16(tiff, &entry, le)
+                        .map(|v| v as u32)
+                        .or_else(|| read_first_u32(tiff, &entry, le));
+                }
+            }
+            0x9003 => {
+                if let Some(dt) = read_ascii(tiff, &entry) {
+                    tech.captured = Some(normalize_exif_date(dt));
+                }
+            }
+            0x920A => {
+                if let Some((num, den)) = read_first_urational(tiff, &entry, le)
+                    && den > 0
+                    && num > 0
+                {
+                    tech.focal_length = Some(format!("{:.0} mm", num as f64 / den as f64));
+                }
+            }
+            0xA001 => {
+                tech.color_space = match read_first_u16(tiff, &entry, le) {
+                    Some(1) => Some("sRGB".to_string()),
+                    Some(2) => Some("Adobe RGB".to_string()),
+                    Some(65535) => Some("Uncalibrated / Wide".to_string()),
+                    _ => None,
+                };
+            }
+            0xA002 => {
+                if let Some(w) = read_first_u32(tiff, &entry, le)
+                    .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
+                {
+                    tech.width = w;
+                }
+            }
+            0xA003 => {
+                if let Some(h) = read_first_u32(tiff, &entry, le)
+                    .or_else(|| read_first_u16(tiff, &entry, le).map(|v| v as u32))
+                {
+                    tech.height = h;
+                }
+            }
+            0xA403 => {
+                tech.white_balance = match read_first_u16(tiff, &entry, le) {
+                    Some(0) => Some("Auto".to_string()),
+                    Some(1) => Some("Manual".to_string()),
+                    _ => None,
+                };
+            }
+            0xA431 => tech.serial_number = read_ascii(tiff, &entry),
+            0xA434 => tech.lens = read_ascii(tiff, &entry),
+            _ => {}
+        }
+    }
+}
+
+fn parse_gps_ifd_into(tiff: &[u8], off: usize, le: bool, tech: &mut TechnicalMeta) {
+    let mut lat_ref: Option<String> = None;
+    let mut lon_ref: Option<String> = None;
+    let mut lat_dms: Option<[f64; 3]> = None;
+    let mut lon_dms: Option<[f64; 3]> = None;
+
+    for entry in iter_ifd(tiff, off, le) {
+        match entry.tag {
+            0x0001 => lat_ref = read_ascii(tiff, &entry),
+            0x0002 => lat_dms = read_3_urationals(tiff, &entry, le),
+            0x0003 => lon_ref = read_ascii(tiff, &entry),
+            0x0004 => lon_dms = read_3_urationals(tiff, &entry, le),
+            _ => {}
         }
     }
 
-    // Parse GPSIFD
-    if let Some(off) = gps_ifd_offset {
-        let mut lat_ref: Option<String> = None;
-        let mut lon_ref: Option<String> = None;
-        let mut lat_dms: Option<[f64; 3]> = None;
-        let mut lon_dms: Option<[f64; 3]> = None;
-
-        for entry in iter_ifd(tiff, off, le) {
-            match entry.tag {
-                0x0001 => lat_ref = read_ascii(tiff, &entry),
-                0x0002 => lat_dms = read_3_urationals(tiff, &entry, le),
-                0x0003 => lon_ref = read_ascii(tiff, &entry),
-                0x0004 => lon_dms = read_3_urationals(tiff, &entry, le),
-                _ => {}
-            }
+    if let Some([d, m, s]) = lat_dms {
+        let mut val = d + m / 60.0 + s / 3600.0;
+        if lat_ref.as_deref() == Some("S") {
+            val = -val;
         }
-
-        if let Some([d, m, s]) = lat_dms {
-            let mut val = d + m / 60.0 + s / 3600.0;
-            if lat_ref.as_deref() == Some("S") {
-                val = -val;
-            }
-            tech.gps_latitude = Some(val);
-        }
-        if let Some([d, m, s]) = lon_dms {
-            let mut val = d + m / 60.0 + s / 3600.0;
-            if lon_ref.as_deref() == Some("W") {
-                val = -val;
-            }
-            tech.gps_longitude = Some(val);
-        }
+        tech.gps_latitude = Some(val);
     }
-
-    Some(tech)
+    if let Some([d, m, s]) = lon_dms {
+        let mut val = d + m / 60.0 + s / 3600.0;
+        if lon_ref.as_deref() == Some("W") {
+            val = -val;
+        }
+        tech.gps_longitude = Some(val);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

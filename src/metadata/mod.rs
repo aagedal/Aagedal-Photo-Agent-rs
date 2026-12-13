@@ -359,6 +359,12 @@ mod tests {
             dehaze: 4.0,
             tone_curve: [0.02, 0.23, 0.52, 0.77, 0.98],
             rotation_quarter_turns: 1,
+            crop: crate::edits::CropRect {
+                x: 0.1,
+                y: 0.05,
+                w: 0.8,
+                h: 0.9,
+            },
         };
 
         let xml = xmp::serialize_xmp(&meta, Some(&edits));
@@ -387,6 +393,8 @@ mod tests {
         assert_eq!(rt_edits.contrast, 21.0);
         assert_eq!(rt_edits.whites, 10.0);
         assert_eq!(rt_edits.rotation_quarter_turns, 1);
+        assert!((rt_edits.crop.x - 0.1).abs() < 1e-3);
+        assert!((rt_edits.crop.w - 0.8).abs() < 1e-3);
     }
 
     #[test]

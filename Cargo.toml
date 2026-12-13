@@ -1,16 +1,21 @@
 [package]
-name = "raw-gpui-proto"
-version = "0.1.0"
+name = "aagedal-photo-agent"
+version = "0.2.0"
 edition = "2024"
-description = "Cross-platform pure-Rust photo browser & editor prototype using GPUI and rawler"
+description = "Cross-platform pure-Rust photojournalism browser, IPTC/XMP metadata manager, face tagger, and RAW editor"
 
 [dependencies]
 anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 image = "0.25"
+jxl-oxide = "0.12"
+quick-xml = "0.41"
 rawler = "0.8.0"
 rayon = "1.10"
+regex = "1.13"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 smallvec = "1.13"
@@ -22,6 +27,9 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 opt-level = 3
 
 [profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.jxl-oxide]
 opt-level = 3
 
 [profile.dev.package.rayon]

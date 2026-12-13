@@ -1,0 +1,437 @@
+pub mod exif;
+pub mod iptc;
+pub mod jpeg;
+pub mod model;
+pub mod png;
+pub mod xmp;
+
+pub use model::{
+    ColorLabel, CreatorContactInfo, DigitalSourceType, LocationInfo, MetadataBundle, PhotoMetadata,
+    TechnicalMeta,
+};
+
+use crate::decoder::is_raw_path;
+use crate::edits::EditSettings;
+use anyhow::{Context, Result};
+use chrono::{DateTime, Local};
+use rawler::decoders::RawDecodeParams;
+use rawler::rawsource::RawSource;
+use std::path::{Path, PathBuf};
+
+/// Standard XMP sidecar path (`photo.CR3` -> `photo.xmp`).
+pub fn sidecar_xmp_path(photo_path: &Path) -> PathBuf {
+    photo_path.with_extension("xmp")
+}
+
+/// Alternate XMP sidecar path (`photo.CR3` -> `photo.CR3.xmp`, used by some Linux/darktable workflows).
+pub fn alt_sidecar_xmp_path(photo_path: &Path) -> PathBuf {
+    let mut os = photo_path.as_os_str().to_os_string();
+    os.push(".xmp");
+    PathBuf::from(os)
+}
+
+/// Read complete metadata (IPTC/XMP + technical EXIF + non-destructive edits) for any supported photo.
+///
+/// Precedence:
+/// 1. Embedded EXIF/IPTC/XMP inside JPEG, PNG, or RAW container
+/// 2. External `.xmp` sidecar (`photo.xmp` or `photo.ext.xmp`), overriding embedded descriptive metadata
+/// 3. Legacy `.edits.json` sidecar if no `apa:` edits were found in XMP
+pub fn read_metadata(path: &Path) -> MetadataBundle {
+    let mut bundle = MetadataBundle::default();
+
+    // File-level metadata (size & mtime)
+    if let Ok(fs_meta) = std::fs::metadata(path) {
+        bundle.technical.file_size_bytes = fs_meta.len();
+        if let Ok(mtime) = fs_meta.modified() {
+            let dt: DateTime<Local> = mtime.into();
+            bundle.technical.modified = Some(dt.format("%Y-%m-%d %H:%M:%S%z").to_string());
+        }
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            if let Ok(parsed) = jpeg::read_jpeg_metadata(path) {
+                let fs_size = bundle.technical.file_size_bytes;
+                let fs_mod = bundle.technical.modified.clone();
+                bundle = parsed;
+                bundle.technical.file_size_bytes = fs_size;
+                bundle.technical.modified = fs_mod;
+            }
+        }
+        "png" => {
+            if let Ok(parsed) = png::read_png_metadata(path) {
+                let fs_size = bundle.technical.file_size_bytes;
+                let fs_mod = bundle.technical.modified.clone();
+                bundle = parsed;
+                bundle.technical.file_size_bytes = fs_size;
+                bundle.technical.modified = fs_mod;
+            }
+        }
+        _ if is_raw_path(path) => {
+            if let Some(tech) = read_raw_technical(path) {
+                let fs_size = bundle.technical.file_size_bytes;
+                let fs_mod = bundle.technical.modified.clone();
+                bundle.technical = tech;
+                bundle.technical.file_size_bytes = fs_size;
+                bundle.technical.modified = fs_mod;
+                if bundle.metadata.date_created.is_none() {
+                    bundle.metadata.date_created = bundle.technical.captured.clone();
+                }
+            }
+        }
+        _ => {}
+    }
+
+    // Read external `.xmp` sidecar if present
+    let sidecar = [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)]
+        .into_iter()
+        .find(|p| p.exists());
+
+    if let Some(xmp_path) = sidecar
+        && let Ok(xml) = std::fs::read_to_string(&xmp_path)
+    {
+        let parsed = xmp::parse_xmp(&xml);
+        bundle.metadata.merge_from(&parsed.metadata);
+        if parsed.edits.is_some() {
+            bundle.edits = parsed.edits;
+        }
+        bundle.metadata.has_saved_metadata = true;
+    }
+
+    // Legacy `.edits.json` fallback
+    if bundle.edits.is_none() {
+        bundle.edits = EditSettings::load_sidecar(path);
+    }
+
+    if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
+        bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
+        bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
+    }
+
+    bundle
+}
+
+/// Write IPTC + XMP metadata (and optional non-destructive edits) safely in pure Rust.
+///
+/// - **JPEG**: Losslessly embeds synchronized XMP (APP1) + IPTC-IIM UTF-8 (APP13 8BIM) directly
+///   inside the JPEG without recompressing image pixels. If an `.xmp` sidecar already exists,
+///   keeps it synchronized as well.
+/// - **PNG**: Losslessly embeds XMP inside a PNG `iTXt` chunk (`XML:com.adobe.xmp`).
+/// - **RAW / JXL / TIFF / other formats**: Writes a standard Adobe/Photo Mechanic compatible
+///   `<stem>.xmp` sidecar file (never mutates proprietary RAW sensor data).
+pub fn write_metadata(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            jpeg::write_jpeg_metadata(path, meta, edits)?;
+            // If user already had a sidecar next to the JPEG, keep it updated too
+            let sidecar = sidecar_xmp_path(path);
+            if sidecar.exists() {
+                let xml = xmp::serialize_xmp(meta, edits);
+                jpeg::atomic_write(&sidecar, xml.as_bytes())?;
+            }
+            Ok("Embedded IPTC + XMP in JPEG".to_string())
+        }
+        "png" => {
+            png::write_png_metadata(path, meta, edits)?;
+            let sidecar = sidecar_xmp_path(path);
+            if sidecar.exists() {
+                let xml = xmp::serialize_xmp(meta, edits);
+                jpeg::atomic_write(&sidecar, xml.as_bytes())?;
+            }
+            Ok("Embedded XMP in PNG".to_string())
+        }
+        _ => {
+            let sidecar = sidecar_xmp_path(path);
+            let xml = xmp::serialize_xmp(meta, edits);
+            jpeg::atomic_write(&sidecar, xml.as_bytes())
+                .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
+            Ok(format!(
+                "Saved XMP sidecar ({})",
+                sidecar
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("sidecar.xmp")
+            ))
+        }
+    }
+}
+
+fn read_raw_technical(path: &Path) -> Option<TechnicalMeta> {
+    let rawsource = RawSource::new(path).ok()?;
+    let decoder = rawler::get_decoder(&rawsource).ok()?;
+    let params = RawDecodeParams::default();
+    let md = decoder.raw_metadata(&rawsource, &params).ok()?;
+
+    let camera = match (md.make.trim(), md.model.trim()) {
+        ("", "") => None,
+        (make, model) if model.to_ascii_lowercase().starts_with(&make.to_ascii_lowercase()) => {
+            Some(model.to_string())
+        }
+        (make, model) if !make.is_empty() && !model.is_empty() => Some(format!("{make} {model}")),
+        (make, "") => Some(make.to_string()),
+        ("", model) => Some(model.to_string()),
+        _ => None,
+    };
+
+    let lens = md
+        .lens
+        .as_ref()
+        .map(|l| l.lens_name.clone())
+        .or_else(|| md.exif.lens_model.clone())
+        .filter(|s| !s.trim().is_empty());
+
+    let iso = md
+        .exif
+        .iso_speed_ratings
+        .map(|v| v as u32)
+        .or(md.exif.iso_speed)
+        .or(md.exif.recommended_exposure_index);
+
+    let shutter = md.exif.exposure_time.and_then(|r| {
+        if r.d == 0 || r.n == 0 {
+            return None;
+        }
+        let secs = r.n as f32 / r.d as f32;
+        if secs >= 1.0 {
+            Some(format!("{secs:.1} s"))
+        } else {
+            let denom = (1.0 / secs).round() as u32;
+            Some(format!("1/{denom} s"))
+        }
+    });
+
+    let aperture = md.exif.fnumber.and_then(|r| {
+        if r.d == 0 || r.n == 0 {
+            return None;
+        }
+        let fnum = r.n as f32 / r.d as f32;
+        if fnum.fract().abs() < 0.05 {
+            Some(format!("f/{fnum:.0}"))
+        } else {
+            Some(format!("f/{fnum:.1}"))
+        }
+    });
+
+    let focal_length = md.exif.focal_length.and_then(|r| {
+        if r.d == 0 || r.n == 0 {
+            return None;
+        }
+        Some(format!("{:.0} mm", r.n as f32 / r.d as f32))
+    });
+
+    let captured = md
+        .exif
+        .date_time_original
+        .clone()
+        .or_else(|| md.exif.create_date.clone())
+        .map(|raw| {
+            let bytes = raw.as_bytes();
+            if bytes.len() >= 10 && bytes[4] == b':' && bytes[7] == b':' {
+                let mut out = raw.into_bytes();
+                out[4] = b'-';
+                out[7] = b'-';
+                String::from_utf8(out).unwrap_or_default()
+            } else {
+                raw
+            }
+        });
+
+    Some(TechnicalMeta {
+        camera,
+        serial_number: md.exif.serial_number.clone(),
+        lens,
+        captured,
+        modified: None,
+        focal_length,
+        aperture,
+        shutter,
+        iso,
+        white_balance: None,
+        width: 0,
+        height: 0,
+        bit_depth: Some(16),
+        color_space: Some("Linear RAW".to_string()),
+        file_size_bytes: 0,
+        orientation: md.exif.orientation.unwrap_or(1),
+        gps_latitude: None,
+        gps_longitude: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edits::EditSettings;
+
+    fn sample_journalist_meta() -> PhotoMetadata {
+        PhotoMetadata {
+            title: "Press Briefing Oslo".to_string(),
+            headline: "Statsministeren på Stortinget".to_string(),
+            description: "2026-06-19 Oslo, Norge: Pressekonferanse med Åse Ødegård & Truls Aagedal."
+                .to_string(),
+            keywords: vec![
+                "politikk".to_string(),
+                "Oslo".to_string(),
+                "Østlandet".to_string(),
+            ],
+            person_shown: vec!["Åse Ødegård".to_string(), "Jonathan".to_string()],
+            creators: vec!["Truls Aagedal".to_string()],
+            copyright: "Truls Aagedal / TV 2".to_string(),
+            rights_usage_terms: "Editorial use only".to_string(),
+            credit: "TV 2".to_string(),
+            source: "Aagedal Photo Agent".to_string(),
+            contact: CreatorContactInfo {
+                city: "Oslo".to_string(),
+                country: "Norway".to_string(),
+                email: "photo@tv2.no".to_string(),
+                ..Default::default()
+            },
+            location_created: LocationInfo {
+                sublocation: "Stortinget".to_string(),
+                city: "Oslo".to_string(),
+                state: "Oslo".to_string(),
+                country: "Norway".to_string(),
+                country_code: "NOR".to_string(),
+            },
+            location_shown: LocationInfo {
+                city: "Ålesund".to_string(),
+                country: "Norway".to_string(),
+                ..Default::default()
+            },
+            digital_source_type: DigitalSourceType::DigitalCapture,
+            rating: 4,
+            color_label: ColorLabel::Purple,
+            gps_latitude: Some(59.9139),
+            gps_longitude: Some(10.7522),
+            date_created: Some("2026-06-19T14:30:00".to_string()),
+            has_saved_metadata: true,
+        }
+    }
+
+    #[test]
+    fn iptc_iim_utf8_roundtrip_preserves_nordic_characters() {
+        let meta = sample_journalist_meta();
+        let app13 = iptc::build_app13_iptc(&meta, None);
+        let decoded = iptc::parse_app13_iptc(&app13).expect("parse app13");
+
+        assert_eq!(decoded.headline, "Statsministeren på Stortinget");
+        assert_eq!(decoded.description, meta.description);
+        assert_eq!(decoded.keywords, meta.keywords);
+        assert_eq!(decoded.creators, meta.creators);
+        assert_eq!(decoded.copyright, "Truls Aagedal / TV 2");
+        assert_eq!(decoded.location_created.city, "Oslo");
+        assert_eq!(decoded.location_created.country_code, "NOR");
+    }
+
+    #[test]
+    fn xmp_roundtrip_preserves_iptc_ext_and_apa_edits() {
+        let meta = sample_journalist_meta();
+        let edits = EditSettings {
+            exposure: -0.85,
+            contrast: 21.0,
+            highlights: -16.0,
+            shadows: 14.0,
+            whites: 10.0,
+            blacks: -5.0,
+            temperature: 12.0,
+            tint: 4.0,
+            saturation: 22.0,
+            vibrance: 8.0,
+            density: 5.0,
+            sharpness: 15.0,
+            clarity: 10.0,
+            dehaze: 4.0,
+            tone_curve: [0.02, 0.23, 0.52, 0.77, 0.98],
+            rotation_quarter_turns: 1,
+        };
+
+        let xml = xmp::serialize_xmp(&meta, Some(&edits));
+        let parsed = xmp::parse_xmp(&xml);
+
+        assert_eq!(parsed.metadata.headline, meta.headline);
+        assert_eq!(parsed.metadata.description, meta.description);
+        assert_eq!(parsed.metadata.keywords, meta.keywords);
+        assert_eq!(parsed.metadata.person_shown, meta.person_shown);
+        assert_eq!(parsed.metadata.creators, meta.creators);
+        assert_eq!(parsed.metadata.copyright, meta.copyright);
+        assert_eq!(parsed.metadata.rights_usage_terms, meta.rights_usage_terms);
+        assert_eq!(parsed.metadata.rating, 4);
+        assert_eq!(parsed.metadata.color_label, ColorLabel::Purple);
+        assert_eq!(
+            parsed.metadata.digital_source_type,
+            DigitalSourceType::DigitalCapture
+        );
+        assert_eq!(parsed.metadata.contact.email, "photo@tv2.no");
+        assert_eq!(parsed.metadata.location_shown.city, "Ålesund");
+        assert!((parsed.metadata.gps_latitude.unwrap() - 59.9139).abs() < 1e-4);
+        assert!((parsed.metadata.gps_longitude.unwrap() - 10.7522).abs() < 1e-4);
+
+        let rt_edits = parsed.edits.expect("apa edits roundtrip");
+        assert!((rt_edits.exposure - (-0.85)).abs() < 1e-2);
+        assert_eq!(rt_edits.contrast, 21.0);
+        assert_eq!(rt_edits.whites, 10.0);
+        assert_eq!(rt_edits.rotation_quarter_turns, 1);
+    }
+
+    #[test]
+    fn jpeg_lossless_segment_rewrite_roundtrip() {
+        // Generate a real tiny JPEG in memory using `image`
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([120, 180, 220]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Jpeg)
+            .expect("encode jpeg");
+        let jpeg_bytes = cursor.into_inner();
+
+        let meta = sample_journalist_meta();
+        let rewritten = jpeg::rewrite_jpeg_bytes(&jpeg_bytes, &meta, None).expect("rewrite jpeg");
+
+        // Verify the image still decodes cleanly with zero corruption
+        let decoded_img = image::load_from_memory(&rewritten).expect("decode rewritten jpeg");
+        assert_eq!(decoded_img.width(), 16);
+        assert_eq!(decoded_img.height(), 16);
+
+        // Verify both IPTC + XMP metadata read back identically
+        let bundle = jpeg::parse_jpeg_bytes(&rewritten).expect("parse rewritten jpeg");
+        assert_eq!(bundle.metadata.headline, meta.headline);
+        assert_eq!(bundle.metadata.person_shown, meta.person_shown);
+        assert_eq!(bundle.metadata.rating, 4);
+        assert_eq!(bundle.metadata.color_label, ColorLabel::Purple);
+    }
+
+    #[test]
+    fn png_lossless_itxt_xmp_roundtrip() {
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([40, 80, 120]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Png)
+            .expect("encode png");
+        let png_bytes = cursor.into_inner();
+
+        let meta = sample_journalist_meta();
+        let rewritten = png::rewrite_png_bytes(&png_bytes, &meta, None).expect("rewrite png");
+
+        let decoded_img = image::load_from_memory(&rewritten).expect("decode rewritten png");
+        assert_eq!(decoded_img.width(), 8);
+        assert_eq!(decoded_img.height(), 8);
+
+        let bundle = png::parse_png_bytes(&rewritten).expect("parse rewritten png");
+        assert_eq!(bundle.metadata.headline, meta.headline);
+        assert_eq!(bundle.metadata.copyright, "Truls Aagedal / TV 2");
+        assert_eq!(bundle.metadata.person_shown, meta.person_shown);
+    }
+}

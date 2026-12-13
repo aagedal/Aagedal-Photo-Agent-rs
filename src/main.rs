@@ -1,6 +1,10 @@
 mod app;
 mod decoder;
 mod edits;
+mod faces;
+mod metadata;
+mod templates;
+mod ui;
 
 use app::PhotoApp;
 use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
@@ -25,14 +29,14 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1480.0), px(920.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
 
         cx.open_window(options, move |window, cx| {
-            window.set_window_title("LumenRAW — Pure-Rust GPUI Prototype");
+            window.set_window_title("Aagedal Photo Agent");
             cx.new(|cx| PhotoApp::new(initial_dir, window, cx))
         })
         .detach();

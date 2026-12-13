@@ -1,6 +1,7 @@
 use crate::edits::LinearImage;
 use anyhow::{Context, Result, anyhow};
-use image::{DynamicImage, ImageBuffer, Rgba};
+use image::{DynamicImage, ImageBuffer, RgbImage, Rgba};
+use jxl_oxide::JxlImage;
 use rawler::Orientation;
 use rawler::decoders::{RawDecodeParams, RawMetadata, supported_extensions};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
@@ -10,6 +11,7 @@ use std::time::Instant;
 
 /// Metadata summary displayed in Browser and Edit views.
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)]
 pub struct PhotoMeta {
     pub camera: Option<String>,
     pub lens: Option<String>,
@@ -24,6 +26,7 @@ pub struct PhotoMeta {
 }
 
 impl PhotoMeta {
+    #[allow(dead_code)]
     pub fn exif_line(&self) -> String {
         let mut parts = Vec::new();
         if let Some(fl) = &self.focal_length {
@@ -44,6 +47,7 @@ impl PhotoMeta {
 
 /// Decoded thumbnail in BGRA8 ready for GPUI `RenderImage`.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct DecodedThumbnail {
     pub width: u32,
     pub height: u32,
@@ -54,6 +58,7 @@ pub struct DecodedThumbnail {
 
 /// Decoded working image for interactive non-destructive editing.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct DecodedWorking {
     pub linear: LinearImage,
     pub meta: PhotoMeta,
@@ -75,17 +80,18 @@ pub struct PhotoEntry {
 }
 
 /// Decoder abstraction so `RawlerDecoder` (pure Rust) and future backends
-/// (e.g. an optional LibRaw FFI backend) can be swapped or benchmarked cleanly.
+/// can be swapped or benchmarked cleanly.
+#[allow(dead_code)]
 pub trait PhotoDecoder: Send + Sync {
     fn backend_name(&self) -> &'static str;
     fn load_thumbnail(&self, path: &Path, max_edge: u32) -> Result<DecodedThumbnail>;
+    fn load_preview_dynamic(&self, path: &Path, max_edge: u32) -> Result<DynamicImage>;
     fn load_fast_preview(&self, path: &Path, max_edge: u32) -> Result<DecodedWorking>;
     fn load_linear_working(&self, path: &Path, max_edge: u32) -> Result<DecodedWorking>;
     fn load_linear_full(&self, path: &Path) -> Result<LinearImage>;
 }
 
-/// Pure-Rust decoder backed by `rawler` (same RAW crate used by Greycard / DNGLab)
-/// and `image` for standard formats.
+/// Pure-Rust decoder backed by `rawler` (RAW), `jxl-oxide` (JPEG XL), and `image` (JPEG/PNG/TIFF/WebP).
 #[derive(Debug, Default, Clone)]
 pub struct RawlerDecoder;
 
@@ -95,8 +101,6 @@ impl RawlerDecoder {
     }
 
     fn linear_develop_pipeline() -> RawDevelop {
-        // Scene-referred linear RGB: run full RAW development EXCEPT final sRGB gamma,
-        // keeping linear floating-point light for physically accurate exposure/WB/highlights.
         RawDevelop::new_with(&[
             ProcessingStep::Rescale,
             ProcessingStep::Demosaic,
@@ -111,14 +115,58 @@ impl RawlerDecoder {
 
 impl PhotoDecoder for RawlerDecoder {
     fn backend_name(&self) -> &'static str {
-        "rawler (pure Rust)"
+        "rawler + jxl-oxide (pure Rust)"
+    }
+
+    fn load_preview_dynamic(&self, path: &Path, max_edge: u32) -> Result<DynamicImage> {
+        if is_raw_path(path) {
+            let rawsource =
+                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
+            let decoder = rawler::get_decoder(&rawsource)
+                .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
+            let params = RawDecodeParams::default();
+            let orientation = decoder
+                .raw_metadata(&rawsource, &params)
+                .ok()
+                .and_then(|m| m.exif.orientation)
+                .map(Orientation::from_u16)
+                .unwrap_or(Orientation::Normal);
+
+            let embedded = decoder
+                .preview_image(&rawsource, &params)
+                .ok()
+                .flatten()
+                .or_else(|| decoder.thumbnail_image(&rawsource, &params).ok().flatten())
+                .or_else(|| decoder.full_image(&rawsource, &params).ok().flatten());
+
+            if let Some(img) = embedded {
+                let oriented = apply_orientation_dynamic(img, orientation);
+                return Ok(resize_dynamic_max_edge(&oriented, max_edge));
+            }
+
+            let working = self.load_linear_working(path, max_edge)?;
+            let rgb = working
+                .linear
+                .render_rgb8(&crate::edits::EditSettings::default());
+            let buf = RgbImage::from_raw(working.linear.width, working.linear.height, rgb)
+                .ok_or_else(|| anyhow!("build preview rgb"))?;
+            return Ok(DynamicImage::ImageRgb8(buf));
+        }
+
+        if is_jxl_path(path) {
+            let img = decode_jxl_dynamic(path)?;
+            return Ok(resize_dynamic_max_edge(&img, max_edge));
+        }
+
+        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        Ok(resize_dynamic_max_edge(&img, max_edge))
     }
 
     fn load_thumbnail(&self, path: &Path, max_edge: u32) -> Result<DecodedThumbnail> {
         let start = Instant::now();
         if is_raw_path(path) {
-            let rawsource = RawSource::new(path)
-                .map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
+            let rawsource =
+                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
             let decoder = rawler::get_decoder(&rawsource)
                 .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
             let params = RawDecodeParams::default();
@@ -130,7 +178,6 @@ impl PhotoDecoder for RawlerDecoder {
                 .map(Orientation::from_u16)
                 .unwrap_or(Orientation::Normal);
 
-            // Fast path: extract embedded JPEG thumbnail/preview (~1-5ms)
             let embedded = decoder
                 .thumbnail_image(&rawsource, &params)
                 .ok()
@@ -164,7 +211,6 @@ impl PhotoDecoder for RawlerDecoder {
                 });
             }
 
-            // Fallback: no embedded JPEG — decode & develop RAW directly
             let working = self.load_linear_working(path, max_edge)?;
             let bgra = working
                 .linear
@@ -175,6 +221,19 @@ impl PhotoDecoder for RawlerDecoder {
                 bgra,
                 elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
                 source_kind: "raw-fallback",
+            });
+        }
+
+        if is_jxl_path(path) {
+            let img = decode_jxl_dynamic(path)?;
+            let resized = resize_dynamic_max_edge(&img, max_edge);
+            let (w, h, bgra) = dynamic_to_bgra8(&resized);
+            return Ok(DecodedThumbnail {
+                width: w,
+                height: h,
+                bgra,
+                elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
+                source_kind: "jxl-oxide",
             });
         }
 
@@ -276,7 +335,34 @@ impl PhotoDecoder for RawlerDecoder {
                 develop_ms,
                 downscale_ms,
                 total_ms,
-                backend: self.backend_name(),
+                backend: "rawler (pure Rust)",
+            });
+        }
+
+        if is_jxl_path(path) {
+            let t0 = Instant::now();
+            let img = decode_jxl_dynamic(path)?;
+            let orig_w = img.width();
+            let orig_h = img.height();
+            let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let resized = resize_dynamic_max_edge(&img, max_edge);
+            let rgb = resized.to_rgb8();
+            let linear = LinearImage::from_srgb_rgb8(rgb.width(), rgb.height(), rgb.as_raw());
+            let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
+            return Ok(DecodedWorking {
+                linear,
+                meta: PhotoMeta {
+                    orig_width: orig_w,
+                    orig_height: orig_h,
+                    is_raw: false,
+                    format_label: "JXL".to_string(),
+                    ..Default::default()
+                },
+                unpack_ms,
+                develop_ms: 0.0,
+                downscale_ms: 0.0,
+                total_ms,
+                backend: "jxl-oxide (pure Rust)",
             });
         }
 
@@ -341,6 +427,16 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(apply_orientation_linear(full_linear, rawimage.orientation));
         }
 
+        if is_jxl_path(path) {
+            let img = decode_jxl_dynamic(path)?;
+            let rgb = img.to_rgb8();
+            return Ok(LinearImage::from_srgb_rgb8(
+                rgb.width(),
+                rgb.height(),
+                rgb.as_raw(),
+            ));
+        }
+
         let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
         let rgb = img.to_rgb8();
         Ok(LinearImage::from_srgb_rgb8(
@@ -349,6 +445,39 @@ impl PhotoDecoder for RawlerDecoder {
             rgb.as_raw(),
         ))
     }
+}
+
+fn is_jxl_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.eq_ignore_ascii_case("jxl"))
+        .unwrap_or(false)
+}
+
+fn decode_jxl_dynamic(path: &Path) -> Result<DynamicImage> {
+    let image = JxlImage::builder()
+        .open(path)
+        .map_err(|e| anyhow!("open jxl {}: {e}", path.display()))?;
+    let render = image
+        .render_frame(0)
+        .map_err(|e| anyhow!("render jxl {}: {e}", path.display()))?;
+    let fb = render.image_all_channels();
+    let w = fb.width() as u32;
+    let h = fb.height() as u32;
+    let ch = fb.channels();
+    let buf = fb.buf();
+    let mut rgb = vec![0u8; (w as usize) * (h as usize) * 3];
+    for i in 0..(w as usize * h as usize) {
+        let base = i * ch;
+        let r = buf.get(base).copied().unwrap_or(0.0);
+        let g = buf.get(base + 1).copied().unwrap_or(r);
+        let b = buf.get(base + 2).copied().unwrap_or(r);
+        rgb[i * 3] = (r.clamp(0.0, 1.0) * 255.0).round() as u8;
+        rgb[i * 3 + 1] = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
+        rgb[i * 3 + 2] = (b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    let img = RgbImage::from_raw(w, h, rgb).ok_or_else(|| anyhow!("build jxl rgb image"))?;
+    Ok(DynamicImage::ImageRgb8(img))
 }
 
 pub fn is_raw_path(path: &Path) -> bool {
@@ -368,12 +497,10 @@ pub fn is_supported_photo(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "bmp"
+        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "bmp" | "jxl"
     )
 }
 
-/// Scan a directory (1 level + immediate subdirectories if top level has no photos)
-/// and return sorted photo entries.
 pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
     let mut entries = Vec::new();
     let rd = std::fs::read_dir(dir).with_context(|| format!("read directory {}", dir.display()))?;
@@ -386,6 +513,9 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
                 .and_then(|n| n.to_str())
                 .unwrap_or("unnamed")
                 .to_string();
+            if file_name.starts_with('.') {
+                continue;
+            }
             let extension = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -404,6 +534,38 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
 
     entries.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
     Ok(entries)
+}
+
+/// List immediate non-hidden subdirectories for the left sidebar folder tree.
+pub fn list_subdirectories(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && !p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|n| n.starts_with('.'))
+                    .unwrap_or(true)
+        })
+        .collect();
+    dirs.sort_by(|a, b| {
+        a.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(
+                &b.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase(),
+            )
+    });
+    dirs
 }
 
 fn intermediate_to_linear(intermediate: Intermediate) -> LinearImage {
@@ -497,10 +659,10 @@ fn meta_from_raw_metadata(
         }
         let secs = r.n as f32 / r.d as f32;
         if secs >= 1.0 {
-            Some(format!("{secs:.1}s"))
+            Some(format!("{secs:.1} s"))
         } else {
             let denom = (1.0 / secs).round() as u32;
-            Some(format!("1/{denom}s"))
+            Some(format!("1/{denom} s"))
         }
     });
 
@@ -515,7 +677,7 @@ fn meta_from_raw_metadata(
         if r.d == 0 || r.n == 0 {
             return None;
         }
-        Some(format!("{:.0}mm", r.n as f32 / r.d as f32))
+        Some(format!("{:.0} mm", r.n as f32 / r.d as f32))
     });
 
     PhotoMeta {
@@ -550,45 +712,9 @@ fn apply_orientation_linear(img: LinearImage, orientation: Orientation) -> Linea
     let h = img.height as usize;
     match orientation {
         Orientation::Normal | Orientation::Unknown => img,
-        Orientation::Rotate90 => {
-            let mut out = vec![0.0f32; w * h * 3];
-            for y in 0..h {
-                for x in 0..w {
-                    let src = (y * w + x) * 3;
-                    let nx = h - 1 - y;
-                    let ny = x;
-                    let dst = (ny * h + nx) * 3;
-                    out[dst..dst + 3].copy_from_slice(&img.pixels[src..src + 3]);
-                }
-            }
-            LinearImage::new(img.height, img.width, out)
-        }
-        Orientation::Rotate270 => {
-            let mut out = vec![0.0f32; w * h * 3];
-            for y in 0..h {
-                for x in 0..w {
-                    let src = (y * w + x) * 3;
-                    let nx = y;
-                    let ny = w - 1 - x;
-                    let dst = (ny * h + nx) * 3;
-                    out[dst..dst + 3].copy_from_slice(&img.pixels[src..src + 3]);
-                }
-            }
-            LinearImage::new(img.height, img.width, out)
-        }
-        Orientation::Rotate180 => {
-            let mut out = vec![0.0f32; w * h * 3];
-            for y in 0..h {
-                for x in 0..w {
-                    let src = (y * w + x) * 3;
-                    let nx = w - 1 - x;
-                    let ny = h - 1 - y;
-                    let dst = (ny * w + nx) * 3;
-                    out[dst..dst + 3].copy_from_slice(&img.pixels[src..src + 3]);
-                }
-            }
-            LinearImage::new(img.width, img.height, out)
-        }
+        Orientation::Rotate90 => img.rotated_quarter_turns(1),
+        Orientation::Rotate180 => img.rotated_quarter_turns(2),
+        Orientation::Rotate270 => img.rotated_quarter_turns(3),
         Orientation::HorizontalFlip => {
             let mut out = vec![0.0f32; w * h * 3];
             for y in 0..h {
@@ -634,12 +760,11 @@ pub fn dynamic_to_bgra8(img: &DynamicImage) -> (u32, u32, Vec<u8>) {
     let (w, h) = rgba.dimensions();
     let mut bytes = rgba.into_raw();
     for px in bytes.chunks_exact_mut(4) {
-        px.swap(0, 2); // RGBA -> BGRA for GPUI RenderImage
+        px.swap(0, 2);
     }
     (w, h, bytes)
 }
 
-/// Convert raw BGRA8 bytes to a GPUI `RenderImage`.
 pub fn bgra8_to_render_image(width: u32, height: u32, bgra: Vec<u8>) -> Option<gpui::RenderImage> {
     let buf: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_raw(width, height, bgra)?;
     let frame = image::Frame::new(buf);
@@ -648,45 +773,68 @@ pub fn bgra8_to_render_image(width: u32, height: u32, bgra: Vec<u8>) -> Option<g
     )))
 }
 
-/// Generate a small set of high-dynamic-range synthetic sample photos (16-bit PNGs)
-/// so the user can test browser + editor immediately before opening a RAW folder.
+/// Generate a set of sample JPEG photos (with embedded IPTC+XMP metadata) so users can immediately
+/// test batch metadata, variables, star ratings, color labels, scopes, and RAW/JPG editing.
 pub fn ensure_demo_folder() -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join("raw-gpui-proto-samples");
+    let dir = std::env::temp_dir().join("aagedal-photo-agent-demo");
     std::fs::create_dir_all(&dir)?;
 
     let samples: [(&str, fn(f32, f32) -> [f32; 3]); 6] = [
-        ("01_golden_hour_ridge.png", scene_golden_hour),
-        ("02_studio_color_checker.png", scene_color_checker),
-        ("03_alpine_alpenglow.png", scene_alpine),
-        ("04_neon_rain_reflection.png", scene_neon),
-        ("05_misty_pine_valley.png", scene_misty_valley),
-        ("06_monochrome_architecture.png", scene_architecture),
+        ("01_golden_hour_oslo.jpg", scene_golden_hour),
+        ("02_studio_color_checker.jpg", scene_color_checker),
+        ("03_alpine_alpenglow.jpg", scene_alpine),
+        ("04_neon_rain_press.jpg", scene_neon),
+        ("05_misty_pine_valley.jpg", scene_misty_valley),
+        ("06_nordic_architecture.jpg", scene_architecture),
     ];
 
-    for (name, generator) in samples {
+    for (idx, (name, generator)) in samples.iter().enumerate() {
         let path = dir.join(name);
         if path.exists() {
             continue;
         }
-        let w = 1600u32;
-        let h = 1066u32;
+        let w = 1440u32;
+        let h = 960u32;
         let mut pixels = vec![0.0f32; (w as usize) * (h as usize) * 3];
         for y in 0..h {
             let v = y as f32 / (h - 1) as f32;
             for x in 0..w {
                 let u = x as f32 / (w - 1) as f32;
                 let rgb = generator(u, v);
-                let idx = ((y * w + x) as usize) * 3;
-                pixels[idx] = rgb[0];
-                pixels[idx + 1] = rgb[1];
-                pixels[idx + 2] = rgb[2];
+                let p = ((y * w + x) as usize) * 3;
+                pixels[p] = rgb[0];
+                pixels[p + 1] = rgb[1];
+                pixels[p + 2] = rgb[2];
             }
         }
         let lin = LinearImage::new(w, h, pixels);
         let rgb8 = lin.render_rgb8(&crate::edits::EditSettings::default());
-        let img = image::RgbImage::from_raw(w, h, rgb8)
-            .ok_or_else(|| anyhow!("build sample image"))?;
+        let img = RgbImage::from_raw(w, h, rgb8).ok_or_else(|| anyhow!("build sample image"))?;
         img.save(&path)?;
+
+        // Seed realistic press IPTC+XMP metadata onto first couple of demo JPEGs
+        if idx < 3 {
+            let mut meta = crate::metadata::PhotoMetadata {
+                headline: format!("Demo Assignment #{}", idx + 1),
+                description: format!("2026-06-19 Oslo, Norway: Sample photojournalism frame #{}", idx + 1),
+                keywords: vec!["demo".to_string(), "editorial".to_string(), "Norway".to_string()],
+                creators: vec!["Truls Aagedal".to_string()],
+                copyright: "Truls Aagedal / TV 2".to_string(),
+                digital_source_type: crate::metadata::DigitalSourceType::DigitalCapture,
+                rating: (5 - idx as u8).clamp(1, 5),
+                color_label: match idx {
+                    0 => crate::metadata::ColorLabel::Green,
+                    1 => crate::metadata::ColorLabel::Purple,
+                    _ => crate::metadata::ColorLabel::Blue,
+                },
+                date_created: Some("2026-06-19T14:30:00".to_string()),
+                ..Default::default()
+            };
+            meta.location_created.city = "Oslo".to_string();
+            meta.location_created.country = "Norway".to_string();
+            meta.location_created.country_code = "NOR".to_string();
+            let _ = crate::metadata::write_metadata(&path, &meta, None);
+        }
     }
 
     Ok(dir)
@@ -726,9 +874,8 @@ fn scene_golden_hour(u: f32, v: f32) -> [f32; 3] {
 }
 
 fn scene_color_checker(u: f32, v: f32) -> [f32; 3] {
-    // Classic 6x4 color checker chart for evaluating WB, saturation, vibrance & contrast
     let bg = [0.06, 0.06, 0.065];
-    if u < 0.08 || u > 0.92 || v < 0.10 || v > 0.90 {
+    if !(0.08..=0.92).contains(&u) || !(0.10..=0.90).contains(&v) {
         return bg;
     }
     let gx = ((u - 0.08) / 0.84) * 6.0;
@@ -767,7 +914,8 @@ fn scene_color_checker(u: f32, v: f32) -> [f32; 3] {
 }
 
 fn scene_alpine(u: f32, v: f32) -> [f32; 3] {
-    let peak = 0.58 - 0.30 * (1.0 - ((u - 0.48) * 3.1).abs()).max(0.0)
+    let peak = 0.58
+        - 0.30 * (1.0 - ((u - 0.48) * 3.1).abs()).max(0.0)
         - 0.15 * (1.0 - ((u - 0.78) * 4.5).abs()).max(0.0);
     if v < peak {
         let t = v / peak.max(0.01);
@@ -781,7 +929,6 @@ fn scene_alpine(u: f32, v: f32) -> [f32; 3] {
             (0.22 + 0.35 * snow) * (0.45 + 0.55 * sunlit),
         ]
     } else {
-        // Lake reflection
         let ripple = 0.015 * ((v * 140.0).sin());
         [
             (0.09 + 0.14 * (1.0 - v) + ripple).max(0.02),
@@ -798,35 +945,40 @@ fn scene_neon(u: f32, v: f32) -> [f32; 3] {
     let wet_road = if v > 0.62 {
         let r_m = (-((u - 0.28).powi(2)) * 45.0).exp() * 0.45;
         let r_c = (-((u - 0.70).powi(2)) * 40.0).exp() * 0.45;
-        let streak = 0.7 + 0.3 * (v * 120.0).sin();
-        [r_m * streak, (r_c * 0.8 + r_m * 0.1) * streak, (r_c + r_m * 0.6) * streak]
+        let ripple = 0.8 + 0.2 * (v * 180.0).sin();
+        [r_m * ripple, r_c * 0.8 * ripple, (r_m * 0.6 + r_c) * ripple]
     } else {
         [0.0, 0.0, 0.0]
     };
     [
-        0.015 + magenta * 0.95 + amber * 0.9 + wet_road[0],
-        0.018 + cyan * 0.85 + amber * 0.45 + wet_road[1],
-        0.030 + magenta * 0.55 + cyan * 1.0 + wet_road[2],
+        0.02 + magenta * 0.9 + amber * 0.8 + wet_road[0],
+        0.02 + cyan * 0.85 + amber * 0.45 + wet_road[1],
+        0.04 + magenta * 0.5 + cyan * 1.0 + wet_road[2],
     ]
 }
 
 fn scene_misty_valley(u: f32, v: f32) -> [f32; 3] {
-    let fog = (-(v - 0.52).powi(2) * 18.0).exp() * 0.42;
-    let layer1 = 0.44 + 0.05 * (u * 7.0).sin();
-    let layer2 = 0.62 + 0.04 * (u * 9.0 + 2.0).cos();
-    let base = if v < layer1 {
-        [0.24, 0.31, 0.36]
-    } else if v < layer2 {
-        [0.06, 0.13, 0.09]
+    let h1 = 0.36 + 0.06 * (u * 4.5).sin();
+    let h2 = 0.55 + 0.05 * (u * 6.0 + 2.0).cos();
+    let h3 = 0.74 + 0.04 * (u * 8.0 + 1.0).sin();
+    let mist = (-((v - 0.58) * 6.0).powi(2)).exp() * 0.28;
+    let base = if v < h1 {
+        [0.42, 0.48, 0.54]
+    } else if v < h2 {
+        [0.14, 0.22, 0.19]
+    } else if v < h3 {
+        [0.07, 0.14, 0.10]
     } else {
-        [0.025, 0.075, 0.045]
+        [0.03, 0.07, 0.04]
     };
-    [base[0] + fog * 0.85, base[1] + fog * 0.92, base[2] + fog]
+    [base[0] + mist, base[1] + mist * 1.02, base[2] + mist * 1.05]
 }
 
 fn scene_architecture(u: f32, v: f32) -> [f32; 3] {
-    let stripes = ((u * 24.0 + v * 10.0).sin() * 0.5 + 0.5).powf(2.0);
-    let diag = if u * 0.8 + v * 0.5 > 0.72 { 0.14 } else { 0.65 };
-    let val = 0.03 + diag * (0.35 + 0.65 * stripes);
+    let gx = (u * 14.0).fract();
+    let gy = (v * 9.0).fract();
+    let grid = if gx < 0.08 || gy < 0.08 { 0.04 } else { 0.24 };
+    let light = (0.25 + 0.75 * (1.0 - u * 0.6 - v * 0.4)).max(0.08);
+    let val = grid * light;
     [val, val * 1.01, val * 1.03]
 }

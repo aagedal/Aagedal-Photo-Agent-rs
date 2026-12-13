@@ -259,6 +259,15 @@ fn apply_scalar_property(
             }
             return;
         }
+        if loc == "LayersJson" {
+            if let Ok(parsed) = serde_json::from_str::<Vec<crate::edits::MaskLayer>>(value)
+                && !parsed.is_empty()
+            {
+                edits.layers = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
         if let Ok(v) = value.parse::<f32>() {
             match loc {
                 "Exposure" => {
@@ -647,6 +656,11 @@ pub fn serialize_xmp(meta: &PhotoMetadata, edits: Option<&EditSettings>) -> Stri
         if !e.redactions.is_empty() {
             let encoded = RedactRegion::serialize_list(&e.redactions);
             xml.push_str(&format!("\n    apa:Redactions=\"{}\"", escape_xml(&encoded)));
+        }
+        if !e.layers.is_empty()
+            && let Ok(json) = serde_json::to_string(&e.layers)
+        {
+            xml.push_str(&format!("\n    apa:LayersJson=\"{}\"", escape_xml(&json)));
         }
     }
 

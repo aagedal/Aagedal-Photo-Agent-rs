@@ -3,8 +3,8 @@ use crate::decoder::{
     ensure_demo_folder, list_subdirectories, list_system_locations, scan_directory,
 };
 use crate::edits::{
-    CropPreset, CropRect, DEFAULT_TONE_CURVE, EditSettings, RedactRegion, RedactStyle, ScopeMode,
-    render_scope_bgra8,
+    BrushDab, CropPreset, CropRect, DEFAULT_TONE_CURVE, EditSettings, MaskKind, MaskLayer,
+    RedactRegion, RedactStyle, ScopeMode, apply_post_layers_bgra, render_scope_bgra8,
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, WatermarkPosition,
@@ -42,11 +42,11 @@ use crate::upload::{
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Bounds, ClipboardItem, Context, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea, canvas, div, img,
-    px, relative, rgb, rgba,
+    AnyView, AppContext, Bounds, ClipboardItem, Context, ElementId, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea,
+    canvas, div, img, px, relative, rgb, rgba,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -271,10 +271,18 @@ pub enum SliderParam {
     Sharpness,
     Clarity,
     Dehaze,
+    // Local layer & tool sliders
+    LayerOpacity,
+    LayerFeather,
+    BrushSize,
+    BrushHardness,
+    BrushFlow,
+    AnonBlurRadius,
+    AnonMosaicSize,
 }
 
 impl SliderParam {
-    const ALL: [SliderParam; 14] = [
+    const ALL: [SliderParam; 21] = [
         Self::Temperature,
         Self::Tint,
         Self::Saturation,
@@ -289,11 +297,18 @@ impl SliderParam {
         Self::Sharpness,
         Self::Clarity,
         Self::Dehaze,
+        Self::LayerOpacity,
+        Self::LayerFeather,
+        Self::BrushSize,
+        Self::BrushHardness,
+        Self::BrushFlow,
+        Self::AnonBlurRadius,
+        Self::AnonMosaicSize,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::Temperature => "Temperature",
+            Self::Temperature => "WB Temp",
             Self::Tint => "Tint",
             Self::Saturation => "Saturation",
             Self::Vibrance => "Vibrance",
@@ -307,6 +322,13 @@ impl SliderParam {
             Self::Sharpness => "Sharpness",
             Self::Clarity => "Clarity",
             Self::Dehaze => "Dehaze",
+            Self::LayerOpacity => "Opacity",
+            Self::LayerFeather => "Feather",
+            Self::BrushSize => "Size",
+            Self::BrushHardness => "Hardness",
+            Self::BrushFlow => "Flow",
+            Self::AnonBlurRadius => "Blur Radius",
+            Self::AnonMosaicSize => "Mosaic Size",
         }
     }
 
@@ -314,15 +336,30 @@ impl SliderParam {
         match self {
             Self::Exposure => (-5.0, 5.0),
             Self::Sharpness => (0.0, 100.0),
+            Self::LayerOpacity | Self::LayerFeather | Self::BrushHardness | Self::BrushFlow => {
+                (0.0, 100.0)
+            }
+            Self::BrushSize => (2.0, 100.0),
+            Self::AnonBlurRadius => (1.0, 40.0),
+            Self::AnonMosaicSize => (4.0, 64.0),
             _ => (-100.0, 100.0),
         }
     }
 
-    fn step(self) -> f32 {
+    fn default_value(self) -> f32 {
         match self {
-            Self::Exposure => 0.1,
-            _ => 5.0,
+            Self::LayerOpacity | Self::BrushFlow => 100.0,
+            Self::LayerFeather => 45.0,
+            Self::BrushSize => 20.0,
+            Self::BrushHardness => 50.0,
+            Self::AnonBlurRadius => 18.0,
+            Self::AnonMosaicSize => 28.0,
+            _ => 0.0,
         }
+    }
+
+    fn is_tool_slider(self) -> bool {
+        matches!(self, Self::BrushSize | Self::BrushHardness | Self::BrushFlow)
     }
 
     fn get(self, s: &EditSettings) -> f32 {
@@ -341,6 +378,7 @@ impl SliderParam {
             Self::Sharpness => s.sharpness,
             Self::Clarity => s.clarity,
             Self::Dehaze => s.dehaze,
+            _ => self.default_value(),
         }
     }
 
@@ -366,6 +404,53 @@ impl SliderParam {
             Self::Sharpness => s.sharpness = rounded,
             Self::Clarity => s.clarity = rounded,
             Self::Dehaze => s.dehaze = rounded,
+            _ => {}
+        }
+    }
+
+    fn get_layer(self, l: &MaskLayer) -> f32 {
+        match self {
+            Self::Temperature => l.temperature,
+            Self::Tint => l.tint,
+            Self::Exposure => l.exposure,
+            Self::Contrast => l.contrast,
+            Self::Highlights => l.highlights,
+            Self::Shadows => l.shadows,
+            Self::Whites => l.whites,
+            Self::Blacks => l.blacks,
+            Self::Saturation => l.saturation,
+            Self::Vibrance => l.vibrance,
+            Self::LayerOpacity => (l.opacity * 100.0).round(),
+            Self::LayerFeather => (l.feather * 100.0).round(),
+            Self::AnonBlurRadius => l.anon_blur_radius,
+            Self::AnonMosaicSize => l.anon_mosaic_size,
+            _ => self.default_value(),
+        }
+    }
+
+    fn set_layer(self, l: &mut MaskLayer, value: f32) {
+        let (min, max) = self.range();
+        let clamped = value.clamp(min, max);
+        let rounded = match self {
+            Self::Exposure => (clamped * 100.0).round() / 100.0,
+            _ => clamped.round(),
+        };
+        match self {
+            Self::Temperature => l.temperature = rounded,
+            Self::Tint => l.tint = rounded,
+            Self::Exposure => l.exposure = rounded,
+            Self::Contrast => l.contrast = rounded,
+            Self::Highlights => l.highlights = rounded,
+            Self::Shadows => l.shadows = rounded,
+            Self::Whites => l.whites = rounded,
+            Self::Blacks => l.blacks = rounded,
+            Self::Saturation => l.saturation = rounded,
+            Self::Vibrance => l.vibrance = rounded,
+            Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
+            Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
+            Self::AnonBlurRadius => l.anon_blur_radius = rounded,
+            Self::AnonMosaicSize => l.anon_mosaic_size = rounded,
+            _ => {}
         }
     }
 
@@ -379,6 +464,14 @@ impl SliderParam {
                 } else {
                     "0.00".to_string()
                 }
+            }
+            Self::LayerOpacity
+            | Self::LayerFeather
+            | Self::BrushSize
+            | Self::BrushHardness
+            | Self::BrushFlow => format!("{}%", value.round() as i32),
+            Self::AnonBlurRadius | Self::AnonMosaicSize | Self::Sharpness => {
+                format!("{}", value.round() as i32)
             }
             _ => {
                 let v = value.round() as i32;
@@ -395,6 +488,7 @@ impl SliderParam {
         match self {
             Self::Temperature => Some((0x3b72c4, 0xd49a3a)),
             Self::Tint => Some((0x3ea668, 0xb84aa8)),
+            Self::Saturation | Self::Vibrance => Some((0x4a4a55, 0xb57c3b)),
             _ => None,
         }
     }
@@ -404,6 +498,45 @@ impl SliderParam {
 struct ActiveSliderDrag {
     param: SliderParam,
     bounds: Bounds<Pixels>,
+}
+
+struct SimpleTooltip {
+    text: SharedString,
+}
+
+impl Render for SimpleTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py(px(3.5))
+            .rounded_md()
+            .bg(rgb(0x282830))
+            .border_1()
+            .border_color(rgb(0x484856))
+            .shadow_md()
+            .text_size(px(11.0))
+            .text_color(rgb(TEXT_PRIMARY))
+            .whitespace_nowrap()
+            .child(self.text.clone())
+    }
+}
+
+fn make_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+    let text = text.into();
+    move |_window, cx| {
+        let t = text.clone();
+        cx.new(|_| SimpleTooltip { text: t }).into()
+    }
+}
+
+struct EditBaseCache {
+    path: Option<PathBuf>,
+    global_key: EditSettings,
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
 }
 
 struct ThumbnailEntry {
@@ -641,6 +774,37 @@ impl MetadataForm {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct StarFilterDrag {
+    start_star: u8,
+    dragged: bool,
+}
+
+fn color_slot_from_x(bounds: Bounds<Pixels>, mouse_x: Pixels, count: usize) -> Option<usize> {
+    let w: f32 = bounds.size.width.into();
+    if w <= 1.0 || count == 0 {
+        return None;
+    }
+    let x: f32 = mouse_x.into();
+    let left: f32 = bounds.origin.x.into();
+    let t = ((x - left) / w).clamp(0.0, 0.999_9);
+    Some(((t * count as f32).floor() as usize).min(count - 1))
+}
+
+fn star_from_x(bounds: Bounds<Pixels>, mouse_x: Pixels) -> u8 {
+    let w: f32 = bounds.size.width.into();
+    if w <= 1.0 {
+        return 0;
+    }
+    let x: f32 = mouse_x.into();
+    let left: f32 = bounds.origin.x.into();
+    if x < left {
+        return 0;
+    }
+    let t = ((x - left) / w).clamp(0.0, 0.999_9);
+    ((t * 5.0).floor() as u8 + 1).clamp(1, 5)
+}
+
 pub struct PhotoApp {
     focus_handle: FocusHandle,
     decoder: Arc<dyn PhotoDecoder>,
@@ -677,6 +841,10 @@ pub struct PhotoApp {
     sort_field: SortField,
     sort_ascending: bool,
     search_input: TextFieldBuffer,
+    color_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
+    color_filter_drag: Option<(bool, usize)>,
+    star_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
+    star_filter_drag: Option<StarFilterDrag>,
 
     // Folder & photo state
     current_dir: Option<PathBuf>,
@@ -788,12 +956,24 @@ pub struct PhotoApp {
     edit_load_gen: u64,
     editing_path: Option<PathBuf>,
     working: Option<DecodedWorking>,
+    edit_base_cache: Option<EditBaseCache>,
     is_developing_raw: bool,
     rendered_preview: Option<Arc<RenderImage>>,
     last_edit_ms: f32,
     show_before: bool,
 
-    // Non-destructive Redact Anonymizer state (Edit mode)
+    // Non-destructive Local Mask Layers & Redact state (Edit mode)
+    selected_layer_id: Option<u64>,
+    show_crop_panel: bool,
+    show_mask_overlay: bool,
+    brush_painting: bool,
+    brush_erase: bool,
+    brush_size: f32,
+    brush_hardness: f32,
+    brush_flow: f32,
+    layer_canvas_dragging: bool,
+    layer_drag_start: Option<(f32, f32)>,
+    edit_cursor_local: Option<(f32, f32)>,
     redact_draw_mode: bool,
     redact_style: RedactStyle,
     redact_drag_start: Option<(f32, f32)>,
@@ -860,6 +1040,10 @@ impl PhotoApp {
             sort_field: SortField::Name,
             sort_ascending: true,
             search_input: TextFieldBuffer::single_line(""),
+            color_filter_bounds: Rc::new(Cell::new(Bounds::default())),
+            color_filter_drag: None,
+            star_filter_bounds: Rc::new(Cell::new(Bounds::default())),
+            star_filter_drag: None,
             current_dir: None,
             photos: Vec::new(),
             selected_indices: BTreeSet::new(),
@@ -951,10 +1135,22 @@ impl PhotoApp {
             edit_load_gen: 0,
             editing_path: None,
             working: None,
+            edit_base_cache: None,
             is_developing_raw: false,
             rendered_preview: None,
             last_edit_ms: 0.0,
             show_before: false,
+            selected_layer_id: None,
+            show_crop_panel: false,
+            show_mask_overlay: false,
+            brush_painting: false,
+            brush_erase: false,
+            brush_size: 20.0,
+            brush_hardness: 50.0,
+            brush_flow: 100.0,
+            layer_canvas_dragging: false,
+            layer_drag_start: None,
+            edit_cursor_local: None,
             redact_draw_mode: false,
             redact_style: RedactStyle::Mosaic,
             redact_drag_start: None,
@@ -1068,6 +1264,7 @@ impl PhotoApp {
         self.filter_face_cluster = None;
         self.quick_filter = QuickFilter::All;
         self.working = None;
+        self.edit_base_cache = None;
         self.editing_path = None;
         self.mode = ViewMode::Browser;
         self.active_input = None;
@@ -1462,6 +1659,51 @@ impl PhotoApp {
         self.thumb_card_width =
             (THUMB_WIDTH_MIN + t * (THUMB_WIDTH_MAX - THUMB_WIDTH_MIN)).round();
         cx.notify();
+    }
+
+    fn apply_color_filter_range(&mut self, from_idx: usize, to_idx: usize, paint_on: bool) -> bool {
+        let lo = from_idx.min(to_idx);
+        let hi = from_idx.max(to_idx).min(ColorLabel::ALL.len() - 1);
+        let mut changed = false;
+        for &color in &ColorLabel::ALL[lo..=hi] {
+            if paint_on {
+                changed |= self.filter_colors.insert(color);
+            } else {
+                changed |= self.filter_colors.remove(&color);
+            }
+        }
+        changed
+    }
+
+    fn handle_color_filter_drag_move(&mut self, mouse_x: Pixels, cx: &mut Context<Self>) {
+        let Some((paint_on, last_idx)) = self.color_filter_drag else {
+            return;
+        };
+        let Some(idx) =
+            color_slot_from_x(self.color_filter_bounds.get(), mouse_x, ColorLabel::ALL.len())
+        else {
+            return;
+        };
+        let changed = self.apply_color_filter_range(last_idx, idx, paint_on);
+        self.color_filter_drag = Some((paint_on, idx));
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn handle_star_filter_drag_move(&mut self, mouse_x: Pixels, cx: &mut Context<Self>) {
+        let Some(mut drag) = self.star_filter_drag else {
+            return;
+        };
+        let target = star_from_x(self.star_filter_bounds.get(), mouse_x);
+        if drag.dragged || target != drag.start_star {
+            drag.dragged = true;
+            self.star_filter_drag = Some(drag);
+            if self.filter_min_rating != target {
+                self.filter_min_rating = target;
+                cx.notify();
+            }
+        }
     }
 
     fn deselect_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1974,6 +2216,7 @@ impl PhotoApp {
             if self.editing_path.as_ref() == Some(p) {
                 self.editing_path = None;
                 self.working = None;
+                self.edit_base_cache = None;
             }
         }
 
@@ -2367,6 +2610,11 @@ impl PhotoApp {
         self.mode = ViewMode::Edit;
         self.show_before = false;
         self.active_input = None;
+        self.selected_layer_id = None;
+        self.brush_painting = false;
+        self.layer_canvas_dragging = false;
+        self.layer_drag_start = None;
+        self.edit_cursor_local = None;
 
         if self.editing_path.as_ref() == Some(&entry.path) && self.working.is_some() {
             self.reprocess_preview(window, cx);
@@ -2375,6 +2623,7 @@ impl PhotoApp {
 
         self.editing_path = Some(entry.path.clone());
         self.working = None;
+        self.edit_base_cache = None;
         self.edit_load_gen += 1;
         let generation = self.edit_load_gen;
         self.is_developing_raw = entry.is_raw;
@@ -2406,6 +2655,7 @@ impl PhotoApp {
                                 return false;
                             }
                             app.working = Some(fast_working);
+                            app.edit_base_cache = None;
                             app.reprocess_preview(window, cx);
                             true
                         })
@@ -2449,6 +2699,7 @@ impl PhotoApp {
                             decoded.total_ms
                         );
                         app.working = Some(decoded);
+                        app.edit_base_cache = None;
                         app.reprocess_preview(window, cx);
                     }
                     Err(err) => {
@@ -2712,8 +2963,56 @@ impl PhotoApp {
         };
 
         let start = Instant::now();
-        let (w, h, bgra) = working.linear.render_bgra8_rotated(&settings);
-        self.update_scope_image(&bgra, w, h, window);
+        // Auto-show red mask highlight on the selected layer until an effect is applied
+        // (or whenever the user explicitly toggles Mask Overlay ON).
+        let overlay_id = if self.show_before {
+            None
+        } else if let Some(lid) = self.selected_layer_id {
+            let needs_auto_highlight = settings
+                .layers
+                .iter()
+                .find(|l| l.id == lid)
+                .is_some_and(|l| !l.has_visible_effect());
+            if self.show_mask_overlay || needs_auto_highlight {
+                Some(lid)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Cache the pre-layer global BGRA8 image so brushing / local layer tweaks skip
+        // rotation, crop, linear RAW tone mapping, and detail sharpening completely!
+        let mut global_key = settings.clone();
+        global_key.layers.clear();
+        global_key.redactions.clear();
+
+        let cache_hit = self
+            .edit_base_cache
+            .as_ref()
+            .is_some_and(|c| c.path == self.editing_path && c.global_key == global_key);
+
+        let (w, h, mut bgra) = if cache_hit {
+            let c = self.edit_base_cache.as_ref().unwrap();
+            (c.width, c.height, c.bgra.clone())
+        } else {
+            let (bw, bh, base_bgra) = working.linear.render_base_bgra8_rotated(&global_key);
+            self.edit_base_cache = Some(EditBaseCache {
+                path: self.editing_path.clone(),
+                global_key,
+                width: bw,
+                height: bh,
+                bgra: base_bgra.clone(),
+            });
+            (bw, bh, base_bgra)
+        };
+
+        apply_post_layers_bgra(&mut bgra, w, h, &settings, overlay_id);
+
+        if !self.layer_canvas_dragging {
+            self.update_scope_image(&bgra, w, h, window);
+        }
         let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
 
         if let Some(render_img) = bgra8_to_render_image(w, h, bgra)
@@ -3176,6 +3475,7 @@ impl PhotoApp {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     fn redact_faces_in_current_photo(
         &mut self,
         unnamed_only: bool,
@@ -3275,6 +3575,104 @@ impl PhotoApp {
         let vx = ((mx - ox) / disp_w).clamp(0.0, 1.0);
         let vy = ((my - oy) / disp_h).clamp(0.0, 1.0);
         Some((vx, vy))
+    }
+
+    fn is_brush_cursor_active(&self) -> bool {
+        if self.mode != ViewMode::Edit || self.zoom_level > 1.05 || !self.brush_painting {
+            return false;
+        }
+        let Some(lid) = self.selected_layer_id else {
+            return false;
+        };
+        self.current_edits()
+            .layers
+            .iter()
+            .any(|l| l.id == lid && l.kind == MaskKind::Brush)
+    }
+
+    fn update_edit_cursor_local(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.mode != ViewMode::Edit {
+            if self.edit_cursor_local.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        let bounds = self.edit_viewport_bounds.get();
+        let bx: f32 = bounds.origin.x.into();
+        let by: f32 = bounds.origin.y.into();
+        let bw: f32 = bounds.size.width.into();
+        let bh: f32 = bounds.size.height.into();
+        let mx: f32 = pos.x.into();
+        let my: f32 = pos.y.into();
+
+        if bw > 20.0
+            && bh > 20.0
+            && mx >= bx
+            && mx <= bx + bw
+            && my >= by
+            && my <= by + bh
+        {
+            // edit_viewport_bounds is inset_4() (16px) inside edit-viewport
+            self.edit_cursor_local = Some((mx - bx + 16.0, my - by + 16.0));
+            if self.is_brush_cursor_active() {
+                cx.notify();
+            }
+        } else if !self.layer_canvas_dragging && self.edit_cursor_local.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Returns `(center_x, center_y, outer_radius_px, inner_feather_radius_px)` in `edit-viewport`
+    /// coordinates when hovering/painting with a Brush layer OR dragging Brush Size/Hardness/Flow sliders.
+    fn compute_brush_preview_rings(&self) -> Option<(f32, f32, f32, f32)> {
+        if self.mode != ViewMode::Edit || self.zoom_level > 1.05 {
+            return None;
+        }
+        let dragging_brush_slider = self
+            .active_drag
+            .as_ref()
+            .is_some_and(|d| d.param.is_tool_slider());
+        if !self.is_brush_cursor_active() && !dragging_brush_slider {
+            return None;
+        }
+
+        let bounds = self.edit_viewport_bounds.get();
+        let bw: f32 = bounds.size.width.into();
+        let bh: f32 = bounds.size.height.into();
+        if bw < 20.0 || bh < 20.0 {
+            return None;
+        }
+        let working = self.working.as_ref()?;
+        let cur = self.current_edits();
+        let (rw, rh) = if cur.rotation_quarter_turns % 2 == 1 {
+            (working.linear.height as f32, working.linear.width as f32)
+        } else {
+            (working.linear.width as f32, working.linear.height as f32)
+        };
+        let crop = cur.crop.sanitized();
+        let img_aspect = (rw * crop.w).max(1.0) / (rh * crop.h).max(1.0);
+        let box_aspect = bw / bh;
+        let (disp_w, disp_h) = if box_aspect > img_aspect {
+            (bh * img_aspect, bh)
+        } else {
+            (bw, bw / img_aspect)
+        };
+
+        let (cx_px, cy_px) = if dragging_brush_slider {
+            (bw * 0.5 + 16.0, bh * 0.5 + 16.0)
+        } else {
+            self.edit_cursor_local?
+        };
+
+        let radius_norm = (self.brush_size / 420.0).clamp(0.008, 0.28);
+        let crop_scale = if cur.crop.is_full() {
+            1.0
+        } else {
+            1.0 / ((crop.w + crop.h) * 0.5).max(0.05)
+        };
+        let outer_r = (radius_norm * crop_scale * disp_w.min(disp_h)).max(3.0);
+        let inner_r = outer_r * (self.brush_hardness / 100.0).clamp(0.0, 0.98);
+        Some((cx_px, cy_px, outer_r, inner_r))
     }
 
     fn commit_redact_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3960,6 +4358,68 @@ impl PhotoApp {
         )
     }
 
+    fn slider_current_value(&self, param: SliderParam) -> f32 {
+        match param {
+            SliderParam::BrushSize => self.brush_size,
+            SliderParam::BrushHardness => self.brush_hardness,
+            SliderParam::BrushFlow => self.brush_flow,
+            _ => {
+                let s = self.current_edits();
+                if let Some(lid) = self.selected_layer_id
+                    && let Some(layer) = s.layers.iter().find(|l| l.id == lid)
+                {
+                    return param.get_layer(layer);
+                }
+                param.get(&s)
+            }
+        }
+    }
+
+    fn set_slider_value(
+        &mut self,
+        param: SliderParam,
+        val: f32,
+        persist_xmp: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (min, max) = param.range();
+        let clamped = val.clamp(min, max);
+        match param {
+            SliderParam::BrushSize => {
+                self.brush_size = clamped.round();
+                cx.notify();
+                return;
+            }
+            SliderParam::BrushHardness => {
+                self.brush_hardness = clamped.round();
+                cx.notify();
+                return;
+            }
+            SliderParam::BrushFlow => {
+                self.brush_flow = clamped.round();
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+
+        if let Some(lid) = self.selected_layer_id {
+            self.update_current_edits(
+                |s| {
+                    if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
+                        param.set_layer(layer, clamped);
+                    }
+                },
+                persist_xmp,
+                window,
+                cx,
+            );
+        } else {
+            self.update_current_edits(|s| param.set(s, clamped), persist_xmp, window, cx);
+        }
+    }
+
     fn apply_slider_pointer(
         &mut self,
         param: SliderParam,
@@ -3978,7 +4438,247 @@ impl PhotoApp {
         let t = ((x - origin_x) / width).clamp(0.0, 1.0);
         let (min, max) = param.range();
         let val = min + t * (max - min);
-        self.update_current_edits(|s| param.set(s, val), persist_xmp, window, cx);
+        self.set_slider_value(param, val, persist_xmp, window, cx);
+    }
+
+    fn add_mask_layer(
+        &mut self,
+        kind: MaskKind,
+        enable_anonymizer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cur = self.current_edits();
+        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
+        let name = format!("{} {same_kind_count}", kind.default_prefix());
+        let mut layer = MaskLayer::new(next_id, kind, name.clone());
+        layer.anonymizer_enabled = enable_anonymizer;
+        self.update_current_edits(
+            |s| {
+                s.layers.push(layer);
+            },
+            true,
+            window,
+            cx,
+        );
+        self.selected_layer_id = Some(next_id);
+        self.redact_draw_mode = false;
+        self.brush_painting = kind == MaskKind::Brush;
+        if kind == MaskKind::Brush {
+            self.reset_zoom_pan();
+            self.status_message = format!("{name} created — drag on photo to paint mask");
+        } else {
+            self.reset_zoom_pan();
+            self.status_message = format!("{name} created — drag on photo to position mask");
+        }
+        cx.notify();
+    }
+
+    fn add_face_anonymizer_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let detections: Vec<_> = self
+            .face_db
+            .detections
+            .iter()
+            .filter(|d| d.photo_name == file_name)
+            .cloned()
+            .collect();
+        if detections.is_empty() {
+            self.add_mask_layer(MaskKind::Brush, true, window, cx);
+            self.status_message =
+                "No scanned faces on this photo — created Anonymizer Brush layer (drag to paint)"
+                    .to_string();
+            cx.notify();
+            return;
+        }
+        let cur = self.current_edits();
+        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
+        layer.anonymizer_enabled = true;
+        layer.anon_blur = true;
+        layer.anon_mosaic = true;
+        for det in &detections {
+            let b = det.bbox;
+            let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);
+            let cy_f = (b.y + b.h * 0.5).clamp(0.0, 1.0);
+            let r = (b.w.max(b.h) * 0.62).clamp(0.04, 0.35);
+            layer.dabs.push(BrushDab {
+                x: cx_f,
+                y: cy_f,
+                radius: r,
+                hardness: 0.55,
+                flow: 1.0,
+                erase: false,
+            });
+        }
+        self.update_current_edits(
+            |s| {
+                s.layers.push(layer);
+            },
+            true,
+            window,
+            cx,
+        );
+        self.selected_layer_id = Some(next_id);
+        self.brush_painting = true;
+        self.status_message = format!(
+            "Created Faces anonymizer layer covering {} detected face(s)",
+            detections.len()
+        );
+        cx.notify();
+    }
+
+    fn delete_selected_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lid) = self.selected_layer_id.take() else {
+            return;
+        };
+        self.brush_painting = false;
+        self.layer_canvas_dragging = false;
+        self.layer_drag_start = None;
+        self.edit_cursor_local = None;
+        self.update_current_edits(
+            |s| {
+                s.layers.retain(|l| l.id != lid);
+            },
+            true,
+            window,
+            cx,
+        );
+        self.status_message = "Deleted adjustment layer".to_string();
+        cx.notify();
+    }
+
+    fn paint_brush_stroke_to(
+        &mut self,
+        pt: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        let radius = (self.brush_size / 420.0).clamp(0.008, 0.28);
+        let hardness = (self.brush_hardness / 100.0).clamp(0.0, 0.98);
+        let flow = (self.brush_flow / 100.0).clamp(0.05, 1.0);
+        let erase = self.brush_erase;
+
+        // Convert viewport crop-relative point into full rotated image space
+        let cur = self.current_edits();
+        let c = cur.crop.sanitized();
+        let to_full = |(vx, vy): (f32, f32)| -> (f32, f32) {
+            ((c.x + vx * c.w).clamp(0.0, 1.0), (c.y + vy * c.h).clamp(0.0, 1.0))
+        };
+        let end = to_full(pt);
+        let is_first_dab = self.layer_drag_start.is_none();
+        let start = self.layer_drag_start.map(to_full).unwrap_or(end);
+
+        let dx = end.0 - start.0;
+        let dy = end.1 - start.1;
+        let dist = (dx * dx + dy * dy).sqrt();
+        let min_spacing = (radius * 0.25).max(0.004);
+        if !is_first_dab && dist < min_spacing {
+            return;
+        }
+        self.layer_drag_start = Some(pt);
+
+        let step = (radius * 0.35).max(0.006);
+        let steps = ((dist / step).ceil() as usize).clamp(1, 24);
+
+        let mut new_dabs = Vec::with_capacity(steps);
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            new_dabs.push(BrushDab {
+                x: start.0 + dx * t,
+                y: start.1 + dy * t,
+                radius,
+                hardness,
+                flow,
+                erase,
+            });
+        }
+        if dist < 1e-4 {
+            new_dabs.clear();
+            new_dabs.push(BrushDab {
+                x: end.0,
+                y: end.1,
+                radius,
+                hardness,
+                flow,
+                erase,
+            });
+        }
+
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
+                    layer.dabs.extend(new_dabs);
+                }
+            },
+            false,
+            window,
+            cx,
+        );
+    }
+
+    fn update_shape_layer_drag(
+        &mut self,
+        start_vp: (f32, f32),
+        cur_vp: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        let cur = self.current_edits();
+        let c = cur.crop.sanitized();
+        let s_pt = (
+            (c.x + start_vp.0 * c.w).clamp(0.0, 1.0),
+            (c.y + start_vp.1 * c.h).clamp(0.0, 1.0),
+        );
+        let e_pt = (
+            (c.x + cur_vp.0 * c.w).clamp(0.0, 1.0),
+            (c.y + cur_vp.1 * c.h).clamp(0.0, 1.0),
+        );
+
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
+                    match layer.kind {
+                        MaskKind::Radial => {
+                            layer.cx = s_pt.0;
+                            layer.cy = s_pt.1;
+                            layer.rx = (e_pt.0 - s_pt.0).abs().max(0.03);
+                            layer.ry = (e_pt.1 - s_pt.1).abs().max(0.03);
+                        }
+                        MaskKind::Box => {
+                            layer.cx = (s_pt.0 + e_pt.0) * 0.5;
+                            layer.cy = (s_pt.1 + e_pt.1) * 0.5;
+                            layer.rx = ((e_pt.0 - s_pt.0).abs() * 0.5).max(0.02);
+                            layer.ry = ((e_pt.1 - s_pt.1).abs() * 0.5).max(0.02);
+                        }
+                        MaskKind::Linear => {
+                            layer.x0 = s_pt.0;
+                            layer.y0 = s_pt.1;
+                            layer.x1 = e_pt.0;
+                            layer.y1 = e_pt.1;
+                        }
+                        MaskKind::Brush => {}
+                    }
+                }
+            },
+            false,
+            window,
+            cx,
+        );
     }
 
     fn metadata_tab_order(&self) -> Vec<InputFieldId> {
@@ -4294,6 +4994,16 @@ impl PhotoApp {
                 } else if self.active_drawer != ActiveDrawer::None {
                     self.active_drawer = ActiveDrawer::None;
                     cx.notify();
+                } else if self.brush_painting {
+                    self.brush_painting = false;
+                    self.layer_canvas_dragging = false;
+                    self.layer_drag_start = None;
+                    self.status_message = "Exited Brush Painting mode".to_string();
+                    cx.notify();
+                } else if self.selected_layer_id.is_some() && self.mode == ViewMode::Edit {
+                    self.selected_layer_id = None;
+                    self.show_mask_overlay = false;
+                    self.reprocess_preview(window, cx);
                 } else if self.redact_draw_mode {
                     self.redact_draw_mode = false;
                     self.redact_drag_start = None;
@@ -4919,10 +5629,12 @@ impl PhotoApp {
                 app.toolbar_popover = ToolbarPopover::None;
                 cx.notify();
             }))
+            .tooltip(make_tooltip("Toggle Sidebar (B)"))
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
         let pill_icon_btn = |id: &'static str,
                              svg_data: &'static [u8],
+                             tip: &'static str,
                              active: bool,
                              cx_handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
             div()
@@ -4946,6 +5658,7 @@ impl PhotoApp {
                         rgb(TB_PILL_HOVER)
                     })
                 })
+                .tooltip(make_tooltip(tip))
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.toolbar_popover = ToolbarPopover::None;
                     cx_handler(app, window, cx);
@@ -4955,6 +5668,14 @@ impl PhotoApp {
                     15.0,
                     if active { 0x93c5fd } else { TEXT_PRIMARY },
                 ))
+        };
+
+        let start_titlebar_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut gpui::App| {
+            if ev.click_count >= 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
         };
 
         // Left sidebar-aligned header zone (traffic lights + sidebar toggle)
@@ -4973,13 +5694,15 @@ impl PhotoApp {
                         .w(px(traffic_light_inset))
                         .h_full()
                         .flex_shrink_0()
-                        .window_control_area(WindowControlArea::Drag),
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, start_titlebar_drag),
                 )
                 .child(
                     div()
                         .flex_1()
                         .h_full()
-                        .window_control_area(WindowControlArea::Drag),
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, start_titlebar_drag),
                 )
                 .child(sidebar_btn)
         } else {
@@ -4995,7 +5718,8 @@ impl PhotoApp {
                         .w(px(traffic_light_inset))
                         .h_full()
                         .flex_shrink_0()
-                        .window_control_area(WindowControlArea::Drag),
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, start_titlebar_drag),
                 )
                 .child(sidebar_btn)
         };
@@ -5021,6 +5745,9 @@ impl PhotoApp {
                     .text_color(rgb(0xbfdbfe))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x2c4670)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
                     .on_click(cx.listener(|app, _, _, cx| {
                         if app.mode == ViewMode::Edit {
                             app.persist_current_edits_to_xmp();
@@ -5040,6 +5767,9 @@ impl PhotoApp {
         } else {
             self.sort_field.label().to_string()
         };
+
+        let color_bounds_cell = self.color_filter_bounds.clone();
+        let star_bounds_cell = self.star_filter_bounds.clone();
 
         div()
             .h(px(52.0))
@@ -5065,11 +5795,13 @@ impl PhotoApp {
                     // Folder Title + optional back-to-browser mode pill
                     .child(
                         div()
+                            .h_full()
                             .flex()
                             .items_center()
                             .flex_shrink_0()
                             .max_w(px(220.0))
                             .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, start_titlebar_drag)
                             .child(
                                 div()
                                     .text_sm()
@@ -5087,7 +5819,8 @@ impl PhotoApp {
                             .flex_1()
                             .min_w(px(12.0))
                             .h_full()
-                            .window_control_area(WindowControlArea::Drag),
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, start_titlebar_drag),
                     )
                     // Pill 1: Action Bar Capsule (Ingest | {} Vars | Templates | Edit Sliders | Export)
                     .child(
@@ -5105,6 +5838,7 @@ impl PhotoApp {
                             .child(pill_icon_btn(
                                 "tb-ingest",
                                 icons::INGEST,
+                                "Ingest / Import Photos (Cmd+Shift+I)",
                                 ingest_open,
                                 Box::new(|app, _, cx| {
                                     app.active_drawer = if app.active_drawer == ActiveDrawer::Ingest
@@ -5119,6 +5853,7 @@ impl PhotoApp {
                             .child(pill_icon_btn(
                                 "tb-vars",
                                 icons::VARIABLES,
+                                "Metadata Variables { } (V)",
                                 vars_open,
                                 Box::new(|app, _, cx| {
                                     app.active_drawer =
@@ -5133,6 +5868,7 @@ impl PhotoApp {
                             .child(pill_icon_btn(
                                 "tb-templates",
                                 icons::TEMPLATES,
+                                "Metadata Templates (T)",
                                 tpls_open,
                                 Box::new(|app, _, cx| {
                                     app.active_drawer =
@@ -5147,6 +5883,7 @@ impl PhotoApp {
                             .child(pill_icon_btn(
                                 "tb-edit",
                                 icons::SLIDERS,
+                                "Edit / Develop Photo (D)",
                                 is_edit,
                                 Box::new(|app, window, cx| {
                                     if app.mode == ViewMode::Edit {
@@ -5166,6 +5903,7 @@ impl PhotoApp {
                             .child(pill_icon_btn(
                                 "tb-export",
                                 icons::EXPORT_PHOTO,
+                                "Export Studio (E)",
                                 exp_open,
                                 Box::new(|app, _, cx| {
                                     app.active_drawer = if app.active_drawer == ActiveDrawer::Export
@@ -5202,6 +5940,7 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(4.0))
                             .flex_shrink_0()
+                            .tooltip(make_tooltip("View Modes & Tools"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
                                     if app.toolbar_popover == ToolbarPopover::ViewMode {
@@ -5238,6 +5977,7 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(4.0))
                             .flex_shrink_0()
+                            .tooltip(make_tooltip("Thumbnail Framing & Panels"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
                                     if app.toolbar_popover == ToolbarPopover::Framing {
@@ -5250,11 +5990,12 @@ impl PhotoApp {
                             .child(icons::icon(icons::ASPECT_RATIO, 15.0, TEXT_PRIMARY))
                             .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                     )
-                    // Pill 4: Unified Multi-Color Label + Star Rating Filter Capsule
+                    // Pill 4: Unified Multi-Color Label + Star Rating Filter Capsule (click or drag to paint/scrub)
                     .child(
                         div()
+                            .id("tb-filter-capsule")
                             .h(px(32.0))
-                            .px(px(10.0))
+                            .px(px(8.0))
                             .rounded_full()
                             .bg(rgb(TB_PILL_BG))
                             .border_1()
@@ -5265,81 +6006,129 @@ impl PhotoApp {
                             })
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
                             .flex_shrink_0()
-                            // Unlabeled / None outline circle
-                            .child({
-                                let active = self.filter_colors.contains(&ColorLabel::None);
-                                div()
-                                    .id("fcol-None")
-                                    .size(px(11.0))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(if active {
-                                        rgb(0xffffff)
-                                    } else if any_color_filter {
-                                        rgb(0x4b4b54)
-                                    } else {
-                                        rgb(0x747480)
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        if !app.filter_colors.remove(&ColorLabel::None) {
-                                            app.filter_colors.insert(ColorLabel::None);
-                                        }
-                                        cx.notify();
-                                    }))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
                             })
-                            // 9 Color label dots (multi-select toggle)
-                            .children(ColorLabel::ALL.iter().skip(1).copied().map(|color| {
-                                let active = self.filter_colors.contains(&color);
-                                let dimmed = any_color_filter && !active;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "fcol-{color:?}"
-                                    ))))
-                                    .size(px(11.5))
-                                    .rounded_full()
-                                    .bg(rgb(color.rgb_hex()))
-                                    .when(dimmed, |d| d.opacity(0.32))
-                                    .when(active, |d| {
-                                        d.border_2().border_color(rgb(0xffffff))
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        if !app.filter_colors.remove(&color) {
-                                            app.filter_colors.insert(color);
-                                        }
-                                        cx.notify();
-                                    }))
-                            }))
-                            // Star rating filter (5 crisp vector stars)
+                            // Contiguous 10-slot color label strip (None + 9 colors; click or drag across dots)
                             .child(
                                 div()
-                                    .ml(px(6.0))
+                                    .id("tb-color-filter-strip")
+                                    .h(px(26.0))
+                                    .relative()
                                     .flex()
                                     .items_center()
-                                    .gap(px(2.0))
-                                    .children((1u8..=5).map(|star| {
-                                        let active = self.filter_min_rating >= star;
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            app.toolbar_popover = ToolbarPopover::None;
+                                            if let Some(idx) = color_slot_from_x(
+                                                app.color_filter_bounds.get(),
+                                                ev.position.x,
+                                                ColorLabel::ALL.len(),
+                                            ) {
+                                                let color = ColorLabel::ALL[idx];
+                                                let paint_on = !app.filter_colors.contains(&color);
+                                                app.apply_color_filter_range(idx, idx, paint_on);
+                                                app.color_filter_drag = Some((paint_on, idx));
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| {
+                                                color_bounds_cell.set(bounds);
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .children(ColorLabel::ALL.iter().copied().map(|color| {
+                                        let active = self.filter_colors.contains(&color);
+                                        let dimmed = any_color_filter && !active;
                                         div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "fstar-{star}"
-                                            ))))
-                                            .size(px(14.0))
+                                            .w(px(15.5))
+                                            .h_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.filter_min_rating =
-                                                    if app.filter_min_rating == star {
-                                                        0
+                                            .child(if color == ColorLabel::None {
+                                                div()
+                                                    .size(px(11.0))
+                                                    .rounded_full()
+                                                    .border_2()
+                                                    .border_color(if active {
+                                                        rgb(0xffffff)
+                                                    } else if any_color_filter {
+                                                        rgb(0x4b4b54)
                                                     } else {
-                                                        star
-                                                    };
-                                                cx.notify();
-                                            }))
+                                                        rgb(0x747480)
+                                                    })
+                                            } else {
+                                                div()
+                                                    .size(px(11.5))
+                                                    .rounded_full()
+                                                    .bg(rgb(color.rgb_hex()))
+                                                    .when(dimmed, |d| d.opacity(0.32))
+                                                    .when(active, |d| {
+                                                        d.border_2().border_color(rgb(0xffffff))
+                                                    })
+                                            })
+                                    })),
+                            )
+                            // Contiguous 5-slot star rating strip (click to toggle or drag across 0..=5 stars)
+                            .child(
+                                div()
+                                    .id("tb-star-filter-strip")
+                                    .ml(px(5.0))
+                                    .h(px(26.0))
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            app.toolbar_popover = ToolbarPopover::None;
+                                            let star =
+                                                star_from_x(app.star_filter_bounds.get(), ev.position.x)
+                                                    .max(1);
+                                            app.filter_min_rating =
+                                                if app.filter_min_rating == star {
+                                                    0
+                                                } else {
+                                                    star
+                                                };
+                                            app.star_filter_drag = Some(StarFilterDrag {
+                                                start_star: star,
+                                                dragged: false,
+                                            });
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| {
+                                                star_bounds_cell.set(bounds);
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .children((1u8..=5).map(|star| {
+                                        let active = self.filter_min_rating >= star;
+                                        div()
+                                            .w(px(15.5))
+                                            .h_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .child(if active {
                                                 icons::icon(icons::STAR_FILLED, 12.5, ACCENT_STAR)
                                             } else {
@@ -5374,6 +6163,7 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(4.0))
                             .flex_shrink_0()
+                            .tooltip(make_tooltip("Metadata & Quick Filters"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
                                     if app.toolbar_popover == ToolbarPopover::MetaFilter {
@@ -5409,6 +6199,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
+                            .tooltip(make_tooltip("Reverse Sort Order (Shift+S)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.sort_ascending = !app.sort_ascending;
                                 cx.notify();
@@ -8052,23 +8843,28 @@ impl PhotoApp {
     // -------------------------------------------------------------------------
 
     fn render_slider(&self, param: SliderParam, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = self.current_edits();
-        let value = param.get(&settings);
+        let value = self.slider_current_value(param);
+        let default_val = param.default_value();
         let (min, max) = param.range();
         let norm = ((value - min) / (max - min)).clamp(0.0, 1.0);
-        let center = (0.0 - min) / (max - min);
-        let is_non_zero = value.abs() > 1e-3;
+        let center = ((default_val - min) / (max - min)).clamp(0.0, 1.0);
+        let is_non_default = (value - default_val).abs() > 1e-2;
+        let is_tool = param.is_tool_slider();
         let bounds_cell = self.slider_bounds[&param].clone();
         let bounds_for_down = bounds_cell.clone();
 
-        let fill_left = norm.min(center);
-        let fill_width = (norm - center).abs();
+        let fill_left = if is_tool { 0.0 } else { norm.min(center) };
+        let fill_width = if is_tool {
+            norm
+        } else {
+            (norm - center).abs()
+        };
 
         let track_color = match param.track_tint() {
             Some((left_c, right_c)) => {
-                if value < 0.0 {
+                if value < default_val {
                     left_c
-                } else if value > 0.0 {
+                } else if value > default_val {
                     right_c
                 } else {
                     ACCENT_BLUE
@@ -8080,8 +8876,9 @@ impl PhotoApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .py(px(2.0))
+            .gap(px(1.0))
+            .py(px(1.0))
+            // Compact label + right-aligned numeric readout (double-click resets)
             .child(
                 div()
                     .flex()
@@ -8092,8 +8889,9 @@ impl PhotoApp {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "sl-lbl-{param:?}"
                             ))))
-                            .text_xs()
-                            .text_color(if is_non_zero {
+                            .text_size(px(11.0))
+                            .line_height(px(13.0))
+                            .text_color(if is_non_default {
                                 rgb(TEXT_PRIMARY)
                             } else {
                                 rgb(TEXT_SECONDARY)
@@ -8103,8 +8901,9 @@ impl PhotoApp {
                                 MouseButton::Left,
                                 cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
                                     if ev.click_count >= 2 {
-                                        app.update_current_edits(
-                                            |s| param.set(s, 0.0),
+                                        app.set_slider_value(
+                                            param,
+                                            param.default_value(),
                                             true,
                                             window,
                                             cx,
@@ -8116,70 +8915,23 @@ impl PhotoApp {
                     )
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "sl-dec-{param:?}"
-                                    ))))
-                                    .px_1()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        let cur = param.get(&app.current_edits());
-                                        app.update_current_edits(
-                                            |s| param.set(s, cur - param.step()),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("-"),
-                            )
-                            .child(
-                                div()
-                                    .w(px(38.0))
-                                    .text_xs()
-                                    .text_color(if is_non_zero {
-                                        rgb(TEXT_PRIMARY)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .child(param.format_value(value)),
-                            )
-                            .child(
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "sl-inc-{param:?}"
-                                    ))))
-                                    .px_1()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        let cur = param.get(&app.current_edits());
-                                        app.update_current_edits(
-                                            |s| param.set(s, cur + param.step()),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("+"),
-                            ),
+                            .text_size(px(11.0))
+                            .line_height(px(13.0))
+                            .text_color(if is_non_default {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .child(param.format_value(value)),
                     ),
             )
+            // Compact Swift-style thin track with crisp vertical tick handle (or blue pill for brush sliders)
             .child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "sl-trk-{param:?}"
                     ))))
-                    .h(px(16.0))
+                    .h(px(12.0))
                     .w_full()
                     .relative()
                     .flex()
@@ -8189,11 +8941,19 @@ impl PhotoApp {
                         MouseButton::Left,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
                             if ev.click_count >= 2 {
-                                app.update_current_edits(|s| param.set(s, 0.0), true, window, cx);
+                                app.set_slider_value(
+                                    param,
+                                    param.default_value(),
+                                    true,
+                                    window,
+                                    cx,
+                                );
                                 return;
                             }
                             let b = bounds_for_down.get();
-                            app.drag_start_edits = Some(app.current_edits());
+                            if !param.is_tool_slider() {
+                                app.drag_start_edits = Some(app.current_edits());
+                            }
                             app.active_drag = Some(ActiveSliderDrag { param, bounds: b });
                             app.apply_slider_pointer(param, b, ev.position.x, false, window, cx);
                         }),
@@ -8211,19 +8971,46 @@ impl PhotoApp {
                     .child(
                         div()
                             .w_full()
-                            .h(px(3.0))
+                            .h(px(if is_tool { 3.5 } else { 2.0 }))
                             .rounded_full()
-                            .bg(rgb(0x363640))
+                            .bg(rgb(0x3a3a43))
                             .relative()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(-2.0))
-                                    .left(relative(center))
-                                    .w(px(1.0))
-                                    .h(px(7.0))
-                                    .bg(rgb(0x5a5a68)),
-                            )
+                            // Subtle dual-color background hint for WB Temp / Tint / Sat
+                            .when_some(param.track_tint(), |trk, (lc, rc)| {
+                                trk.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left_0()
+                                        .w(relative(0.5))
+                                        .rounded_l_full()
+                                        .bg(rgb(lc))
+                                        .opacity(0.28),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(relative(0.5))
+                                        .w(relative(0.5))
+                                        .rounded_r_full()
+                                        .bg(rgb(rc))
+                                        .opacity(0.28),
+                                )
+                            })
+                            .when(!is_tool && min < 0.0 && max > 0.0, |trk| {
+                                trk.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-2.0))
+                                        .left(relative(center))
+                                        .w(px(1.0))
+                                        .h(px(6.0))
+                                        .bg(rgb(0x636370)),
+                                )
+                            })
                             .child(
                                 div()
                                     .absolute()
@@ -8235,7 +9022,7 @@ impl PhotoApp {
                                     .bg(rgb(track_color)),
                             ),
                     )
-                    .child(
+                    .child(if is_tool {
                         div()
                             .absolute()
                             .left(relative(norm))
@@ -8244,8 +9031,17 @@ impl PhotoApp {
                             .rounded_full()
                             .bg(rgb(0xf2f2f7))
                             .border_1()
-                            .border_color(rgb(0x161618)),
-                    ),
+                            .border_color(rgb(0x161618))
+                    } else {
+                        div()
+                            .absolute()
+                            .left(relative(norm))
+                            .ml(px(-1.0))
+                            .w(px(2.0))
+                            .h(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(0xf2f2f7))
+                    }),
             )
     }
 
@@ -8254,25 +9050,59 @@ impl PhotoApp {
         let labels = ["Blk", "Shd", "Mid", "Hi", "Wht"];
 
         div()
-            .p_2()
+            .p_1p5()
             .rounded_md()
-            .bg(rgb(BG_CANVAS))
+            .bg(rgb(0x141417))
             .border_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(0x2d2d34))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_1()
             .child(
                 div()
-                    .h(px(78.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_1()
+                    .text_size(px(10.0))
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py(px(1.0))
+                            .rounded_sm()
+                            .bg(rgb(0x2b2b32))
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("RGB"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-reset-curve")
+                            .text_color(rgb(TEXT_MUTED))
+                            .hover(|s| s.text_color(rgb(ACCENT_BLUE)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.update_current_edits(
+                                    |s| s.tone_curve = DEFAULT_TONE_CURVE,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .child("Reset"),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(64.0))
                     .w_full()
                     .flex()
                     .items_end()
                     .justify_between()
-                    .gap_2()
+                    .gap_1()
                     .children((0..5).map(|i| {
                         let v = curve[i].clamp(0.0, 1.0);
-                        let bar_h = (v * 64.0).clamp(4.0, 64.0);
+                        let bar_h = (v * 38.0).clamp(3.0, 38.0);
                         div()
                             .flex_1()
                             .h_full()
@@ -8280,10 +9110,10 @@ impl PhotoApp {
                             .flex_col()
                             .items_center()
                             .justify_end()
-                            .gap_1()
+                            .gap(px(2.0))
                             .child(
                                 div()
-                                    .w(px(10.0))
+                                    .w(px(7.0))
                                     .h(px(bar_h))
                                     .rounded_sm()
                                     .bg(rgb(ACCENT_BLUE)),
@@ -8300,8 +9130,8 @@ impl PhotoApp {
                                             ))))
                                             .px_1()
                                             .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .text_xs()
+                                            .bg(rgb(0x25252b))
+                                            .text_size(px(10.0))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |app, _, window, cx| {
@@ -8324,8 +9154,8 @@ impl PhotoApp {
                                             ))))
                                             .px_1()
                                             .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .text_xs()
+                                            .bg(rgb(0x25252b))
+                                            .text_size(px(10.0))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |app, _, window, cx| {
@@ -8342,34 +9172,13 @@ impl PhotoApp {
                                             .child("+"),
                                     ),
                             )
-                            .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(labels[i]))
+                            .child(
+                                div()
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(labels[i]),
+                            )
                     })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .child(
-                        div()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("5-point RGB Spline"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-reset-curve")
-                            .text_color(rgb(ACCENT_BLUE))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.update_current_edits(
-                                    |s| s.tone_curve = DEFAULT_TONE_CURVE,
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child("Reset Curve"),
-                    ),
             )
     }
 
@@ -9269,6 +10078,18 @@ impl PhotoApp {
                 None
             };
 
+        let cur_edits_for_vp = self.current_edits();
+        let active_layer_kind = self.selected_layer_id.and_then(|lid| {
+            cur_edits_for_vp
+                .layers
+                .iter()
+                .find(|l| l.id == lid)
+                .map(|l| l.kind)
+        });
+        let layer_interactive = active_layer_kind.is_some_and(|k| {
+            k != MaskKind::Brush || self.brush_painting
+        });
+
         let viewport = div()
             .id("edit-viewport")
             .flex_1()
@@ -9280,7 +10101,7 @@ impl PhotoApp {
             .items_center()
             .justify_center()
             .p_4()
-            .cursor(if redact_mode {
+            .cursor(if redact_mode || (layer_interactive && !zoomed) {
                 gpui::CursorStyle::Crosshair
             } else if zoomed {
                 gpui::CursorStyle::OpenHand
@@ -9289,7 +10110,8 @@ impl PhotoApp {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                    app.update_edit_cursor_local(ev.position, cx);
                     if app.redact_draw_mode && app.zoom_level <= 1.05 {
                         let mx: f32 = ev.position.x.into();
                         let my: f32 = ev.position.y.into();
@@ -9297,6 +10119,32 @@ impl PhotoApp {
                             app.redact_drag_start = Some(pt);
                             app.redact_drag_current = Some(pt);
                             cx.notify();
+                        }
+                    } else if let Some(lid) = app.selected_layer_id
+                        && app.zoom_level <= 1.05
+                    {
+                        let kind = app
+                            .current_edits()
+                            .layers
+                            .iter()
+                            .find(|l| l.id == lid)
+                            .map(|l| l.kind);
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        if let (Some(k), Some(pt)) = (kind, app.map_edit_viewport_point(mx, my)) {
+                            if k == MaskKind::Brush && app.brush_painting {
+                                app.drag_start_edits = Some(app.current_edits());
+                                app.layer_canvas_dragging = true;
+                                app.layer_drag_start = None;
+                                app.paint_brush_stroke_to(pt, window, cx);
+                            } else if k != MaskKind::Brush {
+                                app.drag_start_edits = Some(app.current_edits());
+                                app.layer_canvas_dragging = true;
+                                app.layer_drag_start = Some(pt);
+                                app.update_shape_layer_drag(pt, pt, window, cx);
+                            } else if ev.click_count >= 2 {
+                                app.toggle_zoom(cx);
+                            }
                         }
                     } else if ev.click_count >= 2 {
                         app.toggle_zoom(cx);
@@ -9345,19 +10193,84 @@ impl PhotoApp {
                     .child("Developing photo...")
                     .into_any_element(),
             })
-            .when_some(drag_preview_px, |vp, (lx, ty, rw, rh)| {
-                vp.child(
-                    div()
-                        .absolute()
-                        .left(px(lx + 16.0))
-                        .top(px(ty + 16.0))
-                        .w(px(rw))
-                        .h(px(rh))
-                        .border_2()
-                        .border_color(rgb(ACCENT_ORANGE))
-                        .bg(rgba(0xf59e0b38)),
-                )
-            })
+                            .when_some(drag_preview_px, |vp, (lx, ty, rw, rh)| {
+                                vp.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(lx + 16.0))
+                                        .top(px(ty + 16.0))
+                                        .w(px(rw))
+                                        .h(px(rh))
+                                        .border_2()
+                                        .border_color(rgb(ACCENT_ORANGE))
+                                        .bg(rgba(0xf59e0b38)),
+                                )
+                            })
+                            // Live dual-ring Brush Width (outer) + Feather/Hardness (inner) preview
+                            .when_some(
+                                self.compute_brush_preview_rings(),
+                                |vp, (cx_px, cy_px, outer_r, inner_r)| {
+                                    let outer_d = (outer_r * 2.0).max(6.0);
+                                    let inner_d = (inner_r * 2.0).max(2.0);
+                                    let is_erase = self.brush_erase;
+                                    let outer_col = if is_erase {
+                                        rgba(0xf97316e8)
+                                    } else {
+                                        rgba(0xffffffe8)
+                                    };
+                                    let inner_col = if is_erase {
+                                        rgba(0xf9731680)
+                                    } else {
+                                        rgba(0xffffff78)
+                                    };
+                                    let show_inner = (outer_r - inner_r) >= 2.5 && inner_r >= 2.0;
+
+                                    vp.child(
+                                        // Outer dark contrast halo so ring is crisp over bright skies too
+                                        div()
+                                            .absolute()
+                                            .left(px(cx_px - outer_r - 1.0))
+                                            .top(px(cy_px - outer_r - 1.0))
+                                            .size(px(outer_d + 2.0))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(rgba(0x00000090))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                // Main outer width ring
+                                                div()
+                                                    .size(px(outer_d))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(outer_col)
+                                                    .relative()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    // Inner feather boundary ring
+                                                    .when(show_inner, |ring| {
+                                                        ring.child(
+                                                            div()
+                                                                .size(px(inner_d))
+                                                                .rounded_full()
+                                                                .border_1()
+                                                                .border_color(inner_col),
+                                                        )
+                                                    })
+                                                    // Center dot
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .size(px(3.0))
+                                                            .rounded_full()
+                                                            .bg(outer_col),
+                                                    ),
+                                            ),
+                                    )
+                                },
+                            )
             .when(
                 self.show_before || self.is_developing_raw || zoomed || redact_mode,
                 |vp| {
@@ -9408,557 +10321,1266 @@ impl PhotoApp {
     }
 
     fn render_edit_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let section_header = |title: &'static str| {
+        let cur_edits = self.current_edits();
+        let active_layer = self
+            .selected_layer_id
+            .and_then(|lid| cur_edits.layers.iter().find(|l| l.id == lid).cloned());
+        let is_global = active_layer.is_none();
+        let cur_thumb = self
+            .editing_path
+            .as_ref()
+            .and_then(|p| self.thumbnails.get(p))
+            .map(|t| t.image.clone());
+
+        let hdr_icon = |id: &'static str,
+                        svg_data: &'static [u8],
+                        tip: &'static str,
+                        active: bool,
+                        cx: &mut Context<Self>,
+                        handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
             div()
-                .mt_1()
-                .pb_1()
-                .border_b_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT_PRIMARY))
-                .child(title)
+                .id(id)
+                .size(px(22.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(if active {
+                    rgb(0x253858)
+                } else {
+                    rgb(0x1b1b1e)
+                })
+                .hover(|s| s.bg(rgb(0x2b2b32)))
+                .tooltip(make_tooltip(tip))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    handler(app, window, cx);
+                }))
+                .child(icons::icon(
+                    svg_data,
+                    13.0,
+                    if active { 0x93c5fd } else { TEXT_SECONDARY },
+                ))
         };
+
+        let mini_tool_btn = |id: &'static str,
+                             svg_data: &'static [u8],
+                             tip: &'static str,
+                             color: u32,
+                             cx: &mut Context<Self>,
+                             handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+            div()
+                .id(id)
+                .size(px(21.0))
+                .rounded_sm()
+                .bg(rgb(0x26262c))
+                .border_1()
+                .border_color(rgb(0x3a3a44))
+                .hover(|s| s.bg(rgb(0x33333c)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(make_tooltip(tip))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    handler(app, window, cx);
+                }))
+                .child(icons::icon(svg_data, 12.0, color))
+        };
+
+        let section_hdr = |title: &'static str,
+                           reset_id: &'static str,
+                           cx: &mut Context<Self>,
+                           reset_fn: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+            div()
+                .mt(px(4.0))
+                .pt(px(3.0))
+                .border_t_1()
+                .border_color(rgb(0x2a2a30))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .id(reset_id)
+                        .size(px(16.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(rgb(0x2b2b32)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            reset_fn(app, window, cx);
+                        }))
+                        .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                )
+        };
+
+        // Horizontal Layer Bar (right above the main edit controls, matching Swift screenshots!)
+        let layer_bar = div()
+            .id("edit-layer-bar")
+            .w_full()
+            .py(px(4.0))
+            .flex()
+            .items_start()
+            .gap(px(5.0))
+            .overflow_x_scroll()
+            // Global layer card
+            .child(
+                div()
+                    .id("layer-card-global")
+                    .w(px(50.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.0))
+                    .cursor_pointer()
+                    .tooltip(make_tooltip("Global Adjustments — affects entire image"))
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.selected_layer_id = None;
+                        app.brush_painting = false;
+                        app.show_mask_overlay = false;
+                        app.reprocess_preview(window, cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(48.0))
+                            .h(px(42.0))
+                            .rounded_md()
+                            .overflow_hidden()
+                            .bg(rgb(0x111114))
+                            .border_2()
+                            .border_color(if is_global {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(0x34343c)
+                            })
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when_some(cur_thumb.clone(), |tile, thumb_img| {
+                                tile.child(
+                                    img(thumb_img)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .opacity(0.75),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgba(0x00000044))
+                                    .child(icons::icon(icons::CONTRAST_HALF, 18.0, 0xffffff)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(if is_global {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .child("Global"),
+                    ),
+            )
+            // Local MaskLayer cards
+            .children(cur_edits.layers.iter().map(|layer| {
+                let lid = layer.id;
+                let selected = self.selected_layer_id == Some(lid);
+                let kind_icon = match layer.kind {
+                    MaskKind::Brush => icons::BRUSH,
+                    MaskKind::Radial => icons::RADIAL_DASHED,
+                    MaskKind::Linear => icons::LINEAR_GRAD,
+                    MaskKind::Box => icons::BOX_DASHED,
+                };
+                let enabled = layer.enabled;
+                let kind = layer.kind;
+                let name = layer.name.clone();
+                let mut tip_parts = vec![format!("{name} — {} Mask", kind.default_prefix())];
+                if !enabled {
+                    tip_parts.push("Hidden".to_string());
+                }
+                if layer.inverted {
+                    tip_parts.push("Inverted".to_string());
+                }
+                if layer.anonymizer_enabled {
+                    tip_parts.push("Anonymizer ON".to_string());
+                }
+                let layer_tooltip = tip_parts.join(" • ");
+
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "layer-card-{lid}"
+                    ))))
+                    .w(px(50.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.0))
+                    .cursor_pointer()
+                    .tooltip(make_tooltip(layer_tooltip))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.selected_layer_id = Some(lid);
+                        app.brush_painting = kind == MaskKind::Brush;
+                        app.redact_draw_mode = false;
+                        app.reprocess_preview(window, cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(48.0))
+                            .h(px(42.0))
+                            .rounded_md()
+                            .overflow_hidden()
+                            .bg(rgb(0x111114))
+                            .border_2()
+                            .border_color(if selected {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(0x34343c)
+                            })
+                            .when(!enabled, |d| d.opacity(0.45))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when_some(cur_thumb.clone(), |tile, thumb_img| {
+                                tile.child(
+                                    img(thumb_img)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .opacity(0.68),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgba(0x00000050))
+                                    .child(icons::icon(kind_icon, 16.0, 0xffffff)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(10.0))
+                            .text_color(if selected {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .child(name),
+                    )
+            }))
+            // Compact 3×2 Add-Layer Tool Grid (exact match to Swift screenshots!)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .child(mini_tool_btn(
+                                "add-layer-radial",
+                                icons::RADIAL_DASHED,
+                                "Add Radial Gradient Mask",
+                                0x60a5fa,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Radial, false, window, cx);
+                                }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-brush",
+                                icons::BRUSH,
+                                "Add Brush Mask",
+                                0x38bdf8,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Brush, false, window, cx);
+                                }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-box",
+                                icons::BOX_DASHED,
+                                "Add Box / Rectangle Mask",
+                                0xa78bfa,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Box, false, window, cx);
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .child(mini_tool_btn(
+                                "add-layer-linear",
+                                icons::PLUS_SMALL,
+                                "Add Linear Gradient Mask",
+                                0x4ade80,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Linear, false, window, cx);
+                                }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-faces",
+                                icons::FACE_SCAN,
+                                "Add Face Anonymizer Layer (detected faces)",
+                                0xfbbf24,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_face_anonymizer_layer(window, cx);
+                                }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-anon-brush",
+                                icons::MASK_OVERLAY,
+                                "Add Anonymizer Brush Layer (Blur + Mosaic)",
+                                0xf472b6,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Brush, true, window, cx);
+                                }),
+                            )),
+                    ),
+            );
 
         div()
             .id("edit-inspector")
-            .w(px(332.0))
+            .w(px(278.0))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(BG_SIDEBAR))
+            .bg(rgb(0x1b1b1e))
             .border_l_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(0x2d2d33))
             .overflow_y_scroll()
-            .p_3()
+            .px_2p5()
+            .py_2()
             .flex()
             .flex_col()
-            .gap_1p5()
-            // Top bar matching Screenshot 2: Version / XMP status + actions
+            .gap(px(4.0))
+            // Compact Top Icon Bar (Close × on left; Before/After, Export, Crop, Rotate, Undo, Reset on right)
             .child(
                 div()
+                    .h(px(24.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(rgb(BORDER_SUBTLE))
                     .child(
                         div()
+                            .id("btn-close-edit")
+                            .size(px(20.0))
+                            .rounded_full()
+                            .bg(rgb(0x2d2d35))
+                            .hover(|s| s.bg(rgb(0x3c3c46)))
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Version: Main Edit"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("Saved in the photo's XMP"),
-                            ),
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Exit Edit Mode (Esc)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.persist_current_edits_to_xmp();
+                                app.mode = ViewMode::Browser;
+                                app.selected_layer_id = None;
+                                app.brush_painting = false;
+                                app.reset_zoom_pan();
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CLOSE_X, 10.5, TEXT_PRIMARY)),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("btn-rot-ccw")
-                                    .px_1p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.update_current_edits(
-                                            |s| {
-                                                s.rotation_quarter_turns =
-                                                    (s.rotation_quarter_turns + 3) % 4
-                                            },
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("↺"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-rot-cw")
-                                    .px_1p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.update_current_edits(
-                                            |s| {
-                                                s.rotation_quarter_turns =
-                                                    (s.rotation_quarter_turns + 1) % 4
-                                            },
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("↻"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-before-after")
-                                    .px_1p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(if self.show_before {
-                                        rgb(0x3a2c1c)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.show_before = !app.show_before;
-                                        app.reprocess_preview(window, cx);
-                                    }))
-                                    .child(if self.show_before { "Orig" } else { "B/A" }),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-reset-edit")
-                                    .px_1p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.update_current_edits(
-                                            |s| *s = EditSettings::default(),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("Reset"),
-                            ),
-                    ),
-            )
-            // Action strip: Auto Tone, Copy/Paste Edits, Undo/Redo
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id("btn-auto-tone")
-                            .flex_1()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(0x1f3254))
-                            .border_1()
-                            .border_color(rgb(ACCENT_BLUE))
-                            .text_xs()
-                            .text_color(rgb(0xffffff))
-                            .flex()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.apply_auto_tone(window, cx);
-                            }))
-                            .child("Auto Tone (A)"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-copy-edits")
-                            .px_1p5()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.copy_edits_from_selection(cx);
-                            }))
-                            .child("Copy"),
-                    )
-                    .when(self.copied_edits.is_some(), |row| {
-                        row.child(
-                            div()
-                                .id("btn-paste-edits")
-                                .px_1p5()
-                                .py_1()
-                                .rounded_sm()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(ACCENT_GREEN))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.paste_edits_to_selection(window, cx);
-                                }))
-                                .child("Paste"),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("btn-undo-edit")
-                            .px_1p5()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.undo_edit(window, cx);
-                            }))
-                            .child("↶"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-redo-edit")
-                            .px_1p5()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.redo_edit(window, cx);
-                            }))
-                            .child("↷"),
-                    ),
-            )
-            // Crop aspect ratio section
-            .child(section_header("Crop Aspect"))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(CropPreset::ALL.into_iter().map(|preset| {
-                        let ed = self.current_edits();
-                        let cur_crop = ed.crop;
-                        let is_active = match preset.aspect_ratio() {
-                            None => cur_crop.is_full(),
-                            Some(target_ratio) => {
-                                !cur_crop.is_full()
-                                    && self.working.as_ref().is_some_and(|w| {
-                                        let (rw, rh) = if ed.rotation_quarter_turns % 2 == 1 {
-                                            (w.linear.height as f32, w.linear.width as f32)
+                            .gap(px(2.0))
+                            .child(hdr_icon(
+                                "btn-before-after",
+                                icons::SPLIT_COMPARE,
+                                "Before / After Original (\\)",
+                                self.show_before,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.show_before = !app.show_before;
+                                    app.reprocess_preview(window, cx);
+                                }),
+                            ))
+                            .child(hdr_icon(
+                                "btn-edit-export",
+                                icons::UPLOAD,
+                                "Export Studio (E)",
+                                self.active_drawer == ActiveDrawer::Export,
+                                cx,
+                                Box::new(|app, _, cx| {
+                                    app.active_drawer =
+                                        if app.active_drawer == ActiveDrawer::Export {
+                                            ActiveDrawer::None
                                         } else {
-                                            (w.linear.width as f32, w.linear.height as f32)
+                                            ActiveDrawer::Export
                                         };
-                                        let actual = (rw * cur_crop.w) / (rh * cur_crop.h).max(1.0);
-                                        (actual - target_ratio).abs() < 0.025
-                                    })
-                            }
-                        };
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "crop-{preset:?}"
-                            ))))
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(if is_active {
-                                rgb(0x23385c)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if is_active {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.apply_crop_preset(preset, window, cx);
-                            }))
-                            .child(preset.label())
-                    })),
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(hdr_icon(
+                                "btn-edit-crop-toggle",
+                                icons::CROP,
+                                "Crop & Rotate",
+                                self.show_crop_panel || !cur_edits.crop.is_full(),
+                                cx,
+                                Box::new(|app, _, cx| {
+                                    app.show_crop_panel = !app.show_crop_panel;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(hdr_icon(
+                                "btn-undo-edit",
+                                icons::UNDO_ARROW,
+                                "Undo Edit (Cmd+Z)",
+                                false,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.undo_edit(window, cx);
+                                }),
+                            ))
+                            .child(hdr_icon(
+                                "btn-reset-edit",
+                                icons::RESET_ARROW,
+                                "Reset All Edits (R)",
+                                false,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.selected_layer_id = None;
+                                    app.brush_painting = false;
+                                    app.update_current_edits(
+                                        |s| *s = EditSettings::default(),
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )),
+                    ),
             )
-            // Non-destructive Privacy Redact / Anonymizer section
-            .child(section_header("Redact / Anonymize"))
-            .child({
-                let cur_redactions = self.current_edits().redactions;
+            // Compact Version Header
+            .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(1.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .children(RedactStyle::ALL.into_iter().map(|style| {
-                                let active = self.redact_style == style;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "rd-style-{style:?}"
-                                    ))))
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if active {
-                                        rgb(0x23385c)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if active {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BORDER_SUBTLE)
-                                    })
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.redact_style = style;
-                                        cx.notify();
-                                    }))
-                                    .child(style.label())
-                            }))
+                            .gap_1p5()
                             .child(
                                 div()
-                                    .id("btn-redact-draw")
-                                    .ml_auto()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if self.redact_draw_mode {
-                                        rgb(ACCENT_ORANGE)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if self.redact_draw_mode {
-                                        rgb(ACCENT_ORANGE)
-                                    } else {
-                                        rgb(BORDER_SUBTLE)
-                                    })
-                                    .text_color(if self.redact_draw_mode {
-                                        rgb(0x111111)
-                                    } else {
-                                        rgb(TEXT_PRIMARY)
-                                    })
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.redact_draw_mode = !app.redact_draw_mode;
-                                        if app.redact_draw_mode {
-                                            app.reset_zoom_pan();
-                                            app.status_message =
-                                                "Redact Draw Mode ON — drag on photo to anonymize area"
-                                                    .to_string();
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(if self.redact_draw_mode {
-                                        "Drawing..."
-                                    } else {
-                                        "+ Draw Box"
-                                    }),
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Version"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("Main Edit"),
+                            )
+                            .child(
+                                div()
+                                    .size(px(13.0))
+                                    .rounded_full()
+                                    .bg(rgb(ACCENT_GREEN))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icons::icon(icons::CHECK, 8.5, 0xffffff)),
                             ),
                     )
                     .child(
                         div()
-                            .flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("btn-redact-unnamed")
-                                    .flex_1()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .flex()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.redact_faces_in_current_photo(true, window, cx);
-                                    }))
-                                    .child("Unnamed Faces"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-redact-all-faces")
-                                    .flex_1()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .flex()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.redact_faces_in_current_photo(false, window, cx);
-                                    }))
-                                    .child("All Faces"),
-                            )
-                            .when(!cur_redactions.is_empty(), |row| {
-                                row.child(
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Main Edit, saved in the photo's XMP"),
+                    ),
+            )
+            // Horizontal Layer Bar right above main edit controls!
+            .child(layer_bar)
+            // Collapsible Crop & Rotate Bar (shown when Crop icon toggled)
+            .when(self.show_crop_panel, |col| {
+                col.child(
+                    div()
+                        .p_1p5()
+                        .rounded_md()
+                        .bg(rgb(0x232329))
+                        .border_1()
+                        .border_color(rgb(0x34343d))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
                                     div()
-                                        .id("btn-redact-clear")
-                                        .px_2()
-                                        .py(px(2.0))
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .text_xs()
-                                        .text_color(rgb(0xe5484d))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            app.update_current_edits(
-                                                |s| s.redactions.clear(),
-                                                true,
-                                                window,
-                                                cx,
-                                            );
-                                            app.status_message =
-                                                "Cleared all redaction regions".to_string();
-                                        }))
-                                        .child("Clear"),
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Crop & Rotate"),
                                 )
-                            }),
-                    )
-                    .children(cur_redactions.iter().enumerate().map(|(i, reg)| {
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id("btn-rot-ccw")
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x2d2d35))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.rotation_quarter_turns =
+                                                                (s.rotation_quarter_turns + 3) % 4
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("↺ 90°"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-rot-cw")
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x2d2d35))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.rotation_quarter_turns =
+                                                                (s.rotation_quarter_turns + 1) % 4
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("↻ 90°"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(3.0))
+                                .children(CropPreset::ALL.into_iter().map(|preset| {
+                                    let cur_crop = cur_edits.crop;
+                                    let is_active = match preset.aspect_ratio() {
+                                        None => cur_crop.is_full(),
+                                        Some(target_ratio) => {
+                                            !cur_crop.is_full()
+                                                && self.working.as_ref().is_some_and(|w| {
+                                                    let (rw, rh) = if cur_edits.rotation_quarter_turns % 2 == 1 {
+                                                        (w.linear.height as f32, w.linear.width as f32)
+                                                    } else {
+                                                        (w.linear.width as f32, w.linear.height as f32)
+                                                    };
+                                                    let actual = (rw * cur_crop.w) / (rh * cur_crop.h).max(1.0);
+                                                    (actual - target_ratio).abs() < 0.025
+                                                })
+                                        }
+                                    };
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "crop-{preset:?}"
+                                        ))))
+                                        .px_1p5()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(if is_active {
+                                            rgb(0x23385c)
+                                        } else {
+                                            rgb(0x2c2c34)
+                                        })
+                                        .border_1()
+                                        .border_color(if is_active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(0x3a3a44)
+                                        })
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.apply_crop_preset(preset, window, cx);
+                                        }))
+                                        .child(preset.label())
+                                })),
+                        ),
+                )
+            })
+            // Body: Global Edit Controls OR Selected Local Layer Controls
+            .child(match active_layer {
+                None => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    // Color section
+                    .child(section_hdr(
+                        "Color",
+                        "rst-sec-color",
+                        cx,
+                        Box::new(|app, window, cx| {
+                            app.update_current_edits(
+                                |s| {
+                                    s.temperature = 0.0;
+                                    s.tint = 0.0;
+                                    s.saturation = 0.0;
+                                    s.vibrance = 0.0;
+                                    s.density = 0.0;
+                                },
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(self.render_slider(SliderParam::Temperature, cx))
+                    .child(self.render_slider(SliderParam::Tint, cx))
+                    .child(self.render_slider(SliderParam::Saturation, cx))
+                    .child(self.render_slider(SliderParam::Vibrance, cx))
+                    .child(self.render_slider(SliderParam::Density, cx))
+                    // Exposure section (with Auto Tone button right in the header!)
+                    .child(
                         div()
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
+                            .mt(px(4.0))
+                            .pt(px(3.0))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a30))
                             .flex()
                             .items_center()
                             .justify_between()
-                            .text_xs()
                             .child(
                                 div()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "#{}  {}  ({:.0}%×{:.0}%)",
-                                        i + 1,
-                                        reg.style.label(),
-                                        reg.w * 100.0,
-                                        reg.h * 100.0
-                                    )),
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("Exposure"),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_1p5()
                                     .child(
                                         div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "rd-cyc-{i}"
-                                            ))))
-                                            .text_color(rgb(ACCENT_BLUE))
+                                            .id("btn-auto-tone")
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x25252c))
+                                            .hover(|s| s.bg(rgb(0x253858)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x93c5fd))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        if let Some(r) = s.redactions.get_mut(i) {
-                                                            r.style = r.style.next();
-                                                        }
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.apply_auto_tone(window, cx);
                                             }))
-                                            .child("Style"),
+                                            .child("Auto"),
                                     )
                                     .child(
                                         div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "rd-del-{i}"
-                                            ))))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .hover(|s| s.text_color(rgb(0xe5484d)))
+                                            .id("rst-sec-exp")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                            .on_click(cx.listener(|app, _, window, cx| {
                                                 app.update_current_edits(
                                                     |s| {
-                                                        if i < s.redactions.len() {
-                                                            s.redactions.remove(i);
-                                                        }
+                                                        s.exposure = 0.0;
+                                                        s.contrast = 0.0;
+                                                        s.highlights = 0.0;
+                                                        s.shadows = 0.0;
+                                                        s.whites = 0.0;
+                                                        s.blacks = 0.0;
                                                     },
                                                     true,
                                                     window,
                                                     cx,
                                                 );
                                             }))
-                                            .child("×"),
+                                            .child(icons::icon(
+                                                icons::RESET_ARROW,
+                                                10.5,
+                                                TEXT_MUTED,
+                                            )),
                                     ),
-                            )
-                    }))
+                            ),
+                    )
+                    .child(self.render_slider(SliderParam::Exposure, cx))
+                    .child(self.render_slider(SliderParam::Contrast, cx))
+                    .child(self.render_slider(SliderParam::Highlights, cx))
+                    .child(self.render_slider(SliderParam::Shadows, cx))
+                    .child(self.render_slider(SliderParam::Whites, cx))
+                    .child(self.render_slider(SliderParam::Blacks, cx))
+                    // Detail section
+                    .child(section_hdr(
+                        "Detail",
+                        "rst-sec-detail",
+                        cx,
+                        Box::new(|app, window, cx| {
+                            app.update_current_edits(
+                                |s| {
+                                    s.sharpness = 0.0;
+                                    s.clarity = 0.0;
+                                    s.dehaze = 0.0;
+                                },
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(self.render_slider(SliderParam::Sharpness, cx))
+                    .child(self.render_slider(SliderParam::Clarity, cx))
+                    .child(self.render_slider(SliderParam::Dehaze, cx))
+                    // Tone Curve section
+                    .child(section_hdr(
+                        "Tone Curve",
+                        "rst-sec-curve",
+                        cx,
+                        Box::new(|app, window, cx| {
+                            app.update_current_edits(
+                                |s| s.tone_curve = DEFAULT_TONE_CURVE,
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(self.render_tone_curve_widget(cx))
+                    .into_any_element(),
+                Some(layer) => {
+                    let lid = layer.id;
+                    let is_brush = layer.kind == MaskKind::Brush;
+                    let is_enabled = layer.enabled;
+                    let is_inverted = layer.inverted;
+                    let anon_on = layer.anonymizer_enabled;
+                    let anon_blur = layer.anon_blur;
+                    let anon_mosaic = layer.anon_mosaic;
+
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        // Layer Utility Strip: Visibility Eye | Mask Overlay | Invert | Delete Trash
+                        .child(
+                            div()
+                                .py(px(2.0))
+                                .border_t_1()
+                                .border_b_1()
+                                .border_color(rgb(0x2a2a30))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(hdr_icon(
+                                            "lyr-toggle-vis",
+                                            if is_enabled {
+                                                icons::EYE
+                                            } else {
+                                                icons::EYE_OFF
+                                            },
+                                            if is_enabled {
+                                                "Hide Layer"
+                                            } else {
+                                                "Show Layer"
+                                            },
+                                            is_enabled,
+                                            cx,
+                                            Box::new(move |app, window, cx| {
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        if let Some(l) =
+                                                            s.layers.iter_mut().find(|l| l.id == lid)
+                                                        {
+                                                            l.enabled = !l.enabled;
+                                                        }
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))
+                                        .child(hdr_icon(
+                                            "lyr-toggle-overlay",
+                                            icons::MASK_OVERLAY,
+                                            "Toggle Red Mask Overlay",
+                                            self.show_mask_overlay,
+                                            cx,
+                                            Box::new(|app, window, cx| {
+                                                app.show_mask_overlay = !app.show_mask_overlay;
+                                                app.reprocess_preview(window, cx);
+                                            }),
+                                        ))
+                                        .child(hdr_icon(
+                                            "lyr-toggle-invert",
+                                            icons::INVERT_MASK,
+                                            "Invert Mask",
+                                            is_inverted,
+                                            cx,
+                                            Box::new(move |app, window, cx| {
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        if let Some(l) =
+                                                            s.layers.iter_mut().find(|l| l.id == lid)
+                                                        {
+                                                            l.inverted = !l.inverted;
+                                                        }
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        )),
+                                )
+                                .child(hdr_icon(
+                                    "lyr-delete",
+                                    icons::TRASH,
+                                    "Delete Layer",
+                                    false,
+                                    cx,
+                                    Box::new(|app, window, cx| {
+                                        app.delete_selected_layer(window, cx);
+                                    }),
+                                )),
+                        )
+                        // Brush or Shape Tool Card (matching Screenshot 2!)
+                        .child(if is_brush {
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(0x232329))
+                                .border_1()
+                                .border_color(rgb(0x32323b))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(icons::icon(icons::BRUSH, 12.0, TEXT_PRIMARY))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child("Brush"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-brush-painting")
+                                                .px_2()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .cursor_pointer()
+                                                .bg(if self.brush_painting {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x303038)
+                                                })
+                                                .text_color(rgb(0xffffff))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.brush_painting = !app.brush_painting;
+                                                    if app.brush_painting {
+                                                        app.reset_zoom_pan();
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child(if self.brush_painting {
+                                                    "Painting"
+                                                } else {
+                                                    "Paint"
+                                                }),
+                                        ),
+                                )
+                                // Add | Erase toggle
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .id("btn-brush-add")
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .text_size(px(10.5))
+                                                .cursor_pointer()
+                                                .bg(if !self.brush_erase {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x2d2d35)
+                                                })
+                                                .text_color(rgb(0xffffff))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.brush_erase = false;
+                                                    cx.notify();
+                                                }))
+                                                .child("Add"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-brush-erase")
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .text_size(px(10.5))
+                                                .cursor_pointer()
+                                                .bg(if self.brush_erase {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x2d2d35)
+                                                })
+                                                .text_color(rgb(0xffffff))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.brush_erase = true;
+                                                    cx.notify();
+                                                }))
+                                                .child("Erase"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-brush-clear")
+                                                .ml_auto()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            if let Some(l) = s
+                                                                .layers
+                                                                .iter_mut()
+                                                                .find(|l| l.id == lid)
+                                                            {
+                                                                l.dabs.clear();
+                                                            }
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("Clear Strokes"),
+                                        ),
+                                )
+                                .child(self.render_slider(SliderParam::BrushSize, cx))
+                                .child(self.render_slider(SliderParam::BrushHardness, cx))
+                                .child(self.render_slider(SliderParam::BrushFlow, cx))
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Drag on the image to paint. Press Esc to exit."),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(0x232329))
+                                .border_1()
+                                .border_color(rgb(0x32323b))
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(format!("{} Mask", layer.kind.default_prefix())),
+                                )
+                                .when(layer.kind != MaskKind::Linear, |card| {
+                                    card.child(self.render_slider(SliderParam::LayerFeather, cx))
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Drag on the image to position & resize mask."),
+                                )
+                                .into_any_element()
+                        })
+                        // Mask Adjustments header + sliders (matches Screenshot 2!)
+                        .child(
+                            div()
+                                .mt(px(2.0))
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child("Mask Adjustments"),
+                        )
+                        .child(self.render_slider(SliderParam::LayerOpacity, cx))
+                        .child(self.render_slider(SliderParam::Temperature, cx))
+                        .child(self.render_slider(SliderParam::Tint, cx))
+                        .child(self.render_slider(SliderParam::Exposure, cx))
+                        .child(self.render_slider(SliderParam::Contrast, cx))
+                        .child(self.render_slider(SliderParam::Highlights, cx))
+                        .child(self.render_slider(SliderParam::Shadows, cx))
+                        .child(self.render_slider(SliderParam::Whites, cx))
+                        .child(self.render_slider(SliderParam::Blacks, cx))
+                        .child(self.render_slider(SliderParam::Saturation, cx))
+                        .child(self.render_slider(SliderParam::Vibrance, cx))
+                        // Anonymizer section (matches Screenshot 2!)
+                        .child(
+                            div()
+                                .mt(px(4.0))
+                                .pt(px(4.0))
+                                .border_t_1()
+                                .border_color(rgb(0x2a2a30))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .id("lyr-toggle-anon")
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.update_current_edits(
+                                                |s| {
+                                                    if let Some(l) =
+                                                        s.layers.iter_mut().find(|l| l.id == lid)
+                                                    {
+                                                        l.anonymizer_enabled =
+                                                            !l.anonymizer_enabled;
+                                                    }
+                                                },
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child("Anonymizer"),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(14.0))
+                                                .rounded_sm()
+                                                .bg(if anon_on {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x2e2e36)
+                                                })
+                                                .border_1()
+                                                .border_color(if anon_on {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x4a4a55)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when(anon_on, |b| {
+                                                    b.child(icons::icon(icons::CHECK, 9.5, 0xffffff))
+                                                }),
+                                        ),
+                                )
+                                .when(anon_on, |col| {
+                                    col.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .text_size(px(10.5))
+                                            .child(
+                                                div()
+                                                    .id("lyr-anon-blur")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(l) = s
+                                                                        .layers
+                                                                        .iter_mut()
+                                                                        .find(|l| l.id == lid)
+                                                                    {
+                                                                        l.anon_blur = !l.anon_blur;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .size(px(12.0))
+                                                            .rounded_sm()
+                                                            .bg(if anon_blur {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x2e2e36)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .when(anon_blur, |b| {
+                                                                b.child(icons::icon(
+                                                                    icons::CHECK,
+                                                                    8.5,
+                                                                    0xffffff,
+                                                                ))
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child("Blur"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("lyr-anon-mosaic")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(l) = s
+                                                                        .layers
+                                                                        .iter_mut()
+                                                                        .find(|l| l.id == lid)
+                                                                    {
+                                                                        l.anon_mosaic =
+                                                                            !l.anon_mosaic;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .size(px(12.0))
+                                                            .rounded_sm()
+                                                            .bg(if anon_mosaic {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x2e2e36)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .when(anon_mosaic, |b| {
+                                                                b.child(icons::icon(
+                                                                    icons::CHECK,
+                                                                    8.5,
+                                                                    0xffffff,
+                                                                ))
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child("Mosaic"),
+                                                    ),
+                                            ),
+                                    )
+                                    .when(anon_blur, |c| {
+                                        c.child(self.render_slider(SliderParam::AnonBlurRadius, cx))
+                                    })
+                                    .when(anon_mosaic, |c| {
+                                        c.child(self.render_slider(SliderParam::AnonMosaicSize, cx))
+                                    })
+                                }),
+                        )
+                        .into_any_element()
+                }
             })
-            // Color section
-            .child(section_header("Color"))
-            .child(self.render_slider(SliderParam::Temperature, cx))
-            .child(self.render_slider(SliderParam::Tint, cx))
-            .child(self.render_slider(SliderParam::Saturation, cx))
-            .child(self.render_slider(SliderParam::Vibrance, cx))
-            .child(self.render_slider(SliderParam::Density, cx))
-            // Exposure section
-            .child(section_header("Exposure"))
-            .child(self.render_slider(SliderParam::Exposure, cx))
-            .child(self.render_slider(SliderParam::Contrast, cx))
-            .child(self.render_slider(SliderParam::Highlights, cx))
-            .child(self.render_slider(SliderParam::Shadows, cx))
-            .child(self.render_slider(SliderParam::Whites, cx))
-            .child(self.render_slider(SliderParam::Blacks, cx))
-            // Detail section
-            .child(section_header("Detail"))
-            .child(self.render_slider(SliderParam::Sharpness, cx))
-            .child(self.render_slider(SliderParam::Clarity, cx))
-            .child(self.render_slider(SliderParam::Dehaze, cx))
-            // Tone Curve section
-            .child(section_header("Tone Curve"))
-            .child(self.render_tone_curve_widget(cx))
-            .child(
-                div()
-                    .mt_1()
-                    .text_xs()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(format!(
-                        "Edit pass: {:.1} ms • Double-click any slider to reset",
-                        self.last_edit_ms
-                    )),
-            )
     }
 
     // -------------------------------------------------------------------------
@@ -12970,7 +14592,20 @@ impl Render for PhotoApp {
                 app.handle_key_down(ev, window, cx);
             }))
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
-                if app.thumb_slider_dragging {
+                app.update_edit_cursor_local(ev.position, cx);
+                if app.color_filter_drag.is_some() {
+                    if ev.dragging() {
+                        app.handle_color_filter_drag_move(ev.position.x, cx);
+                    } else {
+                        app.color_filter_drag = None;
+                    }
+                } else if app.star_filter_drag.is_some() {
+                    if ev.dragging() {
+                        app.handle_star_filter_drag_move(ev.position.x, cx);
+                    } else {
+                        app.star_filter_drag = None;
+                    }
+                } else if app.thumb_slider_dragging {
                     if ev.dragging() {
                         app.apply_thumb_slider_pointer(ev.position.x, cx);
                     } else {
@@ -12988,6 +14623,41 @@ impl Render for PhotoApp {
                         );
                     } else {
                         app.active_drag = None;
+                        if let Some(prev) = app.drag_start_edits.take()
+                            && let Some(path) = app.editing_path.clone()
+                        {
+                            app.push_edit_undo(&path, prev);
+                            app.invalidate_preview_cache(&path, window);
+                        }
+                        app.persist_current_edits_to_xmp();
+                    }
+                } else if app.layer_canvas_dragging {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        if let Some(pt) = app.map_edit_viewport_point(mx, my) {
+                            let kind = app.selected_layer_id.and_then(|lid| {
+                                app.current_edits()
+                                    .layers
+                                    .iter()
+                                    .find(|l| l.id == lid)
+                                    .map(|l| l.kind)
+                            });
+                            match kind {
+                                Some(MaskKind::Brush) => {
+                                    app.paint_brush_stroke_to(pt, window, cx);
+                                }
+                                Some(_) => {
+                                    if let Some(start) = app.layer_drag_start {
+                                        app.update_shape_layer_drag(start, pt, window, cx);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    } else {
+                        app.layer_canvas_dragging = false;
+                        app.layer_drag_start = None;
                         if let Some(prev) = app.drag_start_edits.take()
                             && let Some(path) = app.editing_path.clone()
                         {
@@ -13022,8 +14692,22 @@ impl Render for PhotoApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|app, _ev: &MouseUpEvent, window, cx| {
+                    app.color_filter_drag = None;
+                    app.star_filter_drag = None;
                     app.thumb_slider_dragging = false;
                     app.pan_drag_start = None;
+                    if app.layer_canvas_dragging {
+                        app.layer_canvas_dragging = false;
+                        app.layer_drag_start = None;
+                        if let Some(prev) = app.drag_start_edits.take()
+                            && let Some(path) = app.editing_path.clone()
+                        {
+                            app.push_edit_undo(&path, prev);
+                            app.invalidate_preview_cache(&path, window);
+                        }
+                        app.persist_current_edits_to_xmp();
+                        app.reprocess_preview(window, cx);
+                    }
                     if app.redact_drag_start.is_some() {
                         app.commit_redact_drag(window, cx);
                     }
@@ -13035,6 +14719,7 @@ impl Render for PhotoApp {
                             app.invalidate_preview_cache(&path, window);
                         }
                         app.persist_current_edits_to_xmp();
+                        cx.notify();
                     }
                 }),
             )
@@ -13070,5 +14755,28 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
+    }
+}
+
+#[cfg(test)]
+mod toolbar_drag_tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn color_slot_and_star_scrub_hit_testing() {
+        let color_bounds = Bounds::new(point(px(100.0), px(10.0)), size(px(155.0), px(26.0)));
+        assert_eq!(color_slot_from_x(color_bounds, px(102.0), 10), Some(0));
+        assert_eq!(color_slot_from_x(color_bounds, px(120.0), 10), Some(1));
+        assert_eq!(color_slot_from_x(color_bounds, px(250.0), 10), Some(9));
+        assert_eq!(color_slot_from_x(color_bounds, px(50.0), 10), Some(0));
+        assert_eq!(color_slot_from_x(color_bounds, px(400.0), 10), Some(9));
+
+        let star_bounds = Bounds::new(point(px(300.0), px(10.0)), size(px(77.5), px(26.0)));
+        assert_eq!(star_from_x(star_bounds, px(295.0)), 0);
+        assert_eq!(star_from_x(star_bounds, px(305.0)), 1);
+        assert_eq!(star_from_x(star_bounds, px(338.0)), 3);
+        assert_eq!(star_from_x(star_bounds, px(375.0)), 5);
+        assert_eq!(star_from_x(star_bounds, px(420.0)), 5);
     }
 }

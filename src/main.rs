@@ -218,6 +218,7 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(14.0), px(18.0))),
             }),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
 

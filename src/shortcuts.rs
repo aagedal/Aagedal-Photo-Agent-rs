@@ -77,6 +77,7 @@ pub enum ShortcutAction {
     ToggleBeforeAfter,
     AutoTone,
     ResetEdits,
+    ToggleBrushErase,
     ToggleZoom,
     ZoomInOrGridLarger,
     ZoomOutOrGridSmaller,
@@ -256,7 +257,8 @@ pub fn resolve_shortcut(
                 return Some(ShortcutAction::SwapCompareCandidate);
             }
 
-            // Culling / Trash
+            // Culling / Trash (in Edit mode, X flips the brush between Add and Erase)
+            "x" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleBrushErase),
             "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
 
             // Metadata focus & drawers
@@ -460,6 +462,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Reset all edits to default",
             },
             ShortcutDoc {
+                keys: "X (Edit)",
+                description: "Invert Brush mode (Add ↔ Erase)",
+            },
+            ShortcutDoc {
                 keys: "Cmd/Ctrl + Shift + C/V",
                 description: "Copy / Paste Edit adjustments to selection",
             },
@@ -559,6 +565,10 @@ mod tests {
         assert_eq!(
             resolve_shortcut("x", Some("x"), bare, ShortcutContext::Loupe),
             Some(ShortcutAction::TrashSelection)
+        );
+        assert_eq!(
+            resolve_shortcut("x", Some("x"), bare, ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleBrushErase)
         );
     }
 

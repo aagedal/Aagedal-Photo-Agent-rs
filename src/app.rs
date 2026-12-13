@@ -5216,6 +5216,15 @@ impl PhotoApp {
                     self.status_message = "Reset edits to default".to_string();
                 }
             }
+            ShortcutAction::ToggleBrushErase => {
+                self.brush_erase = !self.brush_erase;
+                self.status_message = if self.brush_erase {
+                    "Brush mode: Erase (press X to switch to Add)".to_string()
+                } else {
+                    "Brush mode: Add (press X to switch to Erase)".to_string()
+                };
+                cx.notify();
+            }
             ShortcutAction::ToggleZoom => {
                 if self.mode != ViewMode::Browser {
                     self.toggle_zoom(cx);
@@ -11346,7 +11355,7 @@ impl PhotoApp {
                                     div()
                                         .text_size(px(9.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Drag on the image to paint. Press Esc to exit."),
+                                        .child("Drag to paint • X to flip Add/Erase • Esc to exit."),
                                 )
                                 .into_any_element()
                         } else {

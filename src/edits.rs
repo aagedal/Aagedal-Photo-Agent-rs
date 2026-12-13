@@ -5,6 +5,121 @@ use std::sync::OnceLock;
 
 pub const DEFAULT_TONE_CURVE: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
+/// Normalized non-destructive crop rectangle (`0.0..=1.0`) in post-rotation image space.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CropRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Default for CropRect {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        }
+    }
+}
+
+impl CropRect {
+    pub fn is_full(&self) -> bool {
+        self.x.abs() < 1e-3
+            && self.y.abs() < 1e-3
+            && (self.w - 1.0).abs() < 1e-3
+            && (self.h - 1.0).abs() < 1e-3
+    }
+
+    pub fn sanitized(self) -> Self {
+        let x = self.x.clamp(0.0, 0.95);
+        let y = self.y.clamp(0.0, 0.95);
+        let w = self.w.clamp(0.05, 1.0 - x);
+        let h = self.h.clamp(0.05, 1.0 - y);
+        Self { x, y, w, h }
+    }
+
+    /// Compute a centered crop matching `target_aspect = width / height` on an image of `img_w x img_h`.
+    pub fn centered_for_aspect(img_w: u32, img_h: u32, target_aspect: f32) -> Self {
+        if img_w == 0 || img_h == 0 || target_aspect <= 0.01 {
+            return Self::default();
+        }
+        let img_aspect = img_w as f32 / img_h as f32;
+        if (img_aspect - target_aspect).abs() < 1e-3 {
+            return Self::default();
+        }
+        if img_aspect > target_aspect {
+            // Too wide -> trim left & right
+            let w = (target_aspect / img_aspect).clamp(0.05, 1.0);
+            Self {
+                x: (1.0 - w) * 0.5,
+                y: 0.0,
+                w,
+                h: 1.0,
+            }
+        } else {
+            // Too tall -> trim top & bottom
+            let h = (img_aspect / target_aspect).clamp(0.05, 1.0);
+            Self {
+                x: 0.0,
+                y: (1.0 - h) * 0.5,
+                w: 1.0,
+                h,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CropPreset {
+    Full,
+    Ratio3x2,
+    Ratio4x3,
+    Ratio16x9,
+    Ratio1x1,
+    Ratio4x5,
+    Ratio2x3,
+}
+
+impl CropPreset {
+    pub const ALL: [CropPreset; 7] = [
+        Self::Full,
+        Self::Ratio3x2,
+        Self::Ratio4x3,
+        Self::Ratio16x9,
+        Self::Ratio1x1,
+        Self::Ratio4x5,
+        Self::Ratio2x3,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Ratio3x2 => "3:2",
+            Self::Ratio4x3 => "4:3",
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio1x1 => "1:1",
+            Self::Ratio4x5 => "4:5",
+            Self::Ratio2x3 => "2:3",
+        }
+    }
+
+    pub fn aspect_ratio(self) -> Option<f32> {
+        match self {
+            Self::Full => None,
+            Self::Ratio3x2 => Some(3.0 / 2.0),
+            Self::Ratio4x3 => Some(4.0 / 3.0),
+            Self::Ratio16x9 => Some(16.0 / 9.0),
+            Self::Ratio1x1 => Some(1.0),
+            Self::Ratio4x5 => Some(4.0 / 5.0),
+            Self::Ratio2x3 => Some(2.0 / 3.0),
+        }
+    }
+}
+
 /// Non-destructive editing parameters for a photo (no gen-AI).
 /// Persisted in the photo's XMP (`apa:` namespace) and compatible with legacy `.edits.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -35,6 +150,9 @@ pub struct EditSettings {
 
     // 90-degree clockwise rotations (0..=3)
     pub rotation_quarter_turns: u8,
+
+    // Normalized non-destructive crop in rotated image coordinates
+    pub crop: CropRect,
 }
 
 impl Default for EditSettings {
@@ -56,6 +174,7 @@ impl Default for EditSettings {
             dehaze: 0.0,
             tone_curve: DEFAULT_TONE_CURVE,
             rotation_quarter_turns: 0,
+            crop: CropRect::default(),
         }
     }
 }
@@ -453,13 +572,121 @@ impl LinearImage {
         }
     }
 
-    /// Render the linear image with `EditSettings` into `(width, height, bgra8)` suitable for GPUI.
+    /// Crop this linear image to a normalized `CropRect`.
+    pub fn cropped(&self, rect: CropRect) -> Self {
+        let r = rect.sanitized();
+        if r.is_full() || self.width < 2 || self.height < 2 {
+            return self.clone();
+        }
+        let x0 = ((r.x * self.width as f32).round() as usize).min(self.width as usize - 1);
+        let y0 = ((r.y * self.height as f32).round() as usize).min(self.height as usize - 1);
+        let cw = ((r.w * self.width as f32).round() as usize)
+            .max(1)
+            .min(self.width as usize - x0);
+        let ch = ((r.h * self.height as f32).round() as usize)
+            .max(1)
+            .min(self.height as usize - y0);
+
+        let src_w = self.width as usize;
+        let mut out = vec![0.0f32; cw * ch * 3];
+        for dy in 0..ch {
+            let src_off = ((y0 + dy) * src_w + x0) * 3;
+            let dst_off = dy * cw * 3;
+            out[dst_off..dst_off + cw * 3]
+                .copy_from_slice(&self.pixels[src_off..src_off + cw * 3]);
+        }
+        Self::new(cw as u32, ch as u32, out)
+    }
+
+    /// Analyze linear-light luminance percentiles to compute balanced Auto Tone adjustments
+    /// while preserving existing geometry (rotation & crop) and white balance.
+    pub fn compute_auto_tone(&self, base: EditSettings) -> EditSettings {
+        let total = (self.width as usize) * (self.height as usize);
+        if total == 0 {
+            return base;
+        }
+        let step = (total / 8192).max(1);
+        let mut lumas = Vec::with_capacity(total / step + 1);
+        for i in (0..total).step_by(step) {
+            let o = i * 3;
+            let l = (0.2126 * self.pixels[o]
+                + 0.7152 * self.pixels[o + 1]
+                + 0.0722 * self.pixels[o + 2])
+                .max(0.0);
+            lumas.push(l);
+        }
+        lumas.sort_by(|a, b| a.total_cmp(b));
+        let pct = |p: f32| -> f32 {
+            let idx = ((lumas.len() - 1) as f32 * p).round() as usize;
+            lumas[idx.min(lumas.len() - 1)]
+        };
+
+        let p02 = pct(0.02);
+        let p50 = pct(0.50).max(1e-4);
+        let p98 = pct(0.98).max(1e-4);
+
+        // Target middle-gray median around ~0.18 linear without blowing p98 past ~0.92
+        let desired_exp = (0.18 / p50).log2().clamp(-1.8, 1.8);
+        let max_safe_exp = (0.92 / p98).log2().clamp(-2.0, 2.0);
+        let exposure = ((desired_exp.min(max_safe_exp + 0.35)) * 100.0).round() / 100.0;
+
+        let exp_mult = 2.0f32.powf(exposure);
+        let adj_p02 = p02 * exp_mult;
+        let adj_p98 = p98 * exp_mult;
+
+        let highlights = if adj_p98 > 0.86 {
+            (-((adj_p98 - 0.82) * 110.0)).clamp(-60.0, 0.0).round()
+        } else {
+            0.0
+        };
+        let shadows = if adj_p02 < 0.025 && (p50 * exp_mult) < 0.16 {
+            20.0
+        } else {
+            10.0
+        };
+        let whites = if adj_p98 < 0.72 {
+            ((0.82 - adj_p98) * 75.0).clamp(0.0, 35.0).round()
+        } else {
+            0.0
+        };
+        let blacks = if adj_p02 > 0.04 {
+            (-((adj_p02 - 0.02) * 280.0)).clamp(-40.0, 0.0).round()
+        } else {
+            0.0
+        };
+        let contrast = if (adj_p98 - adj_p02) < 0.55 { 14.0 } else { 8.0 };
+
+        EditSettings {
+            exposure,
+            contrast,
+            highlights,
+            shadows,
+            whites,
+            blacks,
+            vibrance: if base.vibrance.abs() < 0.5 {
+                10.0
+            } else {
+                base.vibrance
+            },
+            ..base
+        }
+    }
+
+    /// Render the linear image with `EditSettings` (including rotation + crop) into `(width, height, bgra8)`.
     pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+        let mut working_owned = None;
         if settings.rotation_quarter_turns % 4 != 0 {
-            let rotated = self.rotated_quarter_turns(settings.rotation_quarter_turns);
-            let mut no_rot = *settings;
-            no_rot.rotation_quarter_turns = 0;
-            return (rotated.width, rotated.height, rotated.render_bgra8(&no_rot));
+            working_owned = Some(self.rotated_quarter_turns(settings.rotation_quarter_turns));
+        }
+        if !settings.crop.is_full() {
+            let src = working_owned.as_ref().unwrap_or(self);
+            working_owned = Some(src.cropped(settings.crop));
+        }
+        if let Some(img) = working_owned {
+            let mut clean = *settings;
+            clean.rotation_quarter_turns = 0;
+            clean.crop = CropRect::default();
+            return (img.width, img.height, img.render_bgra8(&clean));
         }
         (self.width, self.height, self.render_bgra8(settings))
     }
@@ -504,11 +731,19 @@ impl LinearImage {
     }
 
     pub fn render_rgb8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+        let mut working_owned = None;
         if settings.rotation_quarter_turns % 4 != 0 {
-            let rotated = self.rotated_quarter_turns(settings.rotation_quarter_turns);
-            let mut no_rot = *settings;
-            no_rot.rotation_quarter_turns = 0;
-            return (rotated.width, rotated.height, rotated.render_rgb8(&no_rot));
+            working_owned = Some(self.rotated_quarter_turns(settings.rotation_quarter_turns));
+        }
+        if !settings.crop.is_full() {
+            let src = working_owned.as_ref().unwrap_or(self);
+            working_owned = Some(src.cropped(settings.crop));
+        }
+        if let Some(img) = working_owned {
+            let mut clean = *settings;
+            clean.rotation_quarter_turns = 0;
+            clean.crop = CropRect::default();
+            return (img.width, img.height, img.render_rgb8(&clean));
         }
         (self.width, self.height, self.render_rgb8(settings))
     }
@@ -879,5 +1114,26 @@ mod tests {
         assert_eq!(wave.len(), 180 * 100 * 4);
         let parade = render_scope_bgra8(&src, 64, 64, ScopeMode::Parade, 180, 100);
         assert_eq!(parade.len(), 180 * 100 * 4);
+    }
+
+    #[test]
+    fn crop_and_auto_tone_work_non_destructively() {
+        let lin = LinearImage::new(100, 50, vec![0.05; 100 * 50 * 3]);
+        let crop = CropRect::centered_for_aspect(100, 50, 1.0);
+        assert!((crop.w - 0.5).abs() < 1e-3);
+        assert!((crop.x - 0.25).abs() < 1e-3);
+
+        let settings = EditSettings {
+            crop,
+            ..Default::default()
+        };
+        let (cw, ch, buf) = lin.render_rgb8_rotated(&settings);
+        assert_eq!(cw, 50);
+        assert_eq!(ch, 50);
+        assert_eq!(buf.len(), 50 * 50 * 3);
+
+        let auto = lin.compute_auto_tone(settings);
+        assert!(auto.exposure > 0.5, "dark image should lift exposure");
+        assert_eq!(auto.crop, crop, "auto tone preserves crop");
     }
 }

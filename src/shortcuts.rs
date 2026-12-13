@@ -1,0 +1,551 @@
+use crate::metadata::ColorLabel;
+
+/// Active UI view mode used to disambiguate context-sensitive keyboard shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutContext {
+    Browser,
+    Loupe,
+    Compare,
+    Edit,
+}
+
+/// Platform-agnostic keystroke modifiers extracted from GPUI `KeyDownEvent`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShortcutModifiers {
+    /// Cmd on macOS or Ctrl on Linux/Windows.
+    pub primary: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// High-level semantic action resolved from a keyboard shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutAction {
+    // Navigation & selection
+    NavLeft { extend: bool },
+    NavRight { extend: bool },
+    NavUp { extend: bool },
+    NavDown { extend: bool },
+    NavFirst,
+    NavLast,
+    SelectAll,
+    DeselectOthers,
+
+    // View modes
+    ToggleLoupe,
+    OpenEdit,
+    OpenBrowser,
+    ToggleCompare,
+    SwapCompareCandidate,
+    Escape,
+
+    // Culling, ratings, labels & safe trash
+    SetRating(u8),
+    SetColor(ColorLabel),
+    FilterMinRating(u8),
+    FilterColor(ColorLabel),
+    ClearFilters,
+    ToggleAutoAdvance,
+    TrashSelection,
+    Undo,
+    Redo,
+
+    // Metadata, templates & variables
+    Save,
+    SaveAndExpandVariables,
+    CopyMetadata,
+    PasteMetadata,
+    CopyEdits,
+    PasteEdits,
+    FocusSearch,
+    FocusHeadline,
+    FocusAddKeyword,
+    FocusAddPerson,
+    ToggleTemplatesDrawer,
+    ToggleVariablesDrawer,
+
+    // Editing, geometry, zoom & export
+    RotateCcw,
+    RotateCw,
+    ToggleBeforeAfter,
+    AutoTone,
+    ResetEdits,
+    ToggleZoom,
+    ZoomInOrGridLarger,
+    ZoomOutOrGridSmaller,
+    ExportSelection,
+
+    // Workspace, panels & folder
+    ToggleSidebar,
+    ToggleInspector,
+    ToggleInfoHud,
+    ToggleFaceUi,
+    CycleScopeMode,
+    CycleSortField,
+    ToggleSortDirection,
+    OpenFolder,
+    RefreshFolder,
+    ToggleShortcutsHelp,
+}
+
+/// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.
+///
+/// Note: Global shortcuts that also work while typing in a text field (like `Cmd/Ctrl+S`
+/// and `Cmd/Ctrl+Shift+S`) are checked first in `PhotoApp::handle_key_down`, and also
+/// resolved cleanly here.
+pub fn resolve_shortcut(
+    key: &str,
+    key_char: Option<&str>,
+    mods: ShortcutModifiers,
+    ctx: ShortcutContext,
+) -> Option<ShortcutAction> {
+    let k = key.to_ascii_lowercase();
+    let ch = key_char.unwrap_or("");
+
+    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H`
+    if ch == "?"
+        || (mods.primary && k == "/")
+        || (!mods.primary && !mods.alt && k == "h")
+        || (!mods.primary && !mods.alt && mods.shift && k == "/")
+    {
+        return Some(ShortcutAction::ToggleShortcutsHelp);
+    }
+
+    // Primary modifier (Cmd on macOS, Ctrl on Linux/Windows) shortcuts
+    if mods.primary && !mods.alt {
+        return match (k.as_str(), mods.shift) {
+            ("s", false) => Some(ShortcutAction::Save),
+            ("s", true) => Some(ShortcutAction::SaveAndExpandVariables),
+            ("a", false) => Some(ShortcutAction::SelectAll),
+            ("d", false) => Some(ShortcutAction::DeselectOthers),
+            ("c", false) => Some(ShortcutAction::CopyMetadata),
+            ("v", false) => Some(ShortcutAction::PasteMetadata),
+            ("c", true) => Some(ShortcutAction::CopyEdits),
+            ("v", true) => Some(ShortcutAction::PasteEdits),
+            ("z", false) => Some(ShortcutAction::Undo),
+            ("z", true) | ("y", false) => Some(ShortcutAction::Redo),
+            ("f", false) => Some(ShortcutAction::FocusSearch),
+            ("o", false) => Some(ShortcutAction::OpenFolder),
+            ("e", _) => Some(ShortcutAction::ExportSelection),
+            ("r", false) => Some(ShortcutAction::RefreshFolder),
+            ("\\", false) => Some(ShortcutAction::ToggleSidebar),
+            ("i", false) => Some(ShortcutAction::ToggleInspector),
+            ("backspace", false) | ("delete", false) => Some(ShortcutAction::TrashSelection),
+            ("=", _) | ("+", _) => Some(ShortcutAction::ZoomInOrGridLarger),
+            ("-", _) => Some(ShortcutAction::ZoomOutOrGridSmaller),
+            ("0", false) => Some(ShortcutAction::ToggleZoom),
+            _ => None,
+        };
+    }
+
+    // Alt / Option quick-filtering shortcuts (Alt+0..5 stars, Alt+6..9 colors, Alt+X clear filters)
+    if mods.alt && !mods.primary {
+        return match k.as_str() {
+            "0" => Some(ShortcutAction::FilterMinRating(0)),
+            "1" => Some(ShortcutAction::FilterMinRating(1)),
+            "2" => Some(ShortcutAction::FilterMinRating(2)),
+            "3" => Some(ShortcutAction::FilterMinRating(3)),
+            "4" => Some(ShortcutAction::FilterMinRating(4)),
+            "5" => Some(ShortcutAction::FilterMinRating(5)),
+            "6" => Some(ShortcutAction::FilterColor(ColorLabel::Red)),
+            "7" => Some(ShortcutAction::FilterColor(ColorLabel::Yellow)),
+            "8" => Some(ShortcutAction::FilterColor(ColorLabel::Green)),
+            "9" => Some(ShortcutAction::FilterColor(ColorLabel::Blue)),
+            "x" => Some(ShortcutAction::ClearFilters),
+            _ => None,
+        };
+    }
+
+    // Navigation arrows (Shift extends selection in Browser)
+    match k.as_str() {
+        "left" => {
+            return Some(ShortcutAction::NavLeft {
+                extend: mods.shift && ctx == ShortcutContext::Browser,
+            });
+        }
+        "right" => {
+            return Some(ShortcutAction::NavRight {
+                extend: mods.shift && ctx == ShortcutContext::Browser,
+            });
+        }
+        "up" => {
+            return Some(ShortcutAction::NavUp {
+                extend: mods.shift && ctx == ShortcutContext::Browser,
+            });
+        }
+        "down" => {
+            return Some(ShortcutAction::NavDown {
+                extend: mods.shift && ctx == ShortcutContext::Browser,
+            });
+        }
+        "home" => return Some(ShortcutAction::NavFirst),
+        "end" => return Some(ShortcutAction::NavLast),
+        "escape" => return Some(ShortcutAction::Escape),
+        _ => {}
+    }
+
+    // Shift-modified bare shortcuts (extended color labels, auto-advance, sort direction)
+    if mods.shift && !mods.primary && !mods.alt {
+        match (k.as_str(), ch) {
+            ("0", _) | (_, ")") => return Some(ShortcutAction::SetColor(ColorLabel::None)),
+            ("6", _) | (_, "^") => return Some(ShortcutAction::SetColor(ColorLabel::Orange)),
+            ("7", _) | (_, "&") => return Some(ShortcutAction::SetColor(ColorLabel::Cyan)),
+            ("8", _) | (_, "*") => return Some(ShortcutAction::SetColor(ColorLabel::Purple)),
+            ("9", _) | (_, "(") => return Some(ShortcutAction::SetColor(ColorLabel::Pink)),
+            ("a", _) => return Some(ShortcutAction::ToggleAutoAdvance),
+            ("s", _) => return Some(ShortcutAction::ToggleSortDirection),
+            ("i", _) => return Some(ShortcutAction::ToggleInspector),
+            ("=", _) | ("+", _) | (_, "+") => return Some(ShortcutAction::ZoomInOrGridLarger),
+            _ => {}
+        }
+    }
+
+    // Bare (unmodified) photojournalism culling & editing hotkeys
+    if !mods.primary && !mods.alt && !mods.shift {
+        match k.as_str() {
+            // Star ratings (Photo Mechanic / Bridge / Lightroom standard)
+            "0" => return Some(ShortcutAction::SetRating(0)),
+            "1" => return Some(ShortcutAction::SetRating(1)),
+            "2" => return Some(ShortcutAction::SetRating(2)),
+            "3" => return Some(ShortcutAction::SetRating(3)),
+            "4" => return Some(ShortcutAction::SetRating(4)),
+            "5" => return Some(ShortcutAction::SetRating(5)),
+
+            // Color labels
+            "6" => return Some(ShortcutAction::SetColor(ColorLabel::Red)),
+            "7" => return Some(ShortcutAction::SetColor(ColorLabel::Yellow)),
+            "8" => return Some(ShortcutAction::SetColor(ColorLabel::Green)),
+            "9" => return Some(ShortcutAction::SetColor(ColorLabel::Blue)),
+
+            // View modes
+            "space" => return Some(ShortcutAction::ToggleLoupe),
+            "enter" | "d" => return Some(ShortcutAction::OpenEdit),
+            "g" => return Some(ShortcutAction::OpenBrowser),
+            "c" => return Some(ShortcutAction::ToggleCompare),
+            "tab" if ctx == ShortcutContext::Compare => {
+                return Some(ShortcutAction::SwapCompareCandidate);
+            }
+
+            // Culling / Trash
+            "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
+
+            // Metadata focus & drawers
+            "/" => return Some(ShortcutAction::FocusSearch),
+            "m" => return Some(ShortcutAction::FocusHeadline),
+            "k" => return Some(ShortcutAction::FocusAddKeyword),
+            "p" => return Some(ShortcutAction::FocusAddPerson),
+            "t" => return Some(ShortcutAction::ToggleTemplatesDrawer),
+            "v" => return Some(ShortcutAction::ToggleVariablesDrawer),
+
+            // Geometry, zoom & editing
+            "[" => return Some(ShortcutAction::RotateCcw),
+            "]" => return Some(ShortcutAction::RotateCw),
+            "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
+            "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
+            "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
+            "z" => return Some(ShortcutAction::ToggleZoom),
+            "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
+            "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
+            "e" => return Some(ShortcutAction::ExportSelection),
+
+            // Panels, sorting & folder
+            "b" => return Some(ShortcutAction::ToggleSidebar),
+            "i" => {
+                return Some(match ctx {
+                    ShortcutContext::Loupe | ShortcutContext::Compare => {
+                        ShortcutAction::ToggleInfoHud
+                    }
+                    ShortcutContext::Browser | ShortcutContext::Edit => {
+                        ShortcutAction::ToggleInspector
+                    }
+                });
+            }
+            "f" => return Some(ShortcutAction::ToggleFaceUi),
+            "w" => return Some(ShortcutAction::CycleScopeMode),
+            "s" => return Some(ShortcutAction::CycleSortField),
+            "o" => return Some(ShortcutAction::OpenFolder),
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// Entry displayed inside the interactive Keyboard Shortcuts Cheatsheet modal.
+#[derive(Debug, Clone, Copy)]
+pub struct ShortcutDoc {
+    pub keys: &'static str,
+    pub description: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ShortcutGroup {
+    pub title: &'static str,
+    pub items: &'static [ShortcutDoc],
+}
+
+pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
+    ShortcutGroup {
+        title: "Views & Navigation",
+        items: &[
+            ShortcutDoc {
+                keys: "Space",
+                description: "Toggle Loupe full-screen preview",
+            },
+            ShortcutDoc {
+                keys: "D / Enter",
+                description: "Open photo in Edit mode",
+            },
+            ShortcutDoc {
+                keys: "C",
+                description: "Toggle Side-by-Side Compare mode",
+            },
+            ShortcutDoc {
+                keys: "G / Esc",
+                description: "Return to Browser Grid (or close overlay)",
+            },
+            ShortcutDoc {
+                keys: "← → ↑ ↓",
+                description: "Navigate photos (grid-aware in Browser)",
+            },
+            ShortcutDoc {
+                keys: "Shift + Arrows",
+                description: "Extend multi-selection in Browser",
+            },
+            ShortcutDoc {
+                keys: "Home / End",
+                description: "Jump to first / last photo",
+            },
+            ShortcutDoc {
+                keys: "Tab (Compare)",
+                description: "Promote candidate to pinned Select",
+            },
+        ],
+    },
+    ShortcutGroup {
+        title: "Culling, Ratings & Trash",
+        items: &[
+            ShortcutDoc {
+                keys: "0 – 5",
+                description: "Set star rating (0 clears; saves to XMP)",
+            },
+            ShortcutDoc {
+                keys: "6 – 9",
+                description: "Set color label (Red / Yellow / Green / Blue)",
+            },
+            ShortcutDoc {
+                keys: "Shift + 6–9 / 0",
+                description: "Orange / Cyan / Purple / Pink / Clear label",
+            },
+            ShortcutDoc {
+                keys: "Shift + A",
+                description: "Toggle Auto-Advance after rating/labeling",
+            },
+            ShortcutDoc {
+                keys: "X / Backspace",
+                description: "Move selected photo(s) to reversible Trash",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Z",
+                description: "Undo Trash restore or last Edit change",
+            },
+            ShortcutDoc {
+                keys: "Alt + 0–5 / 6–9",
+                description: "Quick-filter by min stars or color label",
+            },
+            ShortcutDoc {
+                keys: "Alt + X",
+                description: "Clear all active filters",
+            },
+        ],
+    },
+    ShortcutGroup {
+        title: "Metadata, Variables & Templates",
+        items: &[
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + S",
+                description: "Save IPTC/XMP metadata (or edits in Edit)",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + S",
+                description: "Save & Expand {variables} on selection",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + C / V",
+                description: "Copy / Paste IPTC metadata",
+            },
+            ShortcutDoc {
+                keys: "M / K / P",
+                description: "Focus Headline / Keyword / Person input",
+            },
+            ShortcutDoc {
+                keys: "Tab / Shift + Tab",
+                description: "Next / Previous field in Metadata Inspector",
+            },
+            ShortcutDoc {
+                keys: "/ or Cmd/Ctrl + F",
+                description: "Focus metadata search bar",
+            },
+            ShortcutDoc {
+                keys: "T / V",
+                description: "Toggle Templates / { } Variables drawer",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + A / D",
+                description: "Select all visible / Deselect extras",
+            },
+        ],
+    },
+    ShortcutGroup {
+        title: "Editing, Zoom & Export",
+        items: &[
+            ShortcutDoc {
+                keys: "[ / ]",
+                description: "Rotate 90° CCW / CW (saves to XMP)",
+            },
+            ShortcutDoc {
+                keys: "\\",
+                description: "Toggle Before / After (Original)",
+            },
+            ShortcutDoc {
+                keys: "A (Edit)",
+                description: "Auto Tone (exposure, contrast, whites/blacks)",
+            },
+            ShortcutDoc {
+                keys: "R (Edit)",
+                description: "Reset all edits to default",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + C/V",
+                description: "Copy / Paste Edit adjustments to selection",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + Z",
+                description: "Redo Edit adjustment",
+            },
+            ShortcutDoc {
+                keys: "Z / + / -",
+                description: "Toggle 100% Zoom / Zoom in-out (or Grid size)",
+            },
+            ShortcutDoc {
+                keys: "E / Cmd/Ctrl + E",
+                description: "Export photo (or batch export selected)",
+            },
+        ],
+    },
+    ShortcutGroup {
+        title: "Workspace & Panels",
+        items: &[
+            ShortcutDoc {
+                keys: "B / Cmd/Ctrl + \\",
+                description: "Toggle Left Sidebar",
+            },
+            ShortcutDoc {
+                keys: "I / Cmd/Ctrl + I",
+                description: "Toggle Loupe HUD or Right Inspector",
+            },
+            ShortcutDoc {
+                keys: "F",
+                description: "Toggle Face Bar (Browser) or Face Boxes (Loupe)",
+            },
+            ShortcutDoc {
+                keys: "W",
+                description: "Cycle Scopes (Waveform → Parade → Histogram)",
+            },
+            ShortcutDoc {
+                keys: "S / Shift + S",
+                description: "Cycle Sort field / Reverse sort order",
+            },
+            ShortcutDoc {
+                keys: "O / Cmd/Ctrl + R",
+                description: "Open Folder / Refresh current folder",
+            },
+            ShortcutDoc {
+                keys: "? or H",
+                description: "Show / Hide this Keyboard Shortcuts sheet",
+            },
+        ],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_culling_ratings_and_extended_colors() {
+        let bare = ShortcutModifiers::default();
+        let shift = ShortcutModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let alt = ShortcutModifiers {
+            alt: true,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            resolve_shortcut("3", Some("3"), bare, ShortcutContext::Loupe),
+            Some(ShortcutAction::SetRating(3))
+        );
+        assert_eq!(
+            resolve_shortcut("6", Some("6"), bare, ShortcutContext::Browser),
+            Some(ShortcutAction::SetColor(ColorLabel::Red))
+        );
+        assert_eq!(
+            resolve_shortcut("8", Some("*"), shift, ShortcutContext::Browser),
+            Some(ShortcutAction::SetColor(ColorLabel::Purple))
+        );
+        assert_eq!(
+            resolve_shortcut("4", None, alt, ShortcutContext::Browser),
+            Some(ShortcutAction::FilterMinRating(4))
+        );
+        assert_eq!(
+            resolve_shortcut("x", Some("x"), bare, ShortcutContext::Loupe),
+            Some(ShortcutAction::TrashSelection)
+        );
+    }
+
+    #[test]
+    fn distinguishes_modified_and_context_specific_shortcuts() {
+        let primary = ShortcutModifiers {
+            primary: true,
+            ..Default::default()
+        };
+        let primary_shift = ShortcutModifiers {
+            primary: true,
+            shift: true,
+            ..Default::default()
+        };
+        let bare = ShortcutModifiers::default();
+
+        assert_eq!(
+            resolve_shortcut("r", None, primary, ShortcutContext::Edit),
+            Some(ShortcutAction::RefreshFolder)
+        );
+        assert_eq!(
+            resolve_shortcut("r", Some("r"), bare, ShortcutContext::Edit),
+            Some(ShortcutAction::ResetEdits)
+        );
+        assert_eq!(
+            resolve_shortcut("r", Some("r"), bare, ShortcutContext::Browser),
+            None
+        );
+        assert_eq!(
+            resolve_shortcut("c", None, primary_shift, ShortcutContext::Browser),
+            Some(ShortcutAction::CopyEdits)
+        );
+        assert_eq!(
+            resolve_shortcut("i", Some("i"), bare, ShortcutContext::Loupe),
+            Some(ShortcutAction::ToggleInfoHud)
+        );
+        assert_eq!(
+            resolve_shortcut("i", Some("i"), bare, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleInspector)
+        );
+        assert_eq!(
+            resolve_shortcut("/", Some("?"), ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleShortcutsHelp)
+        );
+    }
+}

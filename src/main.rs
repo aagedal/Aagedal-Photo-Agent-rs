@@ -3,7 +3,9 @@ mod decoder;
 mod edits;
 mod faces;
 mod metadata;
+mod shortcuts;
 mod templates;
+mod trash;
 mod ui;
 
 use app::PhotoApp;

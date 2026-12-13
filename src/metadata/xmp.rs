@@ -329,6 +329,22 @@ fn apply_scalar_property(
                     edits.tone_curve[4] = v;
                     *has_apa_edits = true;
                 }
+                "CropX" => {
+                    edits.crop.x = v;
+                    *has_apa_edits = true;
+                }
+                "CropY" => {
+                    edits.crop.y = v;
+                    *has_apa_edits = true;
+                }
+                "CropW" => {
+                    edits.crop.w = v;
+                    *has_apa_edits = true;
+                }
+                "CropH" => {
+                    edits.crop.h = v;
+                    *has_apa_edits = true;
+                }
                 _ => {}
             }
         }
@@ -613,6 +629,13 @@ pub fn serialize_xmp(meta: &PhotoMetadata, edits: Option<&EditSettings>) -> Stri
             e.tone_curve[4],
             e.rotation_quarter_turns,
         ));
+        if !e.crop.is_full() {
+            let c = e.crop.sanitized();
+            xml.push_str(&format!(
+                "\n    apa:CropX=\"{:.4}\"\n    apa:CropY=\"{:.4}\"\n    apa:CropW=\"{:.4}\"\n    apa:CropH=\"{:.4}\"",
+                c.x, c.y, c.w, c.h
+            ));
+        }
     }
 
     xml.push_str(">\n");

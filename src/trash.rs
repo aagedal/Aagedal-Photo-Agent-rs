@@ -130,6 +130,7 @@ mod tests {
             extension: "CR3".to_string(),
             is_raw: true,
             file_size_bytes: 9,
+            date_added_secs: 0,
         };
 
         let trashed = move_photo_to_trash(&entry, None, None, None).unwrap();

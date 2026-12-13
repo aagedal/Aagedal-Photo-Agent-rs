@@ -130,6 +130,7 @@ pub enum RedactStyle {
 }
 
 impl RedactStyle {
+    #[allow(dead_code)]
     pub const ALL: [RedactStyle; 3] = [Self::Mosaic, Self::Blur, Self::Blackout];
 
     pub fn label(self) -> &'static str {
@@ -156,6 +157,7 @@ impl RedactStyle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         match self {
             Self::Mosaic => Self::Blur,
@@ -270,6 +272,323 @@ impl RedactRegion {
     }
 }
 
+/// Kind of local adjustment / anonymizer mask layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MaskKind {
+    #[default]
+    Brush,
+    Radial,
+    Linear,
+    Box,
+}
+
+impl MaskKind {
+    pub fn default_prefix(self) -> &'static str {
+        match self {
+            Self::Brush => "Brush",
+            Self::Radial => "Radial",
+            Self::Linear => "Linear",
+            Self::Box => "Box",
+        }
+    }
+}
+
+/// Single painted brush dab in normalized post-rotation image coordinates (`0.0..=1.0`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BrushDab {
+    pub x: f32,
+    pub y: f32,
+    /// Radius relative to image shorter dimension (`0.005..=0.35`).
+    pub radius: f32,
+    /// Edge hardness (`0.0` = very soft feather, `1.0` = hard edge).
+    pub hardness: f32,
+    /// Opacity/flow per dab (`0.05..=1.0`).
+    pub flow: f32,
+    pub erase: bool,
+}
+
+/// Non-destructive local adjustment & anonymizer layer (stored in `EditSettings::layers`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaskLayer {
+    pub id: u64,
+    pub name: String,
+    pub kind: MaskKind,
+    pub enabled: bool,
+    pub inverted: bool,
+    pub opacity: f32,
+
+    // Brush dabs (for MaskKind::Brush)
+    pub dabs: Vec<BrushDab>,
+
+    // Ellipse / Box geometry (for MaskKind::Radial & MaskKind::Box)
+    pub cx: f32,
+    pub cy: f32,
+    pub rx: f32,
+    pub ry: f32,
+    pub feather: f32,
+
+    // Linear gradient endpoints (for MaskKind::Linear)
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+
+    // Local tonal & color adjustments
+    pub temperature: f32,
+    pub tint: f32,
+    pub exposure: f32,
+    pub contrast: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub whites: f32,
+    pub blacks: f32,
+    pub saturation: f32,
+    pub vibrance: f32,
+
+    // Local Anonymizer (matches Swift version's Blur + Mosaic masked anonymizer)
+    pub anonymizer_enabled: bool,
+    pub anon_blur: bool,
+    pub anon_blur_radius: f32,
+    pub anon_mosaic: bool,
+    pub anon_mosaic_size: f32,
+}
+
+impl Default for MaskLayer {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            name: "Brush 1".to_string(),
+            kind: MaskKind::Brush,
+            enabled: true,
+            inverted: false,
+            opacity: 1.0,
+            dabs: Vec::new(),
+            cx: 0.5,
+            cy: 0.5,
+            rx: 0.22,
+            ry: 0.22,
+            feather: 0.45,
+            x0: 0.5,
+            y0: 0.15,
+            x1: 0.5,
+            y1: 0.75,
+            temperature: 0.0,
+            tint: 0.0,
+            exposure: 0.0,
+            contrast: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
+            saturation: 0.0,
+            vibrance: 0.0,
+            anonymizer_enabled: false,
+            anon_blur: true,
+            anon_blur_radius: 18.0,
+            anon_mosaic: true,
+            anon_mosaic_size: 28.0,
+        }
+    }
+}
+
+impl MaskLayer {
+    pub fn new(id: u64, kind: MaskKind, name: String) -> Self {
+        let mut layer = Self {
+            id,
+            name,
+            kind,
+            ..Default::default()
+        };
+        if kind == MaskKind::Box {
+            layer.feather = 0.08;
+        }
+        layer
+    }
+
+    pub fn has_tonal_adjustments(&self) -> bool {
+        self.temperature.abs() > 1e-3
+            || self.tint.abs() > 1e-3
+            || self.exposure.abs() > 1e-3
+            || self.contrast.abs() > 1e-3
+            || self.highlights.abs() > 1e-3
+            || self.shadows.abs() > 1e-3
+            || self.whites.abs() > 1e-3
+            || self.blacks.abs() > 1e-3
+            || self.saturation.abs() > 1e-3
+            || self.vibrance.abs() > 1e-3
+    }
+
+    /// True if this layer has any active tonal/color adjustment or anonymizer effect.
+    pub fn has_visible_effect(&self) -> bool {
+        self.enabled
+            && (self.has_tonal_adjustments()
+                || (self.anonymizer_enabled && (self.anon_blur || self.anon_mosaic)))
+    }
+
+    pub fn to_edit_settings(&self) -> EditSettings {
+        EditSettings {
+            temperature: self.temperature,
+            tint: self.tint,
+            exposure: self.exposure,
+            contrast: self.contrast,
+            highlights: self.highlights,
+            shadows: self.shadows,
+            whites: self.whites,
+            blacks: self.blacks,
+            saturation: self.saturation,
+            vibrance: self.vibrance,
+            ..Default::default()
+        }
+    }
+
+    pub fn project_into_crop(&self, crop: CropRect) -> Self {
+        let c = crop.sanitized();
+        let mut out = self.clone();
+        out.cx = (self.cx - c.x) / c.w;
+        out.cy = (self.cy - c.y) / c.h;
+        out.rx = self.rx / c.w;
+        out.ry = self.ry / c.h;
+        out.x0 = (self.x0 - c.x) / c.w;
+        out.y0 = (self.y0 - c.y) / c.h;
+        out.x1 = (self.x1 - c.x) / c.w;
+        out.y1 = (self.y1 - c.y) / c.h;
+        let scale = 1.0 / ((c.w + c.h) * 0.5).max(0.05);
+        for d in &mut out.dabs {
+            d.x = (d.x - c.x) / c.w;
+            d.y = (d.y - c.y) / c.h;
+            d.radius = (d.radius * scale).clamp(0.002, 0.8);
+        }
+        out
+    }
+
+    /// Rasterize this layer's mask into a `w * h` alpha buffer (`0.0..=1.0`, scaled by `opacity`).
+    pub fn rasterize_mask(&self, w: usize, h: usize) -> Vec<f32> {
+        let total = w * h;
+        let mut mask = vec![0.0f32; total];
+        if w == 0 || h == 0 || self.opacity <= 1e-4 {
+            return mask;
+        }
+        let wf = w as f32;
+        let hf = h as f32;
+        let inv_w = 1.0 / wf;
+        let inv_h = 1.0 / hf;
+
+        match self.kind {
+            MaskKind::Brush => {
+                let ref_dim = wf.min(hf).max(1.0);
+                for dab in &self.dabs {
+                    let r_px = (dab.radius * ref_dim).max(2.0);
+                    let cx_px = dab.x * wf;
+                    let cy_px = dab.y * hf;
+                    let x0 = ((cx_px - r_px).floor() as isize).max(0) as usize;
+                    let x1 = ((cx_px + r_px).ceil() as isize).min(w as isize) as usize;
+                    let y0 = ((cy_px - r_px).floor() as isize).max(0) as usize;
+                    let y1 = ((cy_px + r_px).ceil() as isize).min(h as isize) as usize;
+                    let inner = dab.hardness.clamp(0.0, 0.98);
+                    let flow = dab.flow.clamp(0.02, 1.0);
+                    for y in y0..y1 {
+                        let dy = (y as f32 + 0.5) - cy_px;
+                        let row = y * w;
+                        for x in x0..x1 {
+                            let dx = (x as f32 + 0.5) - cx_px;
+                            let dist = (dx * dx + dy * dy).sqrt() / r_px;
+                            if dist >= 1.0 {
+                                continue;
+                            }
+                            let falloff = if dist <= inner {
+                                1.0
+                            } else {
+                                let t = (dist - inner) / (1.0 - inner);
+                                let s = 1.0 - t;
+                                s * s * (3.0 - 2.0 * s)
+                            };
+                            let strength = falloff * flow;
+                            let slot = &mut mask[row + x];
+                            if dab.erase {
+                                *slot = (*slot * (1.0 - strength)).clamp(0.0, 1.0);
+                            } else {
+                                *slot = (*slot + (1.0 - *slot) * strength).clamp(0.0, 1.0);
+                            }
+                        }
+                    }
+                }
+            }
+            MaskKind::Radial => {
+                let rx = self.rx.max(0.01);
+                let ry = self.ry.max(0.01);
+                let inner = (1.0 - self.feather.clamp(0.02, 1.0)).clamp(0.0, 0.98);
+                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let ny = (y as f32 + 0.5) * inv_h;
+                    let dy = (ny - self.cy) / ry;
+                    let dy2 = dy * dy;
+                    for (x, slot) in row.iter_mut().enumerate() {
+                        let nx = (x as f32 + 0.5) * inv_w;
+                        let dx = (nx - self.cx) / rx;
+                        let d = (dx * dx + dy2).sqrt();
+                        if d >= 1.0 {
+                            *slot = 0.0;
+                        } else if d <= inner {
+                            *slot = 1.0;
+                        } else {
+                            let t = (d - inner) / (1.0 - inner);
+                            let s = 1.0 - t;
+                            *slot = s * s * (3.0 - 2.0 * s);
+                        }
+                    }
+                });
+            }
+            MaskKind::Linear => {
+                let vx = self.x1 - self.x0;
+                let vy = self.y1 - self.y0;
+                let len2 = (vx * vx + vy * vy).max(1e-5);
+                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let ny = (y as f32 + 0.5) * inv_h;
+                    for (x, slot) in row.iter_mut().enumerate() {
+                        let nx = (x as f32 + 0.5) * inv_w;
+                        let t = (((nx - self.x0) * vx + (ny - self.y0) * vy) / len2).clamp(0.0, 1.0);
+                        let s = 1.0 - t;
+                        *slot = s * s * (3.0 - 2.0 * s);
+                    }
+                });
+            }
+            MaskKind::Box => {
+                let rx = self.rx.max(0.01);
+                let ry = self.ry.max(0.01);
+                let inner = (1.0 - self.feather.clamp(0.01, 0.95)).clamp(0.0, 0.99);
+                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let ny = (y as f32 + 0.5) * inv_h;
+                    let dy = ((ny - self.cy) / ry).abs();
+                    for (x, slot) in row.iter_mut().enumerate() {
+                        let nx = (x as f32 + 0.5) * inv_w;
+                        let dx = ((nx - self.cx) / rx).abs();
+                        let d = dx.max(dy);
+                        if d >= 1.0 {
+                            *slot = 0.0;
+                        } else if d <= inner {
+                            *slot = 1.0;
+                        } else {
+                            let t = (d - inner) / (1.0 - inner);
+                            let s = 1.0 - t;
+                            *slot = s * s * (3.0 - 2.0 * s);
+                        }
+                    }
+                });
+            }
+        }
+
+        let op = self.opacity.clamp(0.0, 1.0);
+        if self.inverted || (op - 1.0).abs() > 1e-3 {
+            mask.par_iter_mut().for_each(|v| {
+                let m = if self.inverted { 1.0 - *v } else { *v };
+                *v = (m * op).clamp(0.0, 1.0);
+            });
+        }
+
+        mask
+    }
+}
+
 /// Non-destructive editing parameters for a photo (no gen-AI).
 /// Persisted in the photo's XMP (`apa:` namespace) and compatible with legacy `.edits.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -306,6 +625,9 @@ pub struct EditSettings {
 
     // Non-destructive privacy redaction / anonymization regions (mosaic / blur / blackout)
     pub redactions: Vec<RedactRegion>,
+
+    // Non-destructive local adjustment & masked anonymizer layers
+    pub layers: Vec<MaskLayer>,
 }
 
 impl Default for EditSettings {
@@ -329,6 +651,7 @@ impl Default for EditSettings {
             rotation_quarter_turns: 0,
             crop: CropRect::default(),
             redactions: Vec::new(),
+            layers: Vec::new(),
         }
     }
 }
@@ -826,8 +1149,9 @@ impl LinearImage {
         }
     }
 
-    /// Render the linear image with `EditSettings` (including rotation + crop + redactions) into `(width, height, bgra8)`.
-    pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+    /// Render only the global rotated/cropped base pass (tone, color, curve, detail) WITHOUT
+    /// local mask layers or redactions, so interactive brush/layer edits can cache and reuse it.
+    pub fn render_base_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
         let mut working_owned = None;
         if settings.rotation_quarter_turns % 4 != 0 {
             working_owned = Some(self.rotated_quarter_turns(settings.rotation_quarter_turns));
@@ -837,23 +1161,50 @@ impl LinearImage {
             let src = working_owned.as_ref().unwrap_or(self);
             working_owned = Some(src.cropped(settings.crop));
         }
-        if let Some(img) = working_owned {
-            let mut clean = settings.clone();
-            clean.rotation_quarter_turns = 0;
-            if cropped {
-                clean.redactions = settings
-                    .redactions
-                    .iter()
-                    .filter_map(|r| r.project_into_crop(settings.crop))
-                    .collect();
-                clean.crop = CropRect::default();
-            }
-            return (img.width, img.height, img.render_bgra8(&clean));
-        }
-        (self.width, self.height, self.render_bgra8(settings))
+        let src_img = working_owned.as_ref().unwrap_or(self);
+        let bgra = src_img.render_base_bgra8_only(settings);
+        (src_img.width, src_img.height, bgra)
+    }
+
+    /// Render the linear image with `EditSettings` (including rotation + crop + layers + redactions) into `(width, height, bgra8)`.
+    pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
+        self.render_bgra8_rotated_with_overlay(settings, None)
+    }
+
+    /// Same as `render_bgra8_rotated`, plus an optional ruby-lith mask overlay for the given layer id (for interactive editing only).
+    pub fn render_bgra8_rotated_with_overlay(
+        &self,
+        settings: &EditSettings,
+        overlay_layer_id: Option<u64>,
+    ) -> (u32, u32, Vec<u8>) {
+        let (w, h, mut bgra) = self.render_base_bgra8_rotated(settings);
+        apply_post_layers_bgra(&mut bgra, w, h, settings, overlay_layer_id);
+        (w, h, bgra)
     }
 
     pub fn render_bgra8(&self, settings: &EditSettings) -> Vec<u8> {
+        let mut bgra = self.render_base_bgra8_only(settings);
+        if !settings.layers.is_empty() {
+            apply_mask_layers_bgra(
+                &mut bgra,
+                self.width as usize,
+                self.height as usize,
+                &settings.layers,
+                None,
+            );
+        }
+        if !settings.redactions.is_empty() {
+            apply_redactions_bgra(
+                &mut bgra,
+                self.width as usize,
+                self.height as usize,
+                &settings.redactions,
+            );
+        }
+        bgra
+    }
+
+    fn render_base_bgra8_only(&self, settings: &EditSettings) -> Vec<u8> {
         let params = PrecomputedParams::from_settings(settings);
         let lut = linear_to_srgb_lut();
         let pixel_count = (self.width as usize) * (self.height as usize);
@@ -889,15 +1240,6 @@ impl LinearImage {
             );
         }
 
-        if !settings.redactions.is_empty() {
-            apply_redactions_bgra(
-                &mut bgra,
-                self.width as usize,
-                self.height as usize,
-                &settings.redactions,
-            );
-        }
-
         bgra
     }
 
@@ -920,6 +1262,11 @@ impl LinearImage {
                     .iter()
                     .filter_map(|r| r.project_into_crop(settings.crop))
                     .collect();
+                clean.layers = settings
+                    .layers
+                    .iter()
+                    .map(|l| l.project_into_crop(settings.crop))
+                    .collect();
                 clean.crop = CropRect::default();
             }
             return (img.width, img.height, img.render_rgb8(&clean));
@@ -937,6 +1284,357 @@ impl LinearImage {
             dst[2] = src[0];
         }
         rgb
+    }
+}
+
+/// Apply projected `settings.layers` + `settings.redactions` onto a pre-rendered base BGRA8 buffer.
+pub fn apply_post_layers_bgra(
+    bgra: &mut [u8],
+    w: u32,
+    h: u32,
+    settings: &EditSettings,
+    overlay_layer_id: Option<u64>,
+) {
+    let cropped = !settings.crop.is_full();
+    if !settings.layers.is_empty() {
+        if cropped {
+            let projected: Vec<MaskLayer> = settings
+                .layers
+                .iter()
+                .map(|l| l.project_into_crop(settings.crop))
+                .collect();
+            apply_mask_layers_bgra(bgra, w as usize, h as usize, &projected, overlay_layer_id);
+        } else {
+            apply_mask_layers_bgra(
+                bgra,
+                w as usize,
+                h as usize,
+                &settings.layers,
+                overlay_layer_id,
+            );
+        }
+    }
+    if !settings.redactions.is_empty() {
+        if cropped {
+            let projected: Vec<RedactRegion> = settings
+                .redactions
+                .iter()
+                .filter_map(|r| r.project_into_crop(settings.crop))
+                .collect();
+            apply_redactions_bgra(bgra, w as usize, h as usize, &projected);
+        } else {
+            apply_redactions_bgra(bgra, w as usize, h as usize, &settings.redactions);
+        }
+    }
+}
+
+/// O(1)-per-pixel sliding-window horizontal box blur parallelized across rows with Rayon.
+fn box_blur_horizontal_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    if w == 0 || h == 0 || radius == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let stride = w * 4;
+    let r = radius.min(w.saturating_sub(1));
+    dst.par_chunks_mut(stride)
+        .zip(src.par_chunks(stride))
+        .for_each(|(d_row, s_row)| {
+            // Initialize sliding sum for x = 0 over [0..=r]
+            let mut sb: u32 = 0;
+            let mut sg: u32 = 0;
+            let mut sr: u32 = 0;
+            let init_end = (r + 1).min(w);
+            for x in 0..init_end {
+                let o = x * 4;
+                sb += s_row[o] as u32;
+                sg += s_row[o + 1] as u32;
+                sr += s_row[o + 2] as u32;
+            }
+            let mut cnt = init_end as u32;
+
+            for x in 0..w {
+                let o = x * 4;
+                d_row[o] = (sb / cnt) as u8;
+                d_row[o + 1] = (sg / cnt) as u8;
+                d_row[o + 2] = (sr / cnt) as u8;
+                d_row[o + 3] = 255;
+
+                // Advance window to x + 1
+                let add_x = x + r + 1;
+                if add_x < w {
+                    let ao = add_x * 4;
+                    sb += s_row[ao] as u32;
+                    sg += s_row[ao + 1] as u32;
+                    sr += s_row[ao + 2] as u32;
+                    cnt += 1;
+                }
+                if x >= r {
+                    let rem_x = x - r;
+                    let ro = rem_x * 4;
+                    sb -= s_row[ro] as u32;
+                    sg -= s_row[ro + 1] as u32;
+                    sr -= s_row[ro + 2] as u32;
+                    cnt -= 1;
+                }
+            }
+        });
+}
+
+/// Fast 2-pass separable O(1)-per-pixel Rayon box blur on a BGRA8 buffer.
+fn fast_box_blur_bgra(buf: &mut [u8], w: usize, h: usize, radius: usize, passes: usize) {
+    if w < 2 || h < 2 || radius == 0 {
+        return;
+    }
+    let mut tmp = vec![0u8; w * h * 4];
+    let mut trans_a = vec![0u8; w * h * 4];
+    let mut trans_b = vec![0u8; w * h * 4];
+
+    for _ in 0..passes {
+        // Horizontal blur: buf -> tmp
+        box_blur_horizontal_bgra(buf, &mut tmp, w, h, radius);
+
+        // Transpose tmp (w x h) -> trans_a (h x w) so vertical blur is contiguous L1 + Rayon
+        trans_a
+            .par_chunks_mut(h * 4)
+            .enumerate()
+            .for_each(|(x, col_dst)| {
+                for y in 0..h {
+                    let s = (y * w + x) * 4;
+                    let d = y * 4;
+                    col_dst[d..d + 4].copy_from_slice(&tmp[s..s + 4]);
+                }
+            });
+
+        // Vertical blur (horizontal on transposed): trans_a -> trans_b
+        box_blur_horizontal_bgra(&trans_a, &mut trans_b, h, w, radius);
+
+        // Transpose back trans_b (h x w) -> buf (w x h)
+        buf.par_chunks_mut(w * 4)
+            .enumerate()
+            .for_each(|(y, row_dst)| {
+                for x in 0..w {
+                    let s = (x * h + y) * 4;
+                    let d = x * 4;
+                    row_dst[d..d + 4].copy_from_slice(&trans_b[s..s + 4]);
+                }
+            });
+    }
+}
+
+/// Apply non-destructive local adjustment & anonymizer mask layers onto rendered BGRA8.
+fn apply_mask_layers_bgra(
+    bgra: &mut [u8],
+    w: usize,
+    h: usize,
+    layers: &[MaskLayer],
+    overlay_layer_id: Option<u64>,
+) {
+    if w < 2 || h < 2 {
+        return;
+    }
+    let to_lin = srgb_u8_to_linear_lut();
+    let to_srgb = linear_to_srgb_lut();
+    let stride = w * 4;
+
+    for layer in layers {
+        let show_overlay = overlay_layer_id == Some(layer.id);
+        let needs_tonal = layer.enabled && layer.has_tonal_adjustments();
+        let needs_anon =
+            layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic);
+        if !needs_tonal && !needs_anon && !show_overlay {
+            continue;
+        }
+
+        let mask = layer.rasterize_mask(w, h);
+
+        // 1. Masked local tonal & color adjustments
+        if needs_tonal {
+            let local_settings = layer.to_edit_settings();
+            let params = PrecomputedParams::from_settings(&local_settings);
+            bgra.par_chunks_mut(stride)
+                .zip(mask.par_chunks(w))
+                .for_each(|(row_bgra, row_mask)| {
+                    for x in 0..w {
+                        let a = row_mask[x];
+                        if a <= 0.002 {
+                            continue;
+                        }
+                        let o = x * 4;
+                        let lr = to_lin[row_bgra[o + 2] as usize];
+                        let lg = to_lin[row_bgra[o + 1] as usize];
+                        let lb = to_lin[row_bgra[o] as usize];
+                        let (nr, ng, nb) = process_pixel(lr, lg, lb, &params);
+                        let ar = linear_to_srgb_fast(nr, to_srgb) as f32;
+                        let ag = linear_to_srgb_fast(ng, to_srgb) as f32;
+                        let ab = linear_to_srgb_fast(nb, to_srgb) as f32;
+                        let inv = 1.0 - a;
+                        row_bgra[o] = (row_bgra[o] as f32 * inv + ab * a).round().clamp(0.0, 255.0)
+                            as u8;
+                        row_bgra[o + 1] = (row_bgra[o + 1] as f32 * inv + ag * a)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        row_bgra[o + 2] = (row_bgra[o + 2] as f32 * inv + ar * a)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                    }
+                });
+        }
+
+        // 2. Masked Anonymizer (O(1) Blur + World-Locked Mosaic blended smoothly through the layer mask)
+        if needs_anon {
+            let mut min_x = w;
+            let mut min_y = h;
+            let mut max_x = 0usize;
+            let mut max_y = 0usize;
+            for y in 0..h {
+                let row = y * w;
+                for x in 0..w {
+                    if mask[row + x] > 0.01 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            if min_x <= max_x && min_y <= max_y {
+                let res_scale = (w.min(h) as f32 / 900.0).clamp(0.35, 4.0);
+                let blur_radius = if layer.anon_blur && layer.anon_blur_radius >= 1.0 {
+                    ((layer.anon_blur_radius * res_scale).round() as usize).clamp(1, 36)
+                } else {
+                    0
+                };
+                let mosaic_block = if layer.anon_mosaic && layer.anon_mosaic_size >= 2.0 {
+                    ((layer.anon_mosaic_size * res_scale).round() as usize).clamp(3, 96)
+                } else {
+                    0
+                };
+
+                // Pad for blur halo, then snap bounds to global multiples of `mosaic_block`
+                // so mosaic tiles stay 100% world-locked and NEVER shift while painting!
+                let blur_pad = blur_radius * 2;
+                let pad_x0 = min_x.saturating_sub(blur_pad);
+                let pad_y0 = min_y.saturating_sub(blur_pad);
+                let pad_x1 = (max_x + 1 + blur_pad).min(w);
+                let pad_y1 = (max_y + 1 + blur_pad).min(h);
+
+                let (x0, y0, x1, y1) = if mosaic_block > 1 {
+                    (
+                        (pad_x0 / mosaic_block) * mosaic_block,
+                        (pad_y0 / mosaic_block) * mosaic_block,
+                        (pad_x1.div_ceil(mosaic_block) * mosaic_block).min(w),
+                        (pad_y1.div_ceil(mosaic_block) * mosaic_block).min(h),
+                    )
+                } else {
+                    (pad_x0, pad_y0, pad_x1, pad_y1)
+                };
+
+                let rw = x1 - x0;
+                let rh = y1 - y0;
+                let mut patch = vec![0u8; rw * rh * 4];
+                for y in 0..rh {
+                    let src_off = (y0 + y) * stride + x0 * 4;
+                    let dst_off = y * rw * 4;
+                    patch[dst_off..dst_off + rw * 4]
+                        .copy_from_slice(&bgra[src_off..src_off + rw * 4]);
+                }
+
+                if blur_radius > 0 {
+                    fast_box_blur_bgra(&mut patch, rw, rh, blur_radius, 2);
+                }
+
+                if mosaic_block > 1 {
+                    // Since x0 and y0 are exact multiples of `mosaic_block`, every cell aligns to global image coordinates!
+                    let block = mosaic_block;
+                    let tile_rows = rh.div_ceil(block);
+                    patch
+                        .par_chunks_mut(block * rw * 4)
+                        .take(tile_rows)
+                        .for_each(|band| {
+                            let band_h = band.len() / (rw * 4);
+                            let mut bx = 0usize;
+                            while bx < rw {
+                                let bx_end = (bx + block).min(rw);
+                                let (mut sb, mut sg, mut sr, mut cnt) = (0u64, 0u64, 0u64, 0u64);
+                                for y in 0..band_h {
+                                    let row = y * rw * 4;
+                                    for x in bx..bx_end {
+                                        let o = row + x * 4;
+                                        sb += band[o] as u64;
+                                        sg += band[o + 1] as u64;
+                                        sr += band[o + 2] as u64;
+                                        cnt += 1;
+                                    }
+                                }
+                                if cnt > 0 {
+                                    let ab = (sb / cnt) as u8;
+                                    let ag = (sg / cnt) as u8;
+                                    let ar = (sr / cnt) as u8;
+                                    for y in 0..band_h {
+                                        let row = y * rw * 4;
+                                        for x in bx..bx_end {
+                                            let o = row + x * 4;
+                                            band[o] = ab;
+                                            band[o + 1] = ag;
+                                            band[o + 2] = ar;
+                                        }
+                                    }
+                                }
+                                bx = bx_end;
+                            }
+                        });
+                }
+
+                // Parallel alpha-blend anonymized patch back through the layer's mask
+                let blend_y0 = min_y;
+                let blend_y1 = (max_y + 1).min(h);
+                bgra[blend_y0 * stride..blend_y1 * stride]
+                    .par_chunks_mut(stride)
+                    .enumerate()
+                    .for_each(|(i, dst_row)| {
+                        let gy = blend_y0 + i;
+                        let mask_row = gy * w;
+                        let patch_row = (gy - y0) * rw * 4;
+                        for gx in min_x..=max_x {
+                            let a = mask[mask_row + gx];
+                            if a <= 0.005 {
+                                continue;
+                            }
+                            let inv = 1.0 - a;
+                            let d_off = gx * 4;
+                            let p_off = patch_row + (gx - x0) * 4;
+                            dst_row[d_off] =
+                                (dst_row[d_off] as f32 * inv + patch[p_off] as f32 * a).round()
+                                    as u8;
+                            dst_row[d_off + 1] =
+                                (dst_row[d_off + 1] as f32 * inv + patch[p_off + 1] as f32 * a)
+                                    .round() as u8;
+                            dst_row[d_off + 2] =
+                                (dst_row[d_off + 2] as f32 * inv + patch[p_off + 2] as f32 * a)
+                                    .round() as u8;
+                        }
+                    });
+            }
+        }
+
+        // 3. Optional Ruby-lith Mask Overlay preview (Edit viewport only)
+        if show_overlay {
+            bgra.par_chunks_mut(stride)
+                .zip(mask.par_chunks(w))
+                .for_each(|(row_bgra, row_mask)| {
+                    for x in 0..w {
+                        let a = row_mask[x] * 0.42;
+                        if a <= 0.005 {
+                            continue;
+                        }
+                        let o = x * 4;
+                        let inv = 1.0 - a;
+                        row_bgra[o] = (row_bgra[o] as f32 * inv + 40.0 * a).round() as u8;
+                        row_bgra[o + 1] = (row_bgra[o + 1] as f32 * inv + 35.0 * a).round() as u8;
+                        row_bgra[o + 2] = (row_bgra[o + 2] as f32 * inv + 235.0 * a).round() as u8;
+                    }
+                });
+        }
     }
 }
 
@@ -1502,5 +2200,104 @@ mod tests {
         });
         // Top-left blackout pixel should be dark
         assert!(bgra[0] <= 20 && bgra[1] <= 20 && bgra[2] <= 20);
+    }
+
+    #[test]
+    fn mask_layers_apply_local_exposure_and_masked_anonymizer() {
+        let mut rgb = Vec::with_capacity(32 * 32 * 3);
+        for y in 0..32 {
+            for x in 0..32 {
+                // High-contrast checkerboard so mosaic/blur clearly changes pixel contrast
+                let v = if (x + y) % 2 == 0 { 160u8 } else { 80u8 };
+                rgb.extend_from_slice(&[v, v, v]);
+            }
+        }
+        let lin = LinearImage::from_srgb_rgb8(32, 32, &rgb);
+
+        let mut brush = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        brush.dabs.push(BrushDab {
+            x: 0.25,
+            y: 0.25,
+            radius: 0.22,
+            hardness: 0.8,
+            flow: 1.0,
+            erase: false,
+        });
+        brush.exposure = 1.5;
+
+        let mut radial = MaskLayer::new(2, MaskKind::Radial, "Radial 1".to_string());
+        radial.cx = 0.75;
+        radial.cy = 0.75;
+        radial.rx = 0.2;
+        radial.ry = 0.2;
+        radial.anonymizer_enabled = true;
+        radial.anon_mosaic = true;
+        radial.anon_mosaic_size = 16.0;
+
+        let settings = EditSettings {
+            layers: vec![brush, radial],
+            ..Default::default()
+        };
+        let base = lin.render_bgra8(&EditSettings::default());
+        let rendered = lin.render_bgra8(&settings);
+
+        // Brush center (8,8) should be noticeably brighter than base
+        let brush_px = (8 * 32 + 8) * 4;
+        assert!(rendered[brush_px + 2] > base[brush_px + 2] + 40);
+
+        // Unmasked corner (30, 2) should remain unchanged
+        let corner_px = (2 * 32 + 30) * 4;
+        assert_eq!(rendered[corner_px + 2], base[corner_px + 2]);
+    }
+
+    #[test]
+    fn mosaic_grid_stays_world_locked_when_brush_mask_expands() {
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                rgb.push(((x * 7 + y * 3) % 256) as u8);
+                rgb.push(((x * 5 + y * 11) % 256) as u8);
+                rgb.push(((x * 13 + y * 2) % 256) as u8);
+            }
+        }
+        let lin = LinearImage::from_srgb_rgb8(64, 64, &rgb);
+
+        let mut layer1 = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        layer1.anonymizer_enabled = true;
+        layer1.anon_blur = false;
+        layer1.anon_mosaic = true;
+        layer1.anon_mosaic_size = 24.0;
+        layer1.dabs.push(BrushDab {
+            x: 0.65,
+            y: 0.65,
+            radius: 0.14,
+            hardness: 1.0,
+            flow: 1.0,
+            erase: false,
+        });
+
+        let mut layer2 = layer1.clone();
+        // Expand the brush mask far up and left (shifting min_x and min_y)
+        layer2.dabs.push(BrushDab {
+            x: 0.25,
+            y: 0.22,
+            radius: 0.12,
+            hardness: 1.0,
+            flow: 1.0,
+            erase: false,
+        });
+
+        let out1 = lin.render_bgra8(&EditSettings {
+            layers: vec![layer1],
+            ..Default::default()
+        });
+        let out2 = lin.render_bgra8(&EditSettings {
+            layers: vec![layer2],
+            ..Default::default()
+        });
+
+        // Pixels inside the first dab (around 42, 42) must NOT shift when adding a dab to the top-left!
+        let check_px = (42 * 64 + 42) * 4;
+        assert_eq!(&out1[check_px..check_px + 3], &out2[check_px..check_px + 3]);
     }
 }

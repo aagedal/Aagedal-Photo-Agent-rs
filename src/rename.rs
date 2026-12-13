@@ -517,6 +517,7 @@ mod tests {
             extension,
             is_raw,
             file_size_bytes: 128,
+            date_added_secs: 0,
         }
     }
 

@@ -377,10 +377,25 @@ mod tests {
                 h: 0.22,
                 style: crate::edits::RedactStyle::Blur,
             }],
+            layers: vec![crate::edits::MaskLayer {
+                id: 1,
+                name: "Brush 1".to_string(),
+                exposure: 0.75,
+                anonymizer_enabled: true,
+                anon_mosaic: true,
+                anon_mosaic_size: 30.0,
+                ..Default::default()
+            }],
         };
 
         let xml = xmp::serialize_xmp(&meta, Some(&edits));
         let parsed = xmp::parse_xmp(&xml);
+        assert_eq!(parsed.edits.as_ref().map(|e| e.layers.len()), Some(1));
+        assert_eq!(
+            parsed.edits.as_ref().unwrap().layers[0].name,
+            "Brush 1"
+        );
+        assert!(parsed.edits.as_ref().unwrap().layers[0].anonymizer_enabled);
 
         assert_eq!(parsed.metadata.headline, meta.headline);
         assert_eq!(parsed.metadata.description, meta.description);

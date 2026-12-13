@@ -4,6 +4,14 @@ Cross-platform (macOS & Linux) pure-Rust photojournalism browser, IPTC/XMP metad
 
 ## Key Features
 
+- **Unified macOS-Style Toolbar, Native Menu Bar & Workspace Chrome (`src/ui/icons.rs`, `src/main.rs`)**:
+  - Transparent titlebar with integrated traffic lights and draggable unified 52px toolbar featuring inline vector SVG capsule pills: Action Bar (Ingest, `{}` Variables, Templates, Edit Sliders, Export), View & Tools dropdown, Aspect/Framing dropdown, **Multi-Select Color Label + Vector Star Filter pill** (including Unlabeled `○`), Metadata/Quick Filter dropdown, Sort Direction + Sort Field dropdown (`Name`, `Date Added`, `Date Captured`, `Rating`, `File Size`, `Similarity`), and Search capsule.
+  - Full native application menu bar (`Aagedal Photo Agent | File | Edit | View | Rating & Label | Metadata | Upload | Window | Help`).
+  - Left sidebar with **Favorites** (expanding active folder's subfolders inline), **Locations** (Home + mounted volumes/SD cards), and collapsible **Activity / Scopes & EXIF** footer.
+  - Continuous draggable **Thumbnail Size Slider** in the bottom bar + circular Uploaded (blue ✓), Metadata (orange ≡), and Edited (purple ✳) status badges on grid thumbnails.
+- **Photo Ingest & Upload Delivery (`src/ingest.rs`, `src/upload.rs`)**:
+  - **Ingest / Import (`Cmd/Ctrl+Shift+I`)**: Recursively scan SD cards (`DCIM/...`) or folders, copy or move into variable-based dated subfolders (`{date:YYYY-MM-DD}_{event}`), optionally rename on ingest, skip duplicates, sync `.xmp` sidecars, and stamp a Metadata Template automatically.
+  - **Upload & Delivery Queue (`U` / `Cmd/Ctrl+U`)**: Manage reusable **Local/NAS Hotfolder**, **FTP**, **FTPS (TLS)**, and **SFTP** delivery destinations; optionally render through your active Export Preset before uploading; check missing editorial IPTC fields; and persist `.apa_uploaded.json` delivery badges per folder.
 - **Pure-Rust Metadata Engine (`src/metadata/`)** — inspired by `SwiftMediaMetadata`, zero C/ExifTool dependencies:
   - **JPEG**: Lossless atomic segment rewriting embedding synchronized **XMP (APP1)** + **IPTC-IIM UTF-8 (APP13 `8BIM 0x0404`)** with explicit `1:90` UTF-8 `CodedCharacterSet` (`ESC % G`) for Nordic & international characters, while leaving EXIF, ICC profiles, and compressed scan data untouched.
   - **PNG**: Lossless embedded XMP via `iTXt` (`XML:com.adobe.xmp`).
@@ -98,6 +106,8 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 | `Z` / `+` / `-` | Toggle 100% Zoom / Zoom in-out (or Grid thumbnail size in Browser) |
 | `E` / `Cmd/Ctrl + E` | Open Export Studio drawer (presets, resize, quality, watermark) |
 | `Cmd/Ctrl + Shift + E` | Quick Export selected photo(s) with active preset |
+| `Cmd/Ctrl + Shift + I` | Open Photo Ingest / Import drawer (SD cards & folders) |
+| `U` / `Cmd/Ctrl + U` | Open Upload & Delivery Queue (Local / FTP / FTPS / SFTP) |
 
 ### Workspace & Panels
 | Key | Action |

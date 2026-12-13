@@ -67,6 +67,8 @@ pub enum ShortcutAction {
     ToggleKeywordsDrawer,
     ToggleRenameDrawer,
     ToggleExportDrawer,
+    ToggleIngestDrawer,
+    ToggleUploadDrawer,
     ApplyTemplateSlot(usize),
 
     // Editing, geometry, zoom & export
@@ -75,6 +77,7 @@ pub enum ShortcutAction {
     ToggleBeforeAfter,
     AutoTone,
     ResetEdits,
+    ToggleBrushErase,
     ToggleZoom,
     ZoomInOrGridLarger,
     ZoomOutOrGridSmaller,
@@ -141,6 +144,8 @@ pub fn resolve_shortcut(
             ("q", false) => Some(ShortcutAction::Quit),
             ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
             ("e", true) => Some(ShortcutAction::ExportSelection),
+            ("i", true) => Some(ShortcutAction::ToggleIngestDrawer),
+            ("u", false) => Some(ShortcutAction::ToggleUploadDrawer),
             ("r", false) => Some(ShortcutAction::RefreshFolder),
             ("r", true) => Some(ShortcutAction::ToggleRenameDrawer),
             ("1", false) => Some(ShortcutAction::ApplyTemplateSlot(0)),
@@ -252,7 +257,8 @@ pub fn resolve_shortcut(
                 return Some(ShortcutAction::SwapCompareCandidate);
             }
 
-            // Culling / Trash
+            // Culling / Trash (in Edit mode, X flips the brush between Add and Erase)
+            "x" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleBrushErase),
             "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
 
             // Metadata focus & drawers
@@ -273,6 +279,7 @@ pub fn resolve_shortcut(
             "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
             "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
             "e" => return Some(ShortcutAction::ToggleExportDrawer),
+            "u" => return Some(ShortcutAction::ToggleUploadDrawer),
             "f2" => return Some(ShortcutAction::ToggleRenameDrawer),
 
             // Panels, sorting & folder
@@ -455,6 +462,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Reset all edits to default",
             },
             ShortcutDoc {
+                keys: "X (Edit)",
+                description: "Invert Brush mode (Add ↔ Erase)",
+            },
+            ShortcutDoc {
                 keys: "Cmd/Ctrl + Shift + C/V",
                 description: "Copy / Paste Edit adjustments to selection",
             },
@@ -494,6 +505,14 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "S / Shift+S / Shift+V",
                 description: "Cycle Sort / Reverse order / Sort by Similarity",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + I",
+                description: "Open Photo Ingest / Import from folder or card",
+            },
+            ShortcutDoc {
+                keys: "U / Cmd/Ctrl + U",
+                description: "Open Upload & Delivery Queue (Local / FTP / FTPS / SFTP)",
             },
             ShortcutDoc {
                 keys: "O / Cmd/Ctrl + R",
@@ -546,6 +565,10 @@ mod tests {
         assert_eq!(
             resolve_shortcut("x", Some("x"), bare, ShortcutContext::Loupe),
             Some(ShortcutAction::TrashSelection)
+        );
+        assert_eq!(
+            resolve_shortcut("x", Some("x"), bare, ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleBrushErase)
         );
     }
 

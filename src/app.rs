@@ -15,11 +15,13 @@ use crate::export::{
 };
 use crate::faces::{FaceDatabase, crop_face_avatar, detect_faces_in_image};
 use crate::ingest::{
-    IngestConfig, IngestMode, resolve_ingest_dest_dir, run_ingest_batch, scan_ingest_sources,
+    IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, run_ingest_batch,
+    scan_ingest_sources,
 };
 use crate::menu_actions;
 use crate::metadata::{
-    ColorLabel, DigitalSourceType, PhotoMetadata, TechnicalMeta, read_metadata, write_metadata,
+    ColorLabel, DigitalSourceType, MetadataBundle, PhotoMetadata, TechnicalMeta, read_metadata,
+    write_metadata,
 };
 use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
@@ -57,7 +59,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Sender};
 use std::time::Instant;
 
@@ -67,7 +69,9 @@ struct MetadataWriteJob {
     edits: Option<EditSettings>,
 }
 
-fn spawn_metadata_writer_thread() -> Sender<MetadataWriteJob> {
+fn spawn_metadata_writer_thread(
+    last_error: Arc<Mutex<Option<String>>>,
+) -> Sender<MetadataWriteJob> {
     let (tx, rx) = mpsc::channel::<MetadataWriteJob>();
     std::thread::Builder::new()
         .name("apa-meta-writer".to_string())
@@ -84,10 +88,27 @@ fn spawn_metadata_writer_thread() -> Sender<MetadataWriteJob> {
                     }
                     latest_by_path.insert(next.path.clone(), next);
                 }
+                let mut batch_err: Option<String> = None;
                 for path in order {
                     if let Some(job) = latest_by_path.remove(&path) {
-                        let _ = write_metadata(&job.path, &job.metadata, job.edits.as_ref());
+                        if let Err(err) =
+                            write_metadata(&job.path, &job.metadata, job.edits.as_ref())
+                        {
+                            let fname = job
+                                .path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("photo");
+                            let msg = format!("Metadata write failed ({fname}): {err}");
+                            eprintln!("[apa-meta-writer] {msg}");
+                            batch_err = Some(msg);
+                        }
                     }
+                }
+                if let Some(msg) = batch_err
+                    && let Ok(mut guard) = last_error.lock()
+                {
+                    *guard = Some(msg);
                 }
             }
         })
@@ -297,12 +318,17 @@ pub enum ActiveDrawer {
 pub enum InputFieldId {
     Search,
     Headline,
+    Title,
     Description,
+    ExtendedDescription,
+    DateCreated,
+    Urgency,
     AddKeyword,
     AddPerson,
     Copyright,
     Creator,
     RightsUsageTerms,
+    WebStatement,
     Credit,
     Source,
     Event,
@@ -310,6 +336,9 @@ pub enum InputFieldId {
     JobId,
     CaptionWriter,
     CreatorJobTitle,
+    OrganisationInImage,
+    DigitalImageGuid,
+    ImageSupplierImageId,
     ContactEmail,
     ContactPhone,
     ContactWebsite,
@@ -357,12 +386,17 @@ impl InputFieldId {
     fn display_label(self) -> &'static str {
         match self {
             Self::Headline => "Headline",
+            Self::Title => "Title (Object Name)",
             Self::Description => "Description / Caption",
+            Self::ExtendedDescription => "Extended Description (Alt)",
+            Self::DateCreated => "Date Created",
+            Self::Urgency => "Urgency (1-8)",
             Self::AddKeyword => "Add Keyword",
             Self::AddPerson => "Add Person",
             Self::Copyright => "Copyright",
             Self::Creator => "Creator",
             Self::RightsUsageTerms => "Usage Terms",
+            Self::WebStatement => "Web Statement of Rights",
             Self::Credit => "Credit",
             Self::Source => "Source",
             Self::Event => "Event",
@@ -370,6 +404,9 @@ impl InputFieldId {
             Self::JobId => "Job ID",
             Self::CaptionWriter => "Caption Writer",
             Self::CreatorJobTitle => "Creator Job Title",
+            Self::OrganisationInImage => "Organisation Shown",
+            Self::DigitalImageGuid => "Digital Image GUID",
+            Self::ImageSupplierImageId => "Supplier Image ID",
             Self::LocCreatedCity => "City",
             Self::LocCreatedSublocation => "Sublocation",
             Self::LocCreatedState => "State",
@@ -391,11 +428,14 @@ impl InputFieldId {
         matches!(
             self,
             Self::Headline
+                | Self::Title
                 | Self::Description
+                | Self::ExtendedDescription
                 | Self::AddKeyword
                 | Self::Copyright
                 | Self::Creator
                 | Self::RightsUsageTerms
+                | Self::WebStatement
                 | Self::Credit
                 | Self::Source
                 | Self::Event
@@ -403,6 +443,9 @@ impl InputFieldId {
                 | Self::JobId
                 | Self::CaptionWriter
                 | Self::CreatorJobTitle
+                | Self::OrganisationInImage
+                | Self::DigitalImageGuid
+                | Self::ImageSupplierImageId
                 | Self::LocCreatedSublocation
                 | Self::LocCreatedCity
                 | Self::LocCreatedState
@@ -871,7 +914,11 @@ struct ThumbnailEntry {
 /// Editable form state in the right Metadata Inspector & Caption Workspace (single or safe multi-select batch editing).
 struct MetadataForm {
     headline: TextFieldBuffer,
+    title: TextFieldBuffer,
     description: TextFieldBuffer,
+    extended_description: TextFieldBuffer,
+    date_created: TextFieldBuffer,
+    urgency: TextFieldBuffer,
     add_keyword: TextFieldBuffer,
     add_person: TextFieldBuffer,
     keywords: Vec<String>,
@@ -879,6 +926,7 @@ struct MetadataForm {
     copyright: TextFieldBuffer,
     creator: TextFieldBuffer,
     rights_usage_terms: TextFieldBuffer,
+    web_statement: TextFieldBuffer,
     credit: TextFieldBuffer,
     source: TextFieldBuffer,
     event: TextFieldBuffer,
@@ -886,6 +934,9 @@ struct MetadataForm {
     job_id: TextFieldBuffer,
     caption_writer: TextFieldBuffer,
     creator_job_title: TextFieldBuffer,
+    organisation_in_image: TextFieldBuffer,
+    digital_image_guid: TextFieldBuffer,
+    image_supplier_image_id: TextFieldBuffer,
     contact_email: TextFieldBuffer,
     contact_phone: TextFieldBuffer,
     contact_website: TextFieldBuffer,
@@ -920,7 +971,11 @@ impl Default for MetadataForm {
     fn default() -> Self {
         Self {
             headline: TextFieldBuffer::single_line(""),
+            title: TextFieldBuffer::single_line(""),
             description: TextFieldBuffer::multi_line(""),
+            extended_description: TextFieldBuffer::multi_line(""),
+            date_created: TextFieldBuffer::single_line(""),
+            urgency: TextFieldBuffer::single_line(""),
             add_keyword: TextFieldBuffer::single_line(""),
             add_person: TextFieldBuffer::single_line(""),
             keywords: Vec::new(),
@@ -928,6 +983,7 @@ impl Default for MetadataForm {
             copyright: TextFieldBuffer::single_line(""),
             creator: TextFieldBuffer::single_line(""),
             rights_usage_terms: TextFieldBuffer::single_line(""),
+            web_statement: TextFieldBuffer::single_line(""),
             credit: TextFieldBuffer::single_line(""),
             source: TextFieldBuffer::single_line(""),
             event: TextFieldBuffer::single_line(""),
@@ -935,6 +991,9 @@ impl Default for MetadataForm {
             job_id: TextFieldBuffer::single_line(""),
             caption_writer: TextFieldBuffer::single_line(""),
             creator_job_title: TextFieldBuffer::single_line(""),
+            organisation_in_image: TextFieldBuffer::single_line(""),
+            digital_image_guid: TextFieldBuffer::single_line(""),
+            image_supplier_image_id: TextFieldBuffer::single_line(""),
             contact_email: TextFieldBuffer::single_line(""),
             contact_phone: TextFieldBuffer::single_line(""),
             contact_website: TextFieldBuffer::single_line(""),
@@ -1087,7 +1146,15 @@ impl MetadataForm {
         self.is_multi = false;
         self.reset_batch_tracking();
         self.headline.set_value(meta.headline.clone());
+        self.title.set_value(meta.title.clone());
         self.description.set_value(meta.description.clone());
+        self.extended_description
+            .set_value(meta.extended_description.clone());
+        self.date_created
+            .set_value(meta.date_created.clone().unwrap_or_default());
+        self.urgency.set_value(
+            meta.urgency.map(|u| u.to_string()).unwrap_or_default(),
+        );
         self.add_keyword.clear();
         self.add_person.clear();
         self.keywords = meta.keywords.clone();
@@ -1096,6 +1163,7 @@ impl MetadataForm {
         self.creator.set_value(meta.creators_semicolon());
         self.rights_usage_terms
             .set_value(meta.rights_usage_terms.clone());
+        self.web_statement.set_value(meta.web_statement.clone());
         self.credit.set_value(meta.credit.clone());
         self.source.set_value(meta.source.clone());
         self.event.set_value(meta.event.clone());
@@ -1104,6 +1172,12 @@ impl MetadataForm {
         self.caption_writer.set_value(meta.caption_writer.clone());
         self.creator_job_title
             .set_value(meta.creator_job_title.clone());
+        self.organisation_in_image
+            .set_value(meta.organisation_in_image.join("; "));
+        self.digital_image_guid
+            .set_value(meta.digital_image_guid.clone());
+        self.image_supplier_image_id
+            .set_value(meta.image_supplier_image_id.clone());
         self.contact_email.set_value(meta.contact.email.clone());
         self.contact_phone.set_value(meta.contact.phone.clone());
         self.contact_website.set_value(meta.contact.website.clone());
@@ -1171,11 +1245,26 @@ impl MetadataForm {
         };
 
         load_field(InputFieldId::Headline, &mut self.headline, |m| m.headline.clone());
+        load_field(InputFieldId::Title, &mut self.title, |m| m.title.clone());
         load_field(InputFieldId::Description, &mut self.description, |m| m.description.clone());
+        load_field(
+            InputFieldId::ExtendedDescription,
+            &mut self.extended_description,
+            |m| m.extended_description.clone(),
+        );
+        load_field(InputFieldId::DateCreated, &mut self.date_created, |m| {
+            m.date_created.clone().unwrap_or_default()
+        });
+        load_field(InputFieldId::Urgency, &mut self.urgency, |m| {
+            m.urgency.map(|u| u.to_string()).unwrap_or_default()
+        });
         load_field(InputFieldId::Copyright, &mut self.copyright, |m| m.copyright.clone());
         load_field(InputFieldId::Creator, &mut self.creator, |m| m.creators_semicolon());
         load_field(InputFieldId::RightsUsageTerms, &mut self.rights_usage_terms, |m| {
             m.rights_usage_terms.clone()
+        });
+        load_field(InputFieldId::WebStatement, &mut self.web_statement, |m| {
+            m.web_statement.clone()
         });
         load_field(InputFieldId::Credit, &mut self.credit, |m| m.credit.clone());
         load_field(InputFieldId::Source, &mut self.source, |m| m.source.clone());
@@ -1188,6 +1277,21 @@ impl MetadataForm {
         load_field(InputFieldId::CreatorJobTitle, &mut self.creator_job_title, |m| {
             m.creator_job_title.clone()
         });
+        load_field(
+            InputFieldId::OrganisationInImage,
+            &mut self.organisation_in_image,
+            |m| m.organisation_in_image.join("; "),
+        );
+        load_field(
+            InputFieldId::DigitalImageGuid,
+            &mut self.digital_image_guid,
+            |m| m.digital_image_guid.clone(),
+        );
+        load_field(
+            InputFieldId::ImageSupplierImageId,
+            &mut self.image_supplier_image_id,
+            |m| m.image_supplier_image_id.clone(),
+        );
         load_field(InputFieldId::ContactEmail, &mut self.contact_email, |m| m.contact.email.clone());
         load_field(InputFieldId::ContactPhone, &mut self.contact_phone, |m| m.contact.phone.clone());
         load_field(InputFieldId::ContactWebsite, &mut self.contact_website, |m| {
@@ -1284,8 +1388,31 @@ impl MetadataForm {
         if should_write(InputFieldId::Headline) {
             target.headline = self.headline.value.clone();
         }
+        if should_write(InputFieldId::Title) {
+            target.title = self.title.value.clone();
+        }
         if should_write(InputFieldId::Description) {
             target.description = self.description.value.clone();
+        }
+        if should_write(InputFieldId::ExtendedDescription) {
+            target.extended_description = self.extended_description.value.clone();
+        }
+        if should_write(InputFieldId::DateCreated) {
+            let trimmed = self.date_created.value.trim();
+            target.date_created = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if should_write(InputFieldId::Urgency) {
+            target.urgency = self
+                .urgency
+                .value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|&u| (1..=8).contains(&u));
         }
         if !batch_mode {
             target.keywords = self.keywords.clone();
@@ -1313,6 +1440,9 @@ impl MetadataForm {
         if should_write(InputFieldId::RightsUsageTerms) {
             target.rights_usage_terms = self.rights_usage_terms.value.clone();
         }
+        if should_write(InputFieldId::WebStatement) {
+            target.web_statement = self.web_statement.value.clone();
+        }
         if should_write(InputFieldId::Credit) {
             target.credit = self.credit.value.clone();
         }
@@ -1333,6 +1463,21 @@ impl MetadataForm {
         }
         if should_write(InputFieldId::CreatorJobTitle) {
             target.creator_job_title = self.creator_job_title.value.clone();
+        }
+        if should_write(InputFieldId::OrganisationInImage) {
+            target.organisation_in_image = self
+                .organisation_in_image
+                .value
+                .split(';')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        if should_write(InputFieldId::DigitalImageGuid) {
+            target.digital_image_guid = self.digital_image_guid.value.clone();
+        }
+        if should_write(InputFieldId::ImageSupplierImageId) {
+            target.image_supplier_image_id = self.image_supplier_image_id.value.clone();
         }
         if should_write(InputFieldId::ContactEmail) {
             target.contact.email = self.contact_email.value.clone();
@@ -1473,6 +1618,7 @@ pub struct PhotoApp {
     focus_handle: FocusHandle,
     decoder: Arc<dyn PhotoDecoder>,
     meta_writer_tx: Sender<MetadataWriteJob>,
+    meta_write_error: Arc<Mutex<Option<String>>>,
 
     // Layout & navigation
     mode: ViewMode,
@@ -1482,6 +1628,7 @@ pub struct PhotoApp {
     show_loupe_hud: bool,
     show_face_boxes: bool,
     show_shortcuts_help: bool,
+    show_raw_metadata_modal: bool,
     show_sidebar_scopes: bool,
     auto_advance: bool,
     pair_raw_jpeg: bool,
@@ -1716,10 +1863,12 @@ impl PhotoApp {
                 .filter(|p| p.is_dir())
         });
 
+        let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
-            meta_writer_tx: spawn_metadata_writer_thread(),
+            meta_writer_tx: spawn_metadata_writer_thread(Arc::clone(&meta_write_error)),
+            meta_write_error,
             mode: ViewMode::Browser,
             show_sidebar: ws.show_sidebar,
             show_inspector: ws.show_inspector,
@@ -1727,6 +1876,7 @@ impl PhotoApp {
             show_loupe_hud: true,
             show_face_boxes: false,
             show_shortcuts_help: false,
+            show_raw_metadata_modal: false,
             show_sidebar_scopes: ws.show_sidebar_scopes,
             auto_advance: ws.auto_advance,
             pair_raw_jpeg: ws.pair_raw_jpeg,
@@ -4311,8 +4461,147 @@ impl PhotoApp {
         if let Some(path) = &self.editing_path {
             let settings = self.edits.get(path).cloned().unwrap_or_default();
             let meta = self.metadata_map.get(path).cloned().unwrap_or_default();
-            let _ = write_metadata(path, &meta, Some(&settings));
+            if let Err(err) = write_metadata(path, &meta, Some(&settings)) {
+                eprintln!("[apa-meta-writer] Flush on quit failed ({}): {err}", path.display());
+            }
         }
+    }
+
+    fn current_meta_write_error(&self) -> Option<String> {
+        self.meta_write_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    fn clear_meta_write_error(&self) {
+        if let Ok(mut g) = self.meta_write_error.lock() {
+            *g = None;
+        }
+    }
+
+    fn paste_copied_metadata_to_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.copied_metadata.clone() else {
+            self.status_message = "No copied metadata — press Cmd/Ctrl+C first".to_string();
+            cx.notify();
+            return;
+        };
+        self.form.load_from(&m);
+        self.form.dirty = true;
+        // Mark all non-empty copied fields as touched so multi-select paste writes every copied field cleanly
+        if !m.headline.is_empty() {
+            self.form.touched.insert(InputFieldId::Headline);
+        }
+        if !m.title.is_empty() {
+            self.form.touched.insert(InputFieldId::Title);
+        }
+        if !m.description.is_empty() {
+            self.form.touched.insert(InputFieldId::Description);
+        }
+        if !m.extended_description.is_empty() {
+            self.form.touched.insert(InputFieldId::ExtendedDescription);
+        }
+        if m.date_created.as_deref().is_some_and(|s| !s.is_empty()) {
+            self.form.touched.insert(InputFieldId::DateCreated);
+        }
+        if m.urgency.is_some() {
+            self.form.touched.insert(InputFieldId::Urgency);
+        }
+        if !m.copyright.is_empty() {
+            self.form.touched.insert(InputFieldId::Copyright);
+        }
+        if !m.creators.is_empty() {
+            self.form.touched.insert(InputFieldId::Creator);
+        }
+        if !m.rights_usage_terms.is_empty() {
+            self.form.touched.insert(InputFieldId::RightsUsageTerms);
+        }
+        if !m.web_statement.is_empty() {
+            self.form.touched.insert(InputFieldId::WebStatement);
+        }
+        if !m.credit.is_empty() {
+            self.form.touched.insert(InputFieldId::Credit);
+        }
+        if !m.source.is_empty() {
+            self.form.touched.insert(InputFieldId::Source);
+        }
+        if !m.event.is_empty() {
+            self.form.touched.insert(InputFieldId::Event);
+        }
+        if !m.instructions.is_empty() {
+            self.form.touched.insert(InputFieldId::Instructions);
+        }
+        if !m.job_id.is_empty() {
+            self.form.touched.insert(InputFieldId::JobId);
+        }
+        if !m.caption_writer.is_empty() {
+            self.form.touched.insert(InputFieldId::CaptionWriter);
+        }
+        if !m.creator_job_title.is_empty() {
+            self.form.touched.insert(InputFieldId::CreatorJobTitle);
+        }
+        if !m.organisation_in_image.is_empty() {
+            self.form.touched.insert(InputFieldId::OrganisationInImage);
+        }
+        if !m.digital_image_guid.is_empty() {
+            self.form.touched.insert(InputFieldId::DigitalImageGuid);
+        }
+        if !m.image_supplier_image_id.is_empty() {
+            self.form.touched.insert(InputFieldId::ImageSupplierImageId);
+        }
+        if !m.contact.email.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactEmail);
+        }
+        if !m.contact.phone.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactPhone);
+        }
+        if !m.contact.website.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactWebsite);
+        }
+        if !m.contact.city.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactCity);
+        }
+        if !m.contact.country.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactCountry);
+        }
+        if !m.location_created.sublocation.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedSublocation);
+        }
+        if !m.location_created.city.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCity);
+        }
+        if !m.location_created.state.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedState);
+        }
+        if !m.location_created.country.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCountry);
+        }
+        if !m.location_created.country_code.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCountryCode);
+        }
+        if !m.location_shown.sublocation.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownSublocation);
+        }
+        if !m.location_shown.city.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCity);
+        }
+        if !m.location_shown.state.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownState);
+        }
+        if !m.location_shown.country.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCountry);
+        }
+        if !m.location_shown.country_code.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCountryCode);
+        }
+        if m.gps_latitude.is_some() && m.gps_longitude.is_some() {
+            self.form.touched.insert(InputFieldId::GpsLat);
+            self.form.touched.insert(InputFieldId::GpsLon);
+        }
+        self.form.added_keywords = m.keywords.clone();
+        self.form.added_persons = m.person_shown.clone();
+        self.form.touched_digital_source = m.digital_source_type != DigitalSourceType::None;
+        self.apply_form_to_selection(false, cx);
     }
 
     fn reprocess_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5252,8 +5541,8 @@ impl PhotoApp {
         let preset = self.export_preset.clone();
         let custom_vars = self.custom_vars.clone();
 
-        // Batch export when 2+ photos are selected in Browser mode
-        if self.mode == ViewMode::Browser && self.selected_indices.len() > 1 {
+        // Batch export whenever 2+ photos are selected in any mode
+        if self.selected_indices.len() > 1 {
             let jobs: Vec<(usize, PathBuf, EditSettings, PhotoMetadata, TechnicalMeta)> = self
                 .selected_indices_in_display_order()
                 .into_iter()
@@ -5813,12 +6102,17 @@ impl PhotoApp {
         Some(match id {
             InputFieldId::Search => &mut self.search_input,
             InputFieldId::Headline => &mut self.form.headline,
+            InputFieldId::Title => &mut self.form.title,
             InputFieldId::Description => &mut self.form.description,
+            InputFieldId::ExtendedDescription => &mut self.form.extended_description,
+            InputFieldId::DateCreated => &mut self.form.date_created,
+            InputFieldId::Urgency => &mut self.form.urgency,
             InputFieldId::AddKeyword => &mut self.form.add_keyword,
             InputFieldId::AddPerson => &mut self.form.add_person,
             InputFieldId::Copyright => &mut self.form.copyright,
             InputFieldId::Creator => &mut self.form.creator,
             InputFieldId::RightsUsageTerms => &mut self.form.rights_usage_terms,
+            InputFieldId::WebStatement => &mut self.form.web_statement,
             InputFieldId::Credit => &mut self.form.credit,
             InputFieldId::Source => &mut self.form.source,
             InputFieldId::Event => &mut self.form.event,
@@ -5826,6 +6120,9 @@ impl PhotoApp {
             InputFieldId::JobId => &mut self.form.job_id,
             InputFieldId::CaptionWriter => &mut self.form.caption_writer,
             InputFieldId::CreatorJobTitle => &mut self.form.creator_job_title,
+            InputFieldId::OrganisationInImage => &mut self.form.organisation_in_image,
+            InputFieldId::DigitalImageGuid => &mut self.form.digital_image_guid,
+            InputFieldId::ImageSupplierImageId => &mut self.form.image_supplier_image_id,
             InputFieldId::ContactEmail => &mut self.form.contact_email,
             InputFieldId::ContactPhone => &mut self.form.contact_phone,
             InputFieldId::ContactWebsite => &mut self.form.contact_website,
@@ -6241,10 +6538,18 @@ impl PhotoApp {
         ];
         if self.expand_editorial_extra || self.mode == ViewMode::Caption {
             fields.extend([
+                InputFieldId::Title,
+                InputFieldId::ExtendedDescription,
+                InputFieldId::DateCreated,
+                InputFieldId::Urgency,
                 InputFieldId::Instructions,
                 InputFieldId::JobId,
                 InputFieldId::CaptionWriter,
                 InputFieldId::CreatorJobTitle,
+                InputFieldId::OrganisationInImage,
+                InputFieldId::WebStatement,
+                InputFieldId::DigitalImageGuid,
+                InputFieldId::ImageSupplierImageId,
             ]);
         }
         if self.expand_contact || self.mode == ViewMode::Caption {
@@ -6482,6 +6787,13 @@ impl PhotoApp {
         }
 
         // If shortcuts cheatsheet modal is open, Esc / ? / H closes it
+        if self.show_raw_metadata_modal {
+            if key == "escape" {
+                self.show_raw_metadata_modal = false;
+                cx.notify();
+            }
+            return;
+        }
         if self.show_shortcuts_help {
             if key == "escape"
                 || key_char == Some("?")
@@ -6720,54 +7032,7 @@ impl PhotoApp {
             ShortcutAction::FixNextMetadataIssue => self.jump_to_next_metadata_issue(window, cx),
             ShortcutAction::CopyImagePaths => self.copy_selected_image_paths(false, cx),
             ShortcutAction::PasteMetadata => {
-                if let Some(m) = self.copied_metadata.clone() {
-                    self.form.load_from(&m);
-                    self.form.dirty = true;
-                    // Mark all non-empty copied fields as touched so multi-select paste writes them
-                    if !m.headline.is_empty() {
-                        self.form.touched.insert(InputFieldId::Headline);
-                    }
-                    if !m.description.is_empty() {
-                        self.form.touched.insert(InputFieldId::Description);
-                    }
-                    if !m.copyright.is_empty() {
-                        self.form.touched.insert(InputFieldId::Copyright);
-                    }
-                    if !m.creators.is_empty() {
-                        self.form.touched.insert(InputFieldId::Creator);
-                    }
-                    if !m.rights_usage_terms.is_empty() {
-                        self.form.touched.insert(InputFieldId::RightsUsageTerms);
-                    }
-                    if !m.credit.is_empty() {
-                        self.form.touched.insert(InputFieldId::Credit);
-                    }
-                    if !m.source.is_empty() {
-                        self.form.touched.insert(InputFieldId::Source);
-                    }
-                    if !m.event.is_empty() {
-                        self.form.touched.insert(InputFieldId::Event);
-                    }
-                    if !m.instructions.is_empty() {
-                        self.form.touched.insert(InputFieldId::Instructions);
-                    }
-                    if !m.location_created.city.is_empty() {
-                        self.form.touched.insert(InputFieldId::LocCreatedCity);
-                    }
-                    if !m.location_created.country.is_empty() {
-                        self.form.touched.insert(InputFieldId::LocCreatedCountry);
-                    }
-                    if !m.location_created.sublocation.is_empty() {
-                        self.form.touched.insert(InputFieldId::LocCreatedSublocation);
-                    }
-                    self.form.added_keywords = m.keywords.clone();
-                    self.form.added_persons = m.person_shown.clone();
-                    self.form.touched_digital_source = m.digital_source_type != DigitalSourceType::None;
-                    self.apply_form_to_selection(false, cx);
-                } else {
-                    self.status_message = "No copied metadata — press Cmd/Ctrl+C first".to_string();
-                    cx.notify();
-                }
+                self.paste_copied_metadata_to_selection(cx);
             }
             ShortcutAction::CopyEdits => self.copy_edits_from_selection(cx),
             ShortcutAction::PasteEdits => self.paste_edits_to_selection(window, cx),
@@ -8577,13 +8842,27 @@ impl PhotoApp {
                 .child(label)
         };
 
-        let tech_row = |label: &'static str, val: Option<String>| {
+        let tech_row = |id_suffix: &'static str,
+                        label: &'static str,
+                        val: Option<String>,
+                        cx: &mut Context<Self>| {
             val.map(|v| {
+                let v_copy = v.clone();
                 div()
+                    .id(ElementId::Name(SharedString::from(format!("tech-{id_suffix}"))))
                     .flex()
                     .justify_between()
                     .gap_2()
+                    .px(px(2.0))
+                    .rounded_sm()
                     .text_xs()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x26262c)))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
+                        app.status_message = format!("Copied {label}: {v_copy}");
+                        cx.notify();
+                    }))
                     .child(div().text_color(rgb(TEXT_MUTED)).child(label))
                     .child(
                         div()
@@ -8595,8 +8874,18 @@ impl PhotoApp {
             })
         };
 
-        let res_str = if tech.width > 0 && tech.height > 0 {
-            Some(format!("{} × {}", tech.width, tech.height))
+        let res_str = tech.oriented_resolution(None);
+        let c2pa_str = if tech.has_c2pa {
+            let mut parts = Vec::new();
+            if let Some(ref generator) = tech.c2pa_claim_generator {
+                parts.push(generator.clone());
+            } else {
+                parts.push("Present".to_string());
+            }
+            if tech.c2pa_edited {
+                parts.push("Edited".to_string());
+            }
+            Some(parts.join(" · "))
         } else {
             None
         };
@@ -9058,23 +9347,77 @@ impl PhotoApp {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
-                                .children(tech_row("Camera", tech.camera))
-                                .children(tech_row("Serial No.", tech.serial_number))
-                                .children(tech_row("Lens", tech.lens))
-                                .children(tech_row("Captured", tech.captured))
-                                .children(tech_row("Modified", tech.modified))
-                                .children(tech_row("Focal Length", tech.focal_length))
-                                .children(tech_row("Aperture", tech.aperture))
-                                .children(tech_row("Shutter", tech.shutter))
-                                .children(tech_row("ISO", tech.iso.map(|v| v.to_string())))
-                                .children(tech_row("White Bal.", tech.white_balance))
-                                .children(tech_row("Resolution", res_str))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .mb(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("TECHNICAL EXIF (click to copy)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-open-raw-meta-json")
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_raw_metadata_modal = true;
+                                                    cx.notify();
+                                                }))
+                                                .child("Raw JSON"),
+                                        ),
+                                )
+                                .children(tech_row("camera", "Camera", tech.camera, cx))
+                                .children(tech_row("serial", "Serial No.", tech.serial_number, cx))
+                                .children(tech_row("fw", "Firmware", tech.software, cx))
+                                .children(tech_row("lens", "Lens", tech.lens, cx))
+                                .children(tech_row("lens-id", "Lens ID", tech.lens_id, cx))
+                                .children(tech_row("captured", "Captured", tech.captured, cx))
+                                .children(tech_row("modified", "Modified", tech.modified, cx))
+                                .children(tech_row("fl", "Focal Length", tech.focal_length, cx))
+                                .children(tech_row("fl35", "35mm Eq.", tech.focal_length_35mm, cx))
+                                .children(tech_row("ap", "Aperture", tech.aperture, cx))
+                                .children(tech_row("shutter", "Shutter", tech.shutter, cx))
+                                .children(tech_row("ev", "EV Comp.", tech.exposure_bias, cx))
+                                .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                                .children(tech_row("wb", "White Bal.", tech.white_balance, cx))
+                                .children(tech_row("meter", "Metering", tech.metering_mode, cx))
+                                .children(tech_row("prog", "Program", tech.exposure_program, cx))
+                                .children(tech_row("flash", "Flash", tech.flash, cx))
                                 .children(tech_row(
+                                    "sc",
+                                    "Shutter Count",
+                                    tech.shutter_count.map(|v| v.to_string()),
+                                    cx,
+                                ))
+                                .children(tech_row(
+                                    "temp",
+                                    "Camera Temp.",
+                                    tech.camera_temperature.map(|t| format!("{t} °C")),
+                                    cx,
+                                ))
+                                .children(tech_row("res", "Resolution", res_str, cx))
+                                .children(tech_row(
+                                    "bits",
                                     "Bit Depth",
                                     tech.bit_depth.map(|b| format!("{b}-bit")),
+                                    cx,
                                 ))
-                                .children(tech_row("Color Space", tech.color_space))
-                                .children(tech_row("File Size", size_str)),
+                                .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                                .children(tech_row("size", "File Size", size_str, cx))
+                                .children(tech_row("c2pa", "C2PA", c2pa_str, cx)),
                         ),
                 )
             })
@@ -10070,6 +10413,26 @@ impl PhotoApp {
                                 .child("Clear Filters"),
                         )
                     })
+                    .when_some(self.current_meta_write_error(), |row, err| {
+                        row.child(
+                            div()
+                                .id("browser-meta-err-pill")
+                                .px_1p5()
+                                .py(px(1.0))
+                                .rounded_sm()
+                                .bg(rgb(0x4a1d1f))
+                                .border_1()
+                                .border_color(rgb(0xe5484d))
+                                .text_color(rgb(0xfecaca))
+                                .cursor_pointer()
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.clear_meta_write_error();
+                                    cx.notify();
+                                }))
+                                .child(format!("⚠ {err} (dismiss)")),
+                        )
+                    })
                     .child(
                         div()
                             .text_color(rgb(TEXT_MUTED))
@@ -10472,11 +10835,7 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|app, _, _, cx| {
-                                    if let Some(m) = app.copied_metadata.clone() {
-                                        app.form.load_from(&m);
-                                        app.form.dirty = true;
-                                        app.apply_form_to_selection(false, cx);
-                                    }
+                                    app.paste_copied_metadata_to_selection(cx);
                                 }))
                                 .child("Paste"),
                         )
@@ -10808,6 +11167,34 @@ impl PhotoApp {
                         .flex_col()
                         .gap_1()
                         .child(self.render_text_box(
+                            InputFieldId::Title,
+                            &self.form.title,
+                            "Title / Object Name (dc:title)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::ExtendedDescription,
+                            &self.form.extended_description,
+                            "Extended Description / Accessibility Alt Text",
+                            true,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::DateCreated,
+                            &self.form.date_created,
+                            "Date Created (ISO 8601 e.g. 2026-06-15T14:30:00+02:00)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::Urgency,
+                            &self.form.urgency,
+                            "Wire Urgency (1=High .. 8=Low)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
                             InputFieldId::Event,
                             &self.form.event,
                             "Event / Assignment",
@@ -10839,6 +11226,34 @@ impl PhotoApp {
                             InputFieldId::CreatorJobTitle,
                             &self.form.creator_job_title,
                             "Creator's Job Title",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::OrganisationInImage,
+                            &self.form.organisation_in_image,
+                            "Organisation Shown (semicolon separated)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::WebStatement,
+                            &self.form.web_statement,
+                            "Web Statement of Rights (URL)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::DigitalImageGuid,
+                            &self.form.digital_image_guid,
+                            "Digital Image GUID",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::ImageSupplierImageId,
+                            &self.form.image_supplier_image_id,
+                            "Image Supplier Image ID (PLUS)",
                             false,
                             cx,
                         )),
@@ -13359,6 +13774,15 @@ impl PhotoApp {
                             app.open_in_editor(idx, window, cx);
                         } else if app.mode == ViewMode::Compare {
                             app.compare_candidate_index = Some(idx);
+                            app.primary_index = Some(idx);
+                            app.selected_indices.clear();
+                            app.selected_indices.insert(idx);
+                            app.sync_form_from_selection();
+                            app.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+                            app.refresh_scope_from_selection(window);
+                            cx.notify();
+                        } else if app.mode == ViewMode::Caption {
+                            app.maybe_auto_save_dirty_form(cx);
                             app.primary_index = Some(idx);
                             app.selected_indices.clear();
                             app.selected_indices.insert(idx);
@@ -18173,6 +18597,50 @@ impl PhotoApp {
                                     .child(pol.label())
                             })),
                     )
+                    // Pre-export required fields check toggle
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Pre-Delivery Field Check"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-exp-req-check")
+                                    .px_2()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .bg(if self.export_preset.check_required_fields {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.export_preset.check_required_fields {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.export_preset.check_required_fields =
+                                            !app.export_preset.check_required_fields;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.export_preset.check_required_fields {
+                                        "On"
+                                    } else {
+                                        "Off"
+                                    }),
+                            ),
+                    )
                     // Watermark section
                     .child(
                         div()
@@ -18262,6 +18730,51 @@ impl PhotoApp {
                                         .child(pos.label())
                                 })),
                         )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Opacity"),
+                                )
+                                .children([0.35f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
+                                    let pct = (op * 100.0).round() as u32;
+                                    let active =
+                                        (self.export_preset.watermark_opacity - op).abs() < 0.08;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "wop-{pct}"
+                                        ))))
+                                        .flex_1()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if active {
+                                            rgb(0x23385c)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.export_preset.watermark_opacity = op;
+                                            cx.notify();
+                                        }))
+                                        .child(format!("{pct}%"))
+                                })),
+                        )
                     })
                     // Save preset row
                     .child(
@@ -18315,7 +18828,7 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.export_selected_photo(window, cx);
                             }))
-                            .child(if sel_count > 1 && self.mode == ViewMode::Browser {
+                            .child(if sel_count > 1 {
                                 format!(
                                     "Batch Export {sel_count} {} Photos...",
                                     self.export_preset.format.label()
@@ -18337,7 +18850,11 @@ impl PhotoApp {
                     .parse::<usize>()
                     .unwrap_or(1)
                     .max(1);
-                let resolved_dest = resolve_ingest_dest_dir(&preview_cfg, &self.custom_vars);
+                let resolved_dest = resolve_ingest_dest_dir_with_sample(
+                    &preview_cfg,
+                    self.ingest_sources.first().map(|p| p.as_path()),
+                    &self.custom_vars,
+                );
                 let src_display = if self.ingest_config.source_dir.as_os_str().is_empty() {
                     "No source card / folder selected".to_string()
                 } else {
@@ -18653,6 +19170,33 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child("Skip Duplicates"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-ingest-sha256")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.verify_checksum {
+                                        rgb(0x1f3b2c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.verify_checksum {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.verify_checksum =
+                                            !app.ingest_config.verify_checksum;
+                                        cx.notify();
+                                    }))
+                                    .child("SHA-256 Verify"),
                             ),
                     )
                     // Metadata template to stamp on ingest
@@ -19524,11 +20068,7 @@ impl PhotoApp {
                                 )
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.context_menu = None;
-                                    if let Some(m) = app.copied_metadata.clone() {
-                                        app.form.load_from(&m);
-                                        app.form.dirty = true;
-                                        app.apply_form_to_selection(false, cx);
-                                    }
+                                    app.paste_copied_metadata_to_selection(cx);
                                 })),
                             )
                         })
@@ -19781,7 +20321,161 @@ impl PhotoApp {
         )
     }
 
-    fn render_status_bar(&self) -> impl IntoElement {
+    fn render_raw_metadata_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_raw_metadata_modal {
+            return None;
+        }
+        let (title_name, json_text) = if let Some(entry) = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+        {
+            let bundle = MetadataBundle {
+                metadata: self
+                    .metadata_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default(),
+                technical: self
+                    .technical_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default(),
+                edits: self.edits.get(&entry.path).cloned(),
+            };
+            (entry.file_name.clone(), bundle.to_raw_json_pretty())
+        } else {
+            (
+                "No Photo Selected".to_string(),
+                "{}".to_string(),
+            )
+        };
+        let copy_json = json_text.clone();
+        Some(
+            div()
+                .id("raw-meta-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x09090bcc))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.show_raw_metadata_modal = false;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("raw-meta-modal")
+                        .w(px(760.0))
+                        .max_h(px(640.0))
+                        .rounded_lg()
+                        .bg(rgb(BG_SIDEBAR))
+                        .border_1()
+                        .border_color(rgb(ACCENT_BLUE))
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .pb_2()
+                                .border_b_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(format!("Raw Metadata — {title_name}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Full IPTC / XMP / EXIF / MakerNote / ICC / C2PA snapshot"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-copy-raw-meta-json")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3254))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_BLUE))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                                        copy_json.clone(),
+                                                    ));
+                                                    app.status_message =
+                                                        "Copied raw metadata JSON to clipboard"
+                                                            .to_string();
+                                                    cx.notify();
+                                                }))
+                                                .child("Copy JSON"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-close-raw-meta")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_raw_metadata_modal = false;
+                                                    cx.notify();
+                                                }))
+                                                .child("Close (Esc)"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("raw-meta-json-scroll")
+                                .flex_1()
+                                .max_h(px(520.0))
+                                .overflow_y_scroll()
+                                .p_2p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_INPUT))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .text_xs()
+                                .text_color(rgb(0xd4d4d8))
+                                .child(json_text),
+                        ),
+                ),
+        )
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(24.0))
             .w_full()
@@ -19795,8 +20489,35 @@ impl PhotoApp {
             .text_xs()
             .child(
                 div()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(self.status_message.clone()),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .overflow_hidden()
+                    .when_some(self.current_meta_write_error(), |row, err| {
+                        row.child(
+                            div()
+                                .id("status-meta-err-pill")
+                                .px_1p5()
+                                .py(px(1.0))
+                                .rounded_sm()
+                                .bg(rgb(0x4a1d1f))
+                                .border_1()
+                                .border_color(rgb(0xe5484d))
+                                .text_color(rgb(0xfecaca))
+                                .cursor_pointer()
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.clear_meta_write_error();
+                                    cx.notify();
+                                }))
+                                .child(format!("⚠ {err} (dismiss)")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(self.status_message.clone()),
+                    ),
             )
             .child(
                 div()
@@ -19899,11 +20620,7 @@ impl Render for PhotoApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &menu_actions::PasteMetadata, _, cx| {
-                if let Some(m) = app.copied_metadata.clone() {
-                    app.form.load_from(&m);
-                    app.form.dirty = true;
-                    app.apply_form_to_selection(false, cx);
-                }
+                app.paste_copied_metadata_to_selection(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::CopyEdits, _, cx| {
                 app.copy_edits_from_selection(cx);
@@ -20361,11 +21078,12 @@ impl Render for PhotoApp {
                     }),
             )
             .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
-                col.child(self.render_status_bar())
+                col.child(self.render_status_bar(cx))
             })
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
+            .children(self.render_raw_metadata_modal(cx))
     }
 }
 

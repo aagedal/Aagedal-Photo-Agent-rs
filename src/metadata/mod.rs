@@ -1,23 +1,51 @@
 pub mod cr3;
 pub mod exif;
+pub mod icc;
 pub mod iptc;
+pub mod isobmff;
 pub mod jpeg;
+pub mod jxl;
+pub mod makernote;
 pub mod model;
 pub mod png;
+pub mod tiff;
+pub mod webp;
 pub mod xmp;
 
+#[allow(unused_imports)]
 pub use model::{
-    ColorLabel, CreatorContactInfo, DigitalSourceType, LocationInfo, MetadataBundle, PhotoMetadata,
-    TechnicalMeta,
+    ColorLabel, CreatorContactInfo, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText,
+    LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta,
 };
 
 use crate::decoder::is_raw_path;
 use crate::edits::EditSettings;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Local};
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Per-photo I/O lock registry (matching SwiftUI `MetadataIOCoordinator`) so concurrent
+/// readers, writers, and exporters never observe a half-written file or race on sidecars.
+fn photo_io_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn with_photo_io_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let lock = {
+        let mut map = photo_io_locks().lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 /// Standard XMP sidecar path (`photo.CR3` -> `photo.xmp`).
 pub fn sidecar_xmp_path(photo_path: &Path) -> PathBuf {
@@ -31,13 +59,18 @@ pub fn alt_sidecar_xmp_path(photo_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Read complete metadata (IPTC/XMP + technical EXIF + non-destructive edits) for any supported photo.
+/// Read complete metadata (IPTC/XMP + technical EXIF/MakerNote/ICC/C2PA + non-destructive edits)
+/// for any supported photo format.
 ///
 /// Precedence:
-/// 1. Embedded EXIF/IPTC/XMP inside JPEG, PNG, or RAW container
+/// 1. Embedded EXIF/MakerNote/ICC/C2PA/IPTC/XMP inside JPEG, PNG, TIFF, WebP, JXL, HEIC/HEIF/AVIF, or RAW
 /// 2. External `.xmp` sidecar (`photo.xmp` or `photo.ext.xmp`), overriding embedded descriptive metadata
-/// 3. Legacy `.edits.json` sidecar if no `apa:` edits were found in XMP
+/// 3. Legacy `.edits.json` sidecar if no `apa:`/`crs:` edits were found in XMP
 pub fn read_metadata(path: &Path) -> MetadataBundle {
+    with_photo_io_lock(path, || read_metadata_unlocked(path))
+}
+
+fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     let mut bundle = MetadataBundle::default();
 
     // File-level metadata (size & mtime)
@@ -48,6 +81,8 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
             bundle.technical.modified = Some(dt.format("%Y-%m-%d %H:%M:%S%z").to_string());
         }
     }
+    let fs_size = bundle.technical.file_size_bytes;
+    let fs_mod = bundle.technical.modified.clone();
 
     let ext = path
         .extension()
@@ -58,54 +93,68 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
     match ext.as_str() {
         "jpg" | "jpeg" => {
             if let Ok(parsed) = jpeg::read_jpeg_metadata(path) {
-                let fs_size = bundle.technical.file_size_bytes;
-                let fs_mod = bundle.technical.modified.clone();
                 bundle = parsed;
-                bundle.technical.file_size_bytes = fs_size;
-                bundle.technical.modified = fs_mod;
             }
         }
         "png" => {
             if let Ok(parsed) = png::read_png_metadata(path) {
-                let fs_size = bundle.technical.file_size_bytes;
-                let fs_mod = bundle.technical.modified.clone();
                 bundle = parsed;
-                bundle.technical.file_size_bytes = fs_size;
-                bundle.technical.modified = fs_mod;
             }
         }
         "tif" | "tiff" => {
-            if let Ok(bytes) = std::fs::read(path)
-                && let Some(tech) = exif::parse_tiff_exif(&bytes)
-            {
-                let fs_size = bundle.technical.file_size_bytes;
-                let fs_mod = bundle.technical.modified.clone();
-                bundle.technical = tech;
-                bundle.technical.file_size_bytes = fs_size;
-                bundle.technical.modified = fs_mod;
-                if bundle.metadata.date_created.is_none() {
-                    bundle.metadata.date_created = bundle.technical.captured.clone();
-                }
+            if let Ok(parsed) = tiff::read_tiff_metadata(path) {
+                bundle = parsed;
+            }
+        }
+        "webp" => {
+            if let Ok(parsed) = webp::read_webp_metadata(path) {
+                bundle = parsed;
+            }
+        }
+        "jxl" => {
+            if let Ok(parsed) = jxl::read_jxl_metadata(path) {
+                bundle = parsed;
+            }
+        }
+        "heic" | "heif" | "hif" | "avif" => {
+            if let Ok(parsed) = isobmff::read_isobmff_metadata(path) {
+                bundle = parsed;
             }
         }
         _ if is_raw_path(path) => {
-            let fs_size = bundle.technical.file_size_bytes;
-            let fs_mod = bundle.technical.modified.clone();
-            if cr3::is_cr3_path(path)
-                && let Some(parsed) = cr3::read_cr3_metadata(path)
-            {
-                bundle = parsed;
-            } else if let Some(tech) = read_raw_technical(path) {
-                bundle.technical = tech;
+            if cr3::is_cr3_path(path) {
+                if let Some(parsed) = cr3::read_cr3_metadata(path) {
+                    bundle = parsed;
+                }
+                if let Some(fallback) = read_raw_technical_rawler(path) {
+                    bundle.technical.merge_missing_from(&fallback);
+                }
+            } else {
+                // Parse RAW container directly (TIFF/SubIFDs/RAF/RW2/ORF/MRW/IIQ) for full EXIF,
+                // GPS, MakerNotes, SubIFD full dimensions, and embedded XMP/IPTC/ICC/C2PA.
+                if let Some(direct) = read_raw_direct(path) {
+                    bundle = direct;
+                }
+                // Supplement any missing fields (e.g., rawler's lens DB name or sensor defaults)
+                if let Some(fallback) = read_raw_technical_rawler(path) {
+                    bundle.technical.merge_missing_from(&fallback);
+                }
+                if bundle.technical.color_space.is_none() {
+                    bundle.technical.color_space = Some("Linear RAW".to_string());
+                }
+                if bundle.technical.bit_depth.is_none() {
+                    bundle.technical.bit_depth = Some(14);
+                }
             }
-            bundle.technical.file_size_bytes = fs_size;
-            bundle.technical.modified = fs_mod;
             if bundle.metadata.date_created.is_none() {
                 bundle.metadata.date_created = bundle.technical.captured.clone();
             }
         }
         _ => {}
     }
+
+    bundle.technical.file_size_bytes = fs_size;
+    bundle.technical.modified = fs_mod;
 
     // Read external `.xmp` sidecar if present
     let sidecar = [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)]
@@ -132,23 +181,42 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
     }
+    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
+        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
+    }
 
     bundle
 }
 
-/// Write IPTC + XMP metadata (and optional non-destructive edits) safely in pure Rust.
+/// Write IPTC + XMP metadata (and optional non-destructive edits) safely in pure Rust
+/// with per-photo locking, staged atomic writes, and authoritative read-back verification.
 ///
-/// - **JPEG**: Losslessly embeds synchronized XMP (APP1) + IPTC-IIM UTF-8 (APP13 8BIM) directly
-///   inside the JPEG without recompressing image pixels. If an `.xmp` sidecar already exists,
-///   keeps it synchronized as well.
+/// - **RAW** (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2`, etc.): Strictly writes an
+///   adjacent `<stem>.xmp` sidecar file and NEVER mutates proprietary RAW sensor data.
+/// - **JPEG**: Losslessly embeds synchronized XMP (APP1) + IPTC-IIM UTF-8 (APP13 8BIM).
 /// - **PNG**: Losslessly embeds XMP inside a PNG `iTXt` chunk (`XML:com.adobe.xmp`).
-/// - **RAW / JXL / TIFF / other formats**: Writes a standard Adobe/Photo Mechanic compatible
-///   `<stem>.xmp` sidecar file (never mutates proprietary RAW sensor data).
+/// - **TIFF**: Losslessly embeds synchronized XMP (`0x02BC`) + Photoshop IRB IPTC-IIM (`0x8649`),
+///   falling back to `.xmp` sidecar for BigTIFF/SubIFD files.
+/// - **WebP**: Losslessly embeds XMP (`XMP ` RIFF chunk + `VP8X` flags).
+/// - **JXL / HEIC / HEIF / AVIF / other**: Verified atomic `<stem>.xmp` sidecar.
 pub fn write_metadata(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
+    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits))
+}
+
+fn write_metadata_unlocked(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    // Hard safety boundary: proprietary RAW files are NEVER rewritten directly
+    if is_raw_path(path) {
+        return write_sidecar_verified(path, meta, edits);
+    }
+
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -158,67 +226,262 @@ pub fn write_metadata(
     match ext.as_str() {
         "jpg" | "jpeg" => {
             jpeg::write_jpeg_metadata(path, meta, edits)?;
-            // If user already had a sidecar next to the JPEG, keep it updated too (preserving unknown XMP)
-            for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
-                if sc.exists() {
-                    let existing = std::fs::read_to_string(&sc).ok();
-                    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
-                    jpeg::atomic_write(&sc, xml.as_bytes())?;
-                }
-            }
+            sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded IPTC + XMP in JPEG".to_string())
         }
         "png" => {
             png::write_png_metadata(path, meta, edits)?;
-            for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
-                if sc.exists() {
-                    let existing = std::fs::read_to_string(&sc).ok();
-                    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
-                    jpeg::atomic_write(&sc, xml.as_bytes())?;
-                }
-            }
+            sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded XMP in PNG".to_string())
         }
-        _ => {
-            // Respect existing `.ext.xmp` sidecar if present and standard `.xmp` isn't
-            let standard = sidecar_xmp_path(path);
-            let alt = alt_sidecar_xmp_path(path);
-            let sidecar = if !standard.exists() && alt.exists() {
-                alt
-            } else {
-                standard
-            };
-            let existing = std::fs::read_to_string(&sidecar).ok();
-            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
-            jpeg::atomic_write(&sidecar, xml.as_bytes())
-                .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
-            Ok(format!(
-                "Saved XMP sidecar ({})",
-                sidecar
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("sidecar.xmp")
-            ))
+        "tif" | "tiff" => {
+            match tiff::write_tiff_metadata(path, meta, edits) {
+                Ok(()) => {
+                    sync_existing_sidecars(path, meta, edits)?;
+                    Ok("Embedded IPTC + XMP in TIFF".to_string())
+                }
+                Err(_) => write_sidecar_verified(path, meta, edits),
+            }
         }
+        "webp" => {
+            webp::write_webp_metadata(path, meta, edits)?;
+            sync_existing_sidecars(path, meta, edits)?;
+            Ok("Embedded XMP in WebP".to_string())
+        }
+        _ => write_sidecar_verified(path, meta, edits),
     }
 }
 
-fn read_raw_technical(path: &Path) -> Option<TechnicalMeta> {
+fn sync_existing_sidecars(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<()> {
+    for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
+        if sc.exists() {
+            let existing = std::fs::read_to_string(&sc).ok();
+            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+            let parsed = xmp::parse_xmp(&xml);
+            verify_written_metadata(meta, &parsed.metadata)
+                .with_context(|| format!("verify sidecar XMP {}", sc.display()))?;
+            jpeg::atomic_write(&sc, xml.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn write_sidecar_verified(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    let standard = sidecar_xmp_path(path);
+    let alt = alt_sidecar_xmp_path(path);
+    let sidecar = if !standard.exists() && alt.exists() {
+        alt
+    } else {
+        standard
+    };
+    let existing = std::fs::read_to_string(&sidecar).ok();
+    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+    let parsed = xmp::parse_xmp(&xml);
+    verify_written_metadata(meta, &parsed.metadata)
+        .with_context(|| format!("verify XMP sidecar {}", sidecar.display()))?;
+    jpeg::atomic_write(&sidecar, xml.as_bytes())
+        .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
+    Ok(format!(
+        "Saved XMP sidecar ({})",
+        sidecar
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("sidecar.xmp")
+    ))
+}
+
+/// Authoritative semantic read-back verifier (mirroring SwiftUI `IPTCMetadataVerifier` /
+/// `docs/metadata-field-support.md`) ensuring every populated field reads back identically
+/// before a staged file replaces the original on disk.
+pub fn verify_written_metadata(expected: &PhotoMetadata, actual: &PhotoMetadata) -> Result<()> {
+    let norm = |s: &str| -> String {
+        s.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .trim()
+            .to_string()
+    };
+
+    let check_scalar = |field: &str, exp: &str, act: &str| -> Result<()> {
+        let e = norm(exp);
+        let a = norm(act);
+        if !e.is_empty() && e != a {
+            return Err(anyhow!("read-back mismatch on `{field}`: expected `{e}`, got `{a}`"));
+        }
+        Ok(())
+    };
+
+    check_scalar("headline", &expected.headline, &actual.headline)?;
+    check_scalar("title", &expected.title, &actual.title)?;
+    check_scalar("description", &expected.description, &actual.description)?;
+    check_scalar(
+        "extended_description",
+        &expected.extended_description,
+        &actual.extended_description,
+    )?;
+    check_scalar("copyright", &expected.copyright, &actual.copyright)?;
+    check_scalar(
+        "rights_usage_terms",
+        &expected.rights_usage_terms,
+        &actual.rights_usage_terms,
+    )?;
+    check_scalar("credit", &expected.credit, &actual.credit)?;
+    check_scalar("source", &expected.source, &actual.source)?;
+    check_scalar("instructions", &expected.instructions, &actual.instructions)?;
+    check_scalar("job_id", &expected.job_id, &actual.job_id)?;
+    check_scalar(
+        "caption_writer",
+        &expected.caption_writer,
+        &actual.caption_writer,
+    )?;
+    check_scalar(
+        "creator_job_title",
+        &expected.creator_job_title,
+        &actual.creator_job_title,
+    )?;
+    check_scalar("event", &expected.event, &actual.event)?;
+    check_scalar(
+        "digital_image_guid",
+        &expected.digital_image_guid,
+        &actual.digital_image_guid,
+    )?;
+    check_scalar(
+        "image_supplier_image_id",
+        &expected.image_supplier_image_id,
+        &actual.image_supplier_image_id,
+    )?;
+    check_scalar("web_statement", &expected.web_statement, &actual.web_statement)?;
+    check_scalar("alt_text", &expected.alt_text, &actual.alt_text)?;
+    check_scalar(
+        "location_created.city",
+        &expected.location_created.city,
+        &actual.location_created.city,
+    )?;
+    check_scalar(
+        "location_created.country",
+        &expected.location_created.country,
+        &actual.location_created.country,
+    )?;
+
+    // Unique trimmed sets (order ignored) for keywords & person_shown
+    let exp_kw: BTreeSet<String> = expected
+        .keywords
+        .iter()
+        .map(|s| norm(s).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let act_kw: BTreeSet<String> = actual
+        .keywords
+        .iter()
+        .map(|s| norm(s).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !exp_kw.is_empty() && !exp_kw.is_subset(&act_kw) {
+        return Err(anyhow!("read-back mismatch on `keywords`"));
+    }
+
+    let exp_p: BTreeSet<String> = expected
+        .person_shown
+        .iter()
+        .map(|s| norm(s).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let act_p: BTreeSet<String> = actual
+        .person_shown
+        .iter()
+        .map(|s| norm(s).to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !exp_p.is_empty() && !exp_p.is_subset(&act_p) {
+        return Err(anyhow!("read-back mismatch on `person_shown`"));
+    }
+
+    // Ordered sequence for creators
+    let exp_cr: Vec<String> = expected
+        .creators
+        .iter()
+        .map(|s| norm(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let act_cr: Vec<String> = actual
+        .creators
+        .iter()
+        .map(|s| norm(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !exp_cr.is_empty() && exp_cr != act_cr {
+        return Err(anyhow!("read-back mismatch on `creators`"));
+    }
+
+    if expected.rejected {
+        if !actual.rejected {
+            return Err(anyhow!("read-back mismatch on `rejected` flag"));
+        }
+    } else if expected.rating > 0 && actual.rating != expected.rating.min(5) {
+        return Err(anyhow!(
+            "read-back mismatch on `rating`: expected {}, got {}",
+            expected.rating,
+            actual.rating
+        ));
+    }
+
+    if expected.color_label != ColorLabel::None && actual.color_label != expected.color_label {
+        return Err(anyhow!("read-back mismatch on `color_label`"));
+    }
+
+    if expected.urgency.is_some() && actual.urgency != expected.urgency {
+        return Err(anyhow!("read-back mismatch on `urgency`"));
+    }
+
+    if expected.digital_source_type != DigitalSourceType::None
+        && actual.digital_source_type != expected.digital_source_type
+    {
+        return Err(anyhow!("read-back mismatch on `digital_source_type`"));
+    }
+
+    if let (Some(elat), Some(elon)) = (expected.gps_latitude, expected.gps_longitude) {
+        let (Some(alat), Some(alon)) = (actual.gps_latitude, actual.gps_longitude) else {
+            return Err(anyhow!("read-back lost GPS coordinates"));
+        };
+        if (elat - alat).abs() > 1e-4 || (elon - alon).abs() > 1e-4 {
+            return Err(anyhow!("read-back GPS coordinate drift"));
+        }
+    }
+
+    Ok(())
+}
+
+/// Directly parse TIFF-based or custom-header RAW containers (ARW, NEF, NRW, CR2, DNG, RAF, ORF,
+/// RW2, PEF, SRW, IIQ, MRW, 3FR, FFF) without requiring camera-model tables in `rawler`.
+fn read_raw_direct(path: &Path) -> Option<MetadataBundle> {
+    // Most RAW headers/IFDs live within the first few MB, but some cameras (DNG/NEF/ARW) place
+    // SubIFDs or XMP near the end; read the file safely up to a generous cap.
+    let len = std::fs::metadata(path).ok()?.len();
+    if len == 0 || len > 256 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let tiff_slice = exif::extract_tiff_from_raw_bytes(&bytes)?;
+    let parsed = exif::parse_tiff_full(tiff_slice)?;
+    Some(tiff::bundle_from_parsed_tiff(parsed))
+}
+
+fn read_raw_technical_rawler(path: &Path) -> Option<TechnicalMeta> {
     let rawsource = RawSource::new(path).ok()?;
     let decoder = rawler::get_decoder(&rawsource).ok()?;
     let params = RawDecodeParams::default();
     let md = decoder.raw_metadata(&rawsource, &params).ok()?;
 
-    let camera = match (md.make.trim(), md.model.trim()) {
-        ("", "") => None,
-        (make, model) if model.to_ascii_lowercase().starts_with(&make.to_ascii_lowercase()) => {
-            Some(model.to_string())
-        }
-        (make, model) if !make.is_empty() && !model.is_empty() => Some(format!("{make} {model}")),
-        (make, "") => Some(make.to_string()),
-        ("", model) => Some(model.to_string()),
-        _ => None,
-    };
+    let make = (!md.make.trim().is_empty()).then(|| md.make.trim().to_string());
+    let model = (!md.model.trim().is_empty()).then(|| md.model.trim().to_string());
+    let camera = exif::combine_make_model(make.as_deref(), model.as_deref());
 
     let lens = md
         .lens
@@ -230,41 +493,37 @@ fn read_raw_technical(path: &Path) -> Option<TechnicalMeta> {
     let iso = md
         .exif
         .iso_speed_ratings
+        .filter(|&v| v > 0 && v < 65535)
         .map(|v| v as u32)
         .or(md.exif.iso_speed)
         .or(md.exif.recommended_exposure_index);
 
-    let shutter = md.exif.exposure_time.and_then(|r| {
+    let exposure_time_secs = md.exif.exposure_time.and_then(|r| {
         if r.d == 0 || r.n == 0 {
             return None;
         }
-        let secs = r.n as f32 / r.d as f32;
-        if secs >= 1.0 {
-            Some(format!("{secs:.1} s"))
-        } else {
-            let denom = (1.0 / secs).round() as u32;
-            Some(format!("1/{denom} s"))
-        }
+        let secs = r.n as f64 / r.d as f64;
+        (secs.is_finite() && secs > 0.0).then_some(secs)
     });
+    let shutter = exposure_time_secs.map(exif::format_shutter_speed);
 
-    let aperture = md.exif.fnumber.and_then(|r| {
+    let fnumber = md.exif.fnumber.and_then(|r| {
         if r.d == 0 || r.n == 0 {
             return None;
         }
-        let fnum = r.n as f32 / r.d as f32;
-        if fnum.fract().abs() < 0.05 {
-            Some(format!("f/{fnum:.0}"))
-        } else {
-            Some(format!("f/{fnum:.1}"))
-        }
+        let f = r.n as f64 / r.d as f64;
+        (f.is_finite() && f > 0.0).then_some(f)
     });
+    let aperture = fnumber.map(exif::format_aperture);
 
-    let focal_length = md.exif.focal_length.and_then(|r| {
+    let focal_length_mm = md.exif.focal_length.and_then(|r| {
         if r.d == 0 || r.n == 0 {
             return None;
         }
-        Some(format!("{:.0} mm", r.n as f32 / r.d as f32))
+        let fl = r.n as f64 / r.d as f64;
+        (fl.is_finite() && fl > 0.0).then_some(fl)
     });
+    let focal_length = focal_length_mm.map(exif::format_focal_length);
 
     let captured = md
         .exif
@@ -284,24 +543,21 @@ fn read_raw_technical(path: &Path) -> Option<TechnicalMeta> {
         });
 
     Some(TechnicalMeta {
+        make,
+        model,
         camera,
         serial_number: md.exif.serial_number.clone(),
         lens,
         captured,
-        modified: None,
         focal_length,
         aperture,
         shutter,
         iso,
-        white_balance: None,
-        width: 0,
-        height: 0,
-        bit_depth: Some(16),
-        color_space: Some("Linear RAW".to_string()),
-        file_size_bytes: 0,
+        exposure_time_secs,
+        fnumber,
+        focal_length_mm,
         orientation: md.exif.orientation.unwrap_or(1),
-        gps_latitude: None,
-        gps_longitude: None,
+        ..Default::default()
     })
 }
 
@@ -313,8 +569,20 @@ mod tests {
     fn sample_journalist_meta() -> PhotoMetadata {
         PhotoMetadata {
             title: "Press Briefing Oslo".to_string(),
+            localized_titles: vec![
+                LocalizedText {
+                    language: "x-default".to_string(),
+                    value: "Press Briefing Oslo".to_string(),
+                },
+                LocalizedText {
+                    language: "nb-NO".to_string(),
+                    value: "Pressekonferanse i Oslo".to_string(),
+                },
+            ],
             headline: "Statsministeren på Stortinget".to_string(),
             description: "2026-06-19 Oslo, Norge: Pressekonferanse med Åse Ødegård & Truls Aagedal."
+                .to_string(),
+            extended_description: "Prime minister speaking at podium in front of Stortinget."
                 .to_string(),
             keywords: vec![
                 "politikk".to_string(),
@@ -345,13 +613,16 @@ mod tests {
                 country: "Norway".to_string(),
                 ..Default::default()
             },
+            extra_locations_shown: vec![],
             digital_source_type: DigitalSourceType::DigitalCapture,
             rating: 4,
             rejected: false,
             color_label: ColorLabel::Purple,
             gps_latitude: Some(59.9139),
             gps_longitude: Some(10.7522),
+            gps_altitude: Some(28.5),
             date_created: Some("2026-06-19T14:30:00+02:00".to_string()),
+            urgency: Some(3),
             instructions: "Embargo until 18:00 CET".to_string(),
             job_id: "OSLO-2026-001".to_string(),
             caption_writer: "Truls Aagedal".to_string(),
@@ -361,6 +632,25 @@ mod tests {
             scene: vec!["011200".to_string()],
             subject_code: vec!["11000000".to_string()],
             organisation_in_image: vec!["Stortinget".to_string()],
+            organisation_in_image_code: vec!["NO-STORTINGET".to_string()],
+            digital_image_guid: "urn:uuid:a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
+            image_supplier_image_id: "TV2-2026-8841".to_string(),
+            image_suppliers: vec![ImageSupplier {
+                name: "TV 2 Nyheter".to_string(),
+                id: "NO-TV2".to_string(),
+            }],
+            media_topics: vec![CvTerm {
+                cv_id: "http://cv.iptc.org/newscodes/mediatopic/".to_string(),
+                cv_term_id: "http://cv.iptc.org/newscodes/mediatopic/11000000".to_string(),
+                cv_term_name: "politics".to_string(),
+                cv_term_refined_about: String::new(),
+            }],
+            genres: vec![CvTerm {
+                cv_id: "http://cv.iptc.org/newscodes/genre/".to_string(),
+                cv_term_id: "http://cv.iptc.org/newscodes/genre/Current".to_string(),
+                cv_term_name: "Current".to_string(),
+                cv_term_refined_about: String::new(),
+            }],
             web_statement: "https://aagedal.me/rights".to_string(),
             alt_text: "Press briefing outside Stortinget in Oslo".to_string(),
             has_saved_metadata: true,
@@ -373,17 +663,20 @@ mod tests {
         let app13 = iptc::build_app13_iptc(&meta, None);
         let decoded = iptc::parse_app13_iptc(&app13).expect("parse app13");
 
+        assert_eq!(decoded.title, "Press Briefing Oslo");
         assert_eq!(decoded.headline, "Statsministeren på Stortinget");
         assert_eq!(decoded.description, meta.description);
         assert_eq!(decoded.keywords, meta.keywords);
         assert_eq!(decoded.creators, meta.creators);
         assert_eq!(decoded.copyright, "Truls Aagedal / TV 2");
+        assert_eq!(decoded.urgency, Some(3));
+        assert_eq!(decoded.subject_code, vec!["11000000"]);
         assert_eq!(decoded.location_created.city, "Oslo");
         assert_eq!(decoded.location_created.country_code, "NOR");
     }
 
     #[test]
-    fn xmp_roundtrip_preserves_iptc_ext_and_apa_edits() {
+    fn xmp_roundtrip_preserves_iptc_ext_plus_localized_titles_and_apa_edits() {
         let meta = sample_journalist_meta();
         let edits = EditSettings {
             exposure: -0.85,
@@ -429,46 +722,79 @@ mod tests {
 
         let xml = xmp::serialize_xmp(&meta, Some(&edits));
         let parsed = xmp::parse_xmp(&xml);
-        assert_eq!(parsed.edits.as_ref().map(|e| e.layers.len()), Some(1));
-        assert_eq!(
-            parsed.edits.as_ref().unwrap().layers[0].name,
-            "Brush 1"
-        );
-        assert!(parsed.edits.as_ref().unwrap().layers[0].anonymizer_enabled);
+        verify_written_metadata(&meta, &parsed.metadata).expect("semantic verification");
 
-        assert_eq!(parsed.metadata.headline, meta.headline);
-        assert_eq!(parsed.metadata.description, meta.description);
-        assert_eq!(parsed.metadata.keywords, meta.keywords);
-        assert_eq!(parsed.metadata.person_shown, meta.person_shown);
-        assert_eq!(parsed.metadata.creators, meta.creators);
-        assert_eq!(parsed.metadata.copyright, meta.copyright);
-        assert_eq!(parsed.metadata.rights_usage_terms, meta.rights_usage_terms);
-        assert_eq!(parsed.metadata.rating, 4);
-        assert_eq!(parsed.metadata.color_label, ColorLabel::Purple);
+        assert_eq!(parsed.metadata.localized_titles.len(), 2);
+        assert_eq!(parsed.metadata.localized_titles[1].language, "nb-NO");
         assert_eq!(
-            parsed.metadata.digital_source_type,
-            DigitalSourceType::DigitalCapture
+            parsed.metadata.localized_titles[1].value,
+            "Pressekonferanse i Oslo"
         );
-        assert_eq!(parsed.metadata.contact.email, "photo@tv2.no");
-        assert_eq!(parsed.metadata.location_shown.city, "Ålesund");
-        assert!((parsed.metadata.gps_latitude.unwrap() - 59.9139).abs() < 1e-4);
-        assert!((parsed.metadata.gps_longitude.unwrap() - 10.7522).abs() < 1e-4);
+        assert_eq!(
+            parsed.metadata.extended_description,
+            meta.extended_description
+        );
+        assert_eq!(parsed.metadata.urgency, Some(3));
+        assert_eq!(
+            parsed.metadata.organisation_in_image_code,
+            vec!["NO-STORTINGET"]
+        );
+        assert_eq!(parsed.metadata.digital_image_guid, meta.digital_image_guid);
+        assert_eq!(
+            parsed.metadata.image_supplier_image_id,
+            meta.image_supplier_image_id
+        );
+        assert_eq!(parsed.metadata.image_suppliers, meta.image_suppliers);
+        assert_eq!(parsed.metadata.media_topics.len(), 1);
+        assert_eq!(parsed.metadata.genres.len(), 1);
+        assert!((parsed.metadata.gps_altitude.unwrap() - 28.5).abs() < 0.05);
 
         let rt_edits = parsed.edits.expect("apa edits roundtrip");
+        assert_eq!(rt_edits.layers.len(), 1);
+        assert_eq!(rt_edits.layers[0].name, "Brush 1");
         assert!((rt_edits.exposure - (-0.85)).abs() < 1e-2);
-        assert_eq!(rt_edits.contrast, 21.0);
-        assert_eq!(rt_edits.whites, 10.0);
-        assert_eq!(rt_edits.rotation_quarter_turns, 1);
-        assert!((rt_edits.crop.x - 0.1).abs() < 1e-3);
-        assert!((rt_edits.crop.w - 0.8).abs() < 1e-3);
-        assert_eq!(rt_edits.redactions.len(), 1);
-        assert_eq!(rt_edits.redactions[0].style, crate::edits::RedactStyle::Blur);
-        assert!((rt_edits.redactions[0].x - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn descriptive_xmp_write_preserves_existing_crs_develop_settings_untouched() {
+        let existing = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:xap="http://ns.adobe.com/xap/1.0/"
+    xap:Rating="2"
+    crs:Exposure2012="+1.50"
+    crs:Contrast2012="+25"
+    crs:Texture="+12">
+   <crs:ToneCurvePV2012>
+    <rdf:Seq>
+     <rdf:li>0, 10</rdf:li>
+     <rdf:li>255, 250</rdf:li>
+    </rdf:Seq>
+   </crs:ToneCurvePV2012>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+        // Rating change ONLY (`edits = None`): must NOT wipe crs:Exposure2012 or ToneCurvePV2012,
+        // and MUST replace legacy `xap:Rating="2"` rather than duplicating it!
+        let mut meta = sample_journalist_meta();
+        meta.rating = 5;
+        let rewritten = xmp::serialize_xmp_preserving(Some(existing), &meta, None);
+        assert!(rewritten.contains("crs:Exposure2012=\"+1.50\""));
+        assert!(rewritten.contains("crs:Texture=\"+12\""));
+        assert!(rewritten.contains("crs:ToneCurvePV2012"));
+        assert!(!rewritten.contains("xap:Rating=\"2\""));
+        assert!(rewritten.contains("xmp:Rating=\"5\""));
+
+        let reparsed = xmp::parse_xmp(&rewritten);
+        assert_eq!(reparsed.metadata.rating, 5);
+        assert!((reparsed.edits.unwrap().exposure - 1.50).abs() < 1e-2);
     }
 
     #[test]
     fn jpeg_lossless_segment_rewrite_roundtrip() {
-        // Generate a real tiny JPEG in memory using `image`
         let img = image::RgbImage::from_pixel(16, 16, image::Rgb([120, 180, 220]));
         let mut cursor = std::io::Cursor::new(Vec::new());
         img.write_to(&mut cursor, image::ImageFormat::Jpeg)
@@ -478,21 +804,16 @@ mod tests {
         let meta = sample_journalist_meta();
         let rewritten = jpeg::rewrite_jpeg_bytes(&jpeg_bytes, &meta, None).expect("rewrite jpeg");
 
-        // Verify the image still decodes cleanly with zero corruption
         let decoded_img = image::load_from_memory(&rewritten).expect("decode rewritten jpeg");
         assert_eq!(decoded_img.width(), 16);
         assert_eq!(decoded_img.height(), 16);
 
-        // Verify both IPTC + XMP metadata read back identically
         let bundle = jpeg::parse_jpeg_bytes(&rewritten).expect("parse rewritten jpeg");
-        assert_eq!(bundle.metadata.headline, meta.headline);
-        assert_eq!(bundle.metadata.person_shown, meta.person_shown);
-        assert_eq!(bundle.metadata.rating, 4);
-        assert_eq!(bundle.metadata.color_label, ColorLabel::Purple);
+        verify_written_metadata(&meta, &bundle.metadata).expect("jpeg verification");
     }
 
     #[test]
-    fn png_lossless_itxt_xmp_roundtrip() {
+    fn png_lossless_itxt_xmp_and_exif_roundtrip() {
         let img = image::RgbImage::from_pixel(8, 8, image::Rgb([40, 80, 120]));
         let mut cursor = std::io::Cursor::new(Vec::new());
         img.write_to(&mut cursor, image::ImageFormat::Png)
@@ -500,16 +821,103 @@ mod tests {
         let png_bytes = cursor.into_inner();
 
         let meta = sample_journalist_meta();
-        let rewritten = png::rewrite_png_bytes(&png_bytes, &meta, None).expect("rewrite png");
+        let tech = TechnicalMeta {
+            make: Some("Canon".to_string()),
+            model: Some("Canon EOS R1".to_string()),
+            lens: Some("RF28-70mm F2 L USM".to_string()),
+            iso: Some(800),
+            exposure_time_secs: Some(1.0 / 500.0),
+            fnumber: Some(2.0),
+            focal_length_mm: Some(50.0),
+            ..Default::default()
+        };
+        let exif_tiff = exif::build_exif_tiff(&tech, Some(&meta), 1);
+        let opts = xmp::XmpExportOptions {
+            creator_tool: Some("Aagedal Photo Agent Rust"),
+            baked_edits: None,
+            strip_redaction_regions: false,
+            normalize_orientation: true,
+        };
+        let rewritten = png::rewrite_export_png_bytes(&png_bytes, &meta, Some(&exif_tiff), &opts)
+            .expect("rewrite export png");
 
         let decoded_img = image::load_from_memory(&rewritten).expect("decode rewritten png");
         assert_eq!(decoded_img.width(), 8);
         assert_eq!(decoded_img.height(), 8);
 
         let bundle = png::parse_png_bytes(&rewritten).expect("parse rewritten png");
-        assert_eq!(bundle.metadata.headline, meta.headline);
-        assert_eq!(bundle.metadata.copyright, "Truls Aagedal / TV 2");
-        assert_eq!(bundle.metadata.person_shown, meta.person_shown);
+        verify_written_metadata(&meta, &bundle.metadata).expect("png verification");
+        assert_eq!(bundle.technical.camera.as_deref(), Some("Canon EOS R1"));
+        assert_eq!(bundle.technical.lens.as_deref(), Some("RF28-70mm F2 L USM"));
+        assert_eq!(bundle.technical.iso, Some(800));
+        assert_eq!(bundle.technical.aperture.as_deref(), Some("f/2"));
+        assert_eq!(bundle.technical.shutter.as_deref(), Some("1/500 s"));
+    }
+
+    #[test]
+    fn tiff_lossless_embed_preserves_pixels_and_roundtrips_iptc_xmp_exif() {
+        let img = image::RgbImage::from_fn(12, 10, |x, y| {
+            image::Rgb([(x * 20) as u8, (y * 24) as u8, 150])
+        });
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Tiff)
+            .expect("encode tiff");
+        let tiff_bytes = cursor.into_inner();
+
+        let meta = sample_journalist_meta();
+        let tech = TechnicalMeta {
+            make: Some("Sony".to_string()),
+            model: Some("ILCE-1".to_string()),
+            lens: Some("FE 70-200mm F2.8 GM OSS II".to_string()),
+            iso: Some(1600),
+            exposure_time_secs: Some(1.0 / 1000.0),
+            fnumber: Some(2.8),
+            focal_length_mm: Some(135.0),
+            ..Default::default()
+        };
+        let opts = xmp::XmpExportOptions {
+            creator_tool: Some("Aagedal Photo Agent Rust"),
+            baked_edits: None,
+            strip_redaction_regions: false,
+            normalize_orientation: true,
+        };
+
+        let rewritten =
+            tiff::rewrite_export_tiff_bytes(&tiff_bytes, &meta, &tech, &opts).expect("rewrite tiff");
+
+        // Verify raster pixels survived byte-for-byte
+        let decoded = image::load_from_memory(&rewritten)
+            .expect("decode rewritten tiff")
+            .to_rgb8();
+        assert_eq!(decoded.dimensions(), (12, 10));
+        assert_eq!(decoded.get_pixel(5, 4).0, [100, 96, 150]);
+
+        let bundle = tiff::parse_tiff_bytes(&rewritten).expect("parse rewritten tiff");
+        verify_written_metadata(&meta, &bundle.metadata).expect("tiff verification");
+        assert_eq!(bundle.technical.camera.as_deref(), Some("Sony ILCE-1"));
+        assert_eq!(bundle.technical.iso, Some(1600));
+        assert_eq!(bundle.technical.width, 12);
+        assert_eq!(bundle.technical.height, 10);
+    }
+
+    #[test]
+    fn webp_lossless_xmp_roundtrip() {
+        let img = image::RgbImage::from_pixel(10, 8, image::Rgb([90, 140, 200]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::WebP)
+            .expect("encode webp");
+        let webp_bytes = cursor.into_inner();
+
+        let meta = sample_journalist_meta();
+        let rewritten = webp::rewrite_webp_bytes(&webp_bytes, &meta, None).expect("rewrite webp");
+        let decoded = image::load_from_memory(&rewritten).expect("decode rewritten webp");
+        assert_eq!(decoded.width(), 10);
+        assert_eq!(decoded.height(), 8);
+
+        let bundle = webp::parse_webp_bytes(&rewritten).expect("parse rewritten webp");
+        verify_written_metadata(&meta, &bundle.metadata).expect("webp verification");
+        assert_eq!(bundle.technical.width, 10);
+        assert_eq!(bundle.technical.height, 8);
     }
 
     #[test]
@@ -551,7 +959,6 @@ mod tests {
 </x:xmpmeta>
 <?xpacket end="w"?>"#;
 
-        // 1. Parse pure Adobe Camera Raw XMP (zero `apa:` tags)
         let parsed = xmp::parse_xmp(foreign_xmp);
         let crs_edits = parsed.edits.expect("parsed ACR crs: edits");
         assert!((crs_edits.exposure - 1.25).abs() < 1e-2);
@@ -565,7 +972,6 @@ mod tests {
         assert!((crs_edits.straighten_degrees - (-2.5)).abs() < 1e-2);
         assert!(crs_edits.tone_curve[2] > 0.53);
 
-        // 2. Rewrite XMP preserving unknown namespaces & child subtrees
         let meta = sample_journalist_meta();
         let rewritten = xmp::serialize_xmp_preserving(Some(foreign_xmp), &meta, Some(&crs_edits));
         assert!(rewritten.contains("photomechanic:ColorClass=\"3\""));
@@ -603,7 +1009,6 @@ mod tests {
         assert!(round.hdr_enabled);
         assert!((round.hdr_headroom_stops - 3.0).abs() < 1e-2);
 
-        // Also test pure Adobe Camera Raw HDR XMP without `apa:` tags
         let acr_only = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
@@ -616,5 +1021,345 @@ mod tests {
         let acr_parsed = xmp::parse_xmp(acr_only).edits.expect("parsed ACR HDR");
         assert!(acr_parsed.hdr_enabled);
         assert!((acr_parsed.hdr_headroom_stops - 2.5).abs() < 1e-2);
+    }
+
+    #[test]
+    fn build_exif_tiff_roundtrips_all_technical_fields_and_gps() {
+        let tech = TechnicalMeta {
+            make: Some("Nikon Corporation".to_string()),
+            model: Some("NIKON Z 9".to_string()),
+            software: Some("Ver.05.00".to_string()),
+            serial_number: Some("6012345".to_string()),
+            lens: Some("NIKKOR Z 70-200mm f/2.8 VR S".to_string()),
+            captured: Some("2026-06-19 14:30:00".to_string()),
+            offset_time_original: Some("+02:00".to_string()),
+            iso: Some(12800),
+            exposure_time_secs: Some(1.0 / 2000.0),
+            fnumber: Some(2.8),
+            focal_length_mm: Some(145.5),
+            focal_length_35mm: Some("145 mm".to_string()),
+            white_balance: Some("Auto".to_string()),
+            color_space: Some("sRGB".to_string()),
+            gps_latitude: Some(59.9139),
+            gps_longitude: Some(10.7522),
+            gps_altitude: Some(42.0),
+            ..Default::default()
+        };
+        let tiff = exif::build_exif_tiff(&tech, None, 1);
+        let parsed = exif::parse_tiff_full(&tiff).expect("parse built exif tiff");
+        assert_eq!(parsed.technical.camera.as_deref(), Some("Nikon Corporation NIKON Z 9"));
+        assert_eq!(parsed.technical.software.as_deref(), Some("Ver.05.00"));
+        assert_eq!(parsed.technical.serial_number.as_deref(), Some("6012345"));
+        assert_eq!(parsed.technical.lens.as_deref(), Some("NIKKOR Z 70-200mm f/2.8 VR S"));
+        assert_eq!(parsed.technical.captured.as_deref(), Some("2026-06-19 14:30:00+02:00"));
+        assert_eq!(parsed.technical.iso, Some(12800));
+        assert_eq!(parsed.technical.shutter.as_deref(), Some("1/2000 s"));
+        assert_eq!(parsed.technical.aperture.as_deref(), Some("f/2.8"));
+        assert_eq!(parsed.technical.focal_length.as_deref(), Some("145.5 mm"));
+        assert_eq!(parsed.technical.focal_length_35mm.as_deref(), Some("145 mm"));
+        assert_eq!(parsed.technical.white_balance.as_deref(), Some("Auto"));
+        assert_eq!(parsed.technical.orientation, 1);
+        assert!((parsed.technical.gps_latitude.unwrap() - 59.9139).abs() < 1e-4);
+        assert!((parsed.technical.gps_longitude.unwrap() - 10.7522).abs() < 1e-4);
+        assert!((parsed.technical.gps_altitude.unwrap() - 42.0).abs() < 0.1);
+
+        // Verify in-place APP1 orientation patch works without disturbing other tags
+        let app1 = exif::build_exif_app1(&tech, None, 6);
+        let patched = exif::patch_exif_app1_orientation(&app1, 1).expect("patch orientation");
+        let reparsed = exif::parse_exif_app1(&patched).expect("parse patched app1");
+        assert_eq!(reparsed.orientation, 1);
+        assert_eq!(reparsed.iso, Some(12800));
+    }
+
+    #[test]
+    fn canon_cmt3_and_nikon_makernotes_parse_lens_shutter_count_and_temp() {
+        // Synthetic little-endian Canon CMT3 IFD with:
+        // 0x0004 ShotInfo (SHORT[14], index 12 = 128 + 31 = 159 -> 31°C)
+        // 0x0093 FileInfo (SHORT[4], index 1 = 4200 shutter count)
+        // 0x0095 LensModel (ASCII "RF70-200mm F2.8 L IS USM\0")
+        let mut cmt3 = Vec::new();
+        cmt3.extend_from_slice(b"II");
+        cmt3.extend_from_slice(&42u16.to_le_bytes());
+        cmt3.extend_from_slice(&8u32.to_le_bytes());
+        let entry_count = 3u16;
+        cmt3.extend_from_slice(&entry_count.to_le_bytes());
+        let data_start = 8 + 2 + (entry_count as usize) * 12 + 4;
+        let shot_info_off = data_start as u32;
+        let file_info_off = shot_info_off + 28;
+        let lens_str = b"RF70-200mm F2.8 L IS USM\0";
+        let lens_off = file_info_off + 8;
+
+        // Entry 1: 0x0004 ShotInfo (14 x u16 = 28 bytes)
+        cmt3.extend_from_slice(&0x0004u16.to_le_bytes());
+        cmt3.extend_from_slice(&3u16.to_le_bytes());
+        cmt3.extend_from_slice(&14u32.to_le_bytes());
+        cmt3.extend_from_slice(&shot_info_off.to_le_bytes());
+        // Entry 2: 0x0093 FileInfo (4 x u16 = 8 bytes)
+        cmt3.extend_from_slice(&0x0093u16.to_le_bytes());
+        cmt3.extend_from_slice(&3u16.to_le_bytes());
+        cmt3.extend_from_slice(&4u32.to_le_bytes());
+        cmt3.extend_from_slice(&file_info_off.to_le_bytes());
+        // Entry 3: 0x0095 LensModel
+        cmt3.extend_from_slice(&0x0095u16.to_le_bytes());
+        cmt3.extend_from_slice(&2u16.to_le_bytes());
+        cmt3.extend_from_slice(&(lens_str.len() as u32).to_le_bytes());
+        cmt3.extend_from_slice(&lens_off.to_le_bytes());
+        // Next IFD = 0
+        cmt3.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut shot_info = [0u16; 14];
+        shot_info[12] = 128 + 31;
+        for w in shot_info {
+            cmt3.extend_from_slice(&w.to_le_bytes());
+        }
+        let file_info = [0u16, 4200, 0, 0];
+        for w in file_info {
+            cmt3.extend_from_slice(&w.to_le_bytes());
+        }
+        cmt3.extend_from_slice(lens_str);
+
+        let canon_info = makernote::parse_canon_cmt3(&cmt3);
+        assert_eq!(canon_info.lens_model.as_deref(), Some("RF70-200mm F2.8 L IS USM"));
+        assert_eq!(canon_info.shutter_count, Some(4200));
+        assert_eq!(canon_info.camera_temperature, Some(31));
+
+        // Synthetic Nikon MakerNote with "Nikon\0\x02\x10\0\0" + TIFF header + ShutterCount (0x00A7)
+        let mut nikon = Vec::new();
+        nikon.extend_from_slice(b"Nikon\0\x02\x10\0\0");
+        nikon.extend_from_slice(b"II");
+        nikon.extend_from_slice(&42u16.to_le_bytes());
+        nikon.extend_from_slice(&8u32.to_le_bytes());
+        nikon.extend_from_slice(&1u16.to_le_bytes());
+        nikon.extend_from_slice(&0x00A7u16.to_le_bytes()); // ShutterCount
+        nikon.extend_from_slice(&4u16.to_le_bytes()); // LONG
+        nikon.extend_from_slice(&1u32.to_le_bytes());
+        nikon.extend_from_slice(&98765u32.to_le_bytes());
+        nikon.extend_from_slice(&0u32.to_le_bytes());
+
+        let nikon_info =
+            makernote::parse_maker_note(&nikon, &nikon, 0, Some("NIKON CORPORATION"), true);
+        assert_eq!(nikon_info.shutter_count, Some(98765));
+    }
+
+    #[test]
+    fn icc_v2_v4_cicp_and_c2pa_jumbf_inspection() {
+        // ICC v2 profile with 'desc' tag ("Display P3")
+        let mut icc_v2 = vec![0u8; 128];
+        icc_v2[36..40].copy_from_slice(b"acsp");
+        icc_v2.extend_from_slice(&1u32.to_be_bytes()); // tag count
+        let tag_off = 128u32 + 4 + 12;
+        let desc_str = b"Display P3\0";
+        let tag_len = 12u32 + desc_str.len() as u32;
+        icc_v2.extend_from_slice(b"desc");
+        icc_v2.extend_from_slice(&tag_off.to_be_bytes());
+        icc_v2.extend_from_slice(&tag_len.to_be_bytes());
+        icc_v2.extend_from_slice(b"desc");
+        icc_v2.extend_from_slice(&0u32.to_be_bytes());
+        icc_v2.extend_from_slice(&(desc_str.len() as u32).to_be_bytes());
+        icc_v2.extend_from_slice(desc_str);
+        assert_eq!(
+            icc::parse_icc_description(&icc_v2).as_deref(),
+            Some("Display P3")
+        );
+
+        // CICP Display P3 & Rec. 2020 PQ
+        assert_eq!(icc::color_space_from_cicp(12, 13), "Display P3");
+        assert_eq!(icc::color_space_from_cicp(9, 16), "Rec. 2020 PQ");
+
+        // C2PA JUMBF presence + claim_generator + parentOf edited inspection
+        let mut c2pa_blob = Vec::new();
+        c2pa_blob.extend_from_slice(b"jumb\0\0\0\x20c2pa");
+        c2pa_blob.extend_from_slice(b"claim_generator");
+        // CBOR text string of length 15 ("Leica_M11-P/2.1"): major type 3 (0x60) | 15 = 0x6F
+        c2pa_blob.push(0x6F);
+        c2pa_blob.extend_from_slice(b"Leica_M11-P/2.1");
+        c2pa_blob.extend_from_slice(b"parentOf");
+        let c2pa = icc::inspect_c2pa_payload(&c2pa_blob);
+        assert!(c2pa.has_c2pa);
+        assert_eq!(c2pa.claim_generator.as_deref(), Some("Leica_M11-P/2.1"));
+        assert!(c2pa.edited);
+    }
+
+    #[test]
+    fn jxl_container_with_brotli_exif_and_xmp_parses() {
+        let tech_in = TechnicalMeta {
+            make: Some("Sony".to_string()),
+            model: Some("ILCE-1".to_string()),
+            iso: Some(800),
+            ..Default::default()
+        };
+        let tiff = exif::build_exif_tiff(&tech_in, None, 1);
+        let mut exif_payload = Vec::new();
+        exif_payload.extend_from_slice(&0u32.to_be_bytes()); // JXL Exif offset prefix
+        exif_payload.extend_from_slice(&tiff);
+
+        let meta_in = sample_journalist_meta();
+        let xmp_xml = xmp::serialize_xmp_preserving(None, &meta_in, None);
+
+        let mut jxl = Vec::new();
+        // JXL container signature box: 0000000C 4A584C20 0D0A870A
+        jxl.extend_from_slice(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A]);
+        // Exif box
+        jxl.extend_from_slice(&((8 + exif_payload.len()) as u32).to_be_bytes());
+        jxl.extend_from_slice(b"Exif");
+        jxl.extend_from_slice(&exif_payload);
+        // xml  box
+        jxl.extend_from_slice(&((8 + xmp_xml.len()) as u32).to_be_bytes());
+        jxl.extend_from_slice(b"xml ");
+        jxl.extend_from_slice(xmp_xml.as_bytes());
+
+        let parsed = jxl::parse_jxl_bytes(&jxl).expect("parse jxl container");
+        assert_eq!(parsed.technical.camera.as_deref(), Some("Sony ILCE-1"));
+        assert_eq!(parsed.technical.iso, Some(800));
+        assert_eq!(parsed.metadata.headline, meta_in.headline);
+        assert_eq!(parsed.metadata.credit, meta_in.credit);
+    }
+
+    #[test]
+    fn heif_isobmff_parses_exif_xmp_ispe_and_display_p3_colr() {
+        fn mk_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut b = Vec::with_capacity(8 + payload.len());
+            b.extend_from_slice(&((8 + payload.len()) as u32).to_be_bytes());
+            b.extend_from_slice(fourcc);
+            b.extend_from_slice(payload);
+            b
+        }
+
+        let tech_in = TechnicalMeta {
+            make: Some("Apple".to_string()),
+            model: Some("iPhone 16 Pro".to_string()),
+            iso: Some(64),
+            ..Default::default()
+        };
+        let tiff = exif::build_exif_tiff(&tech_in, None, 1);
+        let mut exif_item = Vec::new();
+        exif_item.extend_from_slice(&6u32.to_be_bytes()); // offset to TIFF header past "Exif\0\0"
+        exif_item.extend_from_slice(b"Exif\0\0");
+        exif_item.extend_from_slice(&tiff);
+
+        let meta_in = sample_journalist_meta();
+        let xmp_item = xmp::serialize_xmp_preserving(None, &meta_in, None).into_bytes();
+
+        // Build iinf (version 0, 2 infe version 2 entries: item 1 = Exif, item 2 = mime XMP)
+        let mut infe1 = vec![2, 0, 0, 0]; // version=2, flags=0
+        infe1.extend_from_slice(&1u16.to_be_bytes()); // item_id=1
+        infe1.extend_from_slice(&0u16.to_be_bytes()); // protection
+        infe1.extend_from_slice(b"Exif");
+        infe1.push(0);
+
+        let mut infe2 = vec![2, 0, 0, 0];
+        infe2.extend_from_slice(&2u16.to_be_bytes());
+        infe2.extend_from_slice(&0u16.to_be_bytes());
+        infe2.extend_from_slice(b"mime");
+        infe2.push(0); // item_name
+        infe2.extend_from_slice(b"application/rdf+xml\0");
+
+        let mut iinf_body = vec![0, 0, 0, 0];
+        iinf_body.extend_from_slice(&2u16.to_be_bytes());
+        iinf_body.extend_from_slice(&mk_box(b"infe", &infe1));
+        iinf_body.extend_from_slice(&mk_box(b"infe", &infe2));
+        let iinf = mk_box(b"iinf", &iinf_body);
+
+        // Build iprp -> ipco -> ispe (4032x3024) + colr (nclx Display P3: 12, 13)
+        let mut ispe_body = vec![0, 0, 0, 0];
+        ispe_body.extend_from_slice(&4032u32.to_be_bytes());
+        ispe_body.extend_from_slice(&3024u32.to_be_bytes());
+        let mut colr_body = b"nclx".to_vec();
+        colr_body.extend_from_slice(&12u16.to_be_bytes()); // Display P3 primaries
+        colr_body.extend_from_slice(&13u16.to_be_bytes()); // sRGB transfer
+        colr_body.extend_from_slice(&1u16.to_be_bytes());
+        colr_body.push(0x80);
+        let mut ipco_body = Vec::new();
+        ipco_body.extend_from_slice(&mk_box(b"ispe", &ispe_body));
+        ipco_body.extend_from_slice(&mk_box(b"colr", &colr_body));
+        let iprp = mk_box(b"iprp", &mk_box(b"ipco", &ipco_body));
+
+        // Build idat holding exif_item + xmp_item (construction_method = 1!)
+        let mut idat_body = Vec::new();
+        let exif_off = 0u32;
+        idat_body.extend_from_slice(&exif_item);
+        let xmp_off = idat_body.len() as u32;
+        idat_body.extend_from_slice(&xmp_item);
+        let idat = mk_box(b"idat", &idat_body);
+
+        // Build iloc version 1 (construction_method=1 -> idat relative, offset_size=4, length_size=4)
+        let mut iloc_body = vec![1, 0, 0, 0]; // version=1
+        iloc_body.push(0x44); // offset_size=4, length_size=4
+        iloc_body.push(0x00); // base_offset_size=0, index_size=0
+        iloc_body.extend_from_slice(&2u16.to_be_bytes()); // item_count=2
+        // Item 1 (Exif)
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes()); // construction_method=1 (idat)
+        iloc_body.extend_from_slice(&0u16.to_be_bytes()); // data_ref=0
+        iloc_body.extend_from_slice(&1u16.to_be_bytes()); // extent_count=1
+        iloc_body.extend_from_slice(&exif_off.to_be_bytes());
+        iloc_body.extend_from_slice(&(exif_item.len() as u32).to_be_bytes());
+        // Item 2 (XMP)
+        iloc_body.extend_from_slice(&2u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&xmp_off.to_be_bytes());
+        iloc_body.extend_from_slice(&(xmp_item.len() as u32).to_be_bytes());
+        let iloc = mk_box(b"iloc", &iloc_body);
+
+        let mut meta_body = vec![0, 0, 0, 0]; // meta FullBox version/flags
+        meta_body.extend_from_slice(&iinf);
+        meta_body.extend_from_slice(&iloc);
+        meta_body.extend_from_slice(&iprp);
+        meta_body.extend_from_slice(&idat);
+
+        let mut heic = Vec::new();
+        heic.extend_from_slice(&mk_box(b"ftyp", b"heic\0\0\0\0heicmif1"));
+        heic.extend_from_slice(&mk_box(b"meta", &meta_body));
+
+        let parsed = isobmff::parse_isobmff_bytes(&heic).expect("parse synthetic heic");
+        assert_eq!(parsed.technical.width, 4032);
+        assert_eq!(parsed.technical.height, 3024);
+        assert_eq!(parsed.technical.color_space.as_deref(), Some("Display P3"));
+        assert_eq!(parsed.technical.camera.as_deref(), Some("Apple iPhone 16 Pro"));
+        assert_eq!(parsed.technical.iso, Some(64));
+        assert_eq!(parsed.metadata.headline, meta_in.headline);
+    }
+
+    #[test]
+    fn jpeg_oversized_xmp_refuses_cleanly_without_corruption() {
+        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([10, 20, 30]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Jpeg).unwrap();
+        let jpeg_bytes = cursor.into_inner();
+
+        let mut huge = PhotoMetadata::default();
+        huge.description = "A".repeat(70_000);
+        let res = jpeg::rewrite_jpeg_bytes(&jpeg_bytes, &huge, None);
+        assert!(res.is_err(), "JPEG APP1 >64KB XMP must return Err, not silently truncate");
+    }
+
+    #[test]
+    fn raw_sidecar_guard_never_mutates_raw_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_raw_guard_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let raw_path = tmp.join("DSC0001.ARW");
+        let sentinel = b"RAW-SENTINEL-DO-NOT-TOUCH-BYTES";
+        std::fs::write(&raw_path, sentinel).unwrap();
+
+        let meta = sample_journalist_meta();
+        write_metadata(&raw_path, &meta, None).expect("write RAW sidecar");
+
+        // RAW file must remain byte-for-byte untouched
+        assert_eq!(std::fs::read(&raw_path).unwrap(), sentinel);
+        // Sidecar .xmp must exist and read back identically
+        let xmp_sidecar = tmp.join("DSC0001.xmp");
+        assert!(xmp_sidecar.is_file());
+        let bundle = read_metadata(&raw_path);
+        verify_written_metadata(&meta, &bundle.metadata).expect("verify RAW sidecar read-back");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

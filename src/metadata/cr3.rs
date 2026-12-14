@@ -27,8 +27,10 @@ const UUID_XMP: [u8; 16] = [
 struct Cr3Index {
     cmt1: Option<Vec<u8>>,
     cmt2: Option<Vec<u8>>,
+    cmt3: Option<Vec<u8>>,
     cmt4: Option<Vec<u8>>,
     xmp: Option<String>,
+    c2pa_payload: Option<Vec<u8>>,
     thmb_range: Option<(u64, u64)>,
     prvw_range: Option<(u64, u64)>,
     full_jpeg_range: Option<(u64, u64)>,
@@ -50,6 +52,7 @@ pub fn read_cr3_metadata(path: &Path) -> Option<MetadataBundle> {
     let mut tech = parse_cr3_tiff_blocks(
         index.cmt1.as_deref(),
         index.cmt2.as_deref(),
+        index.cmt3.as_deref(),
         index.cmt4.as_deref(),
     );
     if tech.bit_depth.is_none() {
@@ -57,6 +60,15 @@ pub fn read_cr3_metadata(path: &Path) -> Option<MetadataBundle> {
     }
     if tech.color_space.is_none() {
         tech.color_space = Some("Canon CR3 RAW".to_string());
+    }
+    if let Some(c2pa_bytes) = &index.c2pa_payload {
+        let c2pa = crate::metadata::icc::inspect_c2pa_payload(c2pa_bytes);
+        if c2pa.has_c2pa {
+            tech.has_c2pa = true;
+            tech.c2pa_claim_generator = c2pa.claim_generator;
+            tech.c2pa_author = c2pa.author;
+            tech.c2pa_edited = c2pa.edited;
+        }
     }
     bundle.technical = tech;
 
@@ -87,7 +99,7 @@ pub fn extract_cr3_jpeg(path: &Path, want_full: bool) -> Option<(Vec<u8>, u16, &
     let mut file = File::open(path).ok()?;
     let index = scan_cr3(&mut file, true)?;
 
-    let orientation = parse_cr3_tiff_blocks(index.cmt1.as_deref(), None, None).orientation;
+    let orientation = parse_cr3_tiff_blocks(index.cmt1.as_deref(), None, None, None).orientation;
 
     let candidates: [(Option<(u64, u64)>, &'static str); 3] = if want_full {
         [
@@ -174,6 +186,12 @@ fn scan_cr3<R: Read + Seek>(reader: &mut R, find_images: bool) -> Option<Cr3Inde
                     }
                 }
             }
+            b"jumb" => {
+                let len = (box_end - payload_start).min(4 * 1024 * 1024);
+                if let Some(jumb_bytes) = read_range(reader, payload_start, len) {
+                    index.c2pa_payload = Some(jumb_bytes);
+                }
+            }
             b"mdat" => {
                 // Skip past sensor data without reading it
             }
@@ -229,6 +247,7 @@ fn parse_canon_meta_boxes(
         match &btype {
             b"CMT1" => index.cmt1 = Some(payload.to_vec()),
             b"CMT2" => index.cmt2 = Some(payload.to_vec()),
+            b"CMT3" => index.cmt3 = Some(payload.to_vec()),
             b"CMT4" => index.cmt4 = Some(payload.to_vec()),
             b"THMB" if find_images => {
                 index.thmb_range = Some((

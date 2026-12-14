@@ -1,6 +1,6 @@
 use crate::decoder::PhotoDecoder;
 use crate::edits::EditSettings;
-use crate::metadata::{PhotoMetadata, TechnicalMeta, write_metadata};
+use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::rename::sanitize_filename_stem;
 use crate::templates::{
     VariableContext, app_config_dir, resolve_metadata_in_place, resolve_variables,
@@ -290,6 +290,30 @@ pub fn export_single_photo(
         _ => preset.format,
     };
 
+    let has_redactions = !settings.redactions.is_empty()
+        || settings
+            .layers
+            .iter()
+            .any(|l| l.enabled && l.anonymizer_enabled);
+    let baked_opt = (!settings.is_identity()).then_some(settings);
+    let export_opts = crate::metadata::xmp::XmpExportOptions {
+        creator_tool: Some("Aagedal Photo Agent Rust"),
+        baked_edits: baked_opt,
+        strip_redaction_regions: has_redactions,
+        normalize_orientation: true,
+    };
+
+    let minimal_meta = || PhotoMetadata {
+        creators: resolved_meta.creators.clone(),
+        copyright: resolved_meta.copyright.clone(),
+        rights_usage_terms: resolved_meta.rights_usage_terms.clone(),
+        credit: resolved_meta.credit.clone(),
+        source: resolved_meta.source.clone(),
+        digital_source_type: resolved_meta.digital_source_type,
+        has_saved_metadata: true,
+        ..Default::default()
+    };
+
     match effective_fmt {
         ExportFormat::Jpeg => {
             let mut jpeg_buf = Vec::new();
@@ -305,46 +329,128 @@ pub fn export_single_photo(
                     )
                     .with_context(|| format!("encode JPEG {}", out_path.display()))?;
             }
-            // Preserve source JPEG EXIF APP1 (camera/lens/exposure) when policy is FullIptcXmp
-            if preset.metadata_policy == ExportMetadataPolicy::FullIptcXmp
-                && let Some(exif_app1) = crate::metadata::jpeg::extract_jpeg_exif_app1(src_path)
-            {
-                jpeg_buf = crate::metadata::jpeg::inject_jpeg_exif_app1(&jpeg_buf, &exif_app1);
+            match preset.metadata_policy {
+                ExportMetadataPolicy::FullIptcXmp => {
+                    // Build clean normalized EXIF APP1 (Orientation=1, no stale dimensions/thumbnails/MakerNotes)
+                    // so RAW/CR3/JXL/HEIC/PNG/TIFF/JPEG camera EXIF & GPS all survive intact.
+                    let exif_app1 =
+                        crate::metadata::exif::build_exif_app1(tech, Some(&resolved_meta), 1);
+                    jpeg_buf = crate::metadata::jpeg::inject_jpeg_exif_app1(&jpeg_buf, &exif_app1);
+                    jpeg_buf = crate::metadata::jpeg::rewrite_export_jpeg_bytes(
+                        &jpeg_buf,
+                        &resolved_meta,
+                        &export_opts,
+                    )
+                    .with_context(|| format!("embed export IPTC+XMP in {}", out_path.display()))?;
+                    let verified = crate::metadata::jpeg::parse_jpeg_bytes(&jpeg_buf)
+                        .with_context(|| format!("verify export JPEG {}", out_path.display()))?;
+                    crate::metadata::verify_written_metadata(&resolved_meta, &verified.metadata)
+                        .with_context(|| {
+                            format!("verify export JPEG metadata {}", out_path.display())
+                        })?;
+                }
+                ExportMetadataPolicy::CopyrightOnly => {
+                    let min_m = minimal_meta();
+                    let min_opts = crate::metadata::xmp::XmpExportOptions {
+                        creator_tool: Some("Aagedal Photo Agent Rust"),
+                        baked_edits: None,
+                        strip_redaction_regions: true,
+                        normalize_orientation: true,
+                    };
+                    jpeg_buf = crate::metadata::jpeg::rewrite_export_jpeg_bytes(
+                        &jpeg_buf, &min_m, &min_opts,
+                    )
+                    .with_context(|| format!("embed copyright in {}", out_path.display()))?;
+                }
+                ExportMetadataPolicy::StripAll => {}
             }
-            std::fs::write(out_path, &jpeg_buf)
+            crate::metadata::jpeg::atomic_write(out_path, &jpeg_buf)
                 .with_context(|| format!("write export JPEG {}", out_path.display()))?;
         }
         ExportFormat::Png => {
-            img.save_with_format(out_path, image::ImageFormat::Png)
-                .with_context(|| format!("save PNG {}", out_path.display()))?;
+            let mut png_cursor = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png_cursor, image::ImageFormat::Png)
+                .with_context(|| format!("encode PNG {}", out_path.display()))?;
+            let mut png_buf = png_cursor.into_inner();
+            match preset.metadata_policy {
+                ExportMetadataPolicy::FullIptcXmp => {
+                    let exif_tiff =
+                        crate::metadata::exif::build_exif_tiff(tech, Some(&resolved_meta), 1);
+                    png_buf = crate::metadata::png::rewrite_export_png_bytes(
+                        &png_buf,
+                        &resolved_meta,
+                        Some(&exif_tiff),
+                        &export_opts,
+                    )
+                    .with_context(|| format!("embed export EXIF+XMP in {}", out_path.display()))?;
+                    let verified = crate::metadata::png::parse_png_bytes(&png_buf)
+                        .with_context(|| format!("verify export PNG {}", out_path.display()))?;
+                    crate::metadata::verify_written_metadata(&resolved_meta, &verified.metadata)
+                        .with_context(|| {
+                            format!("verify export PNG metadata {}", out_path.display())
+                        })?;
+                }
+                ExportMetadataPolicy::CopyrightOnly => {
+                    let min_m = minimal_meta();
+                    let min_opts = crate::metadata::xmp::XmpExportOptions {
+                        creator_tool: Some("Aagedal Photo Agent Rust"),
+                        baked_edits: None,
+                        strip_redaction_regions: true,
+                        normalize_orientation: true,
+                    };
+                    png_buf = crate::metadata::png::rewrite_export_png_bytes(
+                        &png_buf, &min_m, None, &min_opts,
+                    )
+                    .with_context(|| format!("embed copyright in {}", out_path.display()))?;
+                }
+                ExportMetadataPolicy::StripAll => {}
+            }
+            crate::metadata::jpeg::atomic_write(out_path, &png_buf)
+                .with_context(|| format!("write export PNG {}", out_path.display()))?;
         }
         ExportFormat::Tiff => {
-            img.save_with_format(out_path, image::ImageFormat::Tiff)
-                .with_context(|| format!("save TIFF {}", out_path.display()))?;
+            let mut tiff_cursor = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut tiff_cursor, image::ImageFormat::Tiff)
+                .with_context(|| format!("encode TIFF {}", out_path.display()))?;
+            let mut tiff_buf = tiff_cursor.into_inner();
+            match preset.metadata_policy {
+                ExportMetadataPolicy::FullIptcXmp => {
+                    tiff_buf = crate::metadata::tiff::rewrite_export_tiff_bytes(
+                        &tiff_buf,
+                        &resolved_meta,
+                        tech,
+                        &export_opts,
+                    )
+                    .with_context(|| format!("embed export EXIF+IPTC+XMP in {}", out_path.display()))?;
+                    let verified = crate::metadata::tiff::parse_tiff_bytes(&tiff_buf)
+                        .with_context(|| format!("verify export TIFF {}", out_path.display()))?;
+                    crate::metadata::verify_written_metadata(&resolved_meta, &verified.metadata)
+                        .with_context(|| {
+                            format!("verify export TIFF metadata {}", out_path.display())
+                        })?;
+                }
+                ExportMetadataPolicy::CopyrightOnly => {
+                    let min_m = minimal_meta();
+                    let min_opts = crate::metadata::xmp::XmpExportOptions {
+                        creator_tool: Some("Aagedal Photo Agent Rust"),
+                        baked_edits: None,
+                        strip_redaction_regions: true,
+                        normalize_orientation: true,
+                    };
+                    tiff_buf = crate::metadata::tiff::rewrite_tiff_bytes(
+                        &tiff_buf,
+                        &min_m,
+                        None,
+                        None,
+                        Some(&min_opts),
+                    )
+                    .with_context(|| format!("embed copyright in {}", out_path.display()))?;
+                }
+                ExportMetadataPolicy::StripAll => {}
+            }
+            crate::metadata::jpeg::atomic_write(out_path, &tiff_buf)
+                .with_context(|| format!("write export TIFF {}", out_path.display()))?;
         }
-    }
-
-    // Apply metadata policy
-    match preset.metadata_policy {
-        ExportMetadataPolicy::FullIptcXmp => {
-            write_metadata(out_path, &resolved_meta, None)
-                .with_context(|| format!("embed metadata in {}", out_path.display()))?;
-        }
-        ExportMetadataPolicy::CopyrightOnly => {
-            let minimal = PhotoMetadata {
-                creators: resolved_meta.creators,
-                copyright: resolved_meta.copyright,
-                rights_usage_terms: resolved_meta.rights_usage_terms,
-                credit: resolved_meta.credit,
-                source: resolved_meta.source,
-                digital_source_type: resolved_meta.digital_source_type,
-                has_saved_metadata: true,
-                ..Default::default()
-            };
-            write_metadata(out_path, &minimal, None)
-                .with_context(|| format!("embed copyright metadata in {}", out_path.display()))?;
-        }
-        ExportMetadataPolicy::StripAll => {}
     }
 
     Ok((final_w, final_h))
@@ -675,6 +781,92 @@ mod tests {
         let read_back = read_metadata(&out);
         assert_eq!(read_back.metadata.headline, "Test Headline");
         assert_eq!(read_back.metadata.description, "Test Caption Oslo");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn export_preserves_exif_normalizes_orientation_and_embeds_in_tiff_and_png() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_export_exif_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let src = tmp.join("source.png");
+        let img = RgbImage::from_pixel(64, 48, image::Rgb([80, 90, 100]));
+        img.save(&src).unwrap();
+
+        let meta = PhotoMetadata {
+            headline: "Wire Dispatch".to_string(),
+            description: "Embargoed event".to_string(),
+            creators: vec!["Ada Lovelace".to_string()],
+            copyright: "© 2026 Agency".to_string(),
+            ..Default::default()
+        };
+        let tech = TechnicalMeta {
+            make: Some("Canon".to_string()),
+            model: Some("Canon EOS R5 Mark II".to_string()),
+            lens: Some("RF50mm F1.2 L USM".to_string()),
+            captured: Some("2026-07-01 10:15:00".to_string()),
+            iso: Some(1600),
+            fnumber: Some(2.0),
+            exposure_time_secs: Some(1.0 / 500.0),
+            focal_length_mm: Some(50.0),
+            orientation: 6, // Rotated portrait in source; must normalize to 1 in exported pixels!
+            gps_latitude: Some(59.9139),
+            gps_longitude: Some(10.7522),
+            ..Default::default()
+        };
+
+        let decoder = RawlerDecoder::new();
+        for (fmt, ext) in [
+            (ExportFormat::Jpeg, "jpg"),
+            (ExportFormat::Png, "png"),
+            (ExportFormat::Tiff, "tif"),
+        ] {
+            let preset = ExportPreset {
+                name: "Test".to_string(),
+                format: fmt,
+                jpeg_quality: 90,
+                max_long_edge: None,
+                filename_pattern: "{filenameNoExt}".to_string(),
+                metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+                watermark_enabled: false,
+                watermark_text: String::new(),
+                watermark_position: WatermarkPosition::BottomRight,
+                watermark_opacity: 0.7,
+                check_required_fields: false,
+            };
+            let out = tmp.join(format!("out.{ext}"));
+            export_single_photo(
+                &decoder,
+                &src,
+                &out,
+                &EditSettings::default(),
+                &meta,
+                &tech,
+                &BTreeMap::new(),
+                1,
+                &preset,
+            )
+            .expect("export should succeed");
+
+            // Must embed directly inside the exported file (no stray .xmp sidecar)
+            assert!(
+                !out.with_extension("xmp").exists(),
+                "Exported {ext} should embed metadata internally, not write sidecar"
+            );
+            let rb = read_metadata(&out);
+            assert_eq!(rb.metadata.headline, "Wire Dispatch");
+            assert_eq!(rb.metadata.creators, vec!["Ada Lovelace".to_string()]);
+            assert_eq!(rb.technical.camera.as_deref(), Some("Canon EOS R5 Mark II"));
+            assert_eq!(rb.technical.iso, Some(1600));
+            assert_eq!(rb.technical.orientation, 1);
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -1,14 +1,21 @@
 use crate::edits::EditSettings;
+use crate::metadata::exif::parse_tiff_full;
+use crate::metadata::icc::{color_space_from_cicp, inspect_c2pa_payload, parse_icc_description};
 use crate::metadata::jpeg::atomic_write;
 use crate::metadata::model::{MetadataBundle, PhotoMetadata};
-use crate::metadata::xmp::{parse_xmp, serialize_xmp_preserving};
+use crate::metadata::xmp::{
+    XmpExportOptions, parse_xmp, serialize_export_xmp, serialize_xmp_preserving,
+};
 use anyhow::{Context, Result, anyhow};
+use flate2::read::ZlibDecoder;
+use std::io::Read;
 use std::path::Path;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 const PNG_XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
 
-/// Read embedded XMP (`iTXt` chunk with keyword `XML:com.adobe.xmp`) + dimensions from a PNG file.
+/// Read embedded EXIF (`eXIf`), ICC (`iCCP`), CICP (`cICP`), C2PA (`caBX`), and XMP (`iTXt`
+/// compressed or uncompressed) + dimensions from a PNG file.
 pub fn read_png_metadata(path: &Path) -> Result<MetadataBundle> {
     let bytes = std::fs::read(path).with_context(|| format!("read png {}", path.display()))?;
     parse_png_bytes(&bytes)
@@ -19,6 +26,13 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         return Err(anyhow!("not a PNG file"));
     }
     let mut bundle = MetadataBundle::default();
+    let mut ihdr_w = 0u32;
+    let mut ihdr_h = 0u32;
+    let mut ihdr_bd: Option<u8> = None;
+    let mut iccp_name: Option<String> = None;
+    let mut cicp_name: Option<String> = None;
+    let mut has_srgb_chunk = false;
+    let mut xmp_xml: Option<String> = None;
     let mut pos = 8usize;
 
     while pos + 12 <= bytes.len() {
@@ -32,17 +46,57 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         }
         let data = &bytes[data_start..data_end];
 
-        if chunk_type == b"IHDR" && data.len() >= 9 {
-            bundle.technical.width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            bundle.technical.height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-            bundle.technical.bit_depth = Some(data[8]);
-            bundle.technical.color_space = Some("sRGB".to_string());
-        } else if chunk_type == b"iTXt"
-            && let Some(xml) = extract_png_xmp_itxt(data)
-        {
-            let parsed = parse_xmp(&xml);
-            bundle.metadata.merge_from(&parsed.metadata);
-            bundle.edits = parsed.edits;
+        match chunk_type {
+            b"IHDR" if data.len() >= 9 => {
+                ihdr_w = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                ihdr_h = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+                ihdr_bd = Some(data[8]);
+            }
+            b"eXIf" => {
+                if let Some(parsed) = parse_tiff_full(data) {
+                    bundle.technical = parsed.technical;
+                    if let Some(desc) = parsed.exif_description {
+                        bundle.metadata.description = desc;
+                    }
+                    if let Some(artist) = parsed.exif_artist {
+                        bundle.metadata.set_creators_semicolon(&artist);
+                    }
+                    if let Some(copy) = parsed.exif_copyright {
+                        bundle.metadata.copyright = copy;
+                    }
+                    if let Some(r) = parsed.exif_rating {
+                        bundle.metadata.rating = r;
+                    }
+                }
+            }
+            b"iCCP" => {
+                if let Some(desc) = parse_png_iccp_chunk(data) {
+                    iccp_name = Some(desc);
+                }
+            }
+            b"cICP" if data.len() >= 4 => {
+                cicp_name = Some(color_space_from_cicp(data[0] as u16, data[1] as u16));
+            }
+            b"sRGB" => {
+                has_srgb_chunk = true;
+            }
+            b"caBX" => {
+                let c2pa = inspect_c2pa_payload(data);
+                if c2pa.has_c2pa {
+                    bundle.technical.has_c2pa = true;
+                    bundle.technical.c2pa_claim_generator = c2pa.claim_generator;
+                    bundle.technical.c2pa_author = c2pa.author;
+                    bundle.technical.c2pa_edited = c2pa.edited;
+                }
+            }
+            b"iTXt" => {
+                if xmp_xml.is_none()
+                    && let Some(xml) = extract_png_xmp_itxt(data)
+                {
+                    xmp_xml = Some(xml);
+                }
+            }
+            _ => {}
         }
 
         pos = data_end + 4;
@@ -51,10 +105,44 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         }
     }
 
+    // Authoritative pixel dimensions & bit depth come from IHDR
+    if ihdr_w > 0 && ihdr_h > 0 {
+        bundle.technical.width = ihdr_w;
+        bundle.technical.height = ihdr_h;
+    }
+    if ihdr_bd.is_some() {
+        bundle.technical.bit_depth = ihdr_bd;
+    }
+    // Color space precedence: cICP > iCCP > sRGB > EXIF ColorSpace > fallback sRGB
+    if let Some(cs) = cicp_name.or(iccp_name) {
+        bundle.technical.color_space = Some(cs);
+    } else if has_srgb_chunk || bundle.technical.color_space.is_none() {
+        bundle.technical.color_space = Some("sRGB".to_string());
+    }
+
+    if let Some(xml) = xmp_xml {
+        let parsed = parse_xmp(&xml);
+        bundle.metadata.merge_from(&parsed.metadata);
+        bundle.edits = parsed.edits;
+    }
+
+    if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
+        bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
+        bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
+    }
+    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
+        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
+    }
+    if bundle.metadata.date_created.is_none() {
+        bundle.metadata.date_created = bundle.technical.captured.clone();
+    }
+    bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
+
     Ok(bundle)
 }
 
 /// Losslessly embed XMP inside a PNG `iTXt` chunk (`XML:com.adobe.xmp`) without re-encoding image data.
+/// Verifies read-back before atomically replacing the target file.
 pub fn write_png_metadata(
     path: &Path,
     meta: &PhotoMetadata,
@@ -62,6 +150,10 @@ pub fn write_png_metadata(
 ) -> Result<()> {
     let original = std::fs::read(path).with_context(|| format!("read png {}", path.display()))?;
     let updated = rewrite_png_bytes(&original, meta, edits)?;
+    let read_back = parse_png_bytes(&updated)
+        .context("staged PNG failed metadata read-back parse; original file left untouched")?;
+    crate::metadata::verify_written_metadata(meta, &read_back.metadata)
+        .context("staged PNG metadata read-back mismatch; original file left untouched")?;
     atomic_write(path, &updated)
 }
 
@@ -70,11 +162,31 @@ pub fn rewrite_png_bytes(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<Vec<u8>> {
+    rewrite_png_bytes_inner(bytes, meta, edits, None, None)
+}
+
+/// Rewrite an exported PNG with optional EXIF (`eXIf` chunk) + export XMP (`iTXt`).
+pub fn rewrite_export_png_bytes(
+    bytes: &[u8],
+    meta: &PhotoMetadata,
+    exif_tiff: Option<&[u8]>,
+    export_opts: &XmpExportOptions<'_>,
+) -> Result<Vec<u8>> {
+    rewrite_png_bytes_inner(bytes, meta, export_opts.baked_edits, exif_tiff, Some(export_opts))
+}
+
+fn rewrite_png_bytes_inner(
+    bytes: &[u8],
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    exif_tiff: Option<&[u8]>,
+    export_opts: Option<&XmpExportOptions<'_>>,
+) -> Result<Vec<u8>> {
     if bytes.len() < 8 || bytes[..8] != PNG_SIGNATURE {
         return Err(anyhow!("not a PNG file"));
     }
 
-    // First scan for existing XMP so third-party namespaces are preserved
+    // First scan for existing XMP (compressed or uncompressed) so third-party namespaces are preserved
     let mut existing_xmp: Option<String> = None;
     let mut scan_pos = 8usize;
     while scan_pos + 12 <= bytes.len() {
@@ -101,7 +213,11 @@ pub fn rewrite_png_bytes(
         }
     }
 
-    let xmp_xml = serialize_xmp_preserving(existing_xmp.as_deref(), meta, edits);
+    let xmp_xml = if let Some(opts) = export_opts {
+        serialize_export_xmp(existing_xmp.as_deref(), meta, opts)
+    } else {
+        serialize_xmp_preserving(existing_xmp.as_deref(), meta, edits)
+    };
     let mut itxt_data = Vec::with_capacity(PNG_XMP_KEYWORD.len() + 5 + xmp_xml.len());
     itxt_data.extend_from_slice(PNG_XMP_KEYWORD);
     itxt_data.push(0); // null separator after keyword
@@ -111,10 +227,11 @@ pub fn rewrite_png_bytes(
     itxt_data.push(0); // empty translated keyword
     itxt_data.extend_from_slice(xmp_xml.as_bytes());
 
-    let mut out = Vec::with_capacity(bytes.len() + itxt_data.len() + 16);
+    let extra_exif_len = exif_tiff.map(|b| b.len() + 12).unwrap_or(0);
+    let mut out = Vec::with_capacity(bytes.len() + itxt_data.len() + extra_exif_len + 16);
     out.extend_from_slice(&PNG_SIGNATURE);
 
-    let mut inserted_xmp = false;
+    let mut inserted_meta = false;
     let mut pos = 8usize;
     while pos + 12 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
@@ -126,16 +243,24 @@ pub fn rewrite_png_bytes(
         }
         let data = &bytes[pos + 8..pos + 8 + len];
 
-        // Skip any previous XMP iTXt chunk
-        let is_old_xmp = chunk_type == b"iTXt" && data.starts_with(PNG_XMP_KEYWORD);
-        if !is_old_xmp {
+        // Skip any previous XMP iTXt chunk (check exact null terminator!) and replaced eXIf chunk
+        let is_old_xmp = chunk_type == b"iTXt"
+            && data.starts_with(PNG_XMP_KEYWORD)
+            && data.get(PNG_XMP_KEYWORD.len()) == Some(&0);
+        let is_old_exif = exif_tiff.is_some() && chunk_type == b"eXIf";
+
+        if !is_old_xmp && !is_old_exif {
             out.extend_from_slice(&bytes[pos..pos + total]);
         }
 
-        // Insert new XMP chunk right after IHDR
-        if chunk_type == b"IHDR" && !inserted_xmp {
+        if chunk_type == b"IHDR" && !inserted_meta {
+            if let Some(exif_bytes) = exif_tiff
+                && !exif_bytes.is_empty()
+            {
+                write_png_chunk(&mut out, b"eXIf", exif_bytes);
+            }
             write_png_chunk(&mut out, b"iTXt", &itxt_data);
-            inserted_xmp = true;
+            inserted_meta = true;
         }
 
         pos += total;
@@ -145,6 +270,24 @@ pub fn rewrite_png_bytes(
     }
 
     Ok(out)
+}
+
+fn parse_png_iccp_chunk(data: &[u8]) -> Option<String> {
+    let nul = data.iter().position(|&b| b == 0)?;
+    let fallback_name = String::from_utf8_lossy(&data[..nul]).trim().to_string();
+    if nul + 2 >= data.len() {
+        return (!fallback_name.is_empty()).then_some(fallback_name);
+    }
+    // byte at nul + 1 is compression method (0 = deflate)
+    let compressed = &data[nul + 2..];
+    let mut decoder = ZlibDecoder::new(compressed);
+    let mut icc_bytes = Vec::new();
+    if decoder.read_to_end(&mut icc_bytes).is_ok()
+        && let Some(desc) = parse_icc_description(&icc_bytes)
+    {
+        return Some(desc);
+    }
+    (!fallback_name.is_empty()).then_some(fallback_name)
 }
 
 fn extract_png_xmp_itxt(data: &[u8]) -> Option<String> {
@@ -158,9 +301,6 @@ fn extract_png_xmp_itxt(data: &[u8]) -> Option<String> {
     p += 1; // null
     let comp_flag = data[p];
     p += 2; // comp_flag + comp_method
-    if comp_flag != 0 {
-        return None;
-    }
     // Skip language tag (null-terminated)
     while p < data.len() && data[p] != 0 {
         p += 1;
@@ -174,7 +314,16 @@ fn extract_png_xmp_itxt(data: &[u8]) -> Option<String> {
     if p >= data.len() {
         return None;
     }
-    Some(String::from_utf8_lossy(&data[p..]).to_string())
+    if comp_flag == 0 {
+        Some(String::from_utf8_lossy(&data[p..]).to_string())
+    } else if comp_flag == 1 {
+        let mut decoder = ZlibDecoder::new(&data[p..]);
+        let mut out = Vec::new();
+        decoder.read_to_end(&mut out).ok()?;
+        Some(String::from_utf8_lossy(&out).to_string())
+    } else {
+        None
+    }
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {

@@ -257,13 +257,59 @@ impl LocationInfo {
     }
 }
 
-/// Complete IPTC Core + IPTC Extension + XMP descriptive metadata for a photo.
+/// Ordered `rdf:Alt` language-tagged text entry (e.g. `dc:title`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalizedText {
+    pub language: String,
+    pub value: String,
+}
+
+/// IPTC Extension Controlled Vocabulary Term (`Iptc4xmpExt:AboutCvTerm`, `Iptc4xmpExt:Genre`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CvTerm {
+    pub cv_id: String,
+    pub cv_term_id: String,
+    pub cv_term_name: String,
+    pub cv_term_refined_about: String,
+}
+
+impl CvTerm {
+    pub fn is_empty(&self) -> bool {
+        self.cv_id.trim().is_empty()
+            && self.cv_term_id.trim().is_empty()
+            && self.cv_term_name.trim().is_empty()
+            && self.cv_term_refined_about.trim().is_empty()
+    }
+}
+
+/// PLUS Image Supplier entry (`plus:ImageSupplier`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageSupplier {
+    pub name: String,
+    pub id: String,
+}
+
+impl ImageSupplier {
+    pub fn is_empty(&self) -> bool {
+        self.name.trim().is_empty() && self.id.trim().is_empty()
+    }
+}
+
+/// Complete IPTC Core + IPTC Extension + PLUS + XMP descriptive metadata for a photo.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhotoMetadata {
+    /// Dublin Core Title (`dc:title` x-default / IIM 2:05 Object Name). Kept strictly independent of `headline`.
     pub title: String,
+    /// Ordered language alternatives for `dc:title` (preserves non-default language tags).
+    pub localized_titles: Vec<LocalizedText>,
     pub headline: String,
     pub description: String,
+    /// IPTC Core Extended Description for Accessibility (`Iptc4xmpCore:ExtDescrAccessibility`).
+    pub extended_description: String,
     pub keywords: Vec<String>,
     pub person_shown: Vec<String>,
     pub creators: Vec<String>,
@@ -274,14 +320,18 @@ pub struct PhotoMetadata {
     pub contact: CreatorContactInfo,
     pub location_created: LocationInfo,
     pub location_shown: LocationInfo,
+    /// Additional `Iptc4xmpExt:LocationShown` entries beyond primary `location_shown`.
+    pub extra_locations_shown: Vec<LocationInfo>,
     pub digital_source_type: DigitalSourceType,
     pub rating: u8,
     pub rejected: bool,
     pub color_label: ColorLabel,
     pub gps_latitude: Option<f64>,
     pub gps_longitude: Option<f64>,
+    pub gps_altitude: Option<f64>,
     pub date_created: Option<String>,
-    // Additional IPTC Core + Extension fields (matching SwiftUI Aagedal Photo Agent)
+    // Additional IPTC Core + Extension + PLUS fields (matching SwiftUI Aagedal Photo Agent 3.0)
+    pub urgency: Option<u8>,
     pub instructions: String,
     pub job_id: String,
     pub caption_writer: String,
@@ -291,6 +341,12 @@ pub struct PhotoMetadata {
     pub scene: Vec<String>,
     pub subject_code: Vec<String>,
     pub organisation_in_image: Vec<String>,
+    pub organisation_in_image_code: Vec<String>,
+    pub digital_image_guid: String,
+    pub image_supplier_image_id: String,
+    pub image_suppliers: Vec<ImageSupplier>,
+    pub media_topics: Vec<CvTerm>,
+    pub genres: Vec<CvTerm>,
     pub web_statement: String,
     pub alt_text: String,
     /// True if descriptive IPTC/XMP metadata is present.
@@ -302,7 +358,9 @@ impl PhotoMetadata {
     pub fn has_descriptive_content(&self) -> bool {
         !self.headline.trim().is_empty()
             || !self.description.trim().is_empty()
+            || !self.extended_description.trim().is_empty()
             || !self.title.trim().is_empty()
+            || !self.localized_titles.is_empty()
             || !self.keywords.is_empty()
             || !self.person_shown.is_empty()
             || !self.creators.is_empty()
@@ -313,6 +371,8 @@ impl PhotoMetadata {
             || !self.contact.is_empty()
             || !self.location_created.is_empty()
             || !self.location_shown.is_empty()
+            || !self.extra_locations_shown.is_empty()
+            || self.urgency.is_some()
             || !self.instructions.trim().is_empty()
             || !self.job_id.trim().is_empty()
             || !self.caption_writer.trim().is_empty()
@@ -322,9 +382,29 @@ impl PhotoMetadata {
             || !self.scene.is_empty()
             || !self.subject_code.is_empty()
             || !self.organisation_in_image.is_empty()
+            || !self.organisation_in_image_code.is_empty()
+            || !self.digital_image_guid.trim().is_empty()
+            || !self.image_supplier_image_id.trim().is_empty()
+            || !self.image_suppliers.is_empty()
+            || !self.media_topics.is_empty()
+            || !self.genres.is_empty()
             || !self.web_statement.trim().is_empty()
             || !self.alt_text.trim().is_empty()
             || self.digital_source_type != DigitalSourceType::None
+    }
+
+    /// All `LocationShown` entries (primary + extras), filtering empty entries.
+    pub fn all_locations_shown(&self) -> Vec<&LocationInfo> {
+        let mut out = Vec::new();
+        if !self.location_shown.is_empty() {
+            out.push(&self.location_shown);
+        }
+        for loc in &self.extra_locations_shown {
+            if !loc.is_empty() {
+                out.push(loc);
+            }
+        }
+        out
     }
 
     pub fn creators_semicolon(&self) -> String {
@@ -376,11 +456,17 @@ impl PhotoMetadata {
         if !overlay.title.is_empty() {
             self.title = overlay.title.clone();
         }
+        if !overlay.localized_titles.is_empty() {
+            self.localized_titles = overlay.localized_titles.clone();
+        }
         if !overlay.headline.is_empty() {
             self.headline = overlay.headline.clone();
         }
         if !overlay.description.is_empty() {
             self.description = overlay.description.clone();
+        }
+        if !overlay.extended_description.is_empty() {
+            self.extended_description = overlay.extended_description.clone();
         }
         if !overlay.keywords.is_empty() {
             self.keywords = overlay.keywords.clone();
@@ -457,6 +543,9 @@ impl PhotoMetadata {
         if !overlay.location_shown.country_code.is_empty() {
             self.location_shown.country_code = overlay.location_shown.country_code.clone();
         }
+        if !overlay.extra_locations_shown.is_empty() {
+            self.extra_locations_shown = overlay.extra_locations_shown.clone();
+        }
         if overlay.digital_source_type != DigitalSourceType::None {
             self.digital_source_type = overlay.digital_source_type;
         }
@@ -473,8 +562,14 @@ impl PhotoMetadata {
             self.gps_latitude = overlay.gps_latitude;
             self.gps_longitude = overlay.gps_longitude;
         }
+        if overlay.gps_altitude.is_some() {
+            self.gps_altitude = overlay.gps_altitude;
+        }
         if overlay.date_created.is_some() {
             self.date_created = overlay.date_created.clone();
+        }
+        if overlay.urgency.is_some() {
+            self.urgency = overlay.urgency;
         }
         if !overlay.instructions.is_empty() {
             self.instructions = overlay.instructions.clone();
@@ -503,6 +598,24 @@ impl PhotoMetadata {
         if !overlay.organisation_in_image.is_empty() {
             self.organisation_in_image = overlay.organisation_in_image.clone();
         }
+        if !overlay.organisation_in_image_code.is_empty() {
+            self.organisation_in_image_code = overlay.organisation_in_image_code.clone();
+        }
+        if !overlay.digital_image_guid.is_empty() {
+            self.digital_image_guid = overlay.digital_image_guid.clone();
+        }
+        if !overlay.image_supplier_image_id.is_empty() {
+            self.image_supplier_image_id = overlay.image_supplier_image_id.clone();
+        }
+        if !overlay.image_suppliers.is_empty() {
+            self.image_suppliers = overlay.image_suppliers.clone();
+        }
+        if !overlay.media_topics.is_empty() {
+            self.media_topics = overlay.media_topics.clone();
+        }
+        if !overlay.genres.is_empty() {
+            self.genres = overlay.genres.clone();
+        }
         if !overlay.web_statement.is_empty() {
             self.web_statement = overlay.web_statement.clone();
         }
@@ -522,6 +635,7 @@ impl PhotoMetadata {
         if file_name.to_ascii_lowercase().contains(&q)
             || self.headline.to_ascii_lowercase().contains(&q)
             || self.description.to_ascii_lowercase().contains(&q)
+            || self.extended_description.to_ascii_lowercase().contains(&q)
             || self.title.to_ascii_lowercase().contains(&q)
             || self.copyright.to_ascii_lowercase().contains(&q)
             || self.credit.to_ascii_lowercase().contains(&q)
@@ -529,6 +643,8 @@ impl PhotoMetadata {
             || self.event.to_ascii_lowercase().contains(&q)
             || self.job_id.to_ascii_lowercase().contains(&q)
             || self.instructions.to_ascii_lowercase().contains(&q)
+            || self.digital_image_guid.to_ascii_lowercase().contains(&q)
+            || self.image_supplier_image_id.to_ascii_lowercase().contains(&q)
             || self.location_created.city.to_ascii_lowercase().contains(&q)
             || self
                 .location_created
@@ -572,23 +688,51 @@ impl PhotoMetadata {
         {
             return true;
         }
+        if self
+            .organisation_in_image_code
+            .iter()
+            .any(|o| o.to_ascii_lowercase().contains(&q))
+        {
+            return true;
+        }
+        if self
+            .image_suppliers
+            .iter()
+            .any(|s| s.name.to_ascii_lowercase().contains(&q) || s.id.to_ascii_lowercase().contains(&q))
+        {
+            return true;
+        }
         false
     }
 }
 
 /// Technical camera & file metadata displayed in the left sidebar (matching the SwiftUI inspector).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TechnicalMeta {
+    pub make: Option<String>,
+    pub model: Option<String>,
     pub camera: Option<String>,
     pub serial_number: Option<String>,
+    pub software: Option<String>,
     pub lens: Option<String>,
+    pub lens_id: Option<String>,
     pub captured: Option<String>,
+    pub offset_time_original: Option<String>,
+    pub subsec_time_original: Option<String>,
     pub modified: Option<String>,
     pub focal_length: Option<String>,
+    pub focal_length_35mm: Option<String>,
     pub aperture: Option<String>,
     pub shutter: Option<String>,
+    pub exposure_bias: Option<String>,
     pub iso: Option<u32>,
     pub white_balance: Option<String>,
+    pub metering_mode: Option<String>,
+    pub exposure_program: Option<String>,
+    pub flash: Option<String>,
+    pub shutter_count: Option<u32>,
+    pub camera_temperature: Option<i32>,
     pub width: u32,
     pub height: u32,
     pub bit_depth: Option<u8>,
@@ -597,6 +741,16 @@ pub struct TechnicalMeta {
     pub orientation: u16,
     pub gps_latitude: Option<f64>,
     pub gps_longitude: Option<f64>,
+    pub gps_altitude: Option<f64>,
+    // Exact numeric values for lossless EXIF re-serialization on export
+    pub exposure_time_secs: Option<f64>,
+    pub fnumber: Option<f64>,
+    pub focal_length_mm: Option<f64>,
+    // Content Credentials (C2PA / JUMBF)
+    pub has_c2pa: bool,
+    pub c2pa_claim_generator: Option<String>,
+    pub c2pa_author: Option<String>,
+    pub c2pa_edited: bool,
 }
 
 impl TechnicalMeta {
@@ -617,12 +771,152 @@ impl TechnicalMeta {
         }
         parts.join("  •  ")
     }
+
+    /// Displayed resolution, swapping width/height for transposed EXIF orientations (5..=8)
+    /// so rotated frames display their upright dimensions (matching SwiftUI & Photo Mechanic).
+    pub fn oriented_resolution(&self, orientation_override: Option<u16>) -> Option<String> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let orient = orientation_override.unwrap_or(self.orientation);
+        match orient {
+            5..=8 => Some(format!("{} × {}", self.height, self.width)),
+            _ => Some(format!("{} × {}", self.width, self.height)),
+        }
+    }
+
+    /// Fill only missing fields from a secondary/fallback technical metadata source.
+    pub fn merge_missing_from(&mut self, fallback: &TechnicalMeta) {
+        if self.make.is_none() {
+            self.make = fallback.make.clone();
+        }
+        if self.model.is_none() {
+            self.model = fallback.model.clone();
+        }
+        if self.camera.is_none() {
+            self.camera = fallback.camera.clone();
+        }
+        if self.serial_number.is_none() {
+            self.serial_number = fallback.serial_number.clone();
+        }
+        if self.software.is_none() {
+            self.software = fallback.software.clone();
+        }
+        if self.lens.is_none() {
+            self.lens = fallback.lens.clone();
+        }
+        if self.lens_id.is_none() {
+            self.lens_id = fallback.lens_id.clone();
+        }
+        if self.captured.is_none() {
+            self.captured = fallback.captured.clone();
+        }
+        if self.offset_time_original.is_none() {
+            self.offset_time_original = fallback.offset_time_original.clone();
+        }
+        if self.subsec_time_original.is_none() {
+            self.subsec_time_original = fallback.subsec_time_original.clone();
+        }
+        if self.modified.is_none() {
+            self.modified = fallback.modified.clone();
+        }
+        if self.focal_length.is_none() {
+            self.focal_length = fallback.focal_length.clone();
+        }
+        if self.focal_length_35mm.is_none() {
+            self.focal_length_35mm = fallback.focal_length_35mm.clone();
+        }
+        if self.aperture.is_none() {
+            self.aperture = fallback.aperture.clone();
+        }
+        if self.shutter.is_none() {
+            self.shutter = fallback.shutter.clone();
+        }
+        if self.exposure_bias.is_none() {
+            self.exposure_bias = fallback.exposure_bias.clone();
+        }
+        if self.iso.is_none() {
+            self.iso = fallback.iso;
+        }
+        if self.white_balance.is_none() {
+            self.white_balance = fallback.white_balance.clone();
+        }
+        if self.metering_mode.is_none() {
+            self.metering_mode = fallback.metering_mode.clone();
+        }
+        if self.exposure_program.is_none() {
+            self.exposure_program = fallback.exposure_program.clone();
+        }
+        if self.flash.is_none() {
+            self.flash = fallback.flash.clone();
+        }
+        if self.shutter_count.is_none() {
+            self.shutter_count = fallback.shutter_count;
+        }
+        if self.camera_temperature.is_none() {
+            self.camera_temperature = fallback.camera_temperature;
+        }
+        if self.width == 0 && fallback.width > 0 {
+            self.width = fallback.width;
+        }
+        if self.height == 0 && fallback.height > 0 {
+            self.height = fallback.height;
+        }
+        if self.bit_depth.is_none() {
+            self.bit_depth = fallback.bit_depth;
+        }
+        if self.color_space.is_none() {
+            self.color_space = fallback.color_space.clone();
+        }
+        if self.file_size_bytes == 0 {
+            self.file_size_bytes = fallback.file_size_bytes;
+        }
+        if self.orientation == 0 && fallback.orientation != 0 {
+            self.orientation = fallback.orientation;
+        }
+        if self.gps_latitude.is_none() && fallback.gps_latitude.is_some() {
+            self.gps_latitude = fallback.gps_latitude;
+            self.gps_longitude = fallback.gps_longitude;
+        }
+        if self.gps_altitude.is_none() {
+            self.gps_altitude = fallback.gps_altitude;
+        }
+        if self.exposure_time_secs.is_none() {
+            self.exposure_time_secs = fallback.exposure_time_secs;
+        }
+        if self.fnumber.is_none() {
+            self.fnumber = fallback.fnumber;
+        }
+        if self.focal_length_mm.is_none() {
+            self.focal_length_mm = fallback.focal_length_mm;
+        }
+        if !self.has_c2pa && fallback.has_c2pa {
+            self.has_c2pa = true;
+        }
+        if self.c2pa_claim_generator.is_none() {
+            self.c2pa_claim_generator = fallback.c2pa_claim_generator.clone();
+        }
+        if self.c2pa_author.is_none() {
+            self.c2pa_author = fallback.c2pa_author.clone();
+        }
+        if !self.c2pa_edited && fallback.c2pa_edited {
+            self.c2pa_edited = true;
+        }
+    }
 }
 
 /// Everything read from an image file + sidecar in one pass.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MetadataBundle {
     pub metadata: PhotoMetadata,
     pub technical: TechnicalMeta,
     pub edits: Option<EditSettings>,
+}
+
+impl MetadataBundle {
+    /// Pretty-printed JSON view of all parsed descriptive & technical metadata (for Raw Metadata Inspector).
+    pub fn to_raw_json_pretty(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+    }
 }

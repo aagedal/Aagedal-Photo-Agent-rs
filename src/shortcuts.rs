@@ -545,7 +545,7 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             },
             ShortcutDoc {
                 keys: "W",
-                description: "Cycle Scopes (Waveform → Parade → Histogram)",
+                description: "Cycle Scopes (Waveform → Parade → Vectorscope → Histogram)",
             },
             ShortcutDoc {
                 keys: "S / Shift+S / Shift+V",

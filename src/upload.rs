@@ -196,6 +196,133 @@ impl UploadedTracker {
             false
         }
     }
+
+    pub fn recent_records(&self, limit: usize) -> Vec<(String, UploadRecord)> {
+        let mut flat: Vec<(String, UploadRecord)> = self
+            .records
+            .iter()
+            .flat_map(|(photo, recs)| recs.iter().map(move |r| (photo.clone(), r.clone())))
+            .collect();
+        flat.sort_by(|a, b| {
+            b.1.uploaded_at
+                .cmp(&a.1.uploaded_at)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        flat.truncate(limit);
+        flat
+    }
+
+    pub fn total_delivered_photos(&self) -> usize {
+        self.records.values().filter(|v| !v.is_empty()).count()
+    }
+
+    pub fn clear(&mut self) {
+        self.records.clear();
+    }
+}
+
+fn build_curl_auth_config(dest: &UploadDestination) -> Option<String> {
+    if dest.username.trim().is_empty() {
+        return None;
+    }
+    let resolved_pw = if let Some(env_name) = dest.password.strip_prefix('$') {
+        std::env::var(env_name).unwrap_or_default()
+    } else {
+        dest.password.clone()
+    };
+    let user_val = if resolved_pw.is_empty() {
+        dest.username.trim().to_string()
+    } else {
+        format!("{}:{}", dest.username.trim(), resolved_pw)
+    };
+    let escaped = user_val.replace('\\', "\\\\").replace('"', "\\\"");
+    Some(format!("user = \"{escaped}\"\n"))
+}
+
+fn run_curl_command(mut cmd: Command, stdin_config: Option<String>) -> Result<std::process::Output> {
+    if let Some(cfg) = stdin_config {
+        use std::io::Write;
+        use std::process::Stdio;
+        cmd.arg("--config").arg("-");
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| "failed to invoke `curl`")?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(cfg.as_bytes());
+        }
+        child.wait_with_output().with_context(|| "wait for `curl`")
+    } else {
+        cmd.output().with_context(|| "failed to invoke `curl`")
+    }
+}
+
+/// Verify that an upload destination is reachable and writable without transferring a real photo.
+pub fn test_upload_destination(dest: &UploadDestination) -> Result<String> {
+    let target = dest.target.trim();
+    if target.is_empty() {
+        return Err(anyhow!("Upload destination target is empty"));
+    }
+
+    match dest.protocol {
+        UploadProtocol::LocalFolder => {
+            let dest_dir = expand_tilde(target);
+            std::fs::create_dir_all(&dest_dir)
+                .with_context(|| format!("create upload folder {}", dest_dir.display()))?;
+            let probe = dest_dir.join(format!(".apa_write_probe_{}", std::process::id()));
+            std::fs::write(&probe, b"ok")
+                .with_context(|| format!("folder is not writable: {}", dest_dir.display()))?;
+            let _ = std::fs::remove_file(&probe);
+            Ok(format!("Folder writable: {}", dest_dir.display()))
+        }
+        UploadProtocol::Ftp | UploadProtocol::Ftps | UploadProtocol::Sftp => {
+            let explicit_ftps = dest.protocol == UploadProtocol::Ftps
+                && !target.to_ascii_lowercase().starts_with("ftps://");
+            let clean_target = target
+                .trim_start_matches("ftp://")
+                .trim_start_matches("ftps://")
+                .trim_start_matches("sftp://")
+                .trim_end_matches('/');
+            let scheme = if explicit_ftps {
+                "ftp"
+            } else {
+                dest.protocol.scheme()
+            };
+            let url = format!("{scheme}://{clean_target}/");
+
+            let mut cmd = Command::new("curl");
+            cmd.arg("--silent")
+                .arg("--show-error")
+                .arg("--fail")
+                .arg("--connect-timeout")
+                .arg("12")
+                .arg("--max-time")
+                .arg("20")
+                .arg("--list-only");
+            if dest.protocol == UploadProtocol::Ftps {
+                cmd.arg("--ssl-reqd");
+            }
+            let stdin_config = build_curl_auth_config(dest);
+            cmd.arg(&url);
+
+            let output = run_curl_command(cmd, stdin_config)?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Err(anyhow!(
+                    "Connection test failed ({}): {}",
+                    dest.protocol.label(),
+                    if stderr.is_empty() {
+                        format!("exit {}", output.status)
+                    } else {
+                        stderr
+                    }
+                ));
+            }
+            Ok(format!("Connected ({}) to {url}", dest.protocol.label()))
+        }
+    }
 }
 
 /// Upload a prepared local file to the configured destination.
@@ -265,44 +392,10 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
             }
 
             // Pass credentials via stdin `--config -` instead of `-u user:pass` argv so passwords never leak in `ps`
-            let mut stdin_config: Option<String> = None;
-            if !dest.username.trim().is_empty() {
-                let resolved_pw = if let Some(env_name) = dest.password.strip_prefix('$') {
-                    std::env::var(env_name).unwrap_or_default()
-                } else {
-                    dest.password.clone()
-                };
-                let user_val = if resolved_pw.is_empty() {
-                    dest.username.trim().to_string()
-                } else {
-                    format!("{}:{}", dest.username.trim(), resolved_pw)
-                };
-                let escaped = user_val.replace('\\', "\\\\").replace('"', "\\\"");
-                stdin_config = Some(format!("user = \"{escaped}\"\n"));
-                cmd.arg("--config").arg("-");
-            }
-
+            let stdin_config = build_curl_auth_config(dest);
             cmd.arg(&url);
 
-            let output = if let Some(cfg) = stdin_config {
-                use std::io::Write;
-                use std::process::Stdio;
-                let mut child = cmd
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .with_context(|| "failed to invoke `curl` for remote upload")?;
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(cfg.as_bytes());
-                }
-                child
-                    .wait_with_output()
-                    .with_context(|| "wait for `curl` upload")?
-            } else {
-                cmd.output()
-                    .with_context(|| "failed to invoke `curl` for remote upload")?
-            };
+            let output = run_curl_command(cmd, stdin_config)?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 return Err(anyhow!(
@@ -376,6 +469,8 @@ mod tests {
             std::fs::read(dst_dir.join("TRA03167_edit.jpg")).unwrap(),
             b"fake-jpeg-bytes"
         );
+        let probe_msg = test_upload_destination(&dest).unwrap();
+        assert!(probe_msg.contains("Folder writable"));
 
         let mut tracker = UploadedTracker::default();
         assert!(!tracker.is_uploaded("TRA03167_edit.jpg"));
@@ -384,6 +479,8 @@ mod tests {
 
         let reloaded = UploadedTracker::load(&src_dir);
         assert!(reloaded.is_uploaded("TRA03167_edit.jpg"));
+        assert_eq!(reloaded.total_delivered_photos(), 1);
+        assert_eq!(reloaded.recent_records(10).len(), 1);
         assert_eq!(
             reloaded.last_destination("TRA03167_edit.jpg"),
             Some("Agency Hotfolder")

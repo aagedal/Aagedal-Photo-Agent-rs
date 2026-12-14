@@ -9,19 +9,25 @@ use crate::edits::{
     eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
 };
 use crate::export::{
-    ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, WatermarkPosition,
-    check_required_fields, export_single_photo, load_export_presets, resize_label,
-    resolve_export_filename, save_export_presets,
+    ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
+    WatermarkPosition, check_required_fields, export_html_contact_sheet, export_metadata_csv,
+    export_single_photo, load_export_presets, resize_label, resolve_export_filename,
+    save_export_presets,
 };
 use crate::faces::{FaceDatabase, crop_face_avatar, detect_faces_in_image};
 use crate::ingest::{
-    IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, run_ingest_batch,
-    scan_ingest_sources,
+    IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, resolve_ingest_filename,
+    run_ingest_batch, scan_ingest_sources,
 };
 use crate::menu_actions;
 use crate::metadata::{
     ColorLabel, DigitalSourceType, MetadataBundle, PhotoMetadata, TechnicalMeta, read_metadata,
     write_metadata,
+};
+use crate::metadata_tools::{
+    CompiledFindPattern, DateTimeOffset, FindReplaceFields, FindReplaceOptions,
+    apply_date_shift_to_metadata, apply_find_replace_with_pattern, effective_timestamp,
+    preview_find_replace, shift_timestamp_string,
 };
 use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
@@ -39,12 +45,15 @@ use crate::templates::{
     save_keyword_tree, save_templates, save_workspace_settings, toggle_media_topic,
     toggle_structured_keyword,
 };
-use crate::trash::{TrashBatch, move_photo_to_trash, restore_trashed_photo};
+use crate::trash::{
+    DiskTrashedItem, TrashBatch, delete_disk_trashed_item_permanently, empty_folder_trash,
+    list_folder_trash, move_photo_to_trash, restore_disk_trashed_item, restore_trashed_photo,
+};
 use crate::ui::icons;
 use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
 use crate::upload::{
     UploadDestination, UploadProtocol, UploadedTracker, load_upload_destinations,
-    save_upload_destinations, upload_file_to_destination,
+    save_upload_destinations, test_upload_destination, upload_file_to_destination,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -308,10 +317,12 @@ pub enum ActiveDrawer {
     Variables,
     Templates,
     Keywords,
+    MetadataTools,
     Rename,
     Export,
     Ingest,
     Upload,
+    Trash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -378,6 +389,12 @@ pub enum InputFieldId {
     UploadTarget,
     UploadUsername,
     UploadPassword,
+    MetaFindText,
+    MetaReplaceText,
+    ShiftDays,
+    ShiftHours,
+    ShiftMinutes,
+    ShiftSeconds,
     NewVersionName,
     SliderNumeric(SliderParam),
 }
@@ -1673,6 +1690,8 @@ pub struct PhotoApp {
     compare_select_index: Option<usize>,
     compare_candidate_index: Option<usize>,
     trash_undo_stack: Vec<TrashBatch>,
+    folder_trash_items: Vec<DiskTrashedItem>,
+    confirm_empty_trash: bool,
 
     // Caches keyed by path
     thumbnails: HashMap<PathBuf, ThumbnailEntry>,
@@ -1755,8 +1774,25 @@ pub struct PhotoApp {
     upload_target_buf: TextFieldBuffer,
     upload_username_buf: TextFieldBuffer,
     upload_password_buf: TextFieldBuffer,
+    show_upload_password: bool,
+    is_testing_upload: bool,
+    upload_test_result: Option<(bool, String)>,
     uploaded_tracker: UploadedTracker,
     is_uploading: bool,
+
+    // Batch Metadata Tools (Find & Replace + Date/Time Shift)
+    meta_tools_tab: u8,
+    meta_find_buf: TextFieldBuffer,
+    meta_replace_buf: TextFieldBuffer,
+    meta_find_case_sensitive: bool,
+    meta_find_whole_word: bool,
+    meta_find_use_regex: bool,
+    meta_find_all_visible: bool,
+    meta_find_fields: FindReplaceFields,
+    shift_days_buf: TextFieldBuffer,
+    shift_hours_buf: TextFieldBuffer,
+    shift_minutes_buf: TextFieldBuffer,
+    shift_seconds_buf: TextFieldBuffer,
 
     // Visual Similarity state
     fingerprints: HashMap<PathBuf, VisualFingerprint>,
@@ -1917,6 +1953,8 @@ impl PhotoApp {
             compare_select_index: None,
             compare_candidate_index: None,
             trash_undo_stack: Vec::new(),
+            folder_trash_items: Vec::new(),
+            confirm_empty_trash: false,
             thumbnails: HashMap::new(),
             failed_thumbnails: HashSet::new(),
             preview_cache: HashMap::new(),
@@ -1987,10 +2025,25 @@ impl PhotoApp {
             upload_target_buf: TextFieldBuffer::single_line(active_upload.target.clone()),
             upload_username_buf: TextFieldBuffer::single_line(active_upload.username.clone()),
             upload_password_buf: TextFieldBuffer::single_line(active_upload.password.clone()),
+            show_upload_password: false,
+            is_testing_upload: false,
+            upload_test_result: None,
             upload_destinations,
             upload_dest_index: 0,
             uploaded_tracker: UploadedTracker::default(),
             is_uploading: false,
+            meta_tools_tab: 0,
+            meta_find_buf: TextFieldBuffer::single_line(""),
+            meta_replace_buf: TextFieldBuffer::single_line(""),
+            meta_find_case_sensitive: false,
+            meta_find_whole_word: false,
+            meta_find_use_regex: false,
+            meta_find_all_visible: false,
+            meta_find_fields: FindReplaceFields::all(),
+            shift_days_buf: TextFieldBuffer::single_line("0"),
+            shift_hours_buf: TextFieldBuffer::single_line("0"),
+            shift_minutes_buf: TextFieldBuffer::single_line("0"),
+            shift_seconds_buf: TextFieldBuffer::single_line("0"),
             fingerprints: HashMap::new(),
             similarity_ref: None,
             similarity_scores: HashMap::new(),
@@ -2200,6 +2253,8 @@ impl PhotoApp {
         self.locations = list_system_locations();
         self.face_db = FaceDatabase::load(&dir).unwrap_or_else(FaceDatabase::new);
         self.uploaded_tracker = UploadedTracker::load(&dir);
+        self.folder_trash_items = list_folder_trash(&dir);
+        self.confirm_empty_trash = false;
         self.toolbar_popover = ToolbarPopover::None;
 
         match scan_directory(&dir) {
@@ -3728,6 +3783,7 @@ impl PhotoApp {
 
         self.sync_form_from_selection();
         self.refresh_scope_from_selection(window);
+        self.refresh_folder_trash();
         self.status_message = format!("Moved {count} photo(s) to .apa_trash — Cmd/Ctrl+Z to undo");
         cx.notify();
     }
@@ -3777,6 +3833,7 @@ impl PhotoApp {
         }
         self.primary_index = first_restored;
         self.sync_form_from_selection();
+        self.refresh_folder_trash();
 
         // Reload thumbnails for restored photos in background
         let decoder = self.decoder.clone();
@@ -5817,6 +5874,26 @@ impl PhotoApp {
         .detach();
     }
 
+    fn pick_ingest_backup_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Secondary Backup Root (Dual-Copy)".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.ingest_config.backup_root = Some(dir);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn execute_ingest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_ingesting {
             return;
@@ -5896,6 +5973,7 @@ impl PhotoApp {
             self.upload_target_buf.set_value(d.target);
             self.upload_username_buf.set_value(d.username);
             self.upload_password_buf.set_value(d.password);
+            self.upload_test_result = None;
         }
     }
 
@@ -6094,6 +6172,401 @@ impl PhotoApp {
         .detach();
     }
 
+    fn test_active_upload_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_testing_upload {
+            return;
+        }
+        self.sync_upload_from_inputs();
+        save_upload_destinations(&self.upload_destinations);
+        let dest = self.active_upload_destination();
+        self.is_testing_upload = true;
+        self.upload_test_result = None;
+        self.status_message = format!("Testing connection to '{}'...", dest.name);
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { test_upload_destination(&dest) })
+                .await;
+            let _ = this.update_in(cx, |app, _window, cx| {
+                app.is_testing_upload = false;
+                match res {
+                    Ok(msg) => {
+                        app.status_message = msg.clone();
+                        app.upload_test_result = Some((true, msg));
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        app.status_message = msg.clone();
+                        app.upload_test_result = Some((false, msg));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // -------------------------------------------------------------------------
+    // Persistent Folder Trash Manager, Metadata CSV / Contact Sheet & Batch Metadata Tools
+    // -------------------------------------------------------------------------
+
+    fn refresh_folder_trash(&mut self) {
+        self.folder_trash_items = self
+            .current_dir
+            .as_deref()
+            .map(list_folder_trash)
+            .unwrap_or_default();
+        self.confirm_empty_trash = false;
+    }
+
+    fn restore_folder_trash_item(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.current_dir.clone() else {
+            return;
+        };
+        let Some(item) = self.folder_trash_items.get(idx).cloned() else {
+            return;
+        };
+        match restore_disk_trashed_item(&dir, &item) {
+            Ok(_) => {
+                self.status_message = format!("Restored '{}' from folder trash", item.original_name);
+                self.load_directory(dir, window, cx);
+            }
+            Err(err) => {
+                self.status_message = format!("Restore failed: {err}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn restore_all_folder_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.current_dir.clone() else {
+            return;
+        };
+        let items = self.folder_trash_items.clone();
+        if items.is_empty() {
+            return;
+        }
+        let mut ok = 0usize;
+        let mut failed = 0usize;
+        for item in &items {
+            if restore_disk_trashed_item(&dir, item).is_ok() {
+                ok += 1;
+            } else {
+                failed += 1;
+            }
+        }
+        self.load_directory(dir, window, cx);
+        self.status_message = if failed == 0 {
+            format!("Restored all {ok} photo(s) from folder trash")
+        } else {
+            format!("Restored {ok} photo(s), {failed} skipped (name conflict)")
+        };
+        cx.notify();
+    }
+
+    fn delete_folder_trash_item(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(dir) = self.current_dir.clone() else {
+            return;
+        };
+        let Some(item) = self.folder_trash_items.get(idx).cloned() else {
+            return;
+        };
+        match delete_disk_trashed_item_permanently(&dir, &item) {
+            Ok(()) => {
+                self.refresh_folder_trash();
+                self.status_message = format!("Permanently deleted '{}'", item.original_name);
+            }
+            Err(err) => {
+                self.status_message = format!("Delete failed: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn empty_current_folder_trash(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.current_dir.clone() else {
+            return;
+        };
+        match empty_folder_trash(&dir) {
+            Ok(n) => {
+                self.trash_undo_stack.clear();
+                self.refresh_folder_trash();
+                self.status_message = format!("Permanently emptied {n} photo(s) from .apa_trash");
+            }
+            Err(err) => {
+                self.status_message = format!("Empty trash failed: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn collect_report_items(&self) -> Vec<ReportPhotoItem> {
+        let indices: Vec<usize> = if self.selected_indices.len() > 1 {
+            self.selected_indices_in_display_order()
+        } else {
+            self.visible_indices()
+        };
+        indices
+            .into_iter()
+            .filter_map(|idx| self.photos.get(idx))
+            .map(|entry| ReportPhotoItem {
+                path: entry.path.clone(),
+                file_name: entry.file_name.clone(),
+                metadata: self
+                    .metadata_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default(),
+                technical: self
+                    .technical_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default(),
+                edits: self.edits.get(&entry.path).cloned().unwrap_or_default(),
+                uploaded_to: self
+                    .uploaded_tracker
+                    .last_destination(&entry.file_name)
+                    .map(str::to_string),
+            })
+            .collect()
+    }
+
+    fn export_selection_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.collect_report_items();
+        if items.is_empty() {
+            self.status_message = "No photos available to export CSV report".to_string();
+            cx.notify();
+            return;
+        }
+        let parent = self
+            .current_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("."));
+        let folder_slug = parent
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("photos");
+        let suggested = format!("{folder_slug}_metadata.csv");
+        let receiver = cx.prompt_for_new_path(&parent, Some(&suggested));
+
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(out_path))) = receiver.await else {
+                return;
+            };
+            let res = cx
+                .background_executor()
+                .spawn(async move { export_metadata_csv(&out_path, &items).map(|n| (n, out_path)) })
+                .await;
+            let _ = this.update_in(cx, |app, _window, cx| {
+                match res {
+                    Ok((n, p)) => {
+                        app.status_message =
+                            format!("Exported {n} photo metadata rows to {}", p.display());
+                    }
+                    Err(err) => {
+                        app.status_message = format!("CSV export failed: {err}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_selection_contact_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.collect_report_items();
+        if items.is_empty() {
+            self.status_message = "No photos available for Contact Sheet".to_string();
+            cx.notify();
+            return;
+        }
+        let parent = self
+            .current_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("."));
+        let title = parent
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Contact Sheet")
+            .to_string();
+        let suggested = format!("{title}_contact_sheet.html");
+        let receiver = cx.prompt_for_new_path(&parent, Some(&suggested));
+        let decoder = self.decoder.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(out_path))) = receiver.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.activity_text = format!("Building Contact Sheet ({} photos)...", items.len());
+                app.status_message = app.activity_text.clone();
+                cx.notify();
+            });
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    export_html_contact_sheet(&*decoder, &out_path, &title, &items)
+                        .map(|n| (n, out_path))
+                })
+                .await;
+            let _ = this.update_in(cx, |app, _window, cx| {
+                app.activity_text = "Idle".to_string();
+                match res {
+                    Ok((n, p)) => {
+                        app.status_message =
+                            format!("Exported HTML Contact Sheet ({n} photos) to {}", p.display());
+                    }
+                    Err(err) => {
+                        app.status_message = format!("Contact Sheet export failed: {err}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn metadata_tools_target_indices(&self) -> Vec<usize> {
+        if self.meta_find_all_visible {
+            self.visible_indices()
+        } else if !self.selected_indices.is_empty() {
+            self.selected_indices_in_display_order()
+        } else if let Some(p) = self.primary_index {
+            vec![p]
+        } else {
+            self.visible_indices()
+        }
+    }
+
+    fn build_find_replace_options(&self) -> FindReplaceOptions {
+        FindReplaceOptions {
+            find: self.meta_find_buf.value.clone(),
+            replace: self.meta_replace_buf.value.clone(),
+            case_sensitive: self.meta_find_case_sensitive,
+            whole_word: self.meta_find_whole_word,
+            use_regex: self.meta_find_use_regex,
+            fields: self.meta_find_fields,
+        }
+    }
+
+    fn current_date_shift_offset(&self) -> DateTimeOffset {
+        DateTimeOffset {
+            days: self.shift_days_buf.value.trim().parse::<i64>().unwrap_or(0),
+            hours: self.shift_hours_buf.value.trim().parse::<i64>().unwrap_or(0),
+            minutes: self
+                .shift_minutes_buf
+                .value
+                .trim()
+                .parse::<i64>()
+                .unwrap_or(0),
+            seconds: self
+                .shift_seconds_buf
+                .value
+                .trim()
+                .parse::<i64>()
+                .unwrap_or(0),
+        }
+    }
+
+    fn execute_batch_find_replace(&mut self, cx: &mut Context<Self>) {
+        let opts = self.build_find_replace_options();
+        if opts.find.is_empty() {
+            self.status_message = "Enter text to find first".to_string();
+            cx.notify();
+            return;
+        }
+        if !opts.fields.any_selected() {
+            self.status_message = "Select at least one metadata field to search".to_string();
+            cx.notify();
+            return;
+        }
+        let pat = match CompiledFindPattern::compile(&opts) {
+            Ok(p) => p,
+            Err(err) => {
+                self.status_message = err.to_string();
+                cx.notify();
+                return;
+            }
+        };
+
+        let raw_targets = self.metadata_tools_target_indices();
+        let targets = self.expand_with_paired_siblings(&raw_targets);
+        let mut photos_updated = 0usize;
+        let mut total_hits = 0usize;
+
+        for idx in targets {
+            let Some(entry) = self.photos.get(idx) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let mut meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let hits = apply_find_replace_with_pattern(&mut meta, &pat, opts.fields);
+            if hits > 0 {
+                total_hits += hits;
+                photos_updated += 1;
+                self.metadata_map.insert(path.clone(), meta.clone());
+                let edits_opt = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta, edits_opt);
+            }
+        }
+
+        if photos_updated > 0 {
+            self.sync_form_from_selection();
+            self.status_message = format!(
+                "Replaced {total_hits} occurrence(s) across {photos_updated} photo(s)"
+            );
+        } else {
+            self.status_message = format!("No matches found for '{}'", opts.find);
+        }
+        cx.notify();
+    }
+
+    fn execute_batch_date_shift(&mut self, cx: &mut Context<Self>) {
+        let offset = self.current_date_shift_offset();
+        if offset.is_zero() {
+            self.status_message = "Enter a non-zero time offset (days, hours, min, or sec)".to_string();
+            cx.notify();
+            return;
+        }
+        let raw_targets = self.metadata_tools_target_indices();
+        let targets = self.expand_with_paired_siblings(&raw_targets);
+        let mut updated = 0usize;
+
+        for idx in targets {
+            let Some(entry) = self.photos.get(idx) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let mut meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+            if apply_date_shift_to_metadata(&mut meta, &tech, offset).is_some() {
+                updated += 1;
+                self.metadata_map.insert(path.clone(), meta.clone());
+                let edits_opt = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta, edits_opt);
+            }
+        }
+
+        if updated > 0 {
+            self.sync_form_from_selection();
+            self.status_message = format!(
+                "Shifted Date Created by {} across {updated} photo(s)",
+                offset.summary()
+            );
+        } else {
+            self.status_message =
+                "No photos had a parseable Date Created / EXIF Captured timestamp".to_string();
+        }
+        cx.notify();
+    }
+
     // -------------------------------------------------------------------------
     // Input routing & Keyboard shortcuts
     // -------------------------------------------------------------------------
@@ -6162,6 +6635,12 @@ impl PhotoApp {
             InputFieldId::UploadTarget => &mut self.upload_target_buf,
             InputFieldId::UploadUsername => &mut self.upload_username_buf,
             InputFieldId::UploadPassword => &mut self.upload_password_buf,
+            InputFieldId::MetaFindText => &mut self.meta_find_buf,
+            InputFieldId::MetaReplaceText => &mut self.meta_replace_buf,
+            InputFieldId::ShiftDays => &mut self.shift_days_buf,
+            InputFieldId::ShiftHours => &mut self.shift_hours_buf,
+            InputFieldId::ShiftMinutes => &mut self.shift_minutes_buf,
+            InputFieldId::ShiftSeconds => &mut self.shift_seconds_buf,
             InputFieldId::NewVersionName => &mut self.new_version_name_buf,
             InputFieldId::SliderNumeric(_) => &mut self.slider_numeric_buf,
         })
@@ -6193,6 +6672,12 @@ impl PhotoApp {
                 | InputFieldId::UploadTarget
                 | InputFieldId::UploadUsername
                 | InputFieldId::UploadPassword
+                | InputFieldId::MetaFindText
+                | InputFieldId::MetaReplaceText
+                | InputFieldId::ShiftDays
+                | InputFieldId::ShiftHours
+                | InputFieldId::ShiftMinutes
+                | InputFieldId::ShiftSeconds
                 | InputFieldId::NewVersionName
                 | InputFieldId::SliderNumeric(_)
         )
@@ -7071,6 +7556,14 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
+            ShortcutAction::ToggleMetadataToolsDrawer => {
+                self.active_drawer = if self.active_drawer == ActiveDrawer::MetadataTools {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::MetadataTools
+                };
+                cx.notify();
+            }
             ShortcutAction::ToggleRenameDrawer => {
                 self.active_drawer = if self.active_drawer == ActiveDrawer::Rename {
                     ActiveDrawer::None
@@ -7557,6 +8050,15 @@ impl PhotoApp {
                 self.status_message = "Saved upload destination settings".to_string();
                 cx.notify();
             }
+            InputFieldId::MetaFindText | InputFieldId::MetaReplaceText => {
+                self.execute_batch_find_replace(cx);
+            }
+            InputFieldId::ShiftDays
+            | InputFieldId::ShiftHours
+            | InputFieldId::ShiftMinutes
+            | InputFieldId::ShiftSeconds => {
+                self.execute_batch_date_shift(cx);
+            }
             InputFieldId::Search => {
                 self.active_input = None;
                 cx.notify();
@@ -7581,7 +8083,9 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.active_input == Some(id);
-        let masked = id == InputFieldId::UploadPassword;
+        let masked = id == InputFieldId::UploadPassword
+            && !self.show_upload_password
+            && !buf.value.starts_with('$');
         let is_mixed = self.form.is_multi && self.form.mixed.contains(&id) && buf.value.is_empty();
         let is_empty = buf.value.is_empty();
 
@@ -9200,7 +9704,78 @@ impl PhotoApp {
                                     .whitespace_nowrap()
                                     .child(loc.label.clone()),
                             )
-                    })),
+                    }))
+                    // Folder Trash quick entry (persistent across sessions)
+                    .when(self.current_dir.is_some(), |col| {
+                        let trash_count = self.folder_trash_items.len();
+                        let active = self.active_drawer == ActiveDrawer::Trash;
+                        col.child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
+                            .child(
+                                div()
+                                    .id("sidebar-folder-trash")
+                                    .px_1p5()
+                                    .py(px(4.5))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(if active {
+                                        rgb(0x3a2026)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x282126)))
+                                    .text_color(if trash_count > 0 {
+                                        rgb(0xfca5a5)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.refresh_folder_trash();
+                                        app.active_drawer =
+                                            if app.active_drawer == ActiveDrawer::Trash {
+                                                ActiveDrawer::None
+                                            } else {
+                                                ActiveDrawer::Trash
+                                            };
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(icons::icon(
+                                                icons::TRASH,
+                                                12.5,
+                                                if trash_count > 0 {
+                                                    0xf87171
+                                                } else {
+                                                    TEXT_MUTED
+                                                },
+                                            ))
+                                            .child("Folder Trash"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .rounded_full()
+                                            .bg(if trash_count > 0 {
+                                                rgb(0x521d24)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .text_color(if trash_count > 0 {
+                                                rgb(0xfecaca)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .child(format!("{trash_count}")),
+                                    ),
+                            )
+                    }),
             )
             // Collapsible Scopes + Technical EXIF drawer (auto-shown in Edit mode or via toggle)
             .when(show_scopes_panel, |col| {
@@ -10892,6 +11467,40 @@ impl PhotoApp {
                                         }
                                     }))
                                     .child("Caption Desk"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-open-meta-tools")
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(if self.active_drawer == ActiveDrawer::MetadataTools {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(
+                                        if self.active_drawer == ActiveDrawer::MetadataTools {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        },
+                                    )
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer =
+                                            if app.active_drawer == ActiveDrawer::MetadataTools {
+                                                ActiveDrawer::None
+                                            } else {
+                                                ActiveDrawer::MetadataTools
+                                            };
+                                        cx.notify();
+                                    }))
+                                    .child("Find / Time"),
                             )
                             .child(
                                 div()
@@ -18837,6 +19446,59 @@ impl PhotoApp {
                                 format!("Export {} Photo...", self.export_preset.format.label())
                             }),
                     )
+                    // Metadata CSV & HTML Contact Sheet reports
+                    .child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("Reports & Client Proofs"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("btn-export-csv")
+                                    .flex_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.export_selection_csv(window, cx);
+                                    }))
+                                    .child("Metadata CSV..."),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-export-sheet")
+                                    .flex_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.export_selection_contact_sheet(window, cx);
+                                    }))
+                                    .child("Contact Sheet..."),
+                            ),
+                    )
                     .into_any_element()
             }),
             ActiveDrawer::Ingest => Some({
@@ -18862,6 +19524,33 @@ impl PhotoApp {
                 };
                 let src_count = self.ingest_sources.len();
                 let current_tpl = self.ingest_config.template_name.clone();
+                let mounted_cards: Vec<(String, PathBuf, bool)> = self
+                    .locations
+                    .iter()
+                    .filter(|loc| !loc.is_home && loc.path != std::path::Path::new("/"))
+                    .map(|loc| {
+                        let has_dcim = loc.path.join("DCIM").is_dir();
+                        (loc.label.clone(), loc.path.clone(), has_dcim)
+                    })
+                    .collect();
+                let sample_rename_preview: Option<String> =
+                    self.ingest_sources.first().map(|sample_path| {
+                        let b = read_metadata(sample_path);
+                        resolve_ingest_filename(
+                            sample_path,
+                            &preview_cfg.rename_pattern,
+                            preview_cfg.start_sequence,
+                            &b.metadata,
+                            &b.technical,
+                            &self.custom_vars,
+                        )
+                    });
+                let backup_display = self
+                    .ingest_config
+                    .backup_root
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Off (single destination)".to_string());
 
                 div()
                     .id("drawer-ingest")
@@ -18973,7 +19662,60 @@ impl PhotoApp {
                                         "Supports DCIM camera cards & nested RAW/JPEG/JXL folders"
                                             .to_string()
                                     }),
-                            ),
+                            )
+                            .when(!mounted_cards.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .mt(px(2.0))
+                                        .children(mounted_cards.into_iter().enumerate().map(
+                                            |(ci, (label, path, has_dcim))| {
+                                                let active = self.ingest_config.source_dir == path;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("ing-card-{ci}"),
+                                                    )))
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .cursor_pointer()
+                                                    .bg(if active {
+                                                        rgb(0x1f3254)
+                                                    } else if has_dcim {
+                                                        rgb(0x1d3528)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if active {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else if has_dcim {
+                                                        rgb(ACCENT_GREEN)
+                                                    } else {
+                                                        rgb(BORDER_SUBTLE)
+                                                    })
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.set_ingest_source(
+                                                                path.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(if has_dcim {
+                                                        format!("SD: {label}")
+                                                    } else {
+                                                        label
+                                                    })
+                                            },
+                                        )),
+                                )
+                            }),
                     )
                     // Destination root + subfolder template
                     .child(
@@ -19022,6 +19764,89 @@ impl PhotoApp {
                                             .cursor_pointer()
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.pick_ingest_dest(window, cx);
+                                            }))
+                                            .child("Browse..."),
+                                    ),
+                            ),
+                    )
+                    // Secondary Backup Root (Dual-Copy SHA-256 verified)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child("Secondary Backup (Dual-Copy)"),
+                                    )
+                                    .when(self.ingest_config.backup_root.is_some(), |row| {
+                                        row.child(
+                                            div()
+                                                .id("btn-ingest-clear-backup")
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.ingest_config.backup_root = None;
+                                                    cx.notify();
+                                                }))
+                                                .child("Clear"),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(if self.ingest_config.backup_root.is_some() {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_xs()
+                                            .text_color(
+                                                if self.ingest_config.backup_root.is_some() {
+                                                    rgb(0x86efac)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                },
+                                            )
+                                            .child(backup_display),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-ingest-pick-backup")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.pick_ingest_backup_root(window, cx);
                                             }))
                                             .child("Browse..."),
                                     ),
@@ -19084,7 +19909,17 @@ impl PhotoApp {
                                         false,
                                         cx,
                                     ))),
-                            ),
+                            )
+                            .when_some(sample_rename_preview, |col, fname| {
+                                col.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x86efac))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(format!("Sample file: {fname}")),
+                                )
+                            }),
                     )
                     // Options: Mode (Copy/Move), Recursive, Skip duplicates
                     .child(
@@ -19650,9 +20485,32 @@ impl PhotoApp {
                                         .gap_1()
                                         .child(
                                             div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Password / $ENV"),
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .child("Password / $ENV"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-up-pw-vis")
+                                                        .text_xs()
+                                                        .text_color(rgb(ACCENT_BLUE))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.show_upload_password =
+                                                                !app.show_upload_password;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(if self.show_upload_password {
+                                                            "Hide"
+                                                        } else {
+                                                            "Show"
+                                                        }),
+                                                ),
                                         )
                                         .child(self.render_text_box(
                                             InputFieldId::UploadPassword,
@@ -19716,41 +20574,1116 @@ impl PhotoApp {
                                 .child(format!("Editorial check: {}", req_report.summary_line())),
                         )
                     })
-                    // Upload CTA
+                    // Test Connection + Upload CTA
+                    .when_some(self.upload_test_result.clone(), |col, (ok, msg)| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(if ok { rgb(0x163322) } else { rgb(0x3f1d24) })
+                                .border_1()
+                                .border_color(if ok {
+                                    rgb(ACCENT_GREEN)
+                                } else {
+                                    rgb(0xe5484d)
+                                })
+                                .text_xs()
+                                .text_color(if ok {
+                                    rgb(0x86efac)
+                                } else {
+                                    rgb(0xfecaca)
+                                })
+                                .child(msg),
+                        )
+                    })
                     .child(
                         div()
-                            .id("btn-exec-upload")
                             .mt_1()
-                            .py_2()
-                            .rounded_sm()
-                            .bg(if sel_count > 0 && !self.is_uploading {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(if sel_count > 0 && !self.is_uploading {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(TEXT_MUTED)
-                            })
                             .flex()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.execute_upload_selection(window, cx);
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("btn-test-upload")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.test_active_upload_connection(window, cx);
+                                    }))
+                                    .child(if self.is_testing_upload {
+                                        "Testing..."
+                                    } else {
+                                        "Test"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-exec-upload")
+                                    .flex_1()
+                                    .py_2()
+                                    .rounded_sm()
+                                    .bg(if sel_count > 0 && !self.is_uploading {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if sel_count > 0 && !self.is_uploading {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.execute_upload_selection(window, cx);
+                                    }))
+                                    .child(if self.is_uploading {
+                                        "Uploading...".to_string()
+                                    } else if sel_count > 1 {
+                                        format!("Upload {sel_count} Selected Photos")
+                                    } else if sel_count == 1 {
+                                        "Upload Selected Photo".to_string()
+                                    } else {
+                                        "Select Photos to Upload".to_string()
+                                    }),
+                            ),
+                    )
+                    // Recent Delivery History for current folder
+                    .when(self.uploaded_tracker.total_delivered_photos() > 0, |col| {
+                        let recent = self.uploaded_tracker.recent_records(8);
+                        let delivered_count = self.uploaded_tracker.total_delivered_photos();
+                        col.child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!(
+                                                "Delivered in Folder ({delivered_count})"
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-clear-upload-log")
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.uploaded_tracker.clear();
+                                                if let Some(ref dir) = app.current_dir {
+                                                    let _ = app.uploaded_tracker.save(dir);
+                                                }
+                                                app.status_message =
+                                                    "Cleared upload delivery badges for folder"
+                                                        .to_string();
+                                                cx.notify();
+                                            }))
+                                            .child("Clear Badges"),
+                                    ),
+                            )
+                            .children(recent.into_iter().map(|(photo_name, rec)| {
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_SURFACE))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(photo_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!(
+                                                "✓ {} · {}",
+                                                rec.destination, rec.uploaded_at
+                                            )),
+                                    )
                             }))
-                            .child(if self.is_uploading {
-                                "Uploading...".to_string()
-                            } else if sel_count > 1 {
-                                format!("Upload {sel_count} Selected Photos")
-                            } else if sel_count == 1 {
-                                "Upload Selected Photo".to_string()
+                    })
+                    .into_any_element()
+            }),
+            ActiveDrawer::MetadataTools => Some({
+                let target_indices = self.metadata_tools_target_indices();
+                let target_count = target_indices.len();
+                let sel_count = self
+                    .selected_indices
+                    .len()
+                    .max(usize::from(self.primary_index.is_some()));
+                let vis_count = self.visible_indices().len();
+
+                // Live Find & Replace preview
+                let fr_opts = self.build_find_replace_options();
+                let fr_preview_res: Result<(usize, usize, Vec<_>), String> =
+                    if self.meta_tools_tab == 0 && !fr_opts.find.is_empty() {
+                        let empty_meta = PhotoMetadata::default();
+                        let rows: Vec<(&str, &PhotoMetadata)> = target_indices
+                            .iter()
+                            .filter_map(|&idx| self.photos.get(idx))
+                            .map(|e| {
+                                let m = self.metadata_map.get(&e.path).unwrap_or(&empty_meta);
+                                (e.file_name.as_str(), m)
+                            })
+                            .collect();
+                        preview_find_replace(rows, &fr_opts, 6).map_err(|e| e.to_string())
+                    } else {
+                        Ok((0, 0, Vec::new()))
+                    };
+
+                // Live Date / Time Shift preview
+                let shift_offset = self.current_date_shift_offset();
+                let shift_previews: Vec<(String, String, String)> = if self.meta_tools_tab == 1 {
+                    let empty_meta = PhotoMetadata::default();
+                    let empty_tech = TechnicalMeta::default();
+                    target_indices
+                        .iter()
+                        .take(5)
+                        .filter_map(|&idx| self.photos.get(idx))
+                        .filter_map(|e| {
+                            let m = self.metadata_map.get(&e.path).unwrap_or(&empty_meta);
+                            let t = self.technical_map.get(&e.path).unwrap_or(&empty_tech);
+                            let before = effective_timestamp(m, t)?;
+                            let after = if shift_offset.is_zero() {
+                                before.to_string()
                             } else {
-                                "Select Photos to Upload".to_string()
+                                shift_timestamp_string(before, shift_offset)?
+                            };
+                            Some((e.file_name.clone(), before.to_string(), after))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+                let field_toggle = |id: &'static str,
+                                    label: &'static str,
+                                    active: bool,
+                                    on_toggle: fn(&mut FindReplaceFields),
+                                    cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded_sm()
+                        .text_xs()
+                        .cursor_pointer()
+                        .bg(if active {
+                            rgb(0x1f3254)
+                        } else {
+                            rgb(BG_CARD)
+                        })
+                        .border_1()
+                        .border_color(if active {
+                            rgb(ACCENT_BLUE)
+                        } else {
+                            rgb(BORDER_SUBTLE)
+                        })
+                        .text_color(if active {
+                            rgb(TEXT_PRIMARY)
+                        } else {
+                            rgb(TEXT_MUTED)
+                        })
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            on_toggle(&mut app.meta_find_fields);
+                            cx.notify();
+                        }))
+                        .child(label)
+                };
+
+                let shift_preset = |id: &'static str,
+                                    label: &'static str,
+                                    d: i64,
+                                    h: i64,
+                                    m: i64,
+                                    s: i64,
+                                    cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded_sm()
+                        .bg(rgb(BG_CARD))
+                        .border_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .hover(|st| st.bg(rgb(BG_CARD_HOVER)))
+                        .text_xs()
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.shift_days_buf.set_value(d.to_string());
+                            app.shift_hours_buf.set_value(h.to_string());
+                            app.shift_minutes_buf.set_value(m.to_string());
+                            app.shift_seconds_buf.set_value(s.to_string());
+                            cx.notify();
+                        }))
+                        .child(label)
+                };
+
+                div()
+                    .id("drawer-meta-tools")
+                    .w(px(344.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_l_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("Batch Metadata Tools"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-close-meta-tools")
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer = ActiveDrawer::None;
+                                        cx.notify();
+                                    }))
+                                    .child("Close"),
+                            ),
+                    )
+                    // Tab bar: Find & Replace | Shift Date / Time
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("mt-tab-find")
+                                    .flex_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if self.meta_tools_tab == 0 {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.meta_tools_tab == 0 {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.meta_tools_tab = 0;
+                                        cx.notify();
+                                    }))
+                                    .child("Find & Replace"),
+                            )
+                            .child(
+                                div()
+                                    .id("mt-tab-time")
+                                    .flex_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if self.meta_tools_tab == 1 {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.meta_tools_tab == 1 {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.meta_tools_tab = 1;
+                                        cx.notify();
+                                    }))
+                                    .child("Shift Date / Time"),
+                            ),
+                    )
+                    // Scope toggle: Selected vs All Visible
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("mt-scope-sel")
+                                    .flex_1()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if !self.meta_find_all_visible {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if !self.meta_find_all_visible {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.meta_find_all_visible = false;
+                                        cx.notify();
+                                    }))
+                                    .child(format!("Selected ({sel_count})")),
+                            )
+                            .child(
+                                div()
+                                    .id("mt-scope-all")
+                                    .flex_1()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if self.meta_find_all_visible {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.meta_find_all_visible {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.meta_find_all_visible = true;
+                                        cx.notify();
+                                    }))
+                                    .child(format!("All Visible ({vis_count})")),
+                            ),
+                    )
+                    .when(self.meta_tools_tab == 0, |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Find"))
+                                .child(self.render_text_box(
+                                    InputFieldId::MetaFindText,
+                                    &self.meta_find_buf,
+                                    "Text or regex to find...",
+                                    false,
+                                    cx,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Replace With"),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::MetaReplaceText,
+                                    &self.meta_replace_buf,
+                                    "Replacement text...",
+                                    false,
+                                    cx,
+                                )),
+                        )
+                        // Match option pills
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id("mt-opt-case")
+                                        .flex_1()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if self.meta_find_case_sensitive {
+                                            rgb(0x1f3254)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if self.meta_find_case_sensitive {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.meta_find_case_sensitive =
+                                                !app.meta_find_case_sensitive;
+                                            cx.notify();
+                                        }))
+                                        .child("Aa Case"),
+                                )
+                                .child(
+                                    div()
+                                        .id("mt-opt-word")
+                                        .flex_1()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if self.meta_find_whole_word {
+                                            rgb(0x1f3254)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if self.meta_find_whole_word {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.meta_find_whole_word = !app.meta_find_whole_word;
+                                            cx.notify();
+                                        }))
+                                        .child("Whole Word"),
+                                )
+                                .child(
+                                    div()
+                                        .id("mt-opt-regex")
+                                        .flex_1()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if self.meta_find_use_regex {
+                                            rgb(0x1f3254)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if self.meta_find_use_regex {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.meta_find_use_regex = !app.meta_find_use_regex;
+                                            cx.notify();
+                                        }))
+                                        .child(".* Regex"),
+                                ),
+                        )
+                        // Target metadata fields
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("Fields to Search"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("mt-fields-all")
+                                                .text_xs()
+                                                .text_color(rgb(ACCENT_BLUE))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.meta_find_fields = FindReplaceFields::all();
+                                                    cx.notify();
+                                                }))
+                                                .child("All"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .child(field_toggle(
+                                            "mt-f-hl",
+                                            "Headline",
+                                            self.meta_find_fields.headline,
+                                            |f| f.headline = !f.headline,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-ti",
+                                            "Title",
+                                            self.meta_find_fields.title,
+                                            |f| f.title = !f.title,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-de",
+                                            "Caption",
+                                            self.meta_find_fields.description,
+                                            |f| f.description = !f.description,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-kw",
+                                            "Keywords",
+                                            self.meta_find_fields.keywords,
+                                            |f| f.keywords = !f.keywords,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-pe",
+                                            "People",
+                                            self.meta_find_fields.person_shown,
+                                            |f| f.person_shown = !f.person_shown,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-ev",
+                                            "Event",
+                                            self.meta_find_fields.event,
+                                            |f| f.event = !f.event,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-lo",
+                                            "Location",
+                                            self.meta_find_fields.location,
+                                            |f| f.location = !f.location,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-cr",
+                                            "Credits",
+                                            self.meta_find_fields.credits_and_rights,
+                                            |f| f.credits_and_rights = !f.credits_and_rights,
+                                            cx,
+                                        ))
+                                        .child(field_toggle(
+                                            "mt-f-in",
+                                            "Instructions",
+                                            self.meta_find_fields.instructions,
+                                            |f| f.instructions = !f.instructions,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                        // Live Match Preview
+                        .child(match fr_preview_res {
+                            Err(err) => div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x3f1d24))
+                                .border_1()
+                                .border_color(rgb(0xe5484d))
+                                .text_xs()
+                                .text_color(rgb(0xfecaca))
+                                .child(err)
+                                .into_any_element(),
+                            Ok((photos_hit, total_hits, samples)) => div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(if total_hits > 0 {
+                                            rgb(0x86efac)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .child(if self.meta_find_buf.value.is_empty() {
+                                            format!("Ready to search across {target_count} photo(s)")
+                                        } else if total_hits > 0 {
+                                            format!(
+                                                "{total_hits} match(es) in {photos_hit} of {target_count} photo(s)"
+                                            )
+                                        } else {
+                                            format!("No matches across {target_count} photo(s)")
+                                        }),
+                                )
+                                .children(samples.into_iter().map(|s| {
+                                    div()
+                                        .p_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_SURFACE))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(format!(
+                                                    "{} · {} ({}×)",
+                                                    s.file_name, s.field_label, s.replacements
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(rgb(0xfca5a5))
+                                                .child(format!("− {}", s.before)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(rgb(0x86efac))
+                                                .child(format!("+ {}", s.after)),
+                                        )
+                                }))
+                                .child(
+                                    div()
+                                        .id("btn-exec-find-replace")
+                                        .mt_1()
+                                        .py_2()
+                                        .rounded_sm()
+                                        .bg(if total_hits > 0 {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(if total_hits > 0 {
+                                            rgb(0xffffff)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.execute_batch_find_replace(cx);
+                                        }))
+                                        .child(if total_hits > 0 {
+                                            format!("Replace {total_hits} Match(es) & Save XMP")
+                                        } else {
+                                            "Replace Matches".to_string()
+                                        }),
+                                )
+                                .into_any_element(),
+                        })
+                    })
+                    .when(self.meta_tools_tab == 1, |col| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Sync camera body clocks or adjust timezones across selected photos. Writes updated Date Created to IPTC + XMP."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Days"))
+                                        .child(self.render_text_box(
+                                            InputFieldId::ShiftDays,
+                                            &self.shift_days_buf,
+                                            "0",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Hours"))
+                                        .child(self.render_text_box(
+                                            InputFieldId::ShiftHours,
+                                            &self.shift_hours_buf,
+                                            "0",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Min"))
+                                        .child(self.render_text_box(
+                                            InputFieldId::ShiftMinutes,
+                                            &self.shift_minutes_buf,
+                                            "0",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Sec"))
+                                        .child(self.render_text_box(
+                                            InputFieldId::ShiftSeconds,
+                                            &self.shift_seconds_buf,
+                                            "0",
+                                            false,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                        // Quick presets
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(shift_preset("sh-m1d", "-1d", -1, 0, 0, 0, cx))
+                                .child(shift_preset("sh-m1h", "-1h", 0, -1, 0, 0, cx))
+                                .child(shift_preset("sh-p1h", "+1h", 0, 1, 0, 0, cx))
+                                .child(shift_preset("sh-p1d", "+1d", 1, 0, 0, 0, cx))
+                                .child(shift_preset("sh-zero", "Reset", 0, 0, 0, 0, cx)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x93c5fd))
+                                .child(format!("Delta: {}", shift_offset.summary())),
+                        )
+                        // Before -> After timestamp preview
+                        .children(shift_previews.into_iter().map(|(fname, before, after)| {
+                            div()
+                                .p_1p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0))
+                                .text_xs()
+                                .child(div().text_color(rgb(TEXT_PRIMARY)).child(fname))
+                                .child(div().text_color(rgb(TEXT_MUTED)).child(format!("Now: {before}")))
+                                .child(div().text_color(rgb(0x86efac)).child(format!("New: {after}")))
+                        }))
+                        .child(
+                            div()
+                                .id("btn-exec-date-shift")
+                                .mt_1()
+                                .py_2()
+                                .rounded_sm()
+                                .bg(if !shift_offset.is_zero() && target_count > 0 {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(if !shift_offset.is_zero() && target_count > 0 {
+                                    rgb(0xffffff)
+                                } else {
+                                    rgb(TEXT_MUTED)
+                                })
+                                .flex()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.execute_batch_date_shift(cx);
+                                }))
+                                .child(format!("Shift Date on {target_count} Photo(s)")),
+                        )
+                    })
+                    .into_any_element()
+            }),
+            ActiveDrawer::Trash => Some({
+                let items = self.folder_trash_items.clone();
+                let total_bytes: u64 = items.iter().map(|i| i.file_size_bytes).sum();
+                let size_summary = if total_bytes >= 1024 * 1024 {
+                    format!("{:.1} MB", total_bytes as f64 / (1024.0 * 1024.0))
+                } else {
+                    format!("{} KB", total_bytes / 1024)
+                };
+
+                div()
+                    .id("drawer-trash")
+                    .w(px(336.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_l_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::TRASH, 14.0, 0xf87171))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!("Folder Trash ({})", items.len())),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-close-trash")
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.confirm_empty_trash = false;
+                                        app.active_drawer = ActiveDrawer::None;
+                                        cx.notify();
+                                    }))
+                                    .child("Close"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(if items.is_empty() {
+                                "No trashed photos in this folder's .apa_trash/ directory."
+                                    .to_string()
+                            } else {
+                                format!(
+                                    "{} item(s) · {size_summary} in .apa_trash/ (sidecars restored automatically)",
+                                    items.len()
+                                )
                             }),
                     )
+                    .when(!items.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("btn-trash-restore-all")
+                                        .flex_1()
+                                        .py_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(0x1f3254))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.restore_all_folder_trash(window, cx);
+                                        }))
+                                        .child("Restore All"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-trash-empty")
+                                        .flex_1()
+                                        .py_1p5()
+                                        .rounded_sm()
+                                        .bg(if self.confirm_empty_trash {
+                                            rgb(0x991b1b)
+                                        } else {
+                                            rgb(0x3f1d24)
+                                        })
+                                        .border_1()
+                                        .border_color(rgb(0xe5484d))
+                                        .text_xs()
+                                        .font_weight(if self.confirm_empty_trash {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(0xfecaca))
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            if app.confirm_empty_trash {
+                                                app.empty_current_folder_trash(cx);
+                                            } else {
+                                                app.confirm_empty_trash = true;
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(if self.confirm_empty_trash {
+                                            "Click Again to Delete All"
+                                        } else {
+                                            "Empty Trash"
+                                        }),
+                                ),
+                        )
+                    })
+                    .children(items.into_iter().enumerate().map(|(i, item)| {
+                        let sz = if item.file_size_bytes >= 1024 * 1024 {
+                            format!("{:.1} MB", item.file_size_bytes as f64 / (1024.0 * 1024.0))
+                        } else {
+                            format!("{} KB", item.file_size_bytes / 1024)
+                        };
+                        let sc_badge = if item.sidecars.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · +{} sidecar", item.sidecars.len())
+                        };
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(rgb(BG_SURFACE))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(item.original_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!("{sz}{sc_badge}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "trash-res-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.restore_folder_trash_item(i, window, cx);
+                                            }))
+                                            .child("Restore"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "trash-del-{i}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(0x4c1d24)))
+                                            .text_xs()
+                                            .text_color(rgb(0xfca5a5))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.delete_folder_trash_item(i, cx);
+                                            }))
+                                            .child("×"),
+                                    ),
+                            )
+                    }))
                     .into_any_element()
             }),
         }
@@ -20577,6 +22510,16 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::QuickExport, window, cx| {
                 app.export_selected_photo(window, cx);
             }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ExportMetadataCsv, window, cx| {
+                    app.export_selection_csv(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ExportContactSheet, window, cx| {
+                    app.export_selection_contact_sheet(window, cx);
+                }),
+            )
             .on_action(cx.listener(|app, _: &menu_actions::ToggleUpload, _, cx| {
                 app.active_drawer = if app.active_drawer == ActiveDrawer::Upload {
                     ActiveDrawer::None
@@ -20595,6 +22538,15 @@ impl Render for PhotoApp {
             }))
             .on_action(cx.listener(|app, _: &menu_actions::MoveToTrash, window, cx| {
                 app.trash_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTrash, _, cx| {
+                app.refresh_folder_trash();
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Trash {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Trash
+                };
+                cx.notify();
             }))
             .on_action(cx.listener(|app, _: &menu_actions::Undo, window, cx| {
                 if app.mode == ViewMode::Edit {
@@ -20823,6 +22775,16 @@ impl Render for PhotoApp {
                 };
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ToggleMetadataTools, _, cx| {
+                    app.active_drawer = if app.active_drawer == ActiveDrawer::MetadataTools {
+                        ActiveDrawer::None
+                    } else {
+                        ActiveDrawer::MetadataTools
+                    };
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(|app, _: &menu_actions::ScanFaces, window, cx| {
                 app.show_face_bar = true;
                 app.scan_faces_in_folder(window, cx);

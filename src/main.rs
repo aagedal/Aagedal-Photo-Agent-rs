@@ -5,6 +5,7 @@ mod export;
 mod faces;
 mod ingest;
 mod metadata;
+mod metadata_tools;
 mod rename;
 mod shortcuts;
 mod similarity;
@@ -33,8 +34,11 @@ pub mod menu_actions {
             ToggleIngest,
             ToggleExport,
             QuickExport,
+            ExportMetadataCsv,
+            ExportContactSheet,
             ToggleUpload,
             ToggleRename,
+            ToggleTrash,
             MoveToTrash,
             Undo,
             Redo,
@@ -85,6 +89,7 @@ pub mod menu_actions {
             ToggleVariables,
             ToggleTemplates,
             ToggleKeywords,
+            ToggleMetadataTools,
             ScanFaces,
             ApplyFaces,
             ShowShortcuts,
@@ -113,8 +118,11 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Batch Rename...", ToggleRename),
             MenuItem::action("Export Studio...", ToggleExport),
             MenuItem::action("Quick Export Selection", QuickExport),
+            MenuItem::action("Export Metadata CSV...", ExportMetadataCsv),
+            MenuItem::action("Export HTML Contact Sheet...", ExportContactSheet),
             MenuItem::separator(),
             MenuItem::action("Move to Trash", MoveToTrash),
+            MenuItem::action("Manage Folder Trash...", ToggleTrash),
         ]),
         Menu::new("Edit").items([
             MenuItem::action("Undo", Undo),
@@ -180,6 +188,7 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Variables { }...", ToggleVariables),
             MenuItem::action("Metadata Templates...", ToggleTemplates),
             MenuItem::action("Structured Keywords & IPTC Topics...", ToggleKeywords),
+            MenuItem::action("Batch Find & Replace / Shift Time...", ToggleMetadataTools),
             MenuItem::separator(),
             MenuItem::action("Scan Faces in Folder", ScanFaces),
             MenuItem::action("Apply Named Faces (L→R)", ApplyFaces),

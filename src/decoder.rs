@@ -839,7 +839,39 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
             if let Ok(rd) = std::fs::read_dir(mount_root) {
                 for entry in rd.flatten() {
                     let p = entry.path();
-                    if p.is_dir() {
+                    if !p.is_dir() {
+                        continue;
+                    }
+                    // On Linux desktops (udisks2), removable cards mount at `/run/media/$USER/<LABEL>`
+                    // or `/media/$USER/<LABEL>`. Expand the user directory one level when it holds
+                    // mounted volumes rather than showing the parent username folder.
+                    let mut expanded_children = Vec::new();
+                    if (mount_root == "/run/media" || mount_root == "/media")
+                        && !p.join("DCIM").is_dir()
+                        && let Ok(sub_rd) = std::fs::read_dir(&p)
+                    {
+                        for sub in sub_rd.flatten() {
+                            let sp = sub.path();
+                            if sp.is_dir() {
+                                expanded_children.push(sp);
+                            }
+                        }
+                    }
+                    if !expanded_children.is_empty() {
+                        expanded_children.sort();
+                        for sp in expanded_children {
+                            let label = sp
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("Drive")
+                                .to_string();
+                            locs.push(SystemLocation {
+                                label,
+                                path: sp,
+                                is_home: false,
+                            });
+                        }
+                    } else {
                         let label = p
                             .file_name()
                             .and_then(|s| s.to_str())

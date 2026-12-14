@@ -79,8 +79,8 @@ impl FaceDatabase {
     }
 
     /// Rename a cluster; if another non-ignored cluster already has that exact name,
-    /// automatically merge them into one person identity.
-    pub fn rename_cluster(&mut self, cluster_id: u64, raw_name: &str) {
+    /// automatically merge them into one person identity. Returns the surviving `cluster_id`.
+    pub fn rename_cluster(&mut self, cluster_id: u64, raw_name: &str) -> u64 {
         let trimmed = raw_name.trim();
         let new_name = if trimmed.is_empty() {
             None
@@ -94,6 +94,7 @@ impl FaceDatabase {
                 .iter()
                 .find(|c| {
                     c.id != cluster_id
+                        && !c.ignored
                         && c.name
                             .as_deref()
                             .map(|n| n.eq_ignore_ascii_case(target_name))
@@ -102,12 +103,100 @@ impl FaceDatabase {
                 .map(|c| c.id)
         {
             self.merge_clusters(cluster_id, existing_id);
-            return;
+            return existing_id;
         }
 
         if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == cluster_id) {
             cluster.name = new_name;
         }
+        cluster_id
+    }
+
+    /// Manually add a face bounding box on `photo_name` (and optionally attach it to a named person).
+    /// Returns the cluster ID of the created/matched cluster.
+    pub fn add_manual_face(
+        &mut self,
+        photo_name: String,
+        bbox: FaceBox,
+        person_name: Option<&str>,
+    ) -> u64 {
+        let next_face_id = self.detections.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        let trimmed_name = person_name.map(str::trim).filter(|s| !s.is_empty());
+
+        let cluster_id = if let Some(name) = trimmed_name
+            && let Some(existing) = self.clusters.iter_mut().find(|c| {
+                !c.ignored
+                    && c.name
+                        .as_deref()
+                        .map(|n| n.eq_ignore_ascii_case(name))
+                        .unwrap_or(false)
+            }) {
+            existing.face_ids.push(next_face_id);
+            existing.id
+        } else {
+            let cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+            self.clusters.push(FaceCluster {
+                id: cid,
+                name: trimmed_name.map(str::to_string),
+                face_ids: vec![next_face_id],
+                ignored: false,
+            });
+            cid
+        };
+
+        self.detections.push(FaceDetection {
+            id: next_face_id,
+            photo_name,
+            bbox,
+            confidence: 1.0,
+            cluster_id,
+            embedding: Vec::new(),
+        });
+        cluster_id
+    }
+
+    /// Remove a single face detection (e.g. false positive) and prune its cluster if empty.
+    pub fn delete_detection(&mut self, face_id: u64) -> bool {
+        let Some(pos) = self.detections.iter().position(|d| d.id == face_id) else {
+            return false;
+        };
+        let det = self.detections.remove(pos);
+        if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == det.cluster_id) {
+            cluster.face_ids.retain(|&id| id != face_id);
+        }
+        self.clusters.retain(|c| !c.face_ids.is_empty());
+        true
+    }
+
+    /// Split a misclustered detection out into a brand-new unnamed cluster.
+    pub fn split_detection_to_new_cluster(&mut self, face_id: u64) -> Option<u64> {
+        let det_idx = self.detections.iter().position(|d| d.id == face_id)?;
+        let old_cid = self.detections[det_idx].cluster_id;
+        let new_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        if let Some(old) = self.clusters.iter_mut().find(|c| c.id == old_cid) {
+            old.face_ids.retain(|&id| id != face_id);
+        }
+        self.detections[det_idx].cluster_id = new_cid;
+        self.clusters.push(FaceCluster {
+            id: new_cid,
+            name: None,
+            face_ids: vec![face_id],
+            ignored: false,
+        });
+        self.clusters.retain(|c| !c.face_ids.is_empty());
+        Some(new_cid)
+    }
+
+    /// Update stored `photo_name` keys after a Batch Rename so face boxes stay attached.
+    pub fn rename_photo_references(&mut self, old_name: &str, new_name: &str) -> bool {
+        let mut changed = false;
+        for det in &mut self.detections {
+            if det.photo_name == old_name {
+                det.photo_name = new_name.to_string();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Merge `source_id` into `target_id`.
@@ -683,5 +772,62 @@ mod tests {
         // In group.jpg, Anna is at x=0.15 (left) and Jonathan is at x=0.65 (right)
         let ordered = db.named_persons_left_to_right("group.jpg");
         assert_eq!(ordered, vec!["Anna Berg", "Jonathan Holm"]);
+    }
+
+    #[test]
+    fn manual_face_split_delete_and_ignored_rename_work() {
+        let mut db = FaceDatabase::default();
+        let cid1 = db.add_manual_face(
+            "img01.jpg".to_string(),
+            FaceBox {
+                x: 0.1,
+                y: 0.2,
+                w: 0.2,
+                h: 0.2,
+            },
+            Some("Alice"),
+        );
+        let cid2 = db.add_manual_face(
+            "img01.jpg".to_string(),
+            FaceBox {
+                x: 0.6,
+                y: 0.2,
+                w: 0.2,
+                h: 0.2,
+            },
+            Some("Alice"),
+        );
+        assert_eq!(cid1, cid2);
+        assert_eq!(db.detections.len(), 2);
+
+        // Split the second detection into its own cluster
+        let second_face_id = db.detections[1].id;
+        let split_cid = db
+            .split_detection_to_new_cluster(second_face_id)
+            .expect("split should succeed");
+        assert_ne!(split_cid, cid1);
+
+        // Ignore an old cluster named "Bob" and verify renaming split_cid to "Bob" doesn't merge into ignored
+        let ignored_cid = db.add_manual_face(
+            "img02.jpg".to_string(),
+            FaceBox {
+                x: 0.2,
+                y: 0.2,
+                w: 0.2,
+                h: 0.2,
+            },
+            Some("Bob"),
+        );
+        db.set_ignored(ignored_cid, true);
+        let surviving = db.rename_cluster(split_cid, "Bob");
+        assert_eq!(surviving, split_cid);
+        assert_eq!(
+            db.named_persons_left_to_right("img01.jpg"),
+            vec!["Alice", "Bob"]
+        );
+
+        // Delete the first detection
+        assert!(db.delete_detection(db.detections[0].id));
+        assert_eq!(db.named_persons_left_to_right("img01.jpg"), vec!["Bob"]);
     }
 }

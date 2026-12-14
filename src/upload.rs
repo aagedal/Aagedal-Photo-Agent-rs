@@ -187,6 +187,15 @@ impl UploadedTracker {
             .and_then(|v| v.last())
             .map(|r| r.destination.as_str())
     }
+
+    pub fn rename_photo_references(&mut self, old_name: &str, new_name: &str) -> bool {
+        if let Some(recs) = self.records.remove(old_name) {
+            self.records.insert(new_name.to_string(), recs);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// Upload a prepared local file to the configured destination.
@@ -210,23 +219,43 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
             std::fs::create_dir_all(&dest_dir)
                 .with_context(|| format!("create upload folder {}", dest_dir.display()))?;
             let out_path = dest_dir.join(file_name);
-            std::fs::copy(file_path, &out_path).with_context(|| {
-                format!("copy {} -> {}", file_path.display(), out_path.display())
+            // Atomic temp+rename so hotfolder watchers never ingest partial files
+            let tmp_path = dest_dir.join(format!(
+                ".{file_name}.apa_upload_{}",
+                std::process::id()
+            ));
+            std::fs::copy(file_path, &tmp_path).with_context(|| {
+                format!("copy {} -> {}", file_path.display(), tmp_path.display())
+            })?;
+            std::fs::rename(&tmp_path, &out_path).with_context(|| {
+                format!("finalize {} -> {}", tmp_path.display(), out_path.display())
             })?;
             Ok(out_path.display().to_string())
         }
         UploadProtocol::Ftp | UploadProtocol::Ftps | UploadProtocol::Sftp => {
+            let explicit_ftps = dest.protocol == UploadProtocol::Ftps
+                && !target.to_ascii_lowercase().starts_with("ftps://");
             let clean_target = target
                 .trim_start_matches("ftp://")
                 .trim_start_matches("ftps://")
                 .trim_start_matches("sftp://")
                 .trim_end_matches('/');
-            let url = format!("{}://{clean_target}/{file_name}", dest.protocol.scheme());
+            // Standard wire-agency FTPS uses explicit TLS (`ftp://` + `--ssl-reqd` on port 21),
+            // while `ftps://` prefix forces implicit TLS (port 990).
+            let scheme = if explicit_ftps {
+                "ftp"
+            } else {
+                dest.protocol.scheme()
+            };
+            let encoded_name = percent_encode_path_segment(file_name);
+            let url = format!("{scheme}://{clean_target}/{encoded_name}");
 
             let mut cmd = Command::new("curl");
             cmd.arg("--silent")
                 .arg("--show-error")
                 .arg("--fail")
+                .arg("--connect-timeout")
+                .arg("20")
                 .arg("--ftp-create-dirs")
                 .arg("-T")
                 .arg(file_path);
@@ -235,25 +264,45 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
                 cmd.arg("--ssl-reqd");
             }
 
+            // Pass credentials via stdin `--config -` instead of `-u user:pass` argv so passwords never leak in `ps`
+            let mut stdin_config: Option<String> = None;
             if !dest.username.trim().is_empty() {
                 let resolved_pw = if let Some(env_name) = dest.password.strip_prefix('$') {
                     std::env::var(env_name).unwrap_or_default()
                 } else {
                     dest.password.clone()
                 };
-                if resolved_pw.is_empty() {
-                    cmd.arg("-u").arg(dest.username.trim());
+                let user_val = if resolved_pw.is_empty() {
+                    dest.username.trim().to_string()
                 } else {
-                    cmd.arg("-u")
-                        .arg(format!("{}:{}", dest.username.trim(), resolved_pw));
-                }
+                    format!("{}:{}", dest.username.trim(), resolved_pw)
+                };
+                let escaped = user_val.replace('\\', "\\\\").replace('"', "\\\"");
+                stdin_config = Some(format!("user = \"{escaped}\"\n"));
+                cmd.arg("--config").arg("-");
             }
 
             cmd.arg(&url);
 
-            let output = cmd
-                .output()
-                .with_context(|| "failed to invoke `curl` for remote upload")?;
+            let output = if let Some(cfg) = stdin_config {
+                use std::io::Write;
+                use std::process::Stdio;
+                let mut child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .with_context(|| "failed to invoke `curl` for remote upload")?;
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(cfg.as_bytes());
+                }
+                child
+                    .wait_with_output()
+                    .with_context(|| "wait for `curl` upload")?
+            } else {
+                cmd.output()
+                    .with_context(|| "failed to invoke `curl` for remote upload")?
+            };
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 return Err(anyhow!(
@@ -269,6 +318,18 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
             Ok(url)
         }
     }
+}
+
+fn percent_encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn expand_tilde(path: &str) -> PathBuf {

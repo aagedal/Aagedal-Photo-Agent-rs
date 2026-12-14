@@ -72,8 +72,16 @@ pub fn move_photo_to_trash(
 }
 
 /// Restore a previously trashed photo and its sidecars back to their original paths.
+/// Avoids silently overwriting an existing file at the destination.
 pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
     if item.trash_path.exists() {
+        if item.entry.path.exists() {
+            return Err(anyhow::anyhow!(
+                "Cannot restore {}: a file already exists at {}",
+                item.entry.file_name,
+                item.entry.path.display()
+            ));
+        }
         std::fs::rename(&item.trash_path, &item.entry.path).with_context(|| {
             format!(
                 "restore {} -> {}",
@@ -83,7 +91,7 @@ pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
         })?;
     }
     for (orig, trashed) in &item.sidecars {
-        if trashed.exists() {
+        if trashed.exists() && !orig.exists() {
             let _ = std::fs::rename(trashed, orig);
         }
     }

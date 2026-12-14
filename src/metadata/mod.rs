@@ -74,6 +74,20 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
                 bundle.technical.modified = fs_mod;
             }
         }
+        "tif" | "tiff" => {
+            if let Ok(bytes) = std::fs::read(path)
+                && let Some(tech) = exif::parse_tiff_exif(&bytes)
+            {
+                let fs_size = bundle.technical.file_size_bytes;
+                let fs_mod = bundle.technical.modified.clone();
+                bundle.technical = tech;
+                bundle.technical.file_size_bytes = fs_size;
+                bundle.technical.modified = fs_mod;
+                if bundle.metadata.date_created.is_none() {
+                    bundle.metadata.date_created = bundle.technical.captured.clone();
+                }
+            }
+        }
         _ if is_raw_path(path) => {
             let fs_size = bundle.technical.file_size_bytes;
             let fs_mod = bundle.technical.modified.clone();
@@ -106,7 +120,7 @@ pub fn read_metadata(path: &Path) -> MetadataBundle {
         if parsed.edits.is_some() {
             bundle.edits = parsed.edits;
         }
-        bundle.metadata.has_saved_metadata = true;
+        bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     }
 
     // Legacy `.edits.json` fallback
@@ -144,26 +158,38 @@ pub fn write_metadata(
     match ext.as_str() {
         "jpg" | "jpeg" => {
             jpeg::write_jpeg_metadata(path, meta, edits)?;
-            // If user already had a sidecar next to the JPEG, keep it updated too
-            let sidecar = sidecar_xmp_path(path);
-            if sidecar.exists() {
-                let xml = xmp::serialize_xmp(meta, edits);
-                jpeg::atomic_write(&sidecar, xml.as_bytes())?;
+            // If user already had a sidecar next to the JPEG, keep it updated too (preserving unknown XMP)
+            for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
+                if sc.exists() {
+                    let existing = std::fs::read_to_string(&sc).ok();
+                    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+                    jpeg::atomic_write(&sc, xml.as_bytes())?;
+                }
             }
             Ok("Embedded IPTC + XMP in JPEG".to_string())
         }
         "png" => {
             png::write_png_metadata(path, meta, edits)?;
-            let sidecar = sidecar_xmp_path(path);
-            if sidecar.exists() {
-                let xml = xmp::serialize_xmp(meta, edits);
-                jpeg::atomic_write(&sidecar, xml.as_bytes())?;
+            for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
+                if sc.exists() {
+                    let existing = std::fs::read_to_string(&sc).ok();
+                    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+                    jpeg::atomic_write(&sc, xml.as_bytes())?;
+                }
             }
             Ok("Embedded XMP in PNG".to_string())
         }
         _ => {
-            let sidecar = sidecar_xmp_path(path);
-            let xml = xmp::serialize_xmp(meta, edits);
+            // Respect existing `.ext.xmp` sidecar if present and standard `.xmp` isn't
+            let standard = sidecar_xmp_path(path);
+            let alt = alt_sidecar_xmp_path(path);
+            let sidecar = if !standard.exists() && alt.exists() {
+                alt
+            } else {
+                standard
+            };
+            let existing = std::fs::read_to_string(&sidecar).ok();
+            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
             jpeg::atomic_write(&sidecar, xml.as_bytes())
                 .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
             Ok(format!(
@@ -321,10 +347,22 @@ mod tests {
             },
             digital_source_type: DigitalSourceType::DigitalCapture,
             rating: 4,
+            rejected: false,
             color_label: ColorLabel::Purple,
             gps_latitude: Some(59.9139),
             gps_longitude: Some(10.7522),
-            date_created: Some("2026-06-19T14:30:00".to_string()),
+            date_created: Some("2026-06-19T14:30:00+02:00".to_string()),
+            instructions: "Embargo until 18:00 CET".to_string(),
+            job_id: "OSLO-2026-001".to_string(),
+            caption_writer: "Truls Aagedal".to_string(),
+            creator_job_title: "Staff Photographer".to_string(),
+            event: "Parliament Press Briefing".to_string(),
+            intellectual_genre: "Actuality".to_string(),
+            scene: vec!["011200".to_string()],
+            subject_code: vec!["11000000".to_string()],
+            organisation_in_image: vec!["Stortinget".to_string()],
+            web_statement: "https://aagedal.me/rights".to_string(),
+            alt_text: "Press briefing outside Stortinget in Oslo".to_string(),
             has_saved_metadata: true,
         }
     }
@@ -386,6 +424,7 @@ mod tests {
                 anon_mosaic_size: 30.0,
                 ..Default::default()
             }],
+            ..Default::default()
         };
 
         let xml = xmp::serialize_xmp(&meta, Some(&edits));
@@ -471,5 +510,111 @@ mod tests {
         assert_eq!(bundle.metadata.headline, meta.headline);
         assert_eq!(bundle.metadata.copyright, "Truls Aagedal / TV 2");
         assert_eq!(bundle.metadata.person_shown, meta.person_shown);
+    }
+
+    #[test]
+    fn xmp_preserves_unknown_namespaces_and_roundtrips_acr_crs() {
+        let foreign_xmp = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+    photomechanic:ColorClass="3"
+    crs:Exposure2012="+1.25"
+    crs:Contrast2012="+18"
+    crs:Highlights2012="-40"
+    crs:Shadows2012="+32"
+    crs:HueAdjustmentRed="+15"
+    crs:SaturationAdjustmentBlue="-25"
+    crs:HasCrop="True"
+    crs:CropTop="0.1"
+    crs:CropLeft="0.1"
+    crs:CropBottom="0.9"
+    crs:CropRight="0.9"
+    crs:CropAngle="-2.5">
+   <lr:hierarchicalSubject>
+    <rdf:Bag>
+     <rdf:li>Places|Norway|Oslo</rdf:li>
+    </rdf:Bag>
+   </lr:hierarchicalSubject>
+   <crs:ToneCurvePV2012>
+    <rdf:Seq>
+     <rdf:li>0, 12</rdf:li>
+     <rdf:li>128, 140</rdf:li>
+     <rdf:li>255, 250</rdf:li>
+    </rdf:Seq>
+   </crs:ToneCurvePV2012>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+        // 1. Parse pure Adobe Camera Raw XMP (zero `apa:` tags)
+        let parsed = xmp::parse_xmp(foreign_xmp);
+        let crs_edits = parsed.edits.expect("parsed ACR crs: edits");
+        assert!((crs_edits.exposure - 1.25).abs() < 1e-2);
+        assert_eq!(crs_edits.contrast, 18.0);
+        assert_eq!(crs_edits.highlights, -40.0);
+        assert_eq!(crs_edits.shadows, 32.0);
+        assert_eq!(crs_edits.hsl[0].hue, 15.0);
+        assert_eq!(crs_edits.hsl[5].saturation, -25.0);
+        assert!((crs_edits.crop.x - 0.1).abs() < 1e-3);
+        assert!((crs_edits.crop.w - 0.8).abs() < 1e-3);
+        assert!((crs_edits.straighten_degrees - (-2.5)).abs() < 1e-2);
+        assert!(crs_edits.tone_curve[2] > 0.53);
+
+        // 2. Rewrite XMP preserving unknown namespaces & child subtrees
+        let meta = sample_journalist_meta();
+        let rewritten = xmp::serialize_xmp_preserving(Some(foreign_xmp), &meta, Some(&crs_edits));
+        assert!(rewritten.contains("photomechanic:ColorClass=\"3\""));
+        assert!(rewritten.contains("lr:hierarchicalSubject"));
+        assert!(rewritten.contains("Places|Norway|Oslo"));
+        assert!(rewritten.contains("crs:Exposure2012=\"1.25\""));
+        assert!(rewritten.contains("crs:HueAdjustmentRed=\"15\""));
+        assert!(rewritten.contains("photoshop:Instructions=\"Embargo until 18:00 CET\""));
+        assert!(rewritten.contains("Iptc4xmpExt:Event"));
+
+        let reparsed = xmp::parse_xmp(&rewritten);
+        assert_eq!(reparsed.metadata.instructions, "Embargo until 18:00 CET");
+        assert_eq!(reparsed.metadata.job_id, "OSLO-2026-001");
+        assert_eq!(reparsed.metadata.event, "Parliament Press Briefing");
+        assert_eq!(reparsed.metadata.organisation_in_image, vec!["Stortinget"]);
+    }
+
+    #[test]
+    fn xmp_roundtrips_hdr_edit_mode_and_acr_crs() {
+        let meta = sample_journalist_meta();
+        let edits = EditSettings {
+            hdr_enabled: true,
+            hdr_headroom_stops: 3.0,
+            exposure: 0.5,
+            ..Default::default()
+        };
+        let xml = xmp::serialize_xmp_preserving(None, &meta, Some(&edits));
+        assert!(xml.contains("crs:HDREditMode=\"1\""));
+        assert!(xml.contains("crs:HDRMaxValue=\"3.00\""));
+        assert!(xml.contains("apa:HdrEnabled=\"True\""));
+        assert!(xml.contains("apa:HdrHeadroom=\"3.00\""));
+
+        let parsed = xmp::parse_xmp(&xml);
+        let round = parsed.edits.expect("parsed HDR edits");
+        assert!(round.hdr_enabled);
+        assert!((round.hdr_headroom_stops - 3.0).abs() < 1e-2);
+
+        // Also test pure Adobe Camera Raw HDR XMP without `apa:` tags
+        let acr_only = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:HDREditMode="1"
+    crs:HDRMaxValue="2.50"
+    crs:Exposure2012="0.75"/>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let acr_parsed = xmp::parse_xmp(acr_only).edits.expect("parsed ACR HDR");
+        assert!(acr_parsed.hdr_enabled);
+        assert!((acr_parsed.hdr_headroom_stops - 2.5).abs() < 1e-2);
     }
 }

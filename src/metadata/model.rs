@@ -276,11 +276,24 @@ pub struct PhotoMetadata {
     pub location_shown: LocationInfo,
     pub digital_source_type: DigitalSourceType,
     pub rating: u8,
+    pub rejected: bool,
     pub color_label: ColorLabel,
     pub gps_latitude: Option<f64>,
     pub gps_longitude: Option<f64>,
     pub date_created: Option<String>,
-    /// True if embedded XMP/IPTC or an `.xmp` sidecar was found or written.
+    // Additional IPTC Core + Extension fields (matching SwiftUI Aagedal Photo Agent)
+    pub instructions: String,
+    pub job_id: String,
+    pub caption_writer: String,
+    pub creator_job_title: String,
+    pub event: String,
+    pub intellectual_genre: String,
+    pub scene: Vec<String>,
+    pub subject_code: Vec<String>,
+    pub organisation_in_image: Vec<String>,
+    pub web_statement: String,
+    pub alt_text: String,
+    /// True if descriptive IPTC/XMP metadata is present.
     #[serde(skip)]
     pub has_saved_metadata: bool,
 }
@@ -300,6 +313,17 @@ impl PhotoMetadata {
             || !self.contact.is_empty()
             || !self.location_created.is_empty()
             || !self.location_shown.is_empty()
+            || !self.instructions.trim().is_empty()
+            || !self.job_id.trim().is_empty()
+            || !self.caption_writer.trim().is_empty()
+            || !self.creator_job_title.trim().is_empty()
+            || !self.event.trim().is_empty()
+            || !self.intellectual_genre.trim().is_empty()
+            || !self.scene.is_empty()
+            || !self.subject_code.is_empty()
+            || !self.organisation_in_image.is_empty()
+            || !self.web_statement.trim().is_empty()
+            || !self.alt_text.trim().is_empty()
             || self.digital_source_type != DigitalSourceType::None
     }
 
@@ -379,20 +403,68 @@ impl PhotoMetadata {
         if !overlay.source.is_empty() {
             self.source = overlay.source.clone();
         }
-        if !overlay.contact.is_empty() {
-            self.contact = overlay.contact.clone();
+        if !overlay.contact.address.is_empty() {
+            self.contact.address = overlay.contact.address.clone();
         }
-        if !overlay.location_created.is_empty() {
-            self.location_created = overlay.location_created.clone();
+        if !overlay.contact.city.is_empty() {
+            self.contact.city = overlay.contact.city.clone();
         }
-        if !overlay.location_shown.is_empty() {
-            self.location_shown = overlay.location_shown.clone();
+        if !overlay.contact.region.is_empty() {
+            self.contact.region = overlay.contact.region.clone();
+        }
+        if !overlay.contact.postal_code.is_empty() {
+            self.contact.postal_code = overlay.contact.postal_code.clone();
+        }
+        if !overlay.contact.country.is_empty() {
+            self.contact.country = overlay.contact.country.clone();
+        }
+        if !overlay.contact.email.is_empty() {
+            self.contact.email = overlay.contact.email.clone();
+        }
+        if !overlay.contact.phone.is_empty() {
+            self.contact.phone = overlay.contact.phone.clone();
+        }
+        if !overlay.contact.website.is_empty() {
+            self.contact.website = overlay.contact.website.clone();
+        }
+        if !overlay.location_created.sublocation.is_empty() {
+            self.location_created.sublocation = overlay.location_created.sublocation.clone();
+        }
+        if !overlay.location_created.city.is_empty() {
+            self.location_created.city = overlay.location_created.city.clone();
+        }
+        if !overlay.location_created.state.is_empty() {
+            self.location_created.state = overlay.location_created.state.clone();
+        }
+        if !overlay.location_created.country.is_empty() {
+            self.location_created.country = overlay.location_created.country.clone();
+        }
+        if !overlay.location_created.country_code.is_empty() {
+            self.location_created.country_code = overlay.location_created.country_code.clone();
+        }
+        if !overlay.location_shown.sublocation.is_empty() {
+            self.location_shown.sublocation = overlay.location_shown.sublocation.clone();
+        }
+        if !overlay.location_shown.city.is_empty() {
+            self.location_shown.city = overlay.location_shown.city.clone();
+        }
+        if !overlay.location_shown.state.is_empty() {
+            self.location_shown.state = overlay.location_shown.state.clone();
+        }
+        if !overlay.location_shown.country.is_empty() {
+            self.location_shown.country = overlay.location_shown.country.clone();
+        }
+        if !overlay.location_shown.country_code.is_empty() {
+            self.location_shown.country_code = overlay.location_shown.country_code.clone();
         }
         if overlay.digital_source_type != DigitalSourceType::None {
             self.digital_source_type = overlay.digital_source_type;
         }
         if overlay.rating > 0 {
             self.rating = overlay.rating.min(5);
+        }
+        if overlay.rejected {
+            self.rejected = true;
         }
         if overlay.color_label != ColorLabel::None {
             self.color_label = overlay.color_label;
@@ -404,7 +476,40 @@ impl PhotoMetadata {
         if overlay.date_created.is_some() {
             self.date_created = overlay.date_created.clone();
         }
-        if overlay.has_saved_metadata {
+        if !overlay.instructions.is_empty() {
+            self.instructions = overlay.instructions.clone();
+        }
+        if !overlay.job_id.is_empty() {
+            self.job_id = overlay.job_id.clone();
+        }
+        if !overlay.caption_writer.is_empty() {
+            self.caption_writer = overlay.caption_writer.clone();
+        }
+        if !overlay.creator_job_title.is_empty() {
+            self.creator_job_title = overlay.creator_job_title.clone();
+        }
+        if !overlay.event.is_empty() {
+            self.event = overlay.event.clone();
+        }
+        if !overlay.intellectual_genre.is_empty() {
+            self.intellectual_genre = overlay.intellectual_genre.clone();
+        }
+        if !overlay.scene.is_empty() {
+            self.scene = overlay.scene.clone();
+        }
+        if !overlay.subject_code.is_empty() {
+            self.subject_code = overlay.subject_code.clone();
+        }
+        if !overlay.organisation_in_image.is_empty() {
+            self.organisation_in_image = overlay.organisation_in_image.clone();
+        }
+        if !overlay.web_statement.is_empty() {
+            self.web_statement = overlay.web_statement.clone();
+        }
+        if !overlay.alt_text.is_empty() {
+            self.alt_text = overlay.alt_text.clone();
+        }
+        if overlay.has_saved_metadata || overlay.has_descriptive_content() {
             self.has_saved_metadata = true;
         }
     }
@@ -419,12 +524,23 @@ impl PhotoMetadata {
             || self.description.to_ascii_lowercase().contains(&q)
             || self.title.to_ascii_lowercase().contains(&q)
             || self.copyright.to_ascii_lowercase().contains(&q)
+            || self.credit.to_ascii_lowercase().contains(&q)
+            || self.source.to_ascii_lowercase().contains(&q)
+            || self.event.to_ascii_lowercase().contains(&q)
+            || self.job_id.to_ascii_lowercase().contains(&q)
+            || self.instructions.to_ascii_lowercase().contains(&q)
             || self.location_created.city.to_ascii_lowercase().contains(&q)
+            || self
+                .location_created
+                .sublocation
+                .to_ascii_lowercase()
+                .contains(&q)
             || self
                 .location_created
                 .country
                 .to_ascii_lowercase()
                 .contains(&q)
+            || self.location_shown.city.to_ascii_lowercase().contains(&q)
         {
             return true;
         }
@@ -446,6 +562,13 @@ impl PhotoMetadata {
             .creators
             .iter()
             .any(|c| c.to_ascii_lowercase().contains(&q))
+        {
+            return true;
+        }
+        if self
+            .organisation_in_image
+            .iter()
+            .any(|o| o.to_ascii_lowercase().contains(&q))
         {
             return true;
         }

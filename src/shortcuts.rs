@@ -6,6 +6,7 @@ pub enum ShortcutContext {
     Browser,
     Loupe,
     Compare,
+    Caption,
     Edit,
 }
 
@@ -35,6 +36,7 @@ pub enum ShortcutAction {
     ToggleLoupe,
     OpenEdit,
     OpenBrowser,
+    OpenCaption,
     ToggleCompare,
     SwapCompareCandidate,
     Escape,
@@ -42,6 +44,7 @@ pub enum ShortcutAction {
     // Culling, ratings, labels & safe trash
     SetRating(u8),
     SetColor(ColorLabel),
+    ToggleRejectFlag,
     FilterMinRating(u8),
     FilterColor(ColorLabel),
     ClearFilters,
@@ -55,6 +58,8 @@ pub enum ShortcutAction {
     SaveAndExpandVariables,
     CopyMetadata,
     PasteMetadata,
+    CopyPreviousMetadata,
+    FixNextMetadataIssue,
     CopyImagePaths,
     CopyEdits,
     PasteEdits,
@@ -75,6 +80,11 @@ pub enum ShortcutAction {
     RotateCcw,
     RotateCw,
     ToggleBeforeAfter,
+    ToggleBeforeAfterSplit,
+    ToggleClippingOverlay,
+    ToggleHdrVisualize,
+    ToggleWbEyedropper,
+    ToggleCropTool,
     AutoTone,
     ResetEdits,
     ToggleBrushErase,
@@ -112,10 +122,10 @@ pub fn resolve_shortcut(
     let k = key.to_ascii_lowercase();
     let ch = key_char.unwrap_or("");
 
-    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H`
+    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit mode, `H` toggles HDR Headroom Map)
     if ch == "?"
         || (mods.primary && k == "/")
-        || (!mods.primary && !mods.alt && k == "h")
+        || (!mods.primary && !mods.alt && !mods.shift && k == "h" && ctx != ShortcutContext::Edit)
         || (!mods.primary && !mods.alt && mods.shift && k == "/")
     {
         return Some(ShortcutAction::ToggleShortcutsHelp);
@@ -135,6 +145,8 @@ pub fn resolve_shortcut(
             ("d", false) => Some(ShortcutAction::DeselectOthers),
             ("c", false) => Some(ShortcutAction::CopyMetadata),
             ("v", false) => Some(ShortcutAction::PasteMetadata),
+            ("p", true) => Some(ShortcutAction::CopyPreviousMetadata),
+            ("m", true) => Some(ShortcutAction::OpenCaption),
             ("c", true) => Some(ShortcutAction::CopyEdits),
             ("v", true) => Some(ShortcutAction::PasteEdits),
             ("z", false) => Some(ShortcutAction::Undo),
@@ -181,6 +193,8 @@ pub fn resolve_shortcut(
             "8" => Some(ShortcutAction::FilterColor(ColorLabel::Green)),
             "9" => Some(ShortcutAction::FilterColor(ColorLabel::Blue)),
             "x" => Some(ShortcutAction::ClearFilters),
+            "n" => Some(ShortcutAction::FixNextMetadataIssue),
+            "backspace" | "delete" => Some(ShortcutAction::ToggleRejectFlag),
             _ => None,
         };
     }
@@ -222,10 +236,18 @@ pub fn resolve_shortcut(
             ("8", _) | (_, "*") => return Some(ShortcutAction::SetColor(ColorLabel::Purple)),
             ("9", _) | (_, "(") => return Some(ShortcutAction::SetColor(ColorLabel::Pink)),
             ("a", _) => return Some(ShortcutAction::ToggleAutoAdvance),
+            ("c", _) => return Some(ShortcutAction::OpenCaption),
+            ("x", _) => return Some(ShortcutAction::ToggleRejectFlag),
             ("s", _) => return Some(ShortcutAction::ToggleSortDirection),
             ("k", _) => return Some(ShortcutAction::ToggleKeywordsDrawer),
             ("v", _) => return Some(ShortcutAction::SortBySimilarity),
             ("i", _) => return Some(ShortcutAction::ToggleInspector),
+            ("w", _) if ctx == ShortcutContext::Edit => {
+                return Some(ShortcutAction::ToggleWbEyedropper);
+            }
+            ("\\", _) | (_, "|") if ctx == ShortcutContext::Edit => {
+                return Some(ShortcutAction::ToggleBeforeAfterSplit);
+            }
             ("=", _) | ("+", _) | (_, "+") => return Some(ShortcutAction::ZoomInOrGridLarger),
             _ => {}
         }
@@ -261,9 +283,10 @@ pub fn resolve_shortcut(
             "x" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleBrushErase),
             "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
 
-            // Metadata focus & drawers
+            // Metadata focus & drawers (in Edit mode, K toggles Crop tool)
             "/" => return Some(ShortcutAction::FocusSearch),
             "m" => return Some(ShortcutAction::FocusHeadline),
+            "k" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleCropTool),
             "k" => return Some(ShortcutAction::FocusAddKeyword),
             "p" => return Some(ShortcutAction::FocusAddPerson),
             "t" => return Some(ShortcutAction::ToggleTemplatesDrawer),
@@ -273,6 +296,8 @@ pub fn resolve_shortcut(
             "[" => return Some(ShortcutAction::RotateCcw),
             "]" => return Some(ShortcutAction::RotateCw),
             "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
+            "j" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleClippingOverlay),
+            "h" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleHdrVisualize),
             "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
             "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
             "z" => return Some(ShortcutAction::ToggleZoom),
@@ -289,7 +314,7 @@ pub fn resolve_shortcut(
                     ShortcutContext::Loupe | ShortcutContext::Compare => {
                         ShortcutAction::ToggleInfoHud
                     }
-                    ShortcutContext::Browser | ShortcutContext::Edit => {
+                    ShortcutContext::Browser | ShortcutContext::Caption | ShortcutContext::Edit => {
                         ShortcutAction::ToggleInspector
                     }
                 });
@@ -333,6 +358,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "C",
                 description: "Toggle Side-by-Side Compare mode",
+            },
+            ShortcutDoc {
+                keys: "Shift + C",
+                description: "Open fast Caption Workspace (walkthrough & validation)",
             },
             ShortcutDoc {
                 keys: "G / Esc",
@@ -405,6 +434,18 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Save & Expand {variables} on selection",
             },
             ShortcutDoc {
+                keys: "Cmd/Ctrl + Enter",
+                description: "Save Metadata & Advance to Next photo (Caption flow)",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + P",
+                description: "Copy Previous photo's metadata into current photo",
+            },
+            ShortcutDoc {
+                keys: "Alt + N",
+                description: "Jump to Next photo missing required editorial metadata",
+            },
+            ShortcutDoc {
                 keys: "Cmd/Ctrl + C / V",
                 description: "Copy / Paste IPTC metadata",
             },
@@ -450,8 +491,12 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Rotate 90° CCW / CW (saves to XMP)",
             },
             ShortcutDoc {
-                keys: "\\",
-                description: "Toggle Before / After (Original)",
+                keys: "\\ / Shift+\\",
+                description: "Toggle Before / After (Full or Split Wipe in Edit)",
+            },
+            ShortcutDoc {
+                keys: "J / K / Shift+W (Edit)",
+                description: "Clipping Overlay / Interactive Crop / WB Eyedropper",
             },
             ShortcutDoc {
                 keys: "A (Edit)",
@@ -649,6 +694,39 @@ mod tests {
         assert_eq!(
             resolve_shortcut("q", None, primary, ShortcutContext::Browser),
             Some(ShortcutAction::Quit)
+        );
+        // New Caption, Culling & Develop shortcuts
+        assert_eq!(
+            resolve_shortcut("c", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
+            Some(ShortcutAction::OpenCaption)
+        );
+        assert_eq!(
+            resolve_shortcut("x", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Loupe),
+            Some(ShortcutAction::ToggleRejectFlag)
+        );
+        assert_eq!(
+            resolve_shortcut("p", None, primary_shift, ShortcutContext::Caption),
+            Some(ShortcutAction::CopyPreviousMetadata)
+        );
+        assert_eq!(
+            resolve_shortcut("n", None, ShortcutModifiers { alt: true, ..Default::default() }, ShortcutContext::Caption),
+            Some(ShortcutAction::FixNextMetadataIssue)
+        );
+        assert_eq!(
+            resolve_shortcut("k", None, ShortcutModifiers::default(), ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleCropTool)
+        );
+        assert_eq!(
+            resolve_shortcut("k", None, ShortcutModifiers::default(), ShortcutContext::Browser),
+            Some(ShortcutAction::FocusAddKeyword)
+        );
+        assert_eq!(
+            resolve_shortcut("j", None, ShortcutModifiers::default(), ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleClippingOverlay)
+        );
+        assert_eq!(
+            resolve_shortcut("h", None, ShortcutModifiers::default(), ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleHdrVisualize)
         );
     }
 }

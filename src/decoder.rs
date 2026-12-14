@@ -1,7 +1,7 @@
 use crate::edits::LinearImage;
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, ImageBuffer, RgbImage, Rgba};
-use jxl_oxide::JxlImage;
+use jxl_oxide::{EnumColourEncoding, JxlImage, RenderingIntent};
 use rawler::Orientation;
 use rawler::decoders::{RawDecodeParams, RawMetadata, supported_extensions};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
@@ -22,6 +22,7 @@ pub struct PhotoMeta {
     pub orig_width: u32,
     pub orig_height: u32,
     pub is_raw: bool,
+    pub is_hdr: bool,
     pub format_label: String,
 }
 
@@ -165,7 +166,7 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(resize_dynamic_max_edge(&img, max_edge));
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         Ok(resize_dynamic_max_edge(&img, max_edge))
     }
 
@@ -201,17 +202,18 @@ impl PhotoDecoder for RawlerDecoder {
                 .map(Orientation::from_u16)
                 .unwrap_or(Orientation::Normal);
 
+            // Prefer crisp preview_image over tiny 160x120 EXIF thumbnail for grid cards
             let embedded = decoder
-                .thumbnail_image(&rawsource, &params)
+                .preview_image(&rawsource, &params)
                 .ok()
                 .flatten()
-                .map(|img| (img, "embedded-thumb"))
+                .map(|img| (img, "embedded-preview"))
                 .or_else(|| {
                     decoder
-                        .preview_image(&rawsource, &params)
+                        .thumbnail_image(&rawsource, &params)
                         .ok()
                         .flatten()
-                        .map(|img| (img, "embedded-preview"))
+                        .map(|img| (img, "embedded-thumb"))
                 })
                 .or_else(|| {
                     decoder
@@ -260,7 +262,7 @@ impl PhotoDecoder for RawlerDecoder {
             });
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         let resized = resize_dynamic_max_edge(&img, max_edge);
         let (w, h, bgra) = dynamic_to_bgra8(&resized);
         Ok(DecodedThumbnail {
@@ -385,13 +387,13 @@ impl PhotoDecoder for RawlerDecoder {
 
         if is_jxl_path(path) {
             let t0 = Instant::now();
-            let img = decode_jxl_dynamic(path)?;
-            let orig_w = img.width();
-            let orig_h = img.height();
+            let (full_linear, is_hdr) = decode_jxl_linear(path)?;
+            let orig_w = full_linear.width;
+            let orig_h = full_linear.height;
             let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
-            let resized = resize_dynamic_max_edge(&img, max_edge);
-            let rgb = resized.to_rgb8();
-            let linear = LinearImage::from_srgb_rgb8(rgb.width(), rgb.height(), rgb.as_raw());
+            let t1 = Instant::now();
+            let linear = full_linear.downscale_max_edge(max_edge);
+            let downscale_ms = t1.elapsed().as_secs_f32() * 1000.0;
             let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
             return Ok(DecodedWorking {
                 linear,
@@ -399,19 +401,24 @@ impl PhotoDecoder for RawlerDecoder {
                     orig_width: orig_w,
                     orig_height: orig_h,
                     is_raw: false,
-                    format_label: "JXL".to_string(),
+                    is_hdr,
+                    format_label: if is_hdr {
+                        "JXL HDR".to_string()
+                    } else {
+                        "JXL".to_string()
+                    },
                     ..Default::default()
                 },
                 unpack_ms,
                 develop_ms: 0.0,
-                downscale_ms: 0.0,
+                downscale_ms,
                 total_ms,
-                backend: "jxl-oxide (pure Rust)",
+                backend: "jxl-oxide float32 linear (pure Rust)",
             });
         }
 
         let t0 = Instant::now();
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         let orig_w = img.width();
         let orig_h = img.height();
         let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -491,23 +498,56 @@ impl PhotoDecoder for RawlerDecoder {
         }
 
         if is_jxl_path(path) {
-            let img = decode_jxl_dynamic(path)?;
-            let rgb = img.to_rgb8();
-            return Ok(LinearImage::from_srgb_rgb8(
-                rgb.width(),
-                rgb.height(),
-                rgb.as_raw(),
-            ));
+            let (linear, _) = decode_jxl_linear(path)?;
+            return Ok(linear);
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
-        let rgb = img.to_rgb8();
-        Ok(LinearImage::from_srgb_rgb8(
-            rgb.width(),
-            rgb.height(),
-            rgb.as_raw(),
-        ))
+        let img = open_oriented_raster(path)?;
+        match img {
+            DynamicImage::ImageRgb16(buf) => Ok(LinearImage::from_srgb_rgb16(
+                buf.width(),
+                buf.height(),
+                buf.as_raw(),
+            )),
+            other => {
+                let rgb = other.to_rgb8();
+                Ok(LinearImage::from_srgb_rgb8(
+                    rgb.width(),
+                    rgb.height(),
+                    rgb.as_raw(),
+                ))
+            }
+        }
     }
+}
+
+/// Open a raster image (`JPG`, `TIFF`, `PNG`, `WebP`, `BMP`) and automatically apply its EXIF
+/// orientation tag (`1..=8`) so portrait photos never load or export sideways/upside-down.
+fn open_oriented_raster(path: &Path) -> Result<DynamicImage> {
+    let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+    let orientation = read_raster_exif_orientation(path);
+    Ok(apply_orientation_dynamic(img, orientation))
+}
+
+fn read_raster_exif_orientation(path: &Path) -> Orientation {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let orient_u16 = match ext.as_str() {
+        "jpg" | "jpeg" => crate::metadata::jpeg::extract_jpeg_exif_app1(path)
+            .and_then(|app1| crate::metadata::exif::parse_exif_app1(&app1))
+            .map(|t| t.orientation)
+            .unwrap_or(1),
+        "tif" | "tiff" => std::fs::read(path)
+            .ok()
+            .and_then(|b| crate::metadata::exif::parse_tiff_exif(&b))
+            .map(|t| t.orientation)
+            .unwrap_or(1),
+        _ => 1,
+    };
+    Orientation::from_u16(orient_u16)
 }
 
 fn decode_cr3_embedded(path: &Path, want_full: bool) -> Option<(DynamicImage, &'static str)> {
@@ -542,6 +582,7 @@ fn load_cr3_working_fallback(
         orig_width: orig_w,
         orig_height: orig_h,
         is_raw: true,
+        is_hdr: false,
         format_label: "CR3".to_string(),
     };
     let total_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -563,10 +604,21 @@ fn is_jxl_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn decode_jxl_dynamic(path: &Path) -> Result<DynamicImage> {
-    let image = JxlImage::builder()
+/// Decode a JPEG XL file into an unbounded float32 `LinearImage` where `1.0` equals SDR diffuse
+/// white (203 nits), preserving full PQ / HLG / extended-float HDR headroom above `1.0`.
+fn decode_jxl_linear(path: &Path) -> Result<(LinearImage, bool)> {
+    let mut image = JxlImage::builder()
         .open(path)
         .map_err(|e| anyhow!("open jxl {}: {e}", path.display()))?;
+    let meta = &image.image_header().metadata;
+    let intensity_target = meta.tone_mapping.intensity_target;
+    let is_hdr = matches!(
+        &meta.colour_encoding,
+        jxl_oxide::color::ColourEncoding::Enum(e) if e.is_hdr()
+    ) || intensity_target > 260.0;
+
+    // Request linear sRGB so jxl-oxide performs PQ/HLG/gamut conversion in float32.
+    image.request_color_encoding(EnumColourEncoding::srgb_linear(RenderingIntent::Relative));
     let render = image
         .render_frame(0)
         .map_err(|e| anyhow!("render jxl {}: {e}", path.display()))?;
@@ -575,17 +627,42 @@ fn decode_jxl_dynamic(path: &Path) -> Result<DynamicImage> {
     let h = fb.height() as u32;
     let ch = fb.channels();
     let buf = fb.buf();
-    let mut rgb = vec![0u8; (w as usize) * (h as usize) * 3];
-    for i in 0..(w as usize * h as usize) {
+
+    // Normalize HDR intensity_target to SDR diffuse white (203 nits = 1.0 linear).
+    let nits_scale = if is_hdr && intensity_target > 260.0 {
+        intensity_target / 203.0
+    } else {
+        1.0
+    };
+
+    let pixel_count = (w as usize) * (h as usize);
+    let mut flat = Vec::with_capacity(pixel_count * 3);
+    let mut observed_hdr = is_hdr;
+    for i in 0..pixel_count {
         let base = i * ch;
-        let r = buf.get(base).copied().unwrap_or(0.0);
-        let g = buf.get(base + 1).copied().unwrap_or(r);
-        let b = buf.get(base + 2).copied().unwrap_or(r);
-        rgb[i * 3] = (r.clamp(0.0, 1.0) * 255.0).round() as u8;
-        rgb[i * 3 + 1] = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
-        rgb[i * 3 + 2] = (b.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let r = (buf.get(base).copied().unwrap_or(0.0) * nits_scale).max(0.0);
+        let g = (buf.get(base + 1).copied().unwrap_or(r) * nits_scale).max(0.0);
+        let b = (buf.get(base + 2).copied().unwrap_or(r) * nits_scale).max(0.0);
+        if r > 1.05 || g > 1.05 || b > 1.05 {
+            observed_hdr = true;
+        }
+        flat.push(r);
+        flat.push(g);
+        flat.push(b);
     }
-    let img = RgbImage::from_raw(w, h, rgb).ok_or_else(|| anyhow!("build jxl rgb image"))?;
+
+    Ok((LinearImage::new(w, h, flat), observed_hdr))
+}
+
+fn decode_jxl_dynamic(path: &Path) -> Result<DynamicImage> {
+    let (linear, is_hdr) = decode_jxl_linear(path)?;
+    let mut settings = crate::edits::EditSettings::default();
+    if is_hdr {
+        settings.hdr_enabled = true;
+    }
+    let rgb = linear.render_rgb8(&settings);
+    let img =
+        RgbImage::from_raw(linear.width, linear.height, rgb).ok_or_else(|| anyhow!("build jxl rgb image"))?;
     Ok(DynamicImage::ImageRgb8(img))
 }
 
@@ -904,6 +981,7 @@ fn meta_from_raw_metadata(
         orig_width,
         orig_height,
         is_raw: true,
+        is_hdr: true,
         format_label: ext,
     }
 }

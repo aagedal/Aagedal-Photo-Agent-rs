@@ -1,7 +1,7 @@
 use crate::edits::EditSettings;
 use crate::metadata::jpeg::atomic_write;
 use crate::metadata::model::{MetadataBundle, PhotoMetadata};
-use crate::metadata::xmp::{parse_xmp, serialize_xmp};
+use crate::metadata::xmp::{parse_xmp, serialize_xmp_preserving};
 use anyhow::{Context, Result, anyhow};
 use std::path::Path;
 
@@ -74,7 +74,34 @@ pub fn rewrite_png_bytes(
         return Err(anyhow!("not a PNG file"));
     }
 
-    let xmp_xml = serialize_xmp(meta, edits);
+    // First scan for existing XMP so third-party namespaces are preserved
+    let mut existing_xmp: Option<String> = None;
+    let mut scan_pos = 8usize;
+    while scan_pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([
+            bytes[scan_pos],
+            bytes[scan_pos + 1],
+            bytes[scan_pos + 2],
+            bytes[scan_pos + 3],
+        ]) as usize;
+        let chunk_type = &bytes[scan_pos + 4..scan_pos + 8];
+        let total = 12usize.saturating_add(len);
+        if scan_pos + total > bytes.len() {
+            break;
+        }
+        if chunk_type == b"iTXt"
+            && let Some(xml) = extract_png_xmp_itxt(&bytes[scan_pos + 8..scan_pos + 8 + len])
+        {
+            existing_xmp = Some(xml);
+            break;
+        }
+        scan_pos += total;
+        if chunk_type == b"IEND" {
+            break;
+        }
+    }
+
+    let xmp_xml = serialize_xmp_preserving(existing_xmp.as_deref(), meta, edits);
     let mut itxt_data = Vec::with_capacity(PNG_XMP_KEYWORD.len() + 5 + xmp_xml.len());
     itxt_data.extend_from_slice(PNG_XMP_KEYWORD);
     itxt_data.push(0); // null separator after keyword

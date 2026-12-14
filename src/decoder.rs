@@ -165,7 +165,7 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(resize_dynamic_max_edge(&img, max_edge));
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         Ok(resize_dynamic_max_edge(&img, max_edge))
     }
 
@@ -201,17 +201,18 @@ impl PhotoDecoder for RawlerDecoder {
                 .map(Orientation::from_u16)
                 .unwrap_or(Orientation::Normal);
 
+            // Prefer crisp preview_image over tiny 160x120 EXIF thumbnail for grid cards
             let embedded = decoder
-                .thumbnail_image(&rawsource, &params)
+                .preview_image(&rawsource, &params)
                 .ok()
                 .flatten()
-                .map(|img| (img, "embedded-thumb"))
+                .map(|img| (img, "embedded-preview"))
                 .or_else(|| {
                     decoder
-                        .preview_image(&rawsource, &params)
+                        .thumbnail_image(&rawsource, &params)
                         .ok()
                         .flatten()
-                        .map(|img| (img, "embedded-preview"))
+                        .map(|img| (img, "embedded-thumb"))
                 })
                 .or_else(|| {
                     decoder
@@ -260,7 +261,7 @@ impl PhotoDecoder for RawlerDecoder {
             });
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         let resized = resize_dynamic_max_edge(&img, max_edge);
         let (w, h, bgra) = dynamic_to_bgra8(&resized);
         Ok(DecodedThumbnail {
@@ -411,7 +412,7 @@ impl PhotoDecoder for RawlerDecoder {
         }
 
         let t0 = Instant::now();
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+        let img = open_oriented_raster(path)?;
         let orig_w = img.width();
         let orig_h = img.height();
         let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -500,14 +501,52 @@ impl PhotoDecoder for RawlerDecoder {
             ));
         }
 
-        let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
-        let rgb = img.to_rgb8();
-        Ok(LinearImage::from_srgb_rgb8(
-            rgb.width(),
-            rgb.height(),
-            rgb.as_raw(),
-        ))
+        let img = open_oriented_raster(path)?;
+        match img {
+            DynamicImage::ImageRgb16(buf) => Ok(LinearImage::from_srgb_rgb16(
+                buf.width(),
+                buf.height(),
+                buf.as_raw(),
+            )),
+            other => {
+                let rgb = other.to_rgb8();
+                Ok(LinearImage::from_srgb_rgb8(
+                    rgb.width(),
+                    rgb.height(),
+                    rgb.as_raw(),
+                ))
+            }
+        }
     }
+}
+
+/// Open a raster image (`JPG`, `TIFF`, `PNG`, `WebP`, `BMP`) and automatically apply its EXIF
+/// orientation tag (`1..=8`) so portrait photos never load or export sideways/upside-down.
+fn open_oriented_raster(path: &Path) -> Result<DynamicImage> {
+    let img = image::open(path).with_context(|| format!("open {}", path.display()))?;
+    let orientation = read_raster_exif_orientation(path);
+    Ok(apply_orientation_dynamic(img, orientation))
+}
+
+fn read_raster_exif_orientation(path: &Path) -> Orientation {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let orient_u16 = match ext.as_str() {
+        "jpg" | "jpeg" => crate::metadata::jpeg::extract_jpeg_exif_app1(path)
+            .and_then(|app1| crate::metadata::exif::parse_exif_app1(&app1))
+            .map(|t| t.orientation)
+            .unwrap_or(1),
+        "tif" | "tiff" => std::fs::read(path)
+            .ok()
+            .and_then(|b| crate::metadata::exif::parse_tiff_exif(&b))
+            .map(|t| t.orientation)
+            .unwrap_or(1),
+        _ => 1,
+    };
+    Orientation::from_u16(orient_u16)
 }
 
 fn decode_cr3_embedded(path: &Path, want_full: bool) -> Option<(DynamicImage, &'static str)> {

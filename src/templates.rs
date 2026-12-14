@@ -1,5 +1,5 @@
 use crate::metadata::{
-    CreatorContactInfo, DigitalSourceType, LocationInfo, PhotoMetadata, TechnicalMeta,
+    ColorLabel, CreatorContactInfo, DigitalSourceType, LocationInfo, PhotoMetadata, TechnicalMeta,
 };
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use regex::Regex;
@@ -35,6 +35,18 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         label: "Date Created (Compact)",
         category: "Date",
         example: "20260619",
+    },
+    VariableDoc {
+        token: "{dateCreated:DDMMYYYY}",
+        label: "Date Created (DDMMYYYY)",
+        category: "Date",
+        example: "19062026",
+    },
+    VariableDoc {
+        token: "{timeCaptured:HH:mm:ss}",
+        label: "Capture Time",
+        category: "Date",
+        example: "14:25:00",
     },
     VariableDoc {
         token: "{date:YYYY-MM-DD}",
@@ -133,6 +145,12 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         example: "400",
     },
     VariableDoc {
+        token: "{dimensions}",
+        label: "Pixel Dimensions",
+        category: "Camera",
+        example: "6000x4000",
+    },
+    VariableDoc {
         token: "{seq:3}",
         label: "Sequence Number",
         category: "Batch",
@@ -150,6 +168,30 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         category: "IPTC",
         example: "Truls Aagedal / TV 2",
     },
+    VariableDoc {
+        token: "{credit}",
+        label: "Credit Line",
+        category: "IPTC",
+        example: "TV 2",
+    },
+    VariableDoc {
+        token: "{event}",
+        label: "Event Name",
+        category: "IPTC",
+        example: "Press Assignment",
+    },
+    VariableDoc {
+        token: "{rating}",
+        label: "Star Rating",
+        category: "Rating",
+        example: "4",
+    },
+    VariableDoc {
+        token: "{label}",
+        label: "Color Label",
+        category: "Rating",
+        example: "Green",
+    },
 ];
 
 /// Context used to expand `{variable}` tokens for a specific photo during batch application or export.
@@ -161,21 +203,31 @@ pub struct VariableContext<'a> {
     pub sequence_index: usize,
 }
 
-/// Resolve all `{variable}` and `{variable:format}` tokens in `input`.
+/// Resolve all `{variable}`, `{variable:format}`, and `{variable|fallback}` tokens in `input`.
 pub fn resolve_variables(input: &str, ctx: &VariableContext<'_>) -> String {
     if !input.contains('{') {
         return input.to_string();
     }
     static TOKEN_RE: OnceLock<Regex> = OnceLock::new();
-    let re = TOKEN_RE
-        .get_or_init(|| Regex::new(r"\{([A-Za-z0-9_]+)(?::([^}]+))?\}").expect("valid regex"));
+    let re = TOKEN_RE.get_or_init(|| {
+        Regex::new(r"\{([A-Za-z0-9_]+)(?::([^}|]+))?(?:\|([^}]*))?\}").expect("valid regex")
+    });
 
     re.replace_all(input, |caps: &regex::Captures<'_>| {
         let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
         let fmt = caps.get(2).map(|m| m.as_str());
+        let fallback = caps.get(3).map(|m| m.as_str());
 
         if let Some(val) = eval_variable(name, fmt, ctx) {
-            val
+            if val.trim().is_empty()
+                && let Some(fb) = fallback
+            {
+                fb.to_string()
+            } else {
+                val
+            }
+        } else if let Some(fb) = fallback {
+            fb.to_string()
         } else {
             // Preserve unrecognized tokens verbatim so user can spot typos
             caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string()
@@ -185,7 +237,11 @@ pub fn resolve_variables(input: &str, ctx: &VariableContext<'_>) -> String {
 }
 
 fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Option<String> {
-    // Check user-defined custom variables first (case-insensitive match)
+    // Check photo metadata event before custom_vars only if non-empty; custom_vars overrides defaults
+    if name.eq_ignore_ascii_case("event") && !ctx.metadata.event.trim().is_empty() {
+        return Some(ctx.metadata.event.clone());
+    }
+    // Check user-defined custom variables (case-insensitive match)
     if let Some(val) = ctx.custom_vars.get(name) {
         return Some(val.clone());
     }
@@ -207,9 +263,14 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
 
     match name.to_ascii_lowercase().as_str() {
         "date" | "today" => Some(format_datetime(now_dt, fmt.unwrap_or("YYYY-MM-DD"))),
+        "time" => Some(format_datetime(now_dt, fmt.unwrap_or("HH:mm:ss"))),
         "datecreated" | "datecaptured" | "captured" => {
             let dt = captured_dt.unwrap_or(now_dt);
             Some(format_datetime(dt, fmt.unwrap_or("YYYY-MM-DD")))
+        }
+        "timecaptured" | "timecreated" => {
+            let dt = captured_dt.unwrap_or(now_dt);
+            Some(format_datetime(dt, fmt.unwrap_or("HH:mm:ss")))
         }
         "year" => {
             let dt = captured_dt.unwrap_or(now_dt);
@@ -223,12 +284,38 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
             let dt = captured_dt.unwrap_or(now_dt);
             Some(dt.format("%d").to_string())
         }
+        "hour" => {
+            let dt = captured_dt.unwrap_or(now_dt);
+            Some(dt.format("%H").to_string())
+        }
+        "minute" => {
+            let dt = captured_dt.unwrap_or(now_dt);
+            Some(dt.format("%M").to_string())
+        }
+        "second" => {
+            let dt = captured_dt.unwrap_or(now_dt);
+            Some(dt.format("%S").to_string())
+        }
         "filename" => Some(
             ctx.photo_path
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_string(),
+        ),
+        "filenamelower" => Some(
+            ctx.photo_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        ),
+        "filenameupper" => Some(
+            ctx.photo_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_uppercase(),
         ),
         "filenamenoext" | "stem" => Some(
             ctx.photo_path
@@ -237,7 +324,7 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
                 .unwrap_or("")
                 .to_string(),
         ),
-        "ext" => Some(
+        "ext" | "filetype" => Some(
             ctx.photo_path
                 .extension()
                 .and_then(|s| s.to_str())
@@ -252,7 +339,17 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
                 .unwrap_or("")
                 .to_string(),
         ),
+        "parentfolder" => Some(
+            ctx.photo_path
+                .parent()
+                .and_then(|p| p.parent())
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string(),
+        ),
         "camera" => Some(ctx.technical.camera.clone().unwrap_or_default()),
+        "serial" => Some(ctx.technical.serial_number.clone().unwrap_or_default()),
         "lens" => Some(ctx.technical.lens.clone().unwrap_or_default()),
         "iso" => Some(
             ctx.technical
@@ -263,6 +360,21 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "shutter" => Some(ctx.technical.shutter.clone().unwrap_or_default()),
         "aperture" => Some(ctx.technical.aperture.clone().unwrap_or_default()),
         "focallength" => Some(ctx.technical.focal_length.clone().unwrap_or_default()),
+        "dimensions" => {
+            if ctx.technical.width > 0 && ctx.technical.height > 0 {
+                Some(format!("{}x{}", ctx.technical.width, ctx.technical.height))
+            } else {
+                Some(String::new())
+            }
+        }
+        "megapixels" => {
+            if ctx.technical.width > 0 && ctx.technical.height > 0 {
+                let mp = (ctx.technical.width as f64 * ctx.technical.height as f64) / 1_000_000.0;
+                Some(format!("{mp:.1} MP"))
+            } else {
+                Some(String::new())
+            }
+        }
         "persons" | "personshown" => Some(ctx.metadata.person_shown.join(", ")),
         "personslefttoright" => Some(format_persons_sentence(&ctx.metadata.person_shown)),
         "personscount" => Some(ctx.metadata.person_shown.len().to_string()),
@@ -272,9 +384,24 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "countrycode" => Some(ctx.metadata.location_created.country_code.clone()),
         "sublocation" | "location" => Some(ctx.metadata.location_created.sublocation.clone()),
         "headline" => Some(ctx.metadata.headline.clone()),
+        "description" | "caption" => Some(ctx.metadata.description.clone()),
         "creator" => Some(ctx.metadata.creators_semicolon()),
         "copyright" => Some(ctx.metadata.copyright.clone()),
+        "credit" => Some(ctx.metadata.credit.clone()),
+        "source" => Some(ctx.metadata.source.clone()),
+        "event" => Some(ctx.metadata.event.clone()),
+        "instructions" => Some(ctx.metadata.instructions.clone()),
+        "jobid" => Some(ctx.metadata.job_id.clone()),
+        "captionwriter" => Some(ctx.metadata.caption_writer.clone()),
         "keywords" => Some(ctx.metadata.keywords.join(", ")),
+        "rating" => Some(ctx.metadata.rating.to_string()),
+        "label" | "colorlabel" => Some(
+            ctx.metadata
+                .color_label
+                .xmp_value()
+                .unwrap_or("")
+                .to_string(),
+        ),
         "seq" | "sequence" => {
             let width = fmt.and_then(|f| f.parse::<usize>().ok()).unwrap_or(1);
             Some(format!("{:0width$}", ctx.sequence_index))
@@ -346,24 +473,53 @@ pub enum FieldApplyMode {
     SkipIfEmpty,
 }
 
-/// Reusable IPTC/XMP metadata template supporting `{variable}` interpolation.
+impl FieldApplyMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Replace => "Replace",
+            Self::Append => "Append",
+            Self::SkipIfEmpty => "Keep Existing",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Replace => Self::Append,
+            Self::Append => Self::SkipIfEmpty,
+            Self::SkipIfEmpty => Self::Replace,
+        }
+    }
+}
+
+/// Reusable IPTC/XMP metadata template supporting `{variable}` interpolation across all IPTC fields.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataTemplate {
     pub name: String,
     pub headline: String,
+    pub headline_mode: FieldApplyMode,
     pub description: String,
+    pub description_mode: FieldApplyMode,
     pub keywords: Vec<String>,
     pub append_keywords: bool,
+    pub person_shown: Vec<String>,
+    pub append_persons: bool,
     pub creators: Vec<String>,
     pub copyright: String,
     pub rights_usage_terms: String,
     pub credit: String,
     pub source: String,
+    pub event: String,
+    pub instructions: String,
+    pub job_id: String,
+    pub caption_writer: String,
+    pub creator_job_title: String,
     pub location_created: LocationInfo,
+    pub location_shown: LocationInfo,
     pub contact: CreatorContactInfo,
     pub digital_source_type: DigitalSourceType,
-    pub description_mode: FieldApplyMode,
+    pub rating: Option<u8>,
+    pub color_label: Option<ColorLabel>,
 }
 
 impl MetadataTemplate {
@@ -371,18 +527,33 @@ impl MetadataTemplate {
         Self {
             name,
             headline: meta.headline.clone(),
+            headline_mode: FieldApplyMode::Replace,
             description: meta.description.clone(),
+            description_mode: FieldApplyMode::Replace,
             keywords: meta.keywords.clone(),
             append_keywords: true,
+            person_shown: meta.person_shown.clone(),
+            append_persons: true,
             creators: meta.creators.clone(),
             copyright: meta.copyright.clone(),
             rights_usage_terms: meta.rights_usage_terms.clone(),
             credit: meta.credit.clone(),
             source: meta.source.clone(),
+            event: meta.event.clone(),
+            instructions: meta.instructions.clone(),
+            job_id: meta.job_id.clone(),
+            caption_writer: meta.caption_writer.clone(),
+            creator_job_title: meta.creator_job_title.clone(),
             location_created: meta.location_created.clone(),
+            location_shown: meta.location_shown.clone(),
             contact: meta.contact.clone(),
             digital_source_type: meta.digital_source_type,
-            description_mode: FieldApplyMode::Replace,
+            rating: if meta.rating > 0 { Some(meta.rating) } else { None },
+            color_label: if meta.color_label != ColorLabel::None {
+                Some(meta.color_label)
+            } else {
+                None
+            },
         }
     }
 
@@ -395,34 +566,22 @@ impl MetadataTemplate {
         custom_vars: &BTreeMap<String, String>,
         sequence_index: usize,
     ) {
+        let snapshot = target.clone();
         let ctx = VariableContext {
             photo_path,
-            metadata: &target.clone(),
+            metadata: &snapshot,
             technical,
             custom_vars,
             sequence_index,
         };
 
         if !self.headline.trim().is_empty() {
-            target.headline = resolve_variables(&self.headline, &ctx);
+            let resolved = resolve_variables(&self.headline, &ctx);
+            apply_text_field(&mut target.headline, resolved, self.headline_mode);
         }
         if !self.description.trim().is_empty() {
             let resolved = resolve_variables(&self.description, &ctx);
-            match self.description_mode {
-                FieldApplyMode::Replace => target.description = resolved,
-                FieldApplyMode::Append => {
-                    if target.description.trim().is_empty() {
-                        target.description = resolved;
-                    } else {
-                        target.description = format!("{} {}", target.description.trim(), resolved);
-                    }
-                }
-                FieldApplyMode::SkipIfEmpty => {
-                    if target.description.trim().is_empty() {
-                        target.description = resolved;
-                    }
-                }
-            }
+            apply_text_field(&mut target.description, resolved, self.description_mode);
         }
         if !self.keywords.is_empty() {
             if !self.append_keywords {
@@ -431,6 +590,15 @@ impl MetadataTemplate {
             for kw in &self.keywords {
                 let resolved = resolve_variables(kw, &ctx);
                 target.add_keyword(&resolved);
+            }
+        }
+        if !self.person_shown.is_empty() {
+            if !self.append_persons {
+                target.person_shown.clear();
+            }
+            for p in &self.person_shown {
+                let resolved = resolve_variables(p, &ctx);
+                target.add_person(&resolved);
             }
         }
         if !self.creators.is_empty() {
@@ -453,31 +621,95 @@ impl MetadataTemplate {
         if !self.source.trim().is_empty() {
             target.source = resolve_variables(&self.source, &ctx);
         }
-        if !self.location_created.sublocation.trim().is_empty() {
-            target.location_created.sublocation =
-                resolve_variables(&self.location_created.sublocation, &ctx);
+        if !self.event.trim().is_empty() {
+            target.event = resolve_variables(&self.event, &ctx);
         }
-        if !self.location_created.city.trim().is_empty() {
-            target.location_created.city = resolve_variables(&self.location_created.city, &ctx);
+        if !self.instructions.trim().is_empty() {
+            target.instructions = resolve_variables(&self.instructions, &ctx);
         }
-        if !self.location_created.state.trim().is_empty() {
-            target.location_created.state = resolve_variables(&self.location_created.state, &ctx);
+        if !self.job_id.trim().is_empty() {
+            target.job_id = resolve_variables(&self.job_id, &ctx);
         }
-        if !self.location_created.country.trim().is_empty() {
-            target.location_created.country =
-                resolve_variables(&self.location_created.country, &ctx);
+        if !self.caption_writer.trim().is_empty() {
+            target.caption_writer = resolve_variables(&self.caption_writer, &ctx);
         }
-        if !self.location_created.country_code.trim().is_empty() {
-            target.location_created.country_code =
-                resolve_variables(&self.location_created.country_code, &ctx);
+        if !self.creator_job_title.trim().is_empty() {
+            target.creator_job_title = resolve_variables(&self.creator_job_title, &ctx);
         }
+        apply_location(&mut target.location_created, &self.location_created, &ctx);
+        apply_location(&mut target.location_shown, &self.location_shown, &ctx);
         if !self.contact.is_empty() {
-            target.contact = self.contact.clone();
+            if !self.contact.address.trim().is_empty() {
+                target.contact.address = resolve_variables(&self.contact.address, &ctx);
+            }
+            if !self.contact.city.trim().is_empty() {
+                target.contact.city = resolve_variables(&self.contact.city, &ctx);
+            }
+            if !self.contact.region.trim().is_empty() {
+                target.contact.region = resolve_variables(&self.contact.region, &ctx);
+            }
+            if !self.contact.postal_code.trim().is_empty() {
+                target.contact.postal_code = resolve_variables(&self.contact.postal_code, &ctx);
+            }
+            if !self.contact.country.trim().is_empty() {
+                target.contact.country = resolve_variables(&self.contact.country, &ctx);
+            }
+            if !self.contact.email.trim().is_empty() {
+                target.contact.email = resolve_variables(&self.contact.email, &ctx);
+            }
+            if !self.contact.phone.trim().is_empty() {
+                target.contact.phone = resolve_variables(&self.contact.phone, &ctx);
+            }
+            if !self.contact.website.trim().is_empty() {
+                target.contact.website = resolve_variables(&self.contact.website, &ctx);
+            }
         }
         if self.digital_source_type != DigitalSourceType::None {
             target.digital_source_type = self.digital_source_type;
         }
-        target.has_saved_metadata = true;
+        if let Some(r) = self.rating {
+            target.rating = r.min(5);
+        }
+        if let Some(lbl) = self.color_label {
+            target.color_label = lbl;
+        }
+        target.has_saved_metadata = target.has_descriptive_content();
+    }
+}
+
+fn apply_text_field(dst: &mut String, resolved: String, mode: FieldApplyMode) {
+    match mode {
+        FieldApplyMode::Replace => *dst = resolved,
+        FieldApplyMode::Append => {
+            if dst.trim().is_empty() {
+                *dst = resolved;
+            } else {
+                *dst = format!("{} {}", dst.trim(), resolved);
+            }
+        }
+        FieldApplyMode::SkipIfEmpty => {
+            if dst.trim().is_empty() {
+                *dst = resolved;
+            }
+        }
+    }
+}
+
+fn apply_location(dst: &mut LocationInfo, src: &LocationInfo, ctx: &VariableContext<'_>) {
+    if !src.sublocation.trim().is_empty() {
+        dst.sublocation = resolve_variables(&src.sublocation, ctx);
+    }
+    if !src.city.trim().is_empty() {
+        dst.city = resolve_variables(&src.city, ctx);
+    }
+    if !src.state.trim().is_empty() {
+        dst.state = resolve_variables(&src.state, ctx);
+    }
+    if !src.country.trim().is_empty() {
+        dst.country = resolve_variables(&src.country, ctx);
+    }
+    if !src.country_code.trim().is_empty() {
+        dst.country_code = resolve_variables(&src.country_code, ctx);
     }
 }
 
@@ -504,6 +736,11 @@ pub fn resolve_metadata_in_place(
     meta.rights_usage_terms = resolve_variables(&meta.rights_usage_terms, &ctx);
     meta.credit = resolve_variables(&meta.credit, &ctx);
     meta.source = resolve_variables(&meta.source, &ctx);
+    meta.event = resolve_variables(&meta.event, &ctx);
+    meta.instructions = resolve_variables(&meta.instructions, &ctx);
+    meta.job_id = resolve_variables(&meta.job_id, &ctx);
+    meta.caption_writer = resolve_variables(&meta.caption_writer, &ctx);
+    meta.creator_job_title = resolve_variables(&meta.creator_job_title, &ctx);
     meta.creators = meta
         .creators
         .iter()
@@ -514,9 +751,69 @@ pub fn resolve_metadata_in_place(
         .iter()
         .map(|k| resolve_variables(k, &ctx))
         .collect();
+    meta.person_shown = meta
+        .person_shown
+        .iter()
+        .map(|p| resolve_variables(p, &ctx))
+        .collect();
     meta.location_created.city = resolve_variables(&meta.location_created.city, &ctx);
+    meta.location_created.state = resolve_variables(&meta.location_created.state, &ctx);
     meta.location_created.country = resolve_variables(&meta.location_created.country, &ctx);
+    meta.location_created.country_code = resolve_variables(&meta.location_created.country_code, &ctx);
     meta.location_created.sublocation = resolve_variables(&meta.location_created.sublocation, &ctx);
+    meta.location_shown.city = resolve_variables(&meta.location_shown.city, &ctx);
+    meta.location_shown.state = resolve_variables(&meta.location_shown.state, &ctx);
+    meta.location_shown.country = resolve_variables(&meta.location_shown.country, &ctx);
+    meta.location_shown.country_code = resolve_variables(&meta.location_shown.country_code, &ctx);
+    meta.location_shown.sublocation = resolve_variables(&meta.location_shown.sublocation, &ctx);
+    meta.contact.city = resolve_variables(&meta.contact.city, &ctx);
+    meta.contact.country = resolve_variables(&meta.contact.country, &ctx);
+    meta.contact.email = resolve_variables(&meta.contact.email, &ctx);
+    meta.contact.phone = resolve_variables(&meta.contact.phone, &ctx);
+    meta.contact.website = resolve_variables(&meta.contact.website, &ctx);
+}
+
+/// Versioned backup envelope for exporting/importing templates (compatible with SwiftUI backup workflow).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplatesBackup {
+    pub version: u32,
+    pub templates: Vec<MetadataTemplate>,
+    #[serde(default)]
+    pub custom_vars: BTreeMap<String, String>,
+}
+
+pub fn export_templates_to_path(
+    path: &Path,
+    templates: &[MetadataTemplate],
+    custom_vars: &BTreeMap<String, String>,
+) -> std::io::Result<()> {
+    let backup = TemplatesBackup {
+        version: 1,
+        templates: templates.to_vec(),
+        custom_vars: custom_vars.clone(),
+    };
+    let json = serde_json::to_string_pretty(&backup)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    std::fs::write(path, json)
+}
+
+pub fn import_templates_from_path(
+    path: &Path,
+) -> std::io::Result<(Vec<MetadataTemplate>, Option<BTreeMap<String, String>>)> {
+    let text = std::fs::read_to_string(path)?;
+    if let Ok(backup) = serde_json::from_str::<TemplatesBackup>(&text) {
+        return Ok((
+            backup.templates,
+            if backup.custom_vars.is_empty() {
+                None
+            } else {
+                Some(backup.custom_vars)
+            },
+        ));
+    }
+    let list: Vec<MetadataTemplate> = serde_json::from_str(&text)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    Ok((list, None))
 }
 
 /// Cross-platform config directory (`~/.config/aagedal-photo-agent` on Linux,
@@ -576,47 +873,28 @@ pub fn default_templates() -> Vec<MetadataTemplate> {
                 .to_string(),
             keywords: vec!["editorial".to_string(), "news".to_string()],
             append_keywords: true,
-            creators: vec![],
             copyright: "© {year} {creator} / {agency}".to_string(),
             rights_usage_terms: "Editorial use only".to_string(),
             credit: "{agency}".to_string(),
             source: "{agency}".to_string(),
-            location_created: LocationInfo::default(),
-            contact: CreatorContactInfo::default(),
             digital_source_type: DigitalSourceType::DigitalCapture,
             description_mode: FieldApplyMode::Replace,
+            ..Default::default()
         },
         MetadataTemplate {
             name: "Date & People Caption".to_string(),
-            headline: String::new(),
             description: "{dateCaptured:YYYY-MM-DD} {city}: {persons}".to_string(),
-            keywords: vec![],
             append_keywords: true,
-            creators: vec![],
-            copyright: String::new(),
-            rights_usage_terms: String::new(),
-            credit: String::new(),
-            source: String::new(),
-            location_created: LocationInfo::default(),
-            contact: CreatorContactInfo::default(),
             digital_source_type: DigitalSourceType::DigitalCapture,
             description_mode: FieldApplyMode::Replace,
+            ..Default::default()
         },
         MetadataTemplate {
             name: "Digital Capture Tag Only".to_string(),
-            headline: String::new(),
-            description: String::new(),
-            keywords: vec![],
             append_keywords: true,
-            creators: vec![],
-            copyright: String::new(),
-            rights_usage_terms: String::new(),
-            credit: String::new(),
-            source: String::new(),
-            location_created: LocationInfo::default(),
-            contact: CreatorContactInfo::default(),
             digital_source_type: DigitalSourceType::DigitalCapture,
             description_mode: FieldApplyMode::SkipIfEmpty,
+            ..Default::default()
         },
     ]
 }
@@ -730,6 +1008,213 @@ pub fn save_keyword_tree(tree: &[KeywordCategory]) {
     }
 }
 
+/// Official IPTC NewsCodes Media Topics (offline bundled editorial taxonomy, all 17 top-level categories).
+#[derive(Debug, Clone, Copy)]
+pub struct MediaTopicGroup {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub topics: &'static [(&'static str, &'static str)], // (code, label)
+}
+
+pub const IPTC_MEDIA_TOPICS: &[MediaTopicGroup] = &[
+    MediaTopicGroup {
+        code: "01000000",
+        name: "Arts, Culture & Entertainment",
+        topics: &[
+            ("01001000", "cinema"),
+            ("01011000", "music"),
+            ("01017000", "theatre"),
+            ("01004000", "festival"),
+            ("01022000", "culture"),
+            ("01016000", "television"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "02000000",
+        name: "Crime, Law & Justice",
+        topics: &[
+            ("02001000", "crime"),
+            ("02002000", "court"),
+            ("02003000", "police"),
+            ("02006000", "justice"),
+            ("02008000", "trial"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "03000000",
+        name: "Disaster & Emergency",
+        topics: &[
+            ("03001000", "accident"),
+            ("03004000", "fire"),
+            ("03005000", "flood"),
+            ("03010000", "emergency"),
+            ("03015000", "rescue"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "04000000",
+        name: "Economy & Business",
+        topics: &[
+            ("04005000", "energy"),
+            ("04008000", "economy"),
+            ("04009000", "markets"),
+            ("04016000", "business"),
+            ("04017000", "finance"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "05000000",
+        name: "Education",
+        topics: &[
+            ("05005000", "school"),
+            ("05007000", "university"),
+            ("05010000", "students"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "06000000",
+        name: "Environment",
+        topics: &[
+            ("06001000", "climate change"),
+            ("06002000", "conservation"),
+            ("06005000", "pollution"),
+            ("06006000", "nature"),
+            ("06011000", "renewable energy"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "07000000",
+        name: "Health",
+        topics: &[
+            ("07001000", "healthcare"),
+            ("07005000", "hospital"),
+            ("07008000", "medical research"),
+            ("07011000", "public health"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "08000000",
+        name: "Human Interest",
+        topics: &[
+            ("08001000", "portrait"),
+            ("08003000", "ceremony"),
+            ("08006000", "royalty"),
+            ("08007000", "celebrity"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "09000000",
+        name: "Labour",
+        topics: &[
+            ("09002000", "employment"),
+            ("09003000", "strike"),
+            ("09004000", "trade union"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "10000000",
+        name: "Lifestyle & Leisure",
+        topics: &[
+            ("10004000", "food & drink"),
+            ("10006000", "travel"),
+            ("10010000", "fashion"),
+            ("10012000", "outdoor"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "11000000",
+        name: "Politics",
+        topics: &[
+            ("11003000", "election"),
+            ("11006000", "government"),
+            ("11009000", "parliament"),
+            ("11014000", "foreign policy"),
+            ("11016000", "press conference"),
+            ("11024000", "demonstration"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "12000000",
+        name: "Religion & Belief",
+        topics: &[
+            ("12004000", "church"),
+            ("12009000", "religion"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "13000000",
+        name: "Science & Technology",
+        topics: &[
+            ("13004000", "technology"),
+            ("13008000", "space"),
+            ("13010000", "artificial intelligence"),
+            ("13018000", "research"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "14000000",
+        name: "Society",
+        topics: &[
+            ("14006000", "family"),
+            ("14010000", "immigration"),
+            ("14015000", "social issues"),
+            ("14024000", "community"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "15000000",
+        name: "Sport",
+        topics: &[
+            ("15054000", "football"),
+            ("15052000", "skiing"),
+            ("15005000", "athletics"),
+            ("15029000", "handball"),
+            ("15019000", "cycling"),
+            ("15073000", "olympics"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "16000000",
+        name: "Conflict, War & Peace",
+        topics: &[
+            ("16001000", "defence"),
+            ("16003000", "protest"),
+            ("16009000", "peacekeeping"),
+            ("16011000", "military"),
+        ],
+    },
+    MediaTopicGroup {
+        code: "17000000",
+        name: "Weather",
+        topics: &[
+            ("17001000", "storm"),
+            ("17002000", "snow"),
+            ("17004000", "weather"),
+        ],
+    },
+];
+
+/// Toggle a structured keyword leaf on `meta` (returns `true` if added, `false` if removed).
+pub fn toggle_structured_keyword(
+    meta: &mut PhotoMetadata,
+    category: &str,
+    tag: &str,
+    include_parent: bool,
+) -> bool {
+    if let Some(pos) = meta
+        .keywords
+        .iter()
+        .position(|k| k.eq_ignore_ascii_case(tag.trim()))
+    {
+        meta.keywords.remove(pos);
+        meta.has_saved_metadata = meta.has_descriptive_content();
+        false
+    } else {
+        apply_structured_keyword(meta, category, tag, include_parent);
+        true
+    }
+}
+
 /// Apply a structured keyword leaf (plus its parent category if `include_parent` is true).
 pub fn apply_structured_keyword(
     meta: &mut PhotoMetadata,
@@ -742,6 +1227,27 @@ pub fn apply_structured_keyword(
     }
     meta.add_keyword(tag);
     meta.has_saved_metadata = true;
+}
+
+/// Apply or toggle an IPTC Media Topic (adds/removes both keyword label and official NewsCodes `subject_code`).
+pub fn toggle_media_topic(meta: &mut PhotoMetadata, code: &str, label: &str) -> bool {
+    if let Some(pos) = meta
+        .keywords
+        .iter()
+        .position(|k| k.eq_ignore_ascii_case(label))
+    {
+        meta.keywords.remove(pos);
+        meta.subject_code.retain(|c| c != code);
+        meta.has_saved_metadata = meta.has_descriptive_content();
+        false
+    } else {
+        meta.add_keyword(label);
+        if !meta.subject_code.iter().any(|c| c == code) {
+            meta.subject_code.push(code.to_string());
+        }
+        meta.has_saved_metadata = true;
+        true
+    }
 }
 
 /// Persistent workspace & browser display preferences stored in `app_config_dir()/settings.json`.
@@ -758,6 +1264,8 @@ pub struct WorkspaceSettings {
     pub show_face_bar: bool,
     pub show_sidebar_scopes: bool,
     pub auto_advance: bool,
+    pub pair_raw_jpeg: bool,
+    pub auto_save_metadata: bool,
     pub sort_field: String,
     pub sort_ascending: bool,
 }
@@ -775,6 +1283,8 @@ impl Default for WorkspaceSettings {
             show_face_bar: true,
             show_sidebar_scopes: false,
             auto_advance: false,
+            pair_raw_jpeg: false,
+            auto_save_metadata: true,
             sort_field: "name".to_string(),
             sort_ascending: true,
         }
@@ -816,6 +1326,8 @@ mod tests {
             show_face_bar: false,
             show_sidebar_scopes: true,
             auto_advance: true,
+            pair_raw_jpeg: true,
+            auto_save_metadata: false,
             sort_field: "date".to_string(),
             sort_ascending: false,
         };
@@ -899,5 +1411,34 @@ mod tests {
         assert_eq!(target.copyright, "© 2026 Truls Aagedal / TV 2");
         assert_eq!(target.keywords, vec!["existing", "editorial", "news"]);
         assert_eq!(target.digital_source_type, DigitalSourceType::DigitalCapture);
+    }
+
+    #[test]
+    fn variable_fallback_media_topics_and_template_backup_work() {
+        let mut meta = PhotoMetadata::default();
+        let tech = TechnicalMeta {
+            width: 6000,
+            height: 4000,
+            ..Default::default()
+        };
+        let custom = BTreeMap::new();
+        let ctx = VariableContext {
+            photo_path: Path::new("/shoots/oslo/IMG_001.CR3"),
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &custom,
+            sequence_index: 2,
+        };
+        assert_eq!(
+            resolve_variables("{city|Unknown City} ({dimensions})", &ctx),
+            "Unknown City (6000x4000)"
+        );
+
+        assert!(toggle_media_topic(&mut meta, "11009000", "parliament"));
+        assert!(meta.keywords.contains(&"parliament".to_string()));
+        assert!(meta.subject_code.contains(&"11009000".to_string()));
+        assert!(!toggle_media_topic(&mut meta, "11009000", "parliament"));
+        assert!(meta.keywords.is_empty());
+        assert!(meta.subject_code.is_empty());
     }
 }

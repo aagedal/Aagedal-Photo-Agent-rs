@@ -190,8 +190,10 @@ pub fn build_rename_plan(
     }
 
     let mut claimed_linked_sources: HashSet<PathBuf> = HashSet::new();
+    let mut pair_seq: HashMap<(PathBuf, String), usize> = HashMap::new();
+    let mut next_seq = recipe.start_seq;
 
-    for (pos, &idx) in selected_indices.iter().enumerate() {
+    for &idx in selected_indices {
         let Some(entry) = photos.get(idx) else {
             continue;
         };
@@ -213,7 +215,27 @@ pub fn build_rename_plan(
             .cloned()
             .unwrap_or_default();
 
-        let seq = recipe.start_seq.saturating_add(pos);
+        // Keep RAW+JPEG pairs that are both selected on the same sequence number
+        let stem_key = (
+            parent.to_path_buf(),
+            entry
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        );
+        let seq = if recipe.include_linked_pairs {
+            *pair_seq.entry(stem_key).or_insert_with(|| {
+                let s = next_seq;
+                next_seq = next_seq.saturating_add(1);
+                s
+            })
+        } else {
+            let s = next_seq;
+            next_seq = next_seq.saturating_add(1);
+            s
+        };
         let ctx = VariableContext {
             photo_path: &entry.path,
             metadata: &meta,
@@ -327,7 +349,12 @@ pub fn build_rename_plan(
                     } else {
                         parent.join(format!("{candidate_stem}.{sib_ext}"))
                     };
-                    if sib_dst != *sib && !sib_dst.exists() {
+                    let sib_key = sib_dst.to_string_lossy().to_ascii_lowercase();
+                    let sib_exists_outside = sib_dst.exists()
+                        && sib_dst != *sib
+                        && !selected_paths.contains(&sib_dst);
+                    if sib_dst != *sib && !sib_exists_outside && !claimed.contains(&sib_key) {
+                        claimed.insert(sib_key);
                         linked.push(LinkedFileRename {
                             original: sib.clone(),
                             target: sib_dst,

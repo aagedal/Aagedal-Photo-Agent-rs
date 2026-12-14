@@ -10,8 +10,6 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::BufWriter;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -294,19 +292,27 @@ pub fn export_single_photo(
 
     match effective_fmt {
         ExportFormat::Jpeg => {
-            let file = File::create(out_path)
-                .with_context(|| format!("create export JPEG {}", out_path.display()))?;
-            let writer = BufWriter::new(file);
-            let quality = preset.jpeg_quality.clamp(50, 100);
-            let mut encoder = JpegEncoder::new_with_quality(writer, quality);
-            encoder
-                .encode(
-                    img.as_raw(),
-                    final_w,
-                    final_h,
-                    image::ExtendedColorType::Rgb8,
-                )
-                .with_context(|| format!("encode JPEG {}", out_path.display()))?;
+            let mut jpeg_buf = Vec::new();
+            {
+                let quality = preset.jpeg_quality.clamp(50, 100);
+                let mut encoder = JpegEncoder::new_with_quality(&mut jpeg_buf, quality);
+                encoder
+                    .encode(
+                        img.as_raw(),
+                        final_w,
+                        final_h,
+                        image::ExtendedColorType::Rgb8,
+                    )
+                    .with_context(|| format!("encode JPEG {}", out_path.display()))?;
+            }
+            // Preserve source JPEG EXIF APP1 (camera/lens/exposure) when policy is FullIptcXmp
+            if preset.metadata_policy == ExportMetadataPolicy::FullIptcXmp
+                && let Some(exif_app1) = crate::metadata::jpeg::extract_jpeg_exif_app1(src_path)
+            {
+                jpeg_buf = crate::metadata::jpeg::inject_jpeg_exif_app1(&jpeg_buf, &exif_app1);
+            }
+            std::fs::write(out_path, &jpeg_buf)
+                .with_context(|| format!("write export JPEG {}", out_path.display()))?;
         }
         ExportFormat::Png => {
             img.save_with_format(out_path, image::ImageFormat::Png)
@@ -321,7 +327,8 @@ pub fn export_single_photo(
     // Apply metadata policy
     match preset.metadata_policy {
         ExportMetadataPolicy::FullIptcXmp => {
-            let _ = write_metadata(out_path, &resolved_meta, None);
+            write_metadata(out_path, &resolved_meta, None)
+                .with_context(|| format!("embed metadata in {}", out_path.display()))?;
         }
         ExportMetadataPolicy::CopyrightOnly => {
             let minimal = PhotoMetadata {
@@ -334,7 +341,8 @@ pub fn export_single_photo(
                 has_saved_metadata: true,
                 ..Default::default()
             };
-            let _ = write_metadata(out_path, &minimal, None);
+            write_metadata(out_path, &minimal, None)
+                .with_context(|| format!("embed copyright metadata in {}", out_path.display()))?;
         }
         ExportMetadataPolicy::StripAll => {}
     }

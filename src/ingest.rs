@@ -110,23 +110,26 @@ fn collect_sources_inner(dir: &Path, recursive: bool, depth: usize, out: &mut Ve
     }
 }
 
-/// Resolve the final destination directory (expanding `{date:...}`, `{event}`, `{folder}`, etc.).
-pub fn resolve_ingest_dest_dir(
+/// Resolve destination directory for a specific photo (expanding per-photo `{dateCaptured:...}`,
+/// `{camera}`, `{event}`, `{folder}`, etc. so multi-day SD cards sort cleanly into per-day folders).
+pub fn resolve_ingest_dest_dir_for_photo(
     config: &IngestConfig,
+    photo_path: &Path,
+    meta: &PhotoMetadata,
+    tech: &TechnicalMeta,
     custom_vars: &BTreeMap<String, String>,
+    seq: usize,
 ) -> PathBuf {
     let raw = config.subfolder_pattern.trim();
     if raw.is_empty() {
         return config.dest_root.clone();
     }
-    let dummy_meta = PhotoMetadata::default();
-    let dummy_tech = TechnicalMeta::default();
     let ctx = VariableContext {
-        metadata: &dummy_meta,
-        technical: &dummy_tech,
-        photo_path: &config.source_dir,
+        metadata: meta,
+        technical: tech,
+        photo_path,
         custom_vars,
-        sequence_index: config.start_sequence.max(1),
+        sequence_index: seq,
     };
     let expanded = resolve_variables(raw, &ctx);
     let mut dir = config.dest_root.clone();
@@ -138,6 +141,23 @@ pub fn resolve_ingest_dest_dir(
         }
     }
     dir
+}
+
+/// Resolve the preview destination directory (expanding `{date:...}`, `{event}`, `{folder}`, etc.).
+pub fn resolve_ingest_dest_dir(
+    config: &IngestConfig,
+    custom_vars: &BTreeMap<String, String>,
+) -> PathBuf {
+    let dummy_meta = PhotoMetadata::default();
+    let dummy_tech = TechnicalMeta::default();
+    resolve_ingest_dest_dir_for_photo(
+        config,
+        &config.source_dir,
+        &dummy_meta,
+        &dummy_tech,
+        custom_vars,
+        config.start_sequence.max(1),
+    )
 }
 
 /// Compute target filename (with extension) for one source photo.
@@ -197,19 +217,41 @@ pub fn run_ingest_batch(
     if config.dest_root.as_os_str().is_empty() {
         return Err(anyhow!("Destination folder is empty"));
     }
-    let dest_dir = resolve_ingest_dest_dir(config, custom_vars);
-    std::fs::create_dir_all(&dest_dir)
-        .with_context(|| format!("create destination folder {}", dest_dir.display()))?;
+    let preview_dest_dir = resolve_ingest_dest_dir(config, custom_vars);
 
     let mut summary = IngestSummary {
-        dest_dir: dest_dir.clone(),
+        dest_dir: preview_dest_dir,
         ..Default::default()
     };
 
-    for (idx, src) in sources.iter().enumerate() {
-        let seq = config.start_sequence.max(1) + idx;
-        match ingest_single_file(src, &dest_dir, config, seq, template, custom_vars) {
-            Ok(IngestFileOutcome::Ingested(_)) => summary.ingested += 1,
+    // Share sequence numbers across RAW+JPEG pairs in the same folder with matching stem
+    let mut stem_seq: std::collections::HashMap<(PathBuf, String), usize> =
+        std::collections::HashMap::new();
+    let mut next_seq = config.start_sequence.max(1);
+    let mut first_real_dest: Option<PathBuf> = None;
+
+    for src in sources {
+        let key = (
+            src.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+            src.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        );
+        let seq = *stem_seq.entry(key).or_insert_with(|| {
+            let s = next_seq;
+            next_seq += 1;
+            s
+        });
+        match ingest_single_file(src, config, seq, template, custom_vars) {
+            Ok(IngestFileOutcome::Ingested(p)) => {
+                if first_real_dest.is_none()
+                    && let Some(parent) = p.parent()
+                {
+                    first_real_dest = Some(parent.to_path_buf());
+                }
+                summary.ingested += 1;
+            }
             Ok(IngestFileOutcome::SkippedDuplicate(_)) => summary.skipped += 1,
             Err(err) => {
                 summary.failed += 1;
@@ -220,24 +262,36 @@ pub fn run_ingest_batch(
             }
         }
     }
+    if let Some(d) = first_real_dest {
+        summary.dest_dir = d;
+    }
 
     Ok(summary)
 }
 
 fn ingest_single_file(
     src: &Path,
-    dest_dir: &Path,
     config: &IngestConfig,
     seq: usize,
     template: Option<&MetadataTemplate>,
     custom_vars: &BTreeMap<String, String>,
 ) -> Result<IngestFileOutcome> {
-    let need_meta = !config.rename_pattern.trim().is_empty() || template.is_some();
+    let subfolder_uses_photo_meta = config.subfolder_pattern.contains('{');
+    let need_meta =
+        subfolder_uses_photo_meta || !config.rename_pattern.trim().is_empty() || template.is_some();
     let bundle = if need_meta {
         Some(read_metadata(src))
     } else {
         None
     };
+
+    let dest_dir = if let Some(ref b) = bundle {
+        resolve_ingest_dest_dir_for_photo(config, src, &b.metadata, &b.technical, custom_vars, seq)
+    } else {
+        resolve_ingest_dest_dir(config, custom_vars)
+    };
+    std::fs::create_dir_all(&dest_dir)
+        .with_context(|| format!("create destination folder {}", dest_dir.display()))?;
 
     let target_name = if let Some(ref b) = bundle {
         resolve_ingest_filename(
@@ -280,18 +334,32 @@ fn ingest_single_file(
         }
     }
 
-    // Sync matching .xmp sidecar if present next to source
-    let src_xmp = src.with_extension("xmp");
-    if src_xmp.is_file() {
-        let dst_xmp = target_path.with_extension("xmp");
-        match config.mode {
-            IngestMode::Copy => {
-                let _ = std::fs::copy(&src_xmp, &dst_xmp);
-            }
-            IngestMode::Move => {
-                if std::fs::rename(&src_xmp, &dst_xmp).is_err() {
-                    if std::fs::copy(&src_xmp, &dst_xmp).is_ok() {
-                        let _ = std::fs::remove_file(&src_xmp);
+    // Sync matching .xmp, .ext.xmp, and .edits.json sidecars if present next to source
+    let sidecar_pairs = [
+        (
+            crate::metadata::sidecar_xmp_path(src),
+            crate::metadata::sidecar_xmp_path(&target_path),
+        ),
+        (
+            crate::metadata::alt_sidecar_xmp_path(src),
+            crate::metadata::alt_sidecar_xmp_path(&target_path),
+        ),
+        (
+            crate::edits::EditSettings::sidecar_path(src),
+            crate::edits::EditSettings::sidecar_path(&target_path),
+        ),
+    ];
+    for (src_sc, dst_sc) in sidecar_pairs {
+        if src_sc.is_file() {
+            match config.mode {
+                IngestMode::Copy => {
+                    let _ = std::fs::copy(&src_sc, &dst_sc);
+                }
+                IngestMode::Move => {
+                    if std::fs::rename(&src_sc, &dst_sc).is_err()
+                        && std::fs::copy(&src_sc, &dst_sc).is_ok()
+                    {
+                        let _ = std::fs::remove_file(&src_sc);
                     }
                 }
             }

@@ -203,6 +203,10 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
                 meta.add_keyword(&kw);
                 meta.has_saved_metadata = true;
             }
+            40 => {
+                meta.instructions = decode_str(payload);
+                meta.has_saved_metadata = true;
+            }
             55 => {
                 let d = decode_str(payload);
                 if d.len() == 8 {
@@ -212,7 +216,13 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
             60 => {
                 let t = decode_str(payload);
                 if t.len() >= 6 {
-                    time_part = Some(format!("{}:{}:{}", &t[0..2], &t[2..4], &t[4..6]));
+                    let tz = if t.len() >= 11 && (t.as_bytes()[6] == b'+' || t.as_bytes()[6] == b'-')
+                    {
+                        &t[6..11]
+                    } else {
+                        ""
+                    };
+                    time_part = Some(format!("{}:{}:{}{tz}", &t[0..2], &t[2..4], &t[4..6]));
                 }
             }
             80 => {
@@ -220,6 +230,10 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
                 if !creator.is_empty() && !meta.creators.contains(&creator) {
                     meta.creators.push(creator);
                 }
+                meta.has_saved_metadata = true;
+            }
+            85 => {
+                meta.creator_job_title = decode_str(payload);
                 meta.has_saved_metadata = true;
             }
             90 => {
@@ -242,6 +256,10 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
                 meta.location_created.country = decode_str(payload);
                 meta.has_saved_metadata = true;
             }
+            103 => {
+                meta.job_id = decode_str(payload);
+                meta.has_saved_metadata = true;
+            }
             105 => {
                 meta.headline = decode_str(payload);
                 meta.has_saved_metadata = true;
@@ -260,6 +278,10 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
             }
             120 => {
                 meta.description = decode_str(payload);
+                meta.has_saved_metadata = true;
+            }
+            122 => {
+                meta.caption_writer = decode_str(payload);
                 meta.has_saved_metadata = true;
             }
             _ => {}
@@ -293,13 +315,41 @@ pub fn encode_iptc_iim(meta: &PhotoMetadata) -> Vec<u8> {
             write_str(&mut buf, 2, 25, kw.trim());
         }
     }
+    if !meta.instructions.trim().is_empty() {
+        write_str(&mut buf, 2, 40, meta.instructions.trim());
+    }
     if let Some(dt) = &meta.date_created {
-        let digits: String = dt.chars().filter(|c| c.is_ascii_digit()).collect();
+        // Preserve explicit timezone offset if present (e.g. "+02:00" or "+0200"), otherwise omit fake UTC
+        let trimmed = dt.trim();
+        let (date_time_part, tz_suffix) = if let Some(pos) = trimmed[10.min(trimmed.len())..].find(['+', '-']) {
+            let split_at = 10.min(trimmed.len()) + pos;
+            let tz_raw = &trimmed[split_at..];
+            let tz_digits: String = tz_raw.chars().filter(|c| c.is_ascii_digit()).collect();
+            let sign = &tz_raw[..1];
+            let formatted_tz = if tz_digits.len() >= 4 {
+                format!("{sign}{}", &tz_digits[0..4])
+            } else {
+                String::new()
+            };
+            (&trimmed[..split_at], formatted_tz)
+        } else if trimmed.ends_with('Z') || trimmed.ends_with('z') {
+            (&trimmed[..trimmed.len() - 1], "+0000".to_string())
+        } else {
+            (trimmed, String::new())
+        };
+        let digits: String = date_time_part
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect();
         if digits.len() >= 8 {
             write_str(&mut buf, 2, 55, &digits[0..8]);
         }
         if digits.len() >= 14 {
-            let time_str = format!("{}+0000", &digits[8..14]);
+            let time_str = if tz_suffix.is_empty() {
+                digits[8..14].to_string()
+            } else {
+                format!("{}{tz_suffix}", &digits[8..14])
+            };
             write_str(&mut buf, 2, 60, &time_str);
         }
     }
@@ -307,6 +357,9 @@ pub fn encode_iptc_iim(meta: &PhotoMetadata) -> Vec<u8> {
         if !creator.trim().is_empty() {
             write_str(&mut buf, 2, 80, creator.trim());
         }
+    }
+    if !meta.creator_job_title.trim().is_empty() {
+        write_str(&mut buf, 2, 85, meta.creator_job_title.trim());
     }
     if !meta.location_created.city.trim().is_empty() {
         write_str(&mut buf, 2, 90, meta.location_created.city.trim());
@@ -323,6 +376,9 @@ pub fn encode_iptc_iim(meta: &PhotoMetadata) -> Vec<u8> {
     if !meta.location_created.country.trim().is_empty() {
         write_str(&mut buf, 2, 101, meta.location_created.country.trim());
     }
+    if !meta.job_id.trim().is_empty() {
+        write_str(&mut buf, 2, 103, meta.job_id.trim());
+    }
     if !meta.headline.trim().is_empty() {
         write_str(&mut buf, 2, 105, meta.headline.trim());
     }
@@ -337,6 +393,9 @@ pub fn encode_iptc_iim(meta: &PhotoMetadata) -> Vec<u8> {
     }
     if !meta.description.trim().is_empty() {
         write_str(&mut buf, 2, 120, meta.description.trim());
+    }
+    if !meta.caption_writer.trim().is_empty() {
+        write_str(&mut buf, 2, 122, meta.caption_writer.trim());
     }
 
     buf

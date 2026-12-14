@@ -70,6 +70,7 @@ pub enum ShortcutAction {
     ToggleTemplatesDrawer,
     ToggleVariablesDrawer,
     ToggleKeywordsDrawer,
+    ToggleMetadataToolsDrawer,
     ToggleRenameDrawer,
     ToggleExportDrawer,
     ToggleIngestDrawer,
@@ -152,6 +153,7 @@ pub fn resolve_shortcut(
             ("z", false) => Some(ShortcutAction::Undo),
             ("z", true) | ("y", false) => Some(ShortcutAction::Redo),
             ("f", false) => Some(ShortcutAction::FocusSearch),
+            ("h", true) => Some(ShortcutAction::ToggleMetadataToolsDrawer),
             ("o", false) => Some(ShortcutAction::OpenFolder),
             ("q", false) => Some(ShortcutAction::Quit),
             ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
@@ -428,6 +430,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "Cmd/Ctrl + S",
                 description: "Save IPTC/XMP metadata (or edits in Edit)",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + Shift + H",
+                description: "Batch Find & Replace / Shift Date & Time",
             },
             ShortcutDoc {
                 keys: "Cmd/Ctrl + Shift + S",

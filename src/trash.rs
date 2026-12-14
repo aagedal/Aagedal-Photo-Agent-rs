@@ -112,6 +112,173 @@ fn unique_trash_dest(trash_dir: &Path, original: &Path, stamp: u128) -> PathBuf 
     candidate
 }
 
+/// Persistent entry discovered on disk inside `<folder>/.apa_trash/`, allowing restore or
+/// permanent deletion even after restarting the app or switching folders.
+#[derive(Debug, Clone)]
+pub struct DiskTrashedItem {
+    pub original_name: String,
+    pub trash_path: PathBuf,
+    pub sidecars: Vec<(String, PathBuf)>, // (original_sidecar_name, trash_sidecar_path)
+    pub file_size_bytes: u64,
+    pub trashed_at_ms: u128,
+}
+
+fn split_trash_prefix(file_name: &str) -> (u128, String) {
+    if let Some((head, rest)) = file_name.split_once('_')
+        && head.len() >= 12
+        && head.chars().all(|c| c.is_ascii_digit())
+        && let Ok(stamp) = head.parse::<u128>()
+        && !rest.is_empty()
+    {
+        // Handle optional collision counter `<stamp>_<n>_<name>` where `<n>` is 1..=999
+        if let Some((mid, tail)) = rest.split_once('_')
+            && !mid.is_empty()
+            && mid.len() <= 3
+            && mid.chars().all(|c| c.is_ascii_digit())
+            && !tail.is_empty()
+        {
+            return (stamp, tail.to_string());
+        }
+        return (stamp, rest.to_string());
+    }
+    (0, file_name.to_string())
+}
+
+fn is_trash_sidecar_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".xmp") || lower.ends_with(".edits.json")
+}
+
+/// Inspect `<folder>/.apa_trash/` and list all trashed photos paired with their sidecars,
+/// newest first.
+pub fn list_folder_trash(folder: &Path) -> Vec<DiskTrashedItem> {
+    let trash_dir = folder.join(".apa_trash");
+    let Ok(rd) = std::fs::read_dir(&trash_dir) else {
+        return Vec::new();
+    };
+
+    let mut photo_items: Vec<DiskTrashedItem> = Vec::new();
+    let mut sidecar_entries: Vec<(u128, String, PathBuf)> = Vec::new();
+
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let (stamp, orig_name) = split_trash_prefix(name);
+        if is_trash_sidecar_name(&orig_name) {
+            sidecar_entries.push((stamp, orig_name, path));
+        } else {
+            let file_size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            photo_items.push(DiskTrashedItem {
+                original_name: orig_name,
+                trash_path: path,
+                sidecars: Vec::new(),
+                file_size_bytes,
+                trashed_at_ms: stamp,
+            });
+        }
+    }
+
+    // Attach sidecars to matching trashed photos (by stamp + filename/stem)
+    for (sc_stamp, sc_orig, sc_path) in sidecar_entries {
+        let sc_lower = sc_orig.to_ascii_lowercase();
+        let matched = photo_items.iter_mut().find(|item| {
+            let same_stamp = sc_stamp == 0 || item.trashed_at_ms == sc_stamp;
+            if !same_stamp {
+                return false;
+            }
+            let photo_lower = item.original_name.to_ascii_lowercase();
+            let stem_lower = Path::new(&item.original_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            sc_lower == format!("{photo_lower}.xmp")
+                || sc_lower == format!("{photo_lower}.edits.json")
+                || (!stem_lower.is_empty() && sc_lower == format!("{stem_lower}.xmp"))
+        });
+        if let Some(item) = matched {
+            item.sidecars.push((sc_orig, sc_path));
+        }
+    }
+
+    photo_items.sort_by(|a, b| {
+        b.trashed_at_ms
+            .cmp(&a.trashed_at_ms)
+            .then_with(|| a.original_name.cmp(&b.original_name))
+    });
+    photo_items
+}
+
+/// Restore a persistent disk-trashed photo and its sidecars back into `folder`.
+pub fn restore_disk_trashed_item(folder: &Path, item: &DiskTrashedItem) -> Result<PathBuf> {
+    let dest = folder.join(&item.original_name);
+    if dest.exists() {
+        return Err(anyhow::anyhow!(
+            "Cannot restore {}: a file already exists at {}",
+            item.original_name,
+            dest.display()
+        ));
+    }
+    if item.trash_path.exists() {
+        std::fs::rename(&item.trash_path, &dest).with_context(|| {
+            format!("restore {} -> {}", item.trash_path.display(), dest.display())
+        })?;
+    }
+    for (sc_orig, sc_trash) in &item.sidecars {
+        let sc_dest = folder.join(sc_orig);
+        if sc_trash.exists() && !sc_dest.exists() {
+            let _ = std::fs::rename(sc_trash, sc_dest);
+        }
+    }
+    cleanup_empty_trash_dir(folder);
+    Ok(dest)
+}
+
+/// Permanently remove one trashed photo and its paired sidecars from disk.
+pub fn delete_disk_trashed_item_permanently(folder: &Path, item: &DiskTrashedItem) -> Result<()> {
+    if item.trash_path.exists() {
+        std::fs::remove_file(&item.trash_path)
+            .with_context(|| format!("delete {}", item.trash_path.display()))?;
+    }
+    for (_, sc_trash) in &item.sidecars {
+        if sc_trash.exists() {
+            let _ = std::fs::remove_file(sc_trash);
+        }
+    }
+    cleanup_empty_trash_dir(folder);
+    Ok(())
+}
+
+/// Permanently delete all files inside `<folder>/.apa_trash/` and remove the directory.
+pub fn empty_folder_trash(folder: &Path) -> Result<usize> {
+    let trash_dir = folder.join(".apa_trash");
+    if !trash_dir.is_dir() {
+        return Ok(0);
+    }
+    let items = list_folder_trash(folder);
+    let count = items.len();
+    std::fs::remove_dir_all(&trash_dir)
+        .with_context(|| format!("empty trash {}", trash_dir.display()))?;
+    Ok(count)
+}
+
+fn cleanup_empty_trash_dir(folder: &Path) {
+    let trash_dir = folder.join(".apa_trash");
+    if let Ok(mut rd) = std::fs::read_dir(&trash_dir)
+        && rd.next().is_none()
+    {
+        let _ = std::fs::remove_dir(&trash_dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,10 +314,25 @@ mod tests {
         assert!(trashed.trash_path.exists());
         assert_eq!(trashed.sidecars.len(), 1);
 
-        restore_trashed_photo(&trashed).unwrap();
+        // Persistent disk listing should find the photo paired with its XMP sidecar
+        let listed = list_folder_trash(&tmp);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].original_name, "DSC0001.CR3");
+        assert_eq!(listed[0].sidecars.len(), 1);
+        assert_eq!(listed[0].sidecars[0].0, "DSC0001.xmp");
+
+        restore_disk_trashed_item(&tmp, &listed[0]).unwrap();
         assert!(photo.exists());
         assert!(sidecar.exists());
         assert_eq!(std::fs::read(&photo).unwrap(), b"raw-bytes");
+        assert!(list_folder_trash(&tmp).is_empty());
+
+        // Trash again and test empty_folder_trash
+        let _ = move_photo_to_trash(&entry, None, None, None).unwrap();
+        assert_eq!(list_folder_trash(&tmp).len(), 1);
+        let emptied = empty_folder_trash(&tmp).unwrap();
+        assert_eq!(emptied, 1);
+        assert!(!tmp.join(".apa_trash").exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

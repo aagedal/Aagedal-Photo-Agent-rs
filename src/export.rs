@@ -684,6 +684,285 @@ pub fn save_export_presets(presets: &[ExportPreset]) {
     }
 }
 
+/// Snapshot of a single photo used for CSV metadata reports & HTML contact sheets.
+#[derive(Debug, Clone)]
+pub struct ReportPhotoItem {
+    pub path: std::path::PathBuf,
+    pub file_name: String,
+    pub metadata: PhotoMetadata,
+    pub technical: TechnicalMeta,
+    pub edits: EditSettings,
+    pub uploaded_to: Option<String>,
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+/// Export an RFC 4180 UTF-8 (with BOM for Excel/Numbers) IPTC/EXIF metadata CSV report.
+pub fn export_metadata_csv(out_path: &Path, items: &[ReportPhotoItem]) -> Result<usize> {
+    let mut out = String::with_capacity(items.len() * 256 + 256);
+    out.push('\u{FEFF}');
+    out.push_str(
+        "Filename,Rating,ColorLabel,Rejected,Headline,Title,Caption,PersonsShown,Keywords,\
+         Event,DateCreated,City,Sublocation,Country,Creator,Credit,Source,Copyright,\
+         Camera,Lens,FocalLength,Aperture,Shutter,ISO,GPS,DeliveredTo\r\n",
+    );
+
+    for item in items {
+        let m = &item.metadata;
+        let t = &item.technical;
+        let date_str = m
+            .date_created
+            .as_deref()
+            .or(t.captured.as_deref())
+            .unwrap_or("");
+        let gps_str = match (m.gps_latitude.or(t.gps_latitude), m.gps_longitude.or(t.gps_longitude)) {
+            (Some(lat), Some(lon)) => format!("{lat:.6}, {lon:.6}"),
+            _ => String::new(),
+        };
+        let iso_str = t.iso.map(|v| v.to_string()).unwrap_or_default();
+        let rating_str = m.rating.to_string();
+        let rejected_str = if m.rejected { "Yes" } else { "" };
+        let color_str = if m.color_label == crate::metadata::ColorLabel::None {
+            ""
+        } else {
+            m.color_label.display_name()
+        };
+        let persons = m.person_shown.join("; ");
+        let keywords = m.keywords.join("; ");
+        let creators = m.creators.join("; ");
+
+        let cols: [&str; 26] = [
+            &item.file_name,
+            &rating_str,
+            color_str,
+            rejected_str,
+            &m.headline,
+            &m.title,
+            &m.description,
+            &persons,
+            &keywords,
+            &m.event,
+            date_str,
+            &m.location_created.city,
+            &m.location_created.sublocation,
+            &m.location_created.country,
+            &creators,
+            &m.credit,
+            &m.source,
+            &m.copyright,
+            t.camera.as_deref().unwrap_or(""),
+            t.lens.as_deref().unwrap_or(""),
+            t.focal_length.as_deref().unwrap_or(""),
+            t.aperture.as_deref().unwrap_or(""),
+            t.shutter.as_deref().unwrap_or(""),
+            &iso_str,
+            &gps_str,
+            item.uploaded_to.as_deref().unwrap_or(""),
+        ];
+        for (i, col) in cols.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&csv_escape(col));
+        }
+        out.push_str("\r\n");
+    }
+
+    crate::metadata::jpeg::atomic_write(out_path, out.as_bytes())
+        .with_context(|| format!("write CSV report {}", out_path.display()))?;
+    Ok(items.len())
+}
+
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Export a self-contained dark-mode HTML Contact Sheet with embedded JPEG thumbnails,
+/// ratings, color labels, headlines, captions, persons, keywords, and camera EXIF.
+pub fn export_html_contact_sheet(
+    decoder: &dyn PhotoDecoder,
+    out_path: &Path,
+    title: &str,
+    items: &[ReportPhotoItem],
+) -> Result<usize> {
+    let mut cards = String::new();
+    for item in items {
+        let data_uri = {
+            let rgb_opt = if !item.edits.is_identity() {
+                decoder.load_fast_preview(&item.path, 480).ok().and_then(|w| {
+                    let (rw, rh, rgb8) = w.linear.render_rgb8_rotated(&item.edits);
+                    RgbImage::from_raw(rw, rh, rgb8)
+                })
+            } else {
+                decoder
+                    .load_preview_dynamic(&item.path, 480)
+                    .ok()
+                    .map(|d| d.to_rgb8())
+            };
+            rgb_opt.and_then(|rgb| {
+                let mut jpg = Vec::new();
+                let mut enc = JpegEncoder::new_with_quality(&mut jpg, 80);
+                enc.encode(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    image::ExtendedColorType::Rgb8,
+                )
+                .ok()?;
+                Some(format!("data:image/jpeg;base64,{}", base64_encode(&jpg)))
+            })
+        }
+        .unwrap_or_default();
+
+        let m = &item.metadata;
+        let t = &item.technical;
+        let stars = if m.rating > 0 {
+            "★".repeat(m.rating as usize)
+        } else {
+            String::new()
+        };
+        let color_dot = if m.color_label != crate::metadata::ColorLabel::None {
+            format!(
+                "<span class=\"dot\" style=\"background:#{:06x}\" title=\"{}\"></span>",
+                m.color_label.rgb_hex(),
+                html_escape(m.color_label.display_name())
+            )
+        } else {
+            String::new()
+        };
+        let exif_parts: Vec<String> = [
+            t.camera.clone(),
+            t.lens.clone(),
+            t.focal_length.clone(),
+            t.aperture.clone(),
+            t.shutter.clone(),
+            t.iso.map(|i| format!("ISO {i}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let exif_line = exif_parts.join(" · ");
+        let persons_line = if m.person_shown.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<div class=\"meta\"><strong>People:</strong> {}</div>",
+                html_escape(&m.person_shown.join(", "))
+            )
+        };
+        let kw_line = if m.keywords.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<div class=\"meta\"><strong>Keywords:</strong> {}</div>",
+                html_escape(&m.keywords.join(", "))
+            )
+        };
+        let headline_html = if m.headline.trim().is_empty() {
+            String::new()
+        } else {
+            format!("<div class=\"headline\">{}</div>", html_escape(&m.headline))
+        };
+        let caption_html = if m.description.trim().is_empty() {
+            String::new()
+        } else {
+            format!("<div class=\"caption\">{}</div>", html_escape(&m.description))
+        };
+
+        cards.push_str(&format!(
+            "<article class=\"card\">\
+                <div class=\"thumb\">{}</div>\
+                <div class=\"body\">\
+                    <div class=\"row\"><span class=\"fname\">{}</span><span class=\"badges\">{color_dot}<span class=\"stars\">{stars}</span></span></div>\
+                    {headline_html}{caption_html}{persons_line}{kw_line}\
+                    <div class=\"exif\">{}</div>\
+                </div>\
+            </article>\n",
+            if data_uri.is_empty() {
+                "<div class=\"missing\">Preview unavailable</div>".to_string()
+            } else {
+                format!("<img src=\"{data_uri}\" alt=\"{}\" loading=\"lazy\"/>", html_escape(&item.file_name))
+            },
+            html_escape(&item.file_name),
+            html_escape(&exif_line),
+        ));
+    }
+
+    let generated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let html = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n\
+        <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n\
+        <title>{title_esc} — Contact Sheet</title>\n\
+        <style>\n\
+        body{{margin:0;background:#111114;color:#e4e4e7;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:24px}}\n\
+        header{{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid #27272a;padding-bottom:12px;margin-bottom:20px}}\n\
+        h1{{margin:0;font-size:18px;font-weight:600}} .sub{{color:#a1a1aa;font-size:12px}}\n\
+        .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}}\n\
+        .card{{background:#18181c;border:1px solid #2a2a30;border-radius:8px;overflow:hidden;display:flex;flex-direction:column}}\n\
+        .thumb{{background:#09090b;height:210px;display:flex;align-items:center;justify-content:center;overflow:hidden}}\n\
+        .thumb img{{max-width:100%;max-height:100%;object-fit:contain}}\n\
+        .body{{padding:10px 12px;display:flex;flex-direction:column;gap:5px;font-size:12px}}\n\
+        .row{{display:flex;justify-content:space-between;align-items:center;gap:8px}}\n\
+        .fname{{font-weight:600;color:#fafafa;word-break:break-all}}\n\
+        .badges{{display:flex;align-items:center;gap:6px;flex-shrink:0}}\n\
+        .dot{{width:9px;height:9px;border-radius:50%;display:inline-block}}\n\
+        .stars{{color:#f59e0b;letter-spacing:1px}}\n\
+        .headline{{color:#93c5fd;font-weight:600}} .caption{{color:#d4d4d8;line-height:1.4}}\n\
+        .meta{{color:#a1a1aa;font-size:11px}} .exif{{color:#71717a;font-size:11px;margin-top:auto;padding-top:4px;border-top:1px solid #232328}}\n\
+        @media print{{body{{background:#fff;color:#111}} .card{{background:#fff;border-color:#d4d4d8;break-inside:avoid}} .thumb{{background:#f4f4f5}} .fname,.headline,.caption{{color:#111}}}}\n\
+        </style>\n</head>\n<body>\n\
+        <header><h1>{title_esc}</h1><span class=\"sub\">{} photo(s) · Generated {generated} · Aagedal Photo Agent</span></header>\n\
+        <main class=\"grid\">\n{cards}</main>\n</body>\n</html>\n",
+        items.len(),
+        title_esc = html_escape(title),
+    );
+
+    crate::metadata::jpeg::atomic_write(out_path, html.as_bytes())
+        .with_context(|| format!("write HTML contact sheet {}", out_path.display()))?;
+    Ok(items.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,6 +1146,65 @@ mod tests {
             assert_eq!(rb.technical.iso, Some(1600));
             assert_eq!(rb.technical.orientation, 1);
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn csv_report_and_html_contact_sheet_export_cleanly() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_report_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let src = tmp.join("press_01.png");
+        RgbImage::from_pixel(120, 80, image::Rgb([40, 100, 180]))
+            .save(&src)
+            .unwrap();
+
+        let items = vec![ReportPhotoItem {
+            path: src,
+            file_name: "press_01.png".to_string(),
+            metadata: PhotoMetadata {
+                headline: "Summit, \"Day 1\"".to_string(),
+                description: "Line 1\nLine 2 <verified>".to_string(),
+                person_shown: vec!["Ada Lovelace".to_string()],
+                keywords: vec!["Oslo".to_string(), "News".to_string()],
+                rating: 4,
+                color_label: crate::metadata::ColorLabel::Green,
+                ..Default::default()
+            },
+            technical: TechnicalMeta {
+                camera: Some("Canon EOS R5".to_string()),
+                iso: Some(800),
+                ..Default::default()
+            },
+            edits: EditSettings::default(),
+            uploaded_to: Some("Wire Desk FTPS".to_string()),
+        }];
+
+        let csv_path = tmp.join("report.csv");
+        let n_csv = export_metadata_csv(&csv_path, &items).unwrap();
+        assert_eq!(n_csv, 1);
+        let csv_text = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv_text.starts_with('\u{FEFF}'));
+        assert!(csv_text.contains("\"Summit, \"\"Day 1\"\"\""));
+        assert!(csv_text.contains("Ada Lovelace"));
+        assert!(csv_text.contains("Wire Desk FTPS"));
+
+        let html_path = tmp.join("contact_sheet.html");
+        let decoder = RawlerDecoder::new();
+        let n_html = export_html_contact_sheet(&decoder, &html_path, "Press Assignment", &items)
+            .unwrap();
+        assert_eq!(n_html, 1);
+        let html_text = std::fs::read_to_string(&html_path).unwrap();
+        assert!(html_text.contains("data:image/jpeg;base64,"));
+        assert!(html_text.contains("&lt;verified&gt;"));
+        assert!(html_text.contains("★★★★"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

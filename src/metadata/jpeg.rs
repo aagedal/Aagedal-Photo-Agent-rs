@@ -1,11 +1,19 @@
 use crate::edits::EditSettings;
-use crate::metadata::exif::{EXIF_APP1_HEADER, parse_exif_app1};
+use crate::metadata::exif::{EXIF_APP1_HEADER, parse_exif_app1_full};
+use crate::metadata::icc::{inspect_c2pa_payload, parse_icc_description};
 use crate::metadata::iptc::{PHOTOSHOP_3_HEADER, build_app13_iptc, parse_app13_iptc};
 use crate::metadata::model::{MetadataBundle, PhotoMetadata};
-use crate::metadata::xmp::{XMP_APP1_HEADER, parse_xmp, serialize_xmp_preserving};
+use crate::metadata::xmp::{
+    EXTENDED_XMP_APP1_HEADER, XMP_APP1_HEADER, XmpExportOptions, parse_xmp, serialize_export_xmp,
+    serialize_xmp_preserving,
+};
 use anyhow::{Context, Result, anyhow};
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+const ICC_PROFILE_HEADER: &[u8] = b"ICC_PROFILE\0";
 
 /// Extract raw EXIF APP1 payload (including `Exif\0\0` header) from a JPEG file, if present.
 pub fn extract_jpeg_exif_app1(path: &Path) -> Option<Vec<u8>> {
@@ -73,7 +81,7 @@ pub fn inject_jpeg_exif_app1(jpeg_bytes: &[u8], exif_app1: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Read EXIF, IPTC-IIM (APP13), and XMP (APP1) from a JPEG file in-process without external tools.
+/// Read EXIF, ICC, C2PA, IPTC-IIM (APP13), and XMP (standard + ExtendedXMP APP1) from a JPEG file.
 pub fn read_jpeg_metadata(path: &Path) -> Result<MetadataBundle> {
     let bytes = std::fs::read(path).with_context(|| format!("read jpeg {}", path.display()))?;
     parse_jpeg_bytes(&bytes)
@@ -85,15 +93,20 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
     }
 
     let mut bundle = MetadataBundle::default();
-    let mut iptc_meta: Option<PhotoMetadata> = None;
-    let mut xmp_parsed: Option<crate::metadata::xmp::ParsedXmp> = None;
+    let mut app13_combined: Vec<u8> = Vec::new();
+    let mut xmp_main_xml: Option<String> = None;
+    let mut ext_xmp_chunks: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    let mut icc_chunks: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
+    let mut app11_c2pa_buf: Vec<u8> = Vec::new();
+    let mut exif_desc_fallback: Option<(Option<String>, Option<String>, Option<String>, Option<u8>)> =
+        None;
+    let mut parsed_exif = false;
 
     let mut pos = 2usize;
     while pos + 2 <= bytes.len() {
         if bytes[pos] != 0xFF {
             break;
         }
-        // Skip fill 0xFF bytes
         while pos < bytes.len() && bytes[pos] == 0xFF {
             pos += 1;
         }
@@ -103,11 +116,9 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         let marker = bytes[pos];
         pos += 1;
 
-        // Start of Scan (0xDA) or End of Image (0xD9): metadata segments end here
         if marker == 0xDA || marker == 0xD9 {
             break;
         }
-        // Standalone markers without length
         if matches!(marker, 0x01 | 0xD0..=0xD7) {
             continue;
         }
@@ -122,40 +133,72 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         let payload = &bytes[pos + 2..pos + seg_len];
 
         match marker {
-            // SOF0 / SOF1 / SOF2 — grab exact image dimensions & bit depth
-            0xC0 | 0xC1 | 0xC2 if payload.len() >= 5 => {
+            // All SOF markers (baseline, extended, progressive, lossless, arithmetic)
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF if payload.len() >= 5 => {
                 bundle.technical.bit_depth = Some(payload[0]);
                 bundle.technical.height = u16::from_be_bytes([payload[1], payload[2]]) as u32;
                 bundle.technical.width = u16::from_be_bytes([payload[3], payload[4]]) as u32;
             }
-            // APP1: EXIF or XMP
+            // APP1: EXIF, Standard XMP, or Extended XMP
             0xE1 => {
-                if payload.starts_with(EXIF_APP1_HEADER) {
-                    if let Some(tech) = parse_exif_app1(payload) {
+                if payload.starts_with(EXIF_APP1_HEADER) && !parsed_exif {
+                    if let Some(parsed) = parse_exif_app1_full(payload) {
+                        parsed_exif = true;
                         let prev_w = bundle.technical.width;
                         let prev_h = bundle.technical.height;
                         let prev_bd = bundle.technical.bit_depth;
-                        bundle.technical = tech;
-                        if bundle.technical.width == 0 {
+                        bundle.technical = parsed.technical;
+                        // Prefer SOF dimensions if already read (they reflect actual coded pixels)
+                        if prev_w > 0 && prev_h > 0 {
                             bundle.technical.width = prev_w;
-                        }
-                        if bundle.technical.height == 0 {
                             bundle.technical.height = prev_h;
                         }
                         if bundle.technical.bit_depth.is_none() {
                             bundle.technical.bit_depth = prev_bd;
                         }
+                        exif_desc_fallback = Some((
+                            parsed.exif_description,
+                            parsed.exif_artist,
+                            parsed.exif_copyright,
+                            parsed.exif_rating,
+                        ));
                     }
-                } else if payload.starts_with(XMP_APP1_HEADER) {
+                } else if payload.starts_with(XMP_APP1_HEADER) && xmp_main_xml.is_none() {
                     let xml_bytes = &payload[XMP_APP1_HEADER.len()..];
-                    let xml = String::from_utf8_lossy(xml_bytes);
-                    xmp_parsed = Some(parse_xmp(&xml));
+                    xmp_main_xml = Some(String::from_utf8_lossy(xml_bytes).into_owned());
+                } else if payload.starts_with(EXTENDED_XMP_APP1_HEADER) {
+                    // Extended XMP layout: header (35) + 32-byte ASCII GUID + 4-byte full_len + 4-byte offset + data
+                    let hdr = EXTENDED_XMP_APP1_HEADER.len();
+                    if payload.len() > hdr + 40 {
+                        let offset = u32::from_be_bytes([
+                            payload[hdr + 36],
+                            payload[hdr + 37],
+                            payload[hdr + 38],
+                            payload[hdr + 39],
+                        ]);
+                        ext_xmp_chunks.insert(offset, payload[hdr + 40..].to_vec());
+                    }
                 }
             }
-            // APP13: Photoshop 3.0 / 8BIM / IPTC-IIM
-            0xED => {
-                if payload.starts_with(PHOTOSHOP_3_HEADER) {
-                    iptc_meta = parse_app13_iptc(payload);
+            // APP2: ICC Profile (multi-chunk reassembly)
+            0xE2 if payload.starts_with(ICC_PROFILE_HEADER) && payload.len() > 14 => {
+                let seq = payload[12];
+                if seq > 0 {
+                    icc_chunks.insert(seq, payload[14..].to_vec());
+                }
+            }
+            // APP11: JPEG XT / JUMBF (C2PA Content Credentials)
+            0xEB => {
+                if app11_c2pa_buf.len() < 4 * 1024 * 1024 {
+                    app11_c2pa_buf.extend_from_slice(payload);
+                }
+            }
+            // APP13: Photoshop 3.0 / 8BIM / IPTC-IIM (handle multi-segment APP13)
+            0xED if payload.starts_with(PHOTOSHOP_3_HEADER) => {
+                if app13_combined.is_empty() {
+                    app13_combined.extend_from_slice(payload);
+                } else {
+                    app13_combined.extend_from_slice(&payload[PHOTOSHOP_3_HEADER.len()..]);
                 }
             }
             _ => {}
@@ -164,28 +207,95 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         pos += seg_len;
     }
 
-    // Reconcile IPTC-IIM + XMP (XMP takes precedence over legacy IPTC when both exist,
-    // matching MWG / SwiftMediaMetadata guidance, while keeping IPTC-only fields).
+    // Reassemble ICC profile description (more accurate than EXIF ColorSpace)
+    if !icc_chunks.is_empty() {
+        let mut icc_bytes = Vec::new();
+        for chunk in icc_chunks.values() {
+            icc_bytes.extend_from_slice(chunk);
+        }
+        if let Some(desc) = parse_icc_description(&icc_bytes) {
+            bundle.technical.color_space = Some(desc);
+        }
+    }
+
+    // Inspect C2PA JUMBF presence in APP11
+    if !app11_c2pa_buf.is_empty() {
+        let c2pa = inspect_c2pa_payload(&app11_c2pa_buf);
+        if c2pa.has_c2pa {
+            bundle.technical.has_c2pa = true;
+            bundle.technical.c2pa_claim_generator = c2pa.claim_generator;
+            bundle.technical.c2pa_author = c2pa.author;
+            bundle.technical.c2pa_edited = c2pa.edited;
+        }
+    }
+
+    // Parse IPTC-IIM (APP13)
+    let iptc_meta = if !app13_combined.is_empty() {
+        parse_app13_iptc(&app13_combined)
+    } else {
+        None
+    };
+
+    // Parse standard XMP + optional Extended XMP
+    let mut xmp_parsed = xmp_main_xml.as_deref().map(parse_xmp);
+    if !ext_xmp_chunks.is_empty() {
+        let mut ext_bytes = Vec::new();
+        for chunk in ext_xmp_chunks.values() {
+            ext_bytes.extend_from_slice(chunk);
+        }
+        let ext_xml = String::from_utf8_lossy(&ext_bytes);
+        let ext_parsed = parse_xmp(&ext_xml);
+        if let Some(main) = &mut xmp_parsed {
+            main.metadata.merge_from(&ext_parsed.metadata);
+            if main.edits.is_none() {
+                main.edits = ext_parsed.edits;
+            }
+        } else {
+            xmp_parsed = Some(ext_parsed);
+        }
+    }
+
+    // Reconcile EXIF descriptive fallbacks -> IPTC-IIM -> XMP (MWG precedence: XMP > IPTC > EXIF)
+    if let Some((desc, artist, copy, rating)) = exif_desc_fallback {
+        if let Some(d) = desc {
+            bundle.metadata.description = d;
+        }
+        if let Some(a) = artist {
+            bundle.metadata.set_creators_semicolon(&a);
+        }
+        if let Some(c) = copy {
+            bundle.metadata.copyright = c;
+        }
+        if let Some(r) = rating {
+            bundle.metadata.rating = r;
+        }
+    }
     if let Some(iptc) = iptc_meta {
-        bundle.metadata = iptc;
+        bundle.metadata.merge_from(&iptc);
     }
     if let Some(xmp) = xmp_parsed {
         bundle.metadata.merge_from(&xmp.metadata);
         bundle.edits = xmp.edits;
     }
+
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
     }
+    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
+        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
+    }
     if bundle.metadata.date_created.is_none() {
         bundle.metadata.date_created = bundle.technical.captured.clone();
     }
+    bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
 
     Ok(bundle)
 }
 
 /// Losslessly embed synchronized XMP (APP1) and IPTC-IIM (APP13 8BIM) into a JPEG file
 /// without recompressing image pixels or touching EXIF/ICC profiles.
+/// Performs read-back verification before atomically replacing the target file.
 pub fn write_jpeg_metadata(
     path: &Path,
     meta: &PhotoMetadata,
@@ -193,6 +303,11 @@ pub fn write_jpeg_metadata(
 ) -> Result<()> {
     let original = std::fs::read(path).with_context(|| format!("read jpeg {}", path.display()))?;
     let updated = rewrite_jpeg_bytes(&original, meta, edits)?;
+    // Verify the staged JPEG bytes parse back cleanly & match intended metadata before touching disk
+    let read_back = parse_jpeg_bytes(&updated)
+        .context("staged JPEG failed metadata read-back parse; original file left untouched")?;
+    crate::metadata::verify_written_metadata(meta, &read_back.metadata)
+        .context("staged JPEG metadata read-back mismatch; original file left untouched")?;
     atomic_write(path, &updated)
 }
 
@@ -200,6 +315,25 @@ pub fn rewrite_jpeg_bytes(
     bytes: &[u8],
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
+) -> Result<Vec<u8>> {
+    rewrite_jpeg_bytes_inner(bytes, meta, edits, None)
+}
+
+/// Losslessly embed export XMP + IPTC-IIM into an encoded export JPEG (with CreatorTool,
+/// `crs:AlreadyApplied="True"`, orientation normalization, and redaction region stripping).
+pub fn rewrite_export_jpeg_bytes(
+    bytes: &[u8],
+    meta: &PhotoMetadata,
+    export_opts: &XmpExportOptions<'_>,
+) -> Result<Vec<u8>> {
+    rewrite_jpeg_bytes_inner(bytes, meta, export_opts.baked_edits, Some(export_opts))
+}
+
+fn rewrite_jpeg_bytes_inner(
+    bytes: &[u8],
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    export_opts: Option<&XmpExportOptions<'_>>,
 ) -> Result<Vec<u8>> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return Err(anyhow!("not a JPEG file"));
@@ -211,7 +345,6 @@ pub fn rewrite_jpeg_bytes(
     let mut existing_xmp: Option<String> = None;
     let mut remainder_start = bytes.len();
 
-    // Scan ALL header segments up to SOS (0xDA) so XMP/APP13 placed after DQT/DHT are never duplicated
     let mut pos = 2usize;
     while pos + 2 <= bytes.len() {
         let seg_start = pos;
@@ -248,50 +381,61 @@ pub fn rewrite_jpeg_bytes(
         pos += seg_len;
 
         match marker {
-            // Keep APP0 (JFIF) and EXIF APP1 ahead of our XMP/IPTC
             0xE0 => before_meta.push((marker, payload.to_vec())),
             0xE1 if payload.starts_with(EXIF_APP1_HEADER) => {
                 before_meta.push((marker, payload.to_vec()));
             }
-            // Capture existing XMP so unknown third-party namespaces are preserved verbatim
             0xE1 if payload.starts_with(XMP_APP1_HEADER) => {
                 let xml_bytes = &payload[XMP_APP1_HEADER.len()..];
                 existing_xmp = Some(String::from_utf8_lossy(xml_bytes).into_owned());
             }
-            // Save existing Photoshop APP13 so non-IPTC 8BIM resources are preserved
+            // Drop any stale ExtendedXMP segments so they never conflict with the freshly written XMP
+            0xE1 if payload.starts_with(EXTENDED_XMP_APP1_HEADER) => {}
             0xED if payload.starts_with(PHOTOSHOP_3_HEADER) => {
                 if existing_app13.is_none() {
                     existing_app13 = Some(payload.to_vec());
                 }
             }
-            // Keep all other segments (ICC APP2, Adobe APP14, DQT, DHT, SOF, DRI, COM, etc.)
             other => after_meta.push((other, payload.to_vec())),
         }
     }
 
-    // Build synchronized XMP APP1 payload preserving third-party namespaces.
-    // If heavy brush-dab LayersJson pushes APP1 past 64KB, omit LayersJson inside JPEG APP1
-    // (full edits remain safe in any companion sidecar).
-    let mut xmp_xml = serialize_xmp_preserving(existing_xmp.as_deref(), meta, edits);
-    if XMP_APP1_HEADER.len() + xmp_xml.len() + 2 > u16::MAX as usize
-        && let Some(e) = edits
-    {
-        let mut compact = e.clone();
-        compact.layers.clear();
-        compact.versions.clear();
-        xmp_xml = serialize_xmp_preserving(existing_xmp.as_deref(), meta, Some(&compact));
-    }
+    let xmp_xml = if let Some(opts) = export_opts {
+        let mut candidate = serialize_export_xmp(existing_xmp.as_deref(), meta, opts);
+        // For rendered exports, baked develop metadata is optional — drop baked crs if >64KB
+        // rather than losing descriptive IPTC/XMP metadata (matching SwiftExifWriteEngine).
+        if XMP_APP1_HEADER.len() + candidate.len() + 2 > u16::MAX as usize
+            && opts.baked_edits.is_some()
+        {
+            let slim_opts = XmpExportOptions {
+                creator_tool: opts.creator_tool,
+                baked_edits: None,
+                strip_redaction_regions: opts.strip_redaction_regions,
+                normalize_orientation: opts.normalize_orientation,
+            };
+            candidate = serialize_export_xmp(existing_xmp.as_deref(), meta, &slim_opts);
+        }
+        candidate
+    } else {
+        serialize_xmp_preserving(existing_xmp.as_deref(), meta, edits)
+    };
+
     let mut xmp_payload = Vec::with_capacity(XMP_APP1_HEADER.len() + xmp_xml.len());
     xmp_payload.extend_from_slice(XMP_APP1_HEADER);
     xmp_payload.extend_from_slice(xmp_xml.as_bytes());
     if xmp_payload.len() + 2 > u16::MAX as usize {
-        return Err(anyhow!("XMP packet exceeds 64KB standard JPEG APP1 limit"));
+        return Err(anyhow!(
+            "XMP packet ({} bytes) exceeds 64 KB JPEG APP1 limit; file was not modified to prevent metadata loss",
+            xmp_payload.len()
+        ));
     }
 
-    // Build synchronized IPTC-IIM APP13 payload
     let app13_payload = build_app13_iptc(meta, existing_app13.as_deref());
     if app13_payload.len() + 2 > u16::MAX as usize {
-        return Err(anyhow!("IPTC APP13 segment exceeds 64KB JPEG limit"));
+        return Err(anyhow!(
+            "IPTC APP13 segment ({} bytes) exceeds 64 KB JPEG limit; file was not modified",
+            app13_payload.len()
+        ));
     }
 
     let mut out = Vec::with_capacity(bytes.len() + xmp_payload.len() + app13_payload.len() + 16);
@@ -306,7 +450,6 @@ pub fn rewrite_jpeg_bytes(
         write_jpeg_segment(&mut out, m, &p);
     }
 
-    // Copy SOS + entropy-coded scan data untouched
     out.extend_from_slice(&bytes[remainder_start..]);
     Ok(out)
 }
@@ -321,6 +464,9 @@ fn write_jpeg_segment(out: &mut Vec<u8>, marker: u8, payload: &[u8]) {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Durable atomic write: writes to a private sibling temp file, fsyncs (`sync_all`),
+/// preserves existing file permissions if present, atomically renames over `path`,
+/// and cleans up the temp file on any failure.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     let parent = path
         .parent()
@@ -329,15 +475,32 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("photo");
+    let existing_perms = std::fs::metadata(path).ok().map(|m| m.permissions());
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_path = parent.join(format!(
         ".{file_name}.apa_tmp_{}_{}",
         std::process::id(),
         seq
     ));
-    std::fs::write(&tmp_path, data)
-        .with_context(|| format!("write temp file {}", tmp_path.display()))?;
-    std::fs::rename(&tmp_path, path)
-        .with_context(|| format!("atomic rename {} -> {}", tmp_path.display(), path.display()))?;
-    Ok(())
+
+    let write_res = (|| -> Result<()> {
+        let mut f = std::fs::File::create(&tmp_path)
+            .with_context(|| format!("create temp file {}", tmp_path.display()))?;
+        f.write_all(data)
+            .with_context(|| format!("write temp file {}", tmp_path.display()))?;
+        f.sync_all()
+            .with_context(|| format!("sync temp file {}", tmp_path.display()))?;
+        if let Some(perms) = existing_perms {
+            let _ = std::fs::set_permissions(&tmp_path, perms);
+        }
+        std::fs::rename(&tmp_path, path).with_context(|| {
+            format!("atomic rename {} -> {}", tmp_path.display(), path.display())
+        })?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
 }

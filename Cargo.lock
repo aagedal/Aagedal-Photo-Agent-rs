@@ -7,8 +7,10 @@ name = "aagedal-photo-agent"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "brotli-decompressor",
  "chrono",
  "dirs",
+ "flate2",
  "gpui",
  "gpui_platform",
  "image",

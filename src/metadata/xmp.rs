@@ -1,14 +1,38 @@
 use crate::edits::{
-    CropRect, DEFAULT_TONE_CURVE, EditSettings, EditVersion, HslAdjustment, RedactRegion,
-    HSL_CHANNEL_NAMES,
+    CropRect, DEFAULT_TONE_CURVE, EditSettings, EditVersion, HSL_CHANNEL_NAMES, HslAdjustment,
+    RedactRegion,
 };
-use crate::metadata::model::{ColorLabel, DigitalSourceType, PhotoMetadata};
+use crate::metadata::model::{
+    ColorLabel, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText, LocationInfo,
+    PhotoMetadata,
+};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
 
 /// Standard Adobe XMP APP1 header for JPEG segments.
 pub const XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+/// Extended XMP APP1 header for JPEG segments exceeding 64 KB.
+pub const EXTENDED_XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
+
+const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
+const NS_PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+const NS_XMP: &str = "http://ns.adobe.com/xap/1.0/";
+const NS_XMP_RIGHTS: &str = "http://ns.adobe.com/xap/1.0/rights/";
+const NS_IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+const NS_IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+const NS_PLUS: &str = "http://ns.useplus.org/ldf/xmp/1.0/";
+const NS_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+const NS_TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+const NS_CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
+const NS_APA: &str = "https://aagedal.me/ns/photo-agent/1.0/";
+const NS_AAPHOTO: &str = "http://aagedal.me/ns/photo/1.0/";
+const NS_MWG_RS: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
+const NS_MS_PHOTO: &str = "http://ns.microsoft.com/photo/1.2/";
+const NS_GIMAGE: &str = "http://ns.google.com/photos/1.0/image/";
+const NS_GDEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";
+const NS_XMP_GIMG: &str = "http://ns.adobe.com/xap/1.0/g/img/";
+const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
 
 /// Result of parsing an XMP packet (both IPTC/XMP metadata and optional `apa:`/`crs:` edits).
 #[derive(Debug, Clone, Default)]
@@ -17,9 +41,71 @@ pub struct ParsedXmp {
     pub edits: Option<EditSettings>,
 }
 
+/// Options for writing XMP into a rendered export file.
+#[derive(Debug, Clone, Default)]
+pub struct XmpExportOptions<'a> {
+    pub creator_tool: Option<&'a str>,
+    pub baked_edits: Option<&'a EditSettings>,
+    pub strip_redaction_regions: bool,
+    pub normalize_orientation: bool,
+}
+
+#[derive(Default)]
+struct NsStack {
+    frames: Vec<BTreeMap<String, String>>,
+}
+
+impl NsStack {
+    fn push_from_start(&mut self, e: &BytesStart<'_>) {
+        let mut frame = BTreeMap::new();
+        for attr in e.attributes().flatten() {
+            let key = String::from_utf8_lossy(attr.key.as_ref());
+            if let Some(prefix) = key.strip_prefix("xmlns:") {
+                let val = String::from_utf8_lossy(&attr.value).into_owned();
+                frame.insert(prefix.to_string(), val);
+            }
+        }
+        self.frames.push(frame);
+    }
+
+    fn pop(&mut self) {
+        self.frames.pop();
+    }
+
+    fn resolve_uri<'a>(&'a self, qname: &'a str) -> (&'a str, &'a str) {
+        let Some((prefix, local)) = qname.split_once(':') else {
+            return ("", qname);
+        };
+        for frame in self.frames.iter().rev() {
+            if let Some(uri) = frame.get(prefix) {
+                return (uri.as_str(), local);
+            }
+        }
+        // Fallback for fragments or implicit prefixes
+        let fallback = match prefix {
+            "dc" => NS_DC,
+            "photoshop" | "ps" => NS_PHOTOSHOP,
+            "xmp" | "xap" => NS_XMP,
+            "xmpRights" | "xapRights" => NS_XMP_RIGHTS,
+            "Iptc4xmpCore" | "iptcCore" => NS_IPTC_CORE,
+            "Iptc4xmpExt" | "iptcExt" => NS_IPTC_EXT,
+            "plus" => NS_PLUS,
+            "exif" => NS_EXIF,
+            "tiff" => NS_TIFF,
+            "crs" => NS_CRS,
+            "apa" => NS_APA,
+            "aaphoto" => NS_AAPHOTO,
+            "mwg-rs" => NS_MWG_RS,
+            _ => "",
+        };
+        (fallback, local)
+    }
+}
+
 #[derive(Default)]
 struct CrsAccumulator {
     has_crs: bool,
+    already_applied: bool,
     edits: EditSettings,
     crop_top: Option<f32>,
     crop_left: Option<f32>,
@@ -34,7 +120,7 @@ struct CrsAccumulator {
 
 impl CrsAccumulator {
     fn finalize(mut self) -> Option<EditSettings> {
-        if !self.has_crs {
+        if !self.has_crs || self.already_applied {
             return None;
         }
         if self.has_crop
@@ -114,59 +200,146 @@ fn sample_crs_curve_points(pts: &[(f32, f32)]) -> Option<[f32; 5]> {
     ])
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StructContext {
+    None,
+    ContactInfo,
+    LocationCreated,
+    LocationShown,
+    ImageSupplier,
+    AboutCvTerm,
+    Genre,
+}
+
 /// Parse an XMP XML string (with or without `<?xpacket ...?>` wrapper) into `ParsedXmp`.
-/// Reads IPTC Core, IPTC Extension, DC, Photoshop, XMP, `apa:` edits, and Adobe Camera Raw `crs:` edits.
+/// Resolves XML namespace URIs so any conformant prefix (`xmp:`/`xap:`, `Iptc4xmpExt:`/`iptcExt:`, etc.)
+/// parses cleanly. Reads IPTC Core, IPTC Extension, PLUS, DC, Photoshop, XMP, `apa:`, `aaphoto:`, and `crs:`.
 pub fn parse_xmp(xml: &str) -> ParsedXmp {
     let mut result = ParsedXmp::default();
     let mut edits = EditSettings::default();
     let mut has_apa_edits = false;
     let mut crs = CrsAccumulator::default();
+    let mut gps_alt_ref_below = false;
+    let mut gps_alt_raw: Option<f64> = None;
 
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
 
-    let mut stack: Vec<String> = Vec::new();
-    let mut in_location_shown = false;
-    let mut in_contact_info = false;
+    let mut ns = NsStack::default();
+    let mut stack: Vec<(String, String)> = Vec::new(); // (uri, local)
+    let mut ctx_stack: Vec<StructContext> = Vec::new();
+    let mut current_lang: Option<String> = None;
+    let mut cur_loc_shown: Option<LocationInfo> = None;
+    let mut cur_supplier: Option<ImageSupplier> = None;
+    let mut cur_cv_term: Option<CvTerm> = None;
     let mut text_buf = String::new();
     let mut buf = Vec::new();
+
+    let mut locations_shown_list: Vec<LocationInfo> = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let local = local_name(&name).to_string();
-                if local == "LocationShown" {
-                    in_location_shown = true;
-                } else if local == "CreatorContactInfo" {
-                    in_contact_info = true;
+                ns.push_from_start(&e);
+                let qname = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let (uri, local) = {
+                    let (u, l) = ns.resolve_uri(&qname);
+                    (u.to_string(), l.to_string())
+                };
+
+                // Detect xml:lang on `<rdf:li>`
+                if local == "li" {
+                    current_lang = extract_xml_lang(&e);
                 }
+
+                let entered_ctx = struct_context_for(&uri, &local);
+                let active_ctx = entered_ctx
+                    .or_else(|| ctx_stack.last().copied())
+                    .unwrap_or(StructContext::None);
+                ctx_stack.push(active_ctx);
+
+                // Start a fresh struct item ONLY when `<rdf:li>` is a direct item of the struct list
+                // (not a nested `rdf:Alt` `<rdf:li>` inside e.g. `Iptc4xmpExt:CvTermName`).
+                let is_direct_struct_item = local == "li"
+                    && is_direct_struct_container(&stack, active_ctx);
+                if is_direct_struct_item {
+                    match active_ctx {
+                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
+                        StructContext::AboutCvTerm | StructContext::Genre => {
+                            cur_cv_term = Some(CvTerm::default())
+                        }
+                        _ => {}
+                    }
+                }
+
                 parse_element_attributes(
                     &e,
+                    &ns,
                     &mut result.metadata,
                     &mut edits,
                     &mut has_apa_edits,
                     &mut crs,
-                    in_location_shown,
-                    in_contact_info,
+                    active_ctx,
+                    &mut cur_loc_shown,
+                    &mut cur_supplier,
+                    &mut cur_cv_term,
+                    &mut gps_alt_raw,
+                    &mut gps_alt_ref_below,
                 );
-                stack.push(name);
+                stack.push((uri, local));
                 text_buf.clear();
             }
             Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let local = local_name(&name);
-                let loc_shown = in_location_shown || local == "LocationShown";
-                let contact = in_contact_info || local == "CreatorContactInfo";
+                ns.push_from_start(&e);
+                let qname = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let (uri, local) = {
+                    let (u, l) = ns.resolve_uri(&qname);
+                    (u.to_string(), l.to_string())
+                };
+                let active_ctx = struct_context_for(&uri, &local)
+                    .or_else(|| ctx_stack.last().copied())
+                    .unwrap_or(StructContext::None);
+
+                let is_struct_li = local == "li"
+                    && is_direct_struct_container(&stack, active_ctx);
+                if is_struct_li {
+                    match active_ctx {
+                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
+                        StructContext::AboutCvTerm | StructContext::Genre => {
+                            cur_cv_term = Some(CvTerm::default())
+                        }
+                        _ => {}
+                    }
+                }
+
                 parse_element_attributes(
                     &e,
+                    &ns,
                     &mut result.metadata,
                     &mut edits,
                     &mut has_apa_edits,
                     &mut crs,
-                    loc_shown,
-                    contact,
+                    active_ctx,
+                    &mut cur_loc_shown,
+                    &mut cur_supplier,
+                    &mut cur_cv_term,
+                    &mut gps_alt_raw,
+                    &mut gps_alt_ref_below,
                 );
+
+                if is_struct_li {
+                    flush_struct_item(
+                        active_ctx,
+                        &mut cur_loc_shown,
+                        &mut cur_supplier,
+                        &mut cur_cv_term,
+                        &mut locations_shown_list,
+                        &mut result.metadata,
+                    );
+                }
+                ns.pop();
             }
             Ok(Event::Text(e)) => {
                 if let Ok(decoded) = e.decode() {
@@ -194,35 +367,69 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
             Ok(Event::CData(e)) => {
                 text_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
             }
-            Ok(Event::End(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let local = local_name(&name).to_string();
+            Ok(Event::End(_)) => {
+                let (uri, local) = stack.pop().unwrap_or_default();
+                let active_ctx = ctx_stack.pop().unwrap_or(StructContext::None);
                 let text = text_buf.trim().to_string();
 
                 if !text.is_empty() {
                     if local == "li" {
-                        let prop = parent_property(&stack);
-                        apply_list_item(prop.as_deref(), &text, &mut result.metadata, &mut crs);
+                        let parent = parent_property(&stack);
+                        if matches!(
+                            parent.as_ref().map(|(u, l)| (u.as_str(), l.as_str())),
+                            Some((NS_IPTC_EXT, "CvTermName") | ("", "CvTermName"))
+                        ) {
+                            if let Some(term) = cur_cv_term.as_mut()
+                                && (term.cv_term_name.is_empty()
+                                    || current_lang
+                                        .as_deref()
+                                        .is_some_and(|l| l.eq_ignore_ascii_case("x-default")))
+                            {
+                                term.cv_term_name = text.clone();
+                            }
+                        } else {
+                            apply_list_item(
+                                parent.as_ref().map(|(u, l)| (u.as_str(), l.as_str())),
+                                &text,
+                                current_lang.as_deref(),
+                                &mut result.metadata,
+                                &mut crs,
+                            );
+                        }
                     } else {
                         apply_scalar_property(
-                            &name,
+                            &uri,
+                            &local,
                             &text,
                             &mut result.metadata,
                             &mut edits,
                             &mut has_apa_edits,
                             &mut crs,
-                            in_location_shown,
-                            in_contact_info,
+                            active_ctx,
+                            &mut cur_loc_shown,
+                            &mut cur_supplier,
+                            &mut cur_cv_term,
+                            &mut gps_alt_raw,
+                            &mut gps_alt_ref_below,
                         );
                     }
                 }
 
-                stack.pop();
-                if local == "LocationShown" {
-                    in_location_shown = false;
-                } else if local == "CreatorContactInfo" {
-                    in_contact_info = false;
+                if local == "li" {
+                    if is_direct_struct_container(&stack, active_ctx) {
+                        flush_struct_item(
+                            active_ctx,
+                            &mut cur_loc_shown,
+                            &mut cur_supplier,
+                            &mut cur_cv_term,
+                            &mut locations_shown_list,
+                            &mut result.metadata,
+                        );
+                    }
+                    current_lang = None;
                 }
+
+                ns.pop();
                 text_buf.clear();
             }
             Ok(Event::Eof) => break,
@@ -230,6 +437,30 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
             _ => {}
         }
         buf.clear();
+    }
+
+    if let Some(alt) = gps_alt_raw {
+        result.metadata.gps_altitude = Some(if gps_alt_ref_below { -alt.abs() } else { alt });
+    }
+
+    // Populate primary `location_shown` + `extra_locations_shown`
+    if !locations_shown_list.is_empty() {
+        result.metadata.location_shown = locations_shown_list.remove(0);
+        result.metadata.extra_locations_shown = locations_shown_list;
+    }
+
+    // Sync `title` from `localized_titles` (`x-default` wins, else first)
+    if result.metadata.title.is_empty() && !result.metadata.localized_titles.is_empty() {
+        if let Some(def) = result
+            .metadata
+            .localized_titles
+            .iter()
+            .find(|lt| lt.language.eq_ignore_ascii_case("x-default"))
+        {
+            result.metadata.title = def.value.clone();
+        } else {
+            result.metadata.title = result.metadata.localized_titles[0].value.clone();
+        }
     }
 
     if has_apa_edits {
@@ -242,21 +473,109 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     result
 }
 
+fn extract_xml_lang(e: &BytesStart<'_>) -> Option<String> {
+    for attr in e.attributes().flatten() {
+        let k = String::from_utf8_lossy(attr.key.as_ref());
+        if k == "xml:lang" {
+            let v = String::from_utf8_lossy(&attr.value).trim().to_string();
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn struct_context_for(uri: &str, local: &str) -> Option<StructContext> {
+    match (uri, local) {
+        (_, "CreatorContactInfo") => Some(StructContext::ContactInfo),
+        (NS_IPTC_EXT, "LocationCreated") | ("", "LocationCreated") => {
+            Some(StructContext::LocationCreated)
+        }
+        (NS_IPTC_EXT, "LocationShown") | ("", "LocationShown") => Some(StructContext::LocationShown),
+        (NS_PLUS, "ImageSupplier") | (NS_IPTC_EXT, "ImageSupplier") | ("", "ImageSupplier") => {
+            Some(StructContext::ImageSupplier)
+        }
+        (NS_IPTC_EXT, "AboutCvTerm") | ("", "AboutCvTerm") => Some(StructContext::AboutCvTerm),
+        (NS_IPTC_EXT, "Genre") | ("", "Genre") => Some(StructContext::Genre),
+        _ => None,
+    }
+}
+
+fn is_direct_struct_container(stack: &[(String, String)], ctx: StructContext) -> bool {
+    let Some((uri, loc)) = parent_property(stack) else {
+        return false;
+    };
+    struct_context_for(&uri, &loc) == Some(ctx)
+}
+
+fn flush_struct_item(
+    ctx: StructContext,
+    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_supplier: &mut Option<ImageSupplier>,
+    cur_cv_term: &mut Option<CvTerm>,
+    locations_shown_list: &mut Vec<LocationInfo>,
+    meta: &mut PhotoMetadata,
+) {
+    match ctx {
+        StructContext::LocationShown => {
+            if let Some(loc) = cur_loc_shown.take()
+                && !loc.is_empty()
+            {
+                locations_shown_list.push(loc);
+            }
+        }
+        StructContext::ImageSupplier => {
+            if let Some(sup) = cur_supplier.take()
+                && !sup.is_empty()
+                && !meta.image_suppliers.contains(&sup)
+            {
+                meta.image_suppliers.push(sup);
+            }
+        }
+        StructContext::AboutCvTerm => {
+            if let Some(term) = cur_cv_term.take()
+                && !term.is_empty()
+                && !meta.media_topics.contains(&term)
+            {
+                meta.media_topics.push(term);
+            }
+        }
+        StructContext::Genre => {
+            if let Some(term) = cur_cv_term.take()
+                && !term.is_empty()
+                && !meta.genres.contains(&term)
+            {
+                meta.genres.push(term);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn parse_element_attributes(
     e: &BytesStart<'_>,
+    ns: &NsStack,
     meta: &mut PhotoMetadata,
     edits: &mut EditSettings,
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
-    in_location_shown: bool,
-    in_contact_info: bool,
+    ctx: StructContext,
+    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_supplier: &mut Option<ImageSupplier>,
+    cur_cv_term: &mut Option<CvTerm>,
+    gps_alt_raw: &mut Option<f64>,
+    gps_alt_ref_below: &mut bool,
 ) {
     for attr in e.attributes().flatten() {
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
-        if key.starts_with("xmlns")
+        if key == "xmlns"
+            || key.starts_with("xmlns:")
             || key == "rdf:about"
             || key == "xml:lang"
             || key == "rdf:parseType"
+            || key == "x:xmptk"
         {
             continue;
         }
@@ -268,24 +587,29 @@ fn parse_element_attributes(
         if trimmed.is_empty() {
             continue;
         }
+        let (uri, local) = ns.resolve_uri(&key);
         apply_scalar_property(
-            &key,
+            uri,
+            local,
             trimmed,
             meta,
             edits,
             has_apa_edits,
             crs,
-            in_location_shown,
-            in_contact_info,
+            ctx,
+            cur_loc_shown,
+            cur_supplier,
+            cur_cv_term,
+            gps_alt_raw,
+            gps_alt_ref_below,
         );
     }
 }
 
-fn parent_property(stack: &[String]) -> Option<String> {
-    for tag in stack.iter().rev() {
-        let loc = local_name(tag);
-        if !matches!(loc, "li" | "Bag" | "Seq" | "Alt" | "Description") {
-            return Some(tag.clone());
+fn parent_property(stack: &[(String, String)]) -> Option<(String, String)> {
+    for (uri, loc) in stack.iter().rev() {
+        if !matches!(loc.as_str(), "li" | "Bag" | "Seq" | "Alt" | "Description") {
+            return Some((uri.clone(), loc.clone()));
         }
     }
     None
@@ -303,18 +627,17 @@ fn parse_curve_pair(text: &str) -> Option<(f32, f32)> {
 }
 
 fn apply_list_item(
-    prop: Option<&str>,
+    prop: Option<(&str, &str)>,
     text: &str,
+    lang: Option<&str>,
     meta: &mut PhotoMetadata,
     crs: &mut CrsAccumulator,
 ) {
-    let Some(prop) = prop else {
+    let Some((uri, loc)) = prop else {
         return;
     };
-    let prefix = prop.split(':').next().unwrap_or("");
-    let loc = local_name(prop);
 
-    if prefix == "crs" {
+    if uri == NS_CRS {
         if let Some(pair) = parse_curve_pair(text) {
             match loc {
                 "ToneCurvePV2012" | "ToneCurve" => {
@@ -339,61 +662,92 @@ fn apply_list_item(
         return;
     }
 
-    match loc {
-        "subject" => {
+    match (uri, loc) {
+        (NS_DC, "subject") | ("", "subject") => {
             meta.add_keyword(text);
         }
-        "creator" => {
+        (NS_DC, "creator") | ("", "creator") => {
             if !meta.creators.iter().any(|c| c == text) {
                 meta.creators.push(text.to_string());
             }
         }
-        "description" => {
-            if meta.description.is_empty() {
+        (NS_DC, "description") | ("", "description") => {
+            if meta.description.is_empty()
+                || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+            {
                 meta.description = text.to_string();
             }
         }
-        "title" => {
-            if meta.title.is_empty() {
+        (NS_DC, "title") | ("", "title") => {
+            let tag = lang.unwrap_or("x-default").to_string();
+            if !meta
+                .localized_titles
+                .iter()
+                .any(|lt| lt.language == tag && lt.value == text)
+            {
+                meta.localized_titles.push(LocalizedText {
+                    language: tag.clone(),
+                    value: text.to_string(),
+                });
+            }
+            if tag.eq_ignore_ascii_case("x-default") || meta.title.is_empty() {
                 meta.title = text.to_string();
             }
         }
-        "rights" => {
-            if meta.copyright.is_empty() {
+        (NS_DC, "rights") | ("", "rights") => {
+            if meta.copyright.is_empty()
+                || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+            {
                 meta.copyright = text.to_string();
             }
         }
-        "UsageTerms" => {
-            if meta.rights_usage_terms.is_empty() {
+        (NS_XMP_RIGHTS, "UsageTerms") | ("", "UsageTerms") => {
+            if meta.rights_usage_terms.is_empty()
+                || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+            {
                 meta.rights_usage_terms = text.to_string();
             }
         }
-        "PersonInImage" => {
+        (NS_IPTC_EXT, "PersonInImage") | ("", "PersonInImage") => {
             meta.add_person(text);
         }
-        "Event" => {
-            if meta.event.is_empty() {
+        (NS_IPTC_EXT, "Event") | ("", "Event") => {
+            if meta.event.is_empty() || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default")) {
                 meta.event = text.to_string();
             }
         }
-        "AltTextAccessibility" => {
-            if meta.alt_text.is_empty() {
+        (NS_IPTC_CORE, "AltTextAccessibility") | ("", "AltTextAccessibility") => {
+            if meta.alt_text.is_empty()
+                || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+            {
                 meta.alt_text = text.to_string();
             }
         }
-        "Scene" => {
+        (NS_IPTC_CORE, "ExtDescrAccessibility") | ("", "ExtDescrAccessibility") => {
+            if meta.extended_description.is_empty()
+                || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default"))
+            {
+                meta.extended_description = text.to_string();
+            }
+        }
+        (NS_IPTC_CORE, "Scene") | ("", "Scene") => {
             if !meta.scene.iter().any(|s| s == text) {
                 meta.scene.push(text.to_string());
             }
         }
-        "SubjectCode" => {
+        (NS_IPTC_CORE, "SubjectCode") | ("", "SubjectCode") => {
             if !meta.subject_code.iter().any(|s| s == text) {
                 meta.subject_code.push(text.to_string());
             }
         }
-        "OrganisationInImageName" => {
+        (NS_IPTC_EXT, "OrganisationInImageName") | ("", "OrganisationInImageName") => {
             if !meta.organisation_in_image.iter().any(|s| s == text) {
                 meta.organisation_in_image.push(text.to_string());
+            }
+        }
+        (NS_IPTC_EXT, "OrganisationInImageCode") | ("", "OrganisationInImageCode") => {
+            if !meta.organisation_in_image_code.iter().any(|s| s == text) {
+                meta.organisation_in_image_code.push(text.to_string());
             }
         }
         _ => {}
@@ -402,256 +756,53 @@ fn apply_list_item(
 
 #[allow(clippy::too_many_arguments)]
 fn apply_scalar_property(
-    qname: &str,
+    uri: &str,
+    loc: &str,
     value: &str,
     meta: &mut PhotoMetadata,
     edits: &mut EditSettings,
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
-    in_location_shown: bool,
-    in_contact_info: bool,
+    ctx: StructContext,
+    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_supplier: &mut Option<ImageSupplier>,
+    cur_cv_term: &mut Option<CvTerm>,
+    gps_alt_raw: &mut Option<f64>,
+    gps_alt_ref_below: &mut bool,
 ) {
-    let loc = local_name(qname);
-    let prefix = qname.split(':').next().unwrap_or("");
+    // Custom Aagedal Photo Agent Rust non-destructive edit namespace (`apa:`)
+    if uri == NS_APA {
+        apply_apa_scalar(loc, value, edits, has_apa_edits);
+        return;
+    }
 
-    // Custom Aagedal Photo Agent non-destructive edit namespace (`apa:`)
-    if prefix == "apa" {
-        match loc {
-            "RotationQuarterTurns" => {
-                if let Ok(rot) = value.parse::<u8>() {
-                    edits.rotation_quarter_turns = rot % 4;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "FlipH" => {
-                edits.flip_horizontal = value.eq_ignore_ascii_case("true") || value == "1";
-                *has_apa_edits = true;
-                return;
-            }
-            "FlipV" => {
-                edits.flip_vertical = value.eq_ignore_ascii_case("true") || value == "1";
-                *has_apa_edits = true;
-                return;
-            }
-            "BlackAndWhite" => {
-                edits.black_and_white = value.eq_ignore_ascii_case("true") || value == "1";
-                *has_apa_edits = true;
-                return;
-            }
-            "HdrEnabled" => {
-                edits.hdr_enabled = value.eq_ignore_ascii_case("true") || value == "1";
-                *has_apa_edits = true;
-                return;
-            }
-            "HdrHeadroom" => {
-                if let Ok(v) = value.parse::<f32>() {
-                    edits.hdr_headroom_stops = v.clamp(0.5, 4.0);
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "Redactions" => {
-                let parsed = RedactRegion::parse_list(value);
-                if !parsed.is_empty() {
-                    edits.redactions = parsed;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "LayersJson" => {
-                if let Ok(parsed) = serde_json::from_str::<Vec<crate::edits::MaskLayer>>(value)
-                    && !parsed.is_empty()
-                {
-                    edits.layers = parsed;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "HslJson" => {
-                if let Ok(parsed) = serde_json::from_str::<[HslAdjustment; 8]>(value) {
-                    edits.hsl = parsed;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "VersionsJson" => {
-                if let Ok(parsed) = serde_json::from_str::<Vec<EditVersion>>(value)
-                    && !parsed.is_empty()
-                {
-                    edits.versions = parsed;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "CurveR" => {
-                if let Some(c) = parse_5pt_csv(value) {
-                    edits.tone_curve_r = c;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "CurveG" => {
-                if let Some(c) = parse_5pt_csv(value) {
-                    edits.tone_curve_g = c;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            "CurveB" => {
-                if let Some(c) = parse_5pt_csv(value) {
-                    edits.tone_curve_b = c;
-                    *has_apa_edits = true;
-                }
-                return;
-            }
-            _ => {}
-        }
+    // SwiftUI Aagedal Photo Agent app-private develop namespace (`aaphoto:`) interop
+    if uri == NS_AAPHOTO {
         if let Ok(v) = value.parse::<f32>() {
             match loc {
-                "Exposure" => {
-                    edits.exposure = v;
-                    *has_apa_edits = true;
+                "GlobalDensity" => {
+                    crs.edits.density = v;
+                    crs.has_crs = true;
                 }
-                "Contrast" => {
-                    edits.contrast = v;
-                    *has_apa_edits = true;
+                "FilmGrain" => {
+                    crs.edits.grain_amount = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
                 }
-                "Highlights" => {
-                    edits.highlights = v;
-                    *has_apa_edits = true;
+                "FilmGrainCoarseness" => {
+                    crs.edits.grain_size = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
                 }
-                "Shadows" => {
-                    edits.shadows = v;
-                    *has_apa_edits = true;
+                "FilmHalation" => {
+                    crs.edits.halation = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
                 }
-                "Whites" => {
-                    edits.whites = v;
-                    *has_apa_edits = true;
+                "FilmBloom" => {
+                    crs.edits.bloom = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
                 }
-                "Blacks" => {
-                    edits.blacks = v;
-                    *has_apa_edits = true;
-                }
-                "Temperature" => {
-                    edits.temperature = v;
-                    *has_apa_edits = true;
-                }
-                "Tint" => {
-                    edits.tint = v;
-                    *has_apa_edits = true;
-                }
-                "Saturation" => {
-                    edits.saturation = v;
-                    *has_apa_edits = true;
-                }
-                "Vibrance" => {
-                    edits.vibrance = v;
-                    *has_apa_edits = true;
-                }
-                "Density" => {
-                    edits.density = v;
-                    *has_apa_edits = true;
-                }
-                "Sharpness" => {
-                    edits.sharpness = v;
-                    *has_apa_edits = true;
-                }
-                "Clarity" => {
-                    edits.clarity = v;
-                    *has_apa_edits = true;
-                }
-                "Dehaze" => {
-                    edits.dehaze = v;
-                    *has_apa_edits = true;
-                }
-                "Straighten" => {
-                    edits.straighten_degrees = v.clamp(-45.0, 45.0);
-                    *has_apa_edits = true;
-                }
-                "VignetteAmount" => {
-                    edits.vignette_amount = v;
-                    *has_apa_edits = true;
-                }
-                "VignetteMidpoint" => {
-                    edits.vignette_midpoint = v;
-                    *has_apa_edits = true;
-                }
-                "VignetteFeather" => {
-                    edits.vignette_feather = v;
-                    *has_apa_edits = true;
-                }
-                "GrainAmount" => {
-                    edits.grain_amount = v;
-                    *has_apa_edits = true;
-                }
-                "GrainSize" => {
-                    edits.grain_size = v;
-                    *has_apa_edits = true;
-                }
-                "Halation" => {
-                    edits.halation = v;
-                    *has_apa_edits = true;
-                }
-                "Bloom" => {
-                    edits.bloom = v;
-                    *has_apa_edits = true;
-                }
-                "SplitShadowHue" => {
-                    edits.split_shadow_hue = v;
-                    *has_apa_edits = true;
-                }
-                "SplitShadowSat" => {
-                    edits.split_shadow_sat = v;
-                    *has_apa_edits = true;
-                }
-                "SplitHighlightHue" => {
-                    edits.split_highlight_hue = v;
-                    *has_apa_edits = true;
-                }
-                "SplitHighlightSat" => {
-                    edits.split_highlight_sat = v;
-                    *has_apa_edits = true;
-                }
-                "SplitBalance" => {
-                    edits.split_balance = v;
-                    *has_apa_edits = true;
-                }
-                "CurveBlacks" => {
-                    edits.tone_curve[0] = v;
-                    *has_apa_edits = true;
-                }
-                "CurveShadows" => {
-                    edits.tone_curve[1] = v;
-                    *has_apa_edits = true;
-                }
-                "CurveMidtones" => {
-                    edits.tone_curve[2] = v;
-                    *has_apa_edits = true;
-                }
-                "CurveHighlights" => {
-                    edits.tone_curve[3] = v;
-                    *has_apa_edits = true;
-                }
-                "CurveWhites" => {
-                    edits.tone_curve[4] = v;
-                    *has_apa_edits = true;
-                }
-                "CropX" => {
-                    edits.crop.x = v;
-                    *has_apa_edits = true;
-                }
-                "CropY" => {
-                    edits.crop.y = v;
-                    *has_apa_edits = true;
-                }
-                "CropW" => {
-                    edits.crop.w = v;
-                    *has_apa_edits = true;
-                }
-                "CropH" => {
-                    edits.crop.h = v;
-                    *has_apa_edits = true;
+                "FilmVignette" => {
+                    crs.edits.vignette_amount = v.clamp(-100.0, 100.0);
+                    crs.has_crs = true;
                 }
                 _ => {}
             }
@@ -660,139 +811,456 @@ fn apply_scalar_property(
     }
 
     // Adobe Camera Raw (`crs:`) interoperability (Lightroom / ACR / SwiftUI Aagedal Photo Agent)
-    if prefix == "crs" {
+    if uri == NS_CRS {
         apply_crs_scalar(loc, value, crs);
         return;
     }
 
-    if in_contact_info || loc.starts_with("Ci") {
-        match loc {
-            "CiAdrExtadr" => {
-                meta.contact.address = value.to_string();
+    // Structured sub-objects
+    match ctx {
+        StructContext::ContactInfo => {
+            if apply_contact_field(loc, value, meta) {
                 return;
             }
-            "CiAdrCity" => {
-                meta.contact.city = value.to_string();
-                return;
-            }
-            "CiAdrRegion" => {
-                meta.contact.region = value.to_string();
-                return;
-            }
-            "CiAdrPcode" => {
-                meta.contact.postal_code = value.to_string();
-                return;
-            }
-            "CiAdrCtry" => {
-                meta.contact.country = value.to_string();
-                return;
-            }
-            "CiEmailWork" => {
-                meta.contact.email = value.to_string();
-                return;
-            }
-            "CiTelWork" => {
-                meta.contact.phone = value.to_string();
-                return;
-            }
-            "CiUrlWork" => {
-                meta.contact.website = value.to_string();
-                return;
-            }
-            _ => {}
         }
+        StructContext::LocationCreated => {
+            if apply_location_field(loc, value, &mut meta.location_created) {
+                return;
+            }
+        }
+        StructContext::LocationShown => {
+            let target = cur_loc_shown.get_or_insert_with(LocationInfo::default);
+            if apply_location_field(loc, value, target) {
+                return;
+            }
+        }
+        StructContext::ImageSupplier => {
+            let sup = cur_supplier.get_or_insert_with(ImageSupplier::default);
+            match loc {
+                "ImageSupplierName" => {
+                    sup.name = value.to_string();
+                    return;
+                }
+                "ImageSupplierID" => {
+                    sup.id = value.to_string();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        StructContext::AboutCvTerm | StructContext::Genre => {
+            let term = cur_cv_term.get_or_insert_with(CvTerm::default);
+            match loc {
+                "CvId" => {
+                    term.cv_id = value.to_string();
+                    return;
+                }
+                "CvTermId" => {
+                    term.cv_term_id = value.to_string();
+                    return;
+                }
+                "CvTermName" => {
+                    term.cv_term_name = value.to_string();
+                    return;
+                }
+                "CvTermRefinedAbout" => {
+                    term.cv_term_refined_about = value.to_string();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        StructContext::None => {}
     }
 
-    if in_location_shown {
-        match loc {
-            "Sublocation" => {
-                meta.location_shown.sublocation = value.to_string();
-                return;
-            }
-            "City" => {
-                meta.location_shown.city = value.to_string();
-                return;
-            }
-            "ProvinceState" => {
-                meta.location_shown.state = value.to_string();
-                return;
-            }
-            "CountryName" => {
-                meta.location_shown.country = value.to_string();
-                return;
-            }
-            "CountryCode" => {
-                meta.location_shown.country_code = value.to_string();
-                return;
-            }
-            _ => {}
-        }
+    // Also allow flattened `Ci*` attributes on `<rdf:Description>`
+    if loc.starts_with("Ci") && apply_contact_field(loc, value, meta) {
+        return;
     }
 
-    match loc {
-        "Headline" => meta.headline = value.to_string(),
-        "description" if prefix == "dc" || prefix.is_empty() => {
-            meta.description = value.to_string();
+    match (uri, loc) {
+        (NS_PHOTOSHOP, "Headline") | ("", "Headline") => meta.headline = value.to_string(),
+        (NS_DC, "description") | ("", "description") => meta.description = value.to_string(),
+        (NS_DC, "title") | ("", "title") => meta.title = value.to_string(),
+        (NS_DC, "rights") | ("", "rights") => meta.copyright = value.to_string(),
+        (NS_XMP_RIGHTS, "UsageTerms") | ("", "UsageTerms") => {
+            meta.rights_usage_terms = value.to_string();
         }
-        "title" if prefix == "dc" || prefix.is_empty() => {
-            meta.title = value.to_string();
+        (NS_XMP_RIGHTS, "WebStatement") | ("", "WebStatement") => {
+            meta.web_statement = value.to_string();
         }
-        "rights" if prefix == "dc" || prefix.is_empty() => {
-            meta.copyright = value.to_string();
+        (NS_PHOTOSHOP, "Credit") | ("", "Credit") => meta.credit = value.to_string(),
+        (NS_PHOTOSHOP, "Source") | ("", "Source") => meta.source = value.to_string(),
+        (NS_PHOTOSHOP, "Instructions") | ("", "Instructions") => {
+            meta.instructions = value.to_string();
         }
-        "UsageTerms" => meta.rights_usage_terms = value.to_string(),
-        "WebStatement" => meta.web_statement = value.to_string(),
-        "Credit" => meta.credit = value.to_string(),
-        "Source" if prefix == "photoshop" || prefix.is_empty() => {
-            meta.source = value.to_string();
+        (NS_PHOTOSHOP, "TransmissionReference") | ("", "TransmissionReference") => {
+            meta.job_id = value.to_string();
         }
-        "Instructions" => meta.instructions = value.to_string(),
-        "TransmissionReference" => meta.job_id = value.to_string(),
-        "CaptionWriter" => meta.caption_writer = value.to_string(),
-        "AuthorsPosition" => meta.creator_job_title = value.to_string(),
-        "Event" => meta.event = value.to_string(),
-        "IntellectualGenre" => meta.intellectual_genre = value.to_string(),
-        "AltTextAccessibility" => meta.alt_text = value.to_string(),
-        "City" => meta.location_created.city = value.to_string(),
-        "State" => meta.location_created.state = value.to_string(),
-        "Country" => meta.location_created.country = value.to_string(),
-        "Location" => meta.location_created.sublocation = value.to_string(),
-        "CountryCode" => meta.location_created.country_code = value.to_string(),
-        "DateCreated" => meta.date_created = Some(value.to_string()),
-        "CreateDate" | "DateTimeOriginal" => {
+        (NS_PHOTOSHOP, "CaptionWriter") | ("", "CaptionWriter") => {
+            meta.caption_writer = value.to_string();
+        }
+        (NS_PHOTOSHOP, "AuthorsPosition") | ("", "AuthorsPosition") => {
+            meta.creator_job_title = value.to_string();
+        }
+        (NS_PHOTOSHOP, "Urgency") | ("", "Urgency") => {
+            if let Ok(v) = value.parse::<u8>()
+                && (1..=8).contains(&v)
+            {
+                meta.urgency = Some(v);
+            }
+        }
+        (NS_IPTC_EXT, "Event") | ("", "Event") => meta.event = value.to_string(),
+        (NS_IPTC_CORE, "IntellectualGenre") | ("", "IntellectualGenre") => {
+            meta.intellectual_genre = value.to_string();
+        }
+        (NS_IPTC_CORE, "AltTextAccessibility") | ("", "AltTextAccessibility") => {
+            meta.alt_text = value.to_string();
+        }
+        (NS_IPTC_CORE, "ExtDescrAccessibility") | ("", "ExtDescrAccessibility") => {
+            meta.extended_description = value.to_string();
+        }
+        (NS_IPTC_EXT, "DigImageGUID") | ("", "DigImageGUID") => {
+            meta.digital_image_guid = value.to_string();
+        }
+        (NS_PLUS, "ImageSupplierImageID") => {
+            meta.image_supplier_image_id = value.to_string();
+        }
+        (NS_IPTC_EXT, "ImageSupplierImageID") => {
+            if meta.image_supplier_image_id.is_empty() {
+                meta.image_supplier_image_id = value.to_string();
+            }
+        }
+        (NS_PHOTOSHOP, "City") | ("", "City") => meta.location_created.city = value.to_string(),
+        (NS_PHOTOSHOP, "State") | ("", "State") => meta.location_created.state = value.to_string(),
+        (NS_PHOTOSHOP, "Country") | ("", "Country") => {
+            meta.location_created.country = value.to_string();
+        }
+        (NS_IPTC_CORE, "Location") | ("", "Location") => {
+            meta.location_created.sublocation = value.to_string();
+        }
+        (NS_IPTC_CORE, "CountryCode") | ("", "CountryCode") => {
+            meta.location_created.country_code = value.to_string();
+        }
+        (NS_PHOTOSHOP, "DateCreated") | ("", "DateCreated") => {
+            meta.date_created = Some(value.to_string());
+        }
+        (NS_XMP, "CreateDate") | (NS_EXIF, "DateTimeOriginal") => {
             if meta.date_created.is_none() {
                 meta.date_created = Some(value.to_string());
             }
         }
-        "DigitalSourceType" => {
+        (NS_IPTC_EXT, "DigitalSourceType") | ("", "DigitalSourceType") => {
             meta.digital_source_type = DigitalSourceType::from_uri_or_label(value);
         }
-        "Rating" => {
-            if let Ok(r) = value.parse::<i32>() {
-                if r < 0 {
+        (NS_XMP, "Rating") | ("", "Rating") => {
+            if let Ok(r) = value.parse::<f64>() {
+                let ri = r.round() as i32;
+                if ri < 0 {
                     meta.rejected = true;
                     meta.rating = 0;
                 } else {
-                    meta.rating = r.clamp(0, 5) as u8;
+                    meta.rating = ri.clamp(0, 5) as u8;
                     meta.rejected = false;
                 }
             }
         }
-        "Label" => {
+        (NS_XMP, "Label") | ("", "Label") => {
             meta.color_label = ColorLabel::from_xmp(value);
         }
-        "GPSLatitude" => {
+        (NS_EXIF, "GPSLatitude") | ("", "GPSLatitude") => {
             meta.gps_latitude = parse_xmp_gps(value);
         }
-        "GPSLongitude" => {
+        (NS_EXIF, "GPSLongitude") | ("", "GPSLongitude") => {
             meta.gps_longitude = parse_xmp_gps(value);
+        }
+        (NS_EXIF, "GPSAltitude") => {
+            *gps_alt_raw = parse_xmp_rational_or_float(value);
+        }
+        (NS_EXIF, "GPSAltitudeRef") => {
+            *gps_alt_ref_below = value == "1";
         }
         _ => {}
     }
 }
 
+fn apply_contact_field(loc: &str, value: &str, meta: &mut PhotoMetadata) -> bool {
+    match loc {
+        "CiAdrExtadr" => meta.contact.address = value.to_string(),
+        "CiAdrCity" => meta.contact.city = value.to_string(),
+        "CiAdrRegion" => meta.contact.region = value.to_string(),
+        "CiAdrPcode" => meta.contact.postal_code = value.to_string(),
+        "CiAdrCtry" => meta.contact.country = value.to_string(),
+        "CiEmailWork" => meta.contact.email = value.to_string(),
+        "CiTelWork" => meta.contact.phone = value.to_string(),
+        "CiUrlWork" => meta.contact.website = value.to_string(),
+        _ => return false,
+    }
+    true
+}
+
+fn apply_location_field(loc: &str, value: &str, target: &mut LocationInfo) -> bool {
+    match loc {
+        "Sublocation" => target.sublocation = value.to_string(),
+        "City" => target.city = value.to_string(),
+        "ProvinceState" => target.state = value.to_string(),
+        "CountryName" => target.country = value.to_string(),
+        "CountryCode" => target.country_code = value.to_string(),
+        _ => return false,
+    }
+    true
+}
+
+fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_edits: &mut bool) {
+    match loc {
+        "RotationQuarterTurns" => {
+            if let Ok(rot) = value.parse::<u8>() {
+                edits.rotation_quarter_turns = rot % 4;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "FlipH" => {
+            edits.flip_horizontal = value.eq_ignore_ascii_case("true") || value == "1";
+            *has_apa_edits = true;
+            return;
+        }
+        "FlipV" => {
+            edits.flip_vertical = value.eq_ignore_ascii_case("true") || value == "1";
+            *has_apa_edits = true;
+            return;
+        }
+        "BlackAndWhite" => {
+            edits.black_and_white = value.eq_ignore_ascii_case("true") || value == "1";
+            *has_apa_edits = true;
+            return;
+        }
+        "HdrEnabled" => {
+            edits.hdr_enabled = value.eq_ignore_ascii_case("true") || value == "1";
+            *has_apa_edits = true;
+            return;
+        }
+        "HdrHeadroom" => {
+            if let Ok(v) = value.parse::<f32>() {
+                edits.hdr_headroom_stops = v.clamp(0.5, 4.0);
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "Redactions" => {
+            let parsed = RedactRegion::parse_list(value);
+            if !parsed.is_empty() {
+                edits.redactions = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "LayersJson" => {
+            if let Ok(parsed) = serde_json::from_str::<Vec<crate::edits::MaskLayer>>(value)
+                && !parsed.is_empty()
+            {
+                edits.layers = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "HslJson" => {
+            if let Ok(parsed) = serde_json::from_str::<[HslAdjustment; 8]>(value) {
+                edits.hsl = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "VersionsJson" => {
+            if let Ok(parsed) = serde_json::from_str::<Vec<EditVersion>>(value)
+                && !parsed.is_empty()
+            {
+                edits.versions = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "CurveR" => {
+            if let Some(c) = parse_5pt_csv(value) {
+                edits.tone_curve_r = c;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "CurveG" => {
+            if let Some(c) = parse_5pt_csv(value) {
+                edits.tone_curve_g = c;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "CurveB" => {
+            if let Some(c) = parse_5pt_csv(value) {
+                edits.tone_curve_b = c;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    if let Ok(v) = value.parse::<f32>() {
+        match loc {
+            "Exposure" => {
+                edits.exposure = v;
+                *has_apa_edits = true;
+            }
+            "Contrast" => {
+                edits.contrast = v;
+                *has_apa_edits = true;
+            }
+            "Highlights" => {
+                edits.highlights = v;
+                *has_apa_edits = true;
+            }
+            "Shadows" => {
+                edits.shadows = v;
+                *has_apa_edits = true;
+            }
+            "Whites" => {
+                edits.whites = v;
+                *has_apa_edits = true;
+            }
+            "Blacks" => {
+                edits.blacks = v;
+                *has_apa_edits = true;
+            }
+            "Temperature" => {
+                edits.temperature = v;
+                *has_apa_edits = true;
+            }
+            "Tint" => {
+                edits.tint = v;
+                *has_apa_edits = true;
+            }
+            "Saturation" => {
+                edits.saturation = v;
+                *has_apa_edits = true;
+            }
+            "Vibrance" => {
+                edits.vibrance = v;
+                *has_apa_edits = true;
+            }
+            "Density" => {
+                edits.density = v;
+                *has_apa_edits = true;
+            }
+            "Sharpness" => {
+                edits.sharpness = v;
+                *has_apa_edits = true;
+            }
+            "Clarity" => {
+                edits.clarity = v;
+                *has_apa_edits = true;
+            }
+            "Dehaze" => {
+                edits.dehaze = v;
+                *has_apa_edits = true;
+            }
+            "Straighten" => {
+                edits.straighten_degrees = v.clamp(-45.0, 45.0);
+                *has_apa_edits = true;
+            }
+            "VignetteAmount" => {
+                edits.vignette_amount = v;
+                *has_apa_edits = true;
+            }
+            "VignetteMidpoint" => {
+                edits.vignette_midpoint = v;
+                *has_apa_edits = true;
+            }
+            "VignetteFeather" => {
+                edits.vignette_feather = v;
+                *has_apa_edits = true;
+            }
+            "GrainAmount" => {
+                edits.grain_amount = v;
+                *has_apa_edits = true;
+            }
+            "GrainSize" => {
+                edits.grain_size = v;
+                *has_apa_edits = true;
+            }
+            "Halation" => {
+                edits.halation = v;
+                *has_apa_edits = true;
+            }
+            "Bloom" => {
+                edits.bloom = v;
+                *has_apa_edits = true;
+            }
+            "SplitShadowHue" => {
+                edits.split_shadow_hue = v;
+                *has_apa_edits = true;
+            }
+            "SplitShadowSat" => {
+                edits.split_shadow_sat = v;
+                *has_apa_edits = true;
+            }
+            "SplitHighlightHue" => {
+                edits.split_highlight_hue = v;
+                *has_apa_edits = true;
+            }
+            "SplitHighlightSat" => {
+                edits.split_highlight_sat = v;
+                *has_apa_edits = true;
+            }
+            "SplitBalance" => {
+                edits.split_balance = v;
+                *has_apa_edits = true;
+            }
+            "CurveBlacks" => {
+                edits.tone_curve[0] = v;
+                *has_apa_edits = true;
+            }
+            "CurveShadows" => {
+                edits.tone_curve[1] = v;
+                *has_apa_edits = true;
+            }
+            "CurveMidtones" => {
+                edits.tone_curve[2] = v;
+                *has_apa_edits = true;
+            }
+            "CurveHighlights" => {
+                edits.tone_curve[3] = v;
+                *has_apa_edits = true;
+            }
+            "CurveWhites" => {
+                edits.tone_curve[4] = v;
+                *has_apa_edits = true;
+            }
+            "CropX" => {
+                edits.crop.x = v;
+                *has_apa_edits = true;
+            }
+            "CropY" => {
+                edits.crop.y = v;
+                *has_apa_edits = true;
+            }
+            "CropW" => {
+                edits.crop.w = v;
+                *has_apa_edits = true;
+            }
+            "CropH" => {
+                edits.crop.h = v;
+                *has_apa_edits = true;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
     match loc {
+        "AlreadyApplied" => {
+            crs.already_applied = value.eq_ignore_ascii_case("true") || value == "1";
+            return;
+        }
         "HasCrop" => {
             crs.has_crop = value.eq_ignore_ascii_case("true") || value == "1";
             if crs.has_crop {
@@ -997,26 +1465,40 @@ const MANAGED_XMLNS: &[&str] = &[
     "xmlns:xmpRights",
     "xmlns:Iptc4xmpCore",
     "xmlns:Iptc4xmpExt",
+    "xmlns:plus",
     "xmlns:exif",
+    "xmlns:tiff",
     "xmlns:crs",
     "xmlns:apa",
 ];
 
-fn is_managed_attr(qname: &str) -> bool {
-    if qname.starts_with("xmlns") || qname == "rdf:about" {
-        return true;
+fn is_managed_attr_uri(
+    uri: &str,
+    loc: &str,
+    manage_edits: bool,
+    export_opts: Option<&XmpExportOptions<'_>>,
+) -> bool {
+    if uri == NS_APA {
+        return manage_edits || export_opts.is_some();
     }
-    let prefix = qname.split(':').next().unwrap_or("");
-    if prefix == "apa" {
-        return true;
+    if uri == NS_AAPHOTO {
+        return export_opts.is_some();
     }
-    let loc = local_name(qname);
-    if prefix == "crs" {
+    if uri == NS_CRS {
+        if export_opts.is_some() {
+            // Exports replace the entire crs block cleanly (or re-emit AlreadyApplied="True")
+            return true;
+        }
+        if !manage_edits {
+            // CRITICAL: descriptive metadata writes MUST preserve existing ACR/Lightroom edits untouched!
+            return false;
+        }
         return matches!(
             loc,
             "Version"
                 | "ProcessVersion"
                 | "HasSettings"
+                | "AlreadyApplied"
                 | "Exposure2012"
                 | "Contrast2012"
                 | "Highlights2012"
@@ -1053,61 +1535,137 @@ fn is_managed_attr(qname: &str) -> bool {
             || loc.starts_with("SaturationAdjustment")
             || loc.starts_with("LuminanceAdjustment");
     }
+
+    if let Some(opts) = export_opts {
+        if opts.normalize_orientation && (uri == NS_TIFF || uri == NS_EXIF) && loc == "Orientation"
+        {
+            return true;
+        }
+        if opts.creator_tool.is_some() && uri == NS_XMP && loc == "CreatorTool" {
+            return true;
+        }
+        if matches!(uri, NS_GIMAGE | NS_GDEPTH | NS_XMP_GIMG) {
+            return true;
+        }
+        if uri == NS_DCTERMS && loc == "provenance" {
+            return true;
+        }
+    }
+
     matches!(
-        qname,
-        "xmp:Rating"
-            | "xmp:Label"
-            | "photoshop:Headline"
-            | "photoshop:Credit"
-            | "photoshop:Source"
-            | "photoshop:DateCreated"
-            | "photoshop:City"
-            | "photoshop:State"
-            | "photoshop:Country"
-            | "photoshop:Instructions"
-            | "photoshop:TransmissionReference"
-            | "photoshop:CaptionWriter"
-            | "photoshop:AuthorsPosition"
-            | "Iptc4xmpCore:Location"
-            | "Iptc4xmpCore:CountryCode"
-            | "Iptc4xmpCore:IntellectualGenre"
-            | "Iptc4xmpExt:DigitalSourceType"
-            | "Iptc4xmpExt:Event"
-            | "xmpRights:WebStatement"
-            | "exif:GPSLatitude"
-            | "exif:GPSLongitude"
+        (uri, loc),
+        (NS_XMP, "Rating")
+            | (NS_XMP, "Label")
+            | (NS_PHOTOSHOP, "Headline")
+            | (NS_PHOTOSHOP, "Credit")
+            | (NS_PHOTOSHOP, "Source")
+            | (NS_PHOTOSHOP, "DateCreated")
+            | (NS_PHOTOSHOP, "City")
+            | (NS_PHOTOSHOP, "State")
+            | (NS_PHOTOSHOP, "Country")
+            | (NS_PHOTOSHOP, "Instructions")
+            | (NS_PHOTOSHOP, "TransmissionReference")
+            | (NS_PHOTOSHOP, "CaptionWriter")
+            | (NS_PHOTOSHOP, "AuthorsPosition")
+            | (NS_PHOTOSHOP, "Urgency")
+            | (NS_IPTC_CORE, "Location")
+            | (NS_IPTC_CORE, "CountryCode")
+            | (NS_IPTC_CORE, "IntellectualGenre")
+            | (NS_IPTC_EXT, "DigitalSourceType")
+            | (NS_IPTC_EXT, "Event")
+            | (NS_IPTC_EXT, "DigImageGUID")
+            | (NS_IPTC_EXT, "ImageSupplierImageID")
+            | (NS_PLUS, "ImageSupplierImageID")
+            | (NS_XMP_RIGHTS, "WebStatement")
+            | (NS_EXIF, "GPSLatitude")
+            | (NS_EXIF, "GPSLongitude")
+            | (NS_EXIF, "GPSAltitude")
+            | (NS_EXIF, "GPSAltitudeRef")
     )
 }
 
-fn is_managed_child_tag(qname: &str) -> bool {
+fn is_managed_child_uri(
+    uri: &str,
+    loc: &str,
+    manage_edits: bool,
+    export_opts: Option<&XmpExportOptions<'_>>,
+) -> bool {
+    if uri == NS_CRS {
+        if export_opts.is_some() {
+            return true;
+        }
+        if !manage_edits {
+            return false;
+        }
+        return matches!(
+            loc,
+            "ToneCurvePV2012"
+                | "ToneCurvePV2012Red"
+                | "ToneCurvePV2012Green"
+                | "ToneCurvePV2012Blue"
+        );
+    }
+    if uri == NS_AAPHOTO && export_opts.is_some() {
+        return true;
+    }
+
+    if let Some(opts) = export_opts {
+        if (uri == NS_XMP && loc == "Thumbnails")
+            || matches!(uri, NS_GIMAGE | NS_GDEPTH | NS_XMP_GIMG)
+            || (uri == NS_DCTERMS && loc == "provenance")
+        {
+            return true;
+        }
+        if opts.strip_redaction_regions
+            && ((uri == NS_MWG_RS && loc == "Regions")
+                || (uri == NS_MS_PHOTO && loc == "RegionInfo")
+                || (uri == NS_IPTC_EXT && loc == "ImageRegion"))
+        {
+            return true;
+        }
+    }
+
+    // Also match scalar-encoded-as-element properties (e.g. `<photoshop:Headline>...</photoshop:Headline>`)
+    if is_managed_attr_uri(uri, loc, manage_edits, export_opts) {
+        return true;
+    }
+
     matches!(
-        qname,
-        "dc:title"
-            | "dc:description"
-            | "dc:rights"
-            | "dc:creator"
-            | "dc:subject"
-            | "xmpRights:UsageTerms"
-            | "Iptc4xmpExt:PersonInImage"
-            | "Iptc4xmpExt:LocationShown"
-            | "Iptc4xmpExt:Event"
-            | "Iptc4xmpExt:OrganisationInImageName"
-            | "Iptc4xmpCore:CreatorContactInfo"
-            | "Iptc4xmpCore:Scene"
-            | "Iptc4xmpCore:SubjectCode"
-            | "Iptc4xmpCore:AltTextAccessibility"
-            | "crs:ToneCurvePV2012"
-            | "crs:ToneCurvePV2012Red"
-            | "crs:ToneCurvePV2012Green"
-            | "crs:ToneCurvePV2012Blue"
+        (uri, loc),
+        (NS_DC, "title")
+            | (NS_DC, "description")
+            | (NS_DC, "rights")
+            | (NS_DC, "creator")
+            | (NS_DC, "subject")
+            | (NS_XMP_RIGHTS, "UsageTerms")
+            | (NS_IPTC_EXT, "PersonInImage")
+            | (NS_IPTC_EXT, "LocationCreated")
+            | (NS_IPTC_EXT, "LocationShown")
+            | (NS_IPTC_EXT, "Event")
+            | (NS_IPTC_EXT, "OrganisationInImageName")
+            | (NS_IPTC_EXT, "OrganisationInImageCode")
+            | (NS_IPTC_EXT, "AboutCvTerm")
+            | (NS_IPTC_EXT, "Genre")
+            | (NS_IPTC_EXT, "ImageSupplier")
+            | (NS_PLUS, "ImageSupplier")
+            | (NS_IPTC_CORE, "CreatorContactInfo")
+            | (NS_IPTC_CORE, "Scene")
+            | (NS_IPTC_CORE, "SubjectCode")
+            | (NS_IPTC_CORE, "AltTextAccessibility")
+            | (NS_IPTC_CORE, "ExtDescrAccessibility")
     )
 }
 
-fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
+fn extract_preserved_xmp(
+    existing_xml: &str,
+    manage_edits: bool,
+    export_opts: Option<&XmpExportOptions<'_>>,
+) -> PreservedXmp {
     let mut out = PreservedXmp::default();
     let mut reader = Reader::from_str(existing_xml);
     reader.config_mut().trim_text(false);
 
+    let mut ns = NsStack::default();
     let mut buf = Vec::new();
     let mut in_desc = false;
     let mut desc_depth = 0usize;
@@ -1117,9 +1675,9 @@ fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                ns.push_from_start(&e);
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if !in_desc {
-                    // Collect any extra xmlns declarations on outer elements too
                     for attr in e.attributes().flatten() {
                         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
                         if key.starts_with("xmlns:") && !MANAGED_XMLNS.contains(&key.as_str()) {
@@ -1132,25 +1690,7 @@ fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
                     if local_name(&name) == "Description" {
                         in_desc = true;
                         desc_depth = 1;
-                        for attr in e.attributes().flatten() {
-                            let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
-                            let val = attr
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .map(|c| c.into_owned())
-                                .unwrap_or_else(|_| {
-                                    String::from_utf8_lossy(&attr.value).to_string()
-                                });
-                            if key.starts_with("xmlns:") {
-                                if !MANAGED_XMLNS.contains(&key.as_str())
-                                    && key != "xmlns:x"
-                                    && key != "xmlns:rdf"
-                                {
-                                    out.extra_xmlns.entry(key).or_insert(val);
-                                }
-                            } else if !is_managed_attr(&key) {
-                                out.extra_attrs.push((key, val));
-                            }
-                        }
+                        collect_desc_attrs(&e, &ns, manage_edits, export_opts, &mut out);
                     }
                 } else {
                     desc_depth += 1;
@@ -1159,45 +1699,37 @@ fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
                         capture_buf.push('<');
                         capture_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
                         capture_buf.push('>');
-                    } else if desc_depth == 2 && !is_managed_child_tag(&name) {
-                        capture_depth = 1;
-                        capture_buf.clear();
-                        capture_buf.push('<');
-                        capture_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
-                        capture_buf.push('>');
+                    } else if desc_depth == 2 {
+                        let (uri, loc) = ns.resolve_uri(&name);
+                        if !is_managed_child_uri(uri, loc, manage_edits, export_opts) {
+                            capture_depth = 1;
+                            capture_buf.clear();
+                            capture_buf.push('<');
+                            capture_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
+                            capture_buf.push('>');
+                        }
                     }
                 }
             }
             Ok(Event::Empty(e)) => {
+                ns.push_from_start(&e);
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if !in_desc && local_name(&name) == "Description" {
-                    for attr in e.attributes().flatten() {
-                        let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
-                        let val = attr
-                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                            .map(|c| c.into_owned())
-                            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
-                        if key.starts_with("xmlns:") {
-                            if !MANAGED_XMLNS.contains(&key.as_str())
-                                && key != "xmlns:x"
-                                && key != "xmlns:rdf"
-                            {
-                                out.extra_xmlns.entry(key).or_insert(val);
-                            }
-                        } else if !is_managed_attr(&key) {
-                            out.extra_attrs.push((key, val));
-                        }
-                    }
+                    collect_desc_attrs(&e, &ns, manage_edits, export_opts, &mut out);
                 } else if in_desc {
                     if capture_depth > 0 {
                         capture_buf.push('<');
                         capture_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
                         capture_buf.push_str("/>");
-                    } else if desc_depth == 1 && !is_managed_child_tag(&name) {
-                        out.extra_children
-                            .push(format!("<{}/>", String::from_utf8_lossy(e.as_ref())));
+                    } else if desc_depth == 1 {
+                        let (uri, loc) = ns.resolve_uri(&name);
+                        if !is_managed_child_uri(uri, loc, manage_edits, export_opts) {
+                            out.extra_children
+                                .push(format!("<{}/>", String::from_utf8_lossy(e.as_ref())));
+                        }
                     }
                 }
+                ns.pop();
             }
             Ok(Event::Text(e)) if capture_depth > 0 => {
                 capture_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
@@ -1227,6 +1759,7 @@ fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
                         in_desc = false;
                     }
                 }
+                ns.pop();
             }
             Ok(Event::Eof) => break,
             Err(_) => break,
@@ -1235,6 +1768,36 @@ fn extract_preserved_xmp(existing_xml: &str) -> PreservedXmp {
         buf.clear();
     }
     out
+}
+
+fn collect_desc_attrs(
+    e: &BytesStart<'_>,
+    ns: &NsStack,
+    manage_edits: bool,
+    export_opts: Option<&XmpExportOptions<'_>>,
+    out: &mut PreservedXmp,
+) {
+    for attr in e.attributes().flatten() {
+        let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        let val = attr
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+        if key == "xmlns" || key.starts_with("xmlns:") {
+            if key.starts_with("xmlns:")
+                && !MANAGED_XMLNS.contains(&key.as_str())
+                && key != "xmlns:x"
+                && key != "xmlns:rdf"
+            {
+                out.extra_xmlns.entry(key).or_insert(val);
+            }
+        } else if key != "rdf:about" {
+            let (uri, loc) = ns.resolve_uri(&key);
+            if !is_managed_attr_uri(uri, loc, manage_edits, export_opts) {
+                out.extra_attrs.push((key, val));
+            }
+        }
+    }
 }
 
 /// Serialize `PhotoMetadata` + optional non-destructive `EditSettings` into a standards-compliant
@@ -1247,16 +1810,40 @@ pub fn serialize_xmp(meta: &PhotoMetadata, edits: Option<&EditSettings>) -> Stri
 /// Serialize XMP while preserving any unknown third-party namespaces, attributes, and child elements
 /// (such as `mwg-rs:Regions`, `lr:hierarchicalSubject`, `photomechanic:*`, `xmpMM:*`, `plus:*`)
 /// from `existing_xml`.
+///
+/// When `edits` is `None`, ALL existing `crs:*`, `apa:*`, and `aaphoto:*` develop properties
+/// in `existing_xml` are preserved untouched!
 pub fn serialize_xmp_preserving(
     existing_xml: Option<&str>,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> String {
+    serialize_xmp_internal(existing_xml, meta, edits, None)
+}
+
+/// Serialize XMP for a rendered export file: stamps `xmp:CreatorTool`, marks baked edits with
+/// `crs:AlreadyApplied="True"`, normalizes orientation to 1, and strips source thumbnails/regions
+/// when redactions are active.
+pub fn serialize_export_xmp(
+    existing_xml: Option<&str>,
+    meta: &PhotoMetadata,
+    opts: &XmpExportOptions<'_>,
+) -> String {
+    serialize_xmp_internal(existing_xml, meta, opts.baked_edits, Some(opts))
+}
+
+fn serialize_xmp_internal(
+    existing_xml: Option<&str>,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    export_opts: Option<&XmpExportOptions<'_>>,
+) -> String {
+    let manage_edits = edits.is_some();
     let preserved = existing_xml
-        .map(extract_preserved_xmp)
+        .map(|x| extract_preserved_xmp(x, manage_edits, export_opts))
         .unwrap_or_default();
 
-    let mut xml = String::with_capacity(2800);
+    let mut xml = String::with_capacity(3072);
     xml.push_str("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
     xml.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Aagedal Photo Agent Rust\">\n");
     xml.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
@@ -1268,7 +1855,9 @@ pub fn serialize_xmp_preserving(
          \x20   xmlns:xmpRights=\"http://ns.adobe.com/xap/1.0/rights/\"\n\
          \x20   xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"\n\
          \x20   xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"\n\
+         \x20   xmlns:plus=\"http://ns.useplus.org/ldf/xmp/1.0/\"\n\
          \x20   xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"\n\
+         \x20   xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\"\n\
          \x20   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"\n\
          \x20   xmlns:apa=\"https://aagedal.me/ns/photo-agent/1.0/\"",
     );
@@ -1278,6 +1867,15 @@ pub fn serialize_xmp_preserving(
     }
     for (k, v) in &preserved.extra_attrs {
         xml.push_str(&format!("\n    {k}=\"{}\"", escape_xml(v)));
+    }
+
+    if let Some(opts) = export_opts {
+        if let Some(tool) = opts.creator_tool {
+            xml.push_str(&format!("\n    xmp:CreatorTool=\"{}\"", escape_xml(tool)));
+        }
+        if opts.normalize_orientation {
+            xml.push_str("\n    tiff:Orientation=\"1\"\n    exif:Orientation=\"1\"");
+        }
     }
 
     if meta.rejected {
@@ -1330,6 +1928,11 @@ pub fn serialize_xmp_preserving(
             escape_xml(meta.creator_job_title.trim())
         ));
     }
+    if let Some(u) = meta.urgency
+        && (1..=8).contains(&u)
+    {
+        xml.push_str(&format!("\n    photoshop:Urgency=\"{u}\""));
+    }
     if let Some(dt) = &meta.date_created
         && !dt.trim().is_empty()
     {
@@ -1380,6 +1983,18 @@ pub fn serialize_xmp_preserving(
             escape_xml(meta.web_statement.trim())
         ));
     }
+    if !meta.digital_image_guid.trim().is_empty() {
+        xml.push_str(&format!(
+            "\n    Iptc4xmpExt:DigImageGUID=\"{}\"",
+            escape_xml(meta.digital_image_guid.trim())
+        ));
+    }
+    if !meta.image_supplier_image_id.trim().is_empty() {
+        xml.push_str(&format!(
+            "\n    plus:ImageSupplierImageID=\"{}\"",
+            escape_xml(meta.image_supplier_image_id.trim())
+        ));
+    }
     if let Some(uri) = meta.digital_source_type.uri() {
         xml.push_str(&format!(
             "\n    Iptc4xmpExt:DigitalSourceType=\"{}\"",
@@ -1393,13 +2008,27 @@ pub fn serialize_xmp_preserving(
             format_xmp_gps(lon, 'E', 'W')
         ));
     }
+    if let Some(alt) = meta.gps_altitude
+        && alt.is_finite()
+    {
+        let num = (alt.abs() * 100.0).round() as u64;
+        let alt_ref = if alt < 0.0 { 1 } else { 0 };
+        xml.push_str(&format!(
+            "\n    exif:GPSAltitude=\"{num}/100\"\n    exif:GPSAltitudeRef=\"{alt_ref}\""
+        ));
+    }
 
     if let Some(e) = edits
         && !e.is_identity()
     {
+        let already_applied = if export_opts.is_some() {
+            "True"
+        } else {
+            "False"
+        };
         // Standard Adobe Camera Raw `crs:` attributes for round-trip interop with ACR / Lightroom / SwiftUI APA
         xml.push_str(&format!(
-            "\n    crs:Version=\"16.0\"\n    crs:ProcessVersion=\"11.0\"\n    crs:HasSettings=\"True\"\n    crs:Exposure2012=\"{:.2}\"\n    crs:Contrast2012=\"{:.0}\"\n    crs:Highlights2012=\"{:.0}\"\n    crs:Shadows2012=\"{:.0}\"\n    crs:Whites2012=\"{:.0}\"\n    crs:Blacks2012=\"{:.0}\"\n    crs:Clarity2012=\"{:.0}\"\n    crs:Dehaze=\"{:.0}\"\n    crs:Vibrance=\"{:.0}\"\n    crs:Saturation=\"{:.0}\"\n    crs:Sharpness=\"{:.0}\"\n    crs:IncrementalTemperature=\"{:.0}\"\n    crs:IncrementalTint=\"{:.0}\"",
+            "\n    crs:Version=\"16.0\"\n    crs:ProcessVersion=\"11.0\"\n    crs:HasSettings=\"True\"\n    crs:AlreadyApplied=\"{already_applied}\"\n    crs:Exposure2012=\"{:.2}\"\n    crs:Contrast2012=\"{:.0}\"\n    crs:Highlights2012=\"{:.0}\"\n    crs:Shadows2012=\"{:.0}\"\n    crs:Whites2012=\"{:.0}\"\n    crs:Blacks2012=\"{:.0}\"\n    crs:Clarity2012=\"{:.0}\"\n    crs:Dehaze=\"{:.0}\"\n    crs:Vibrance=\"{:.0}\"\n    crs:Saturation=\"{:.0}\"\n    crs:Sharpness=\"{:.0}\"\n    crs:IncrementalTemperature=\"{:.0}\"\n    crs:IncrementalTint=\"{:.0}\"",
             e.exposure,
             e.contrast,
             e.highlights,
@@ -1477,141 +2106,150 @@ pub fn serialize_xmp_preserving(
             ));
         }
 
-        // Full-precision Aagedal Photo Agent (`apa:`) attributes
-        xml.push_str(&format!(
-            "\n    apa:Exposure=\"{:.3}\"\n    apa:Contrast=\"{:.2}\"\n    apa:Highlights=\"{:.2}\"\n    apa:Shadows=\"{:.2}\"\n    apa:Whites=\"{:.2}\"\n    apa:Blacks=\"{:.2}\"\n    apa:Temperature=\"{:.2}\"\n    apa:Tint=\"{:.2}\"\n    apa:Saturation=\"{:.2}\"\n    apa:Vibrance=\"{:.2}\"\n    apa:Density=\"{:.2}\"\n    apa:Sharpness=\"{:.2}\"\n    apa:Clarity=\"{:.2}\"\n    apa:Dehaze=\"{:.2}\"\n    apa:CurveBlacks=\"{:.3}\"\n    apa:CurveShadows=\"{:.3}\"\n    apa:CurveMidtones=\"{:.3}\"\n    apa:CurveHighlights=\"{:.3}\"\n    apa:CurveWhites=\"{:.3}\"\n    apa:RotationQuarterTurns=\"{}\"",
-            e.exposure,
-            e.contrast,
-            e.highlights,
-            e.shadows,
-            e.whites,
-            e.blacks,
-            e.temperature,
-            e.tint,
-            e.saturation,
-            e.vibrance,
-            e.density,
-            e.sharpness,
-            e.clarity,
-            e.dehaze,
-            e.tone_curve[0],
-            e.tone_curve[1],
-            e.tone_curve[2],
-            e.tone_curve[3],
-            e.tone_curve[4],
-            e.rotation_quarter_turns,
-        ));
-        if e.straighten_degrees.abs() >= 0.01 {
-            xml.push_str(&format!("\n    apa:Straighten=\"{:.3}\"", e.straighten_degrees));
-        }
-        if e.flip_horizontal {
-            xml.push_str("\n    apa:FlipH=\"True\"");
-        }
-        if e.flip_vertical {
-            xml.push_str("\n    apa:FlipV=\"True\"");
-        }
-        if e.black_and_white {
-            xml.push_str("\n    apa:BlackAndWhite=\"True\"");
-        }
-        if e.hdr_enabled {
+        // Only write live `apa:` attributes on non-export saves (exports are already baked)
+        if export_opts.is_none() {
             xml.push_str(&format!(
-                "\n    apa:HdrEnabled=\"True\"\n    apa:HdrHeadroom=\"{:.2}\"",
-                e.hdr_headroom_stops.clamp(0.5, 4.0)
+                "\n    apa:Exposure=\"{:.3}\"\n    apa:Contrast=\"{:.2}\"\n    apa:Highlights=\"{:.2}\"\n    apa:Shadows=\"{:.2}\"\n    apa:Whites=\"{:.2}\"\n    apa:Blacks=\"{:.2}\"\n    apa:Temperature=\"{:.2}\"\n    apa:Tint=\"{:.2}\"\n    apa:Saturation=\"{:.2}\"\n    apa:Vibrance=\"{:.2}\"\n    apa:Density=\"{:.2}\"\n    apa:Sharpness=\"{:.2}\"\n    apa:Clarity=\"{:.2}\"\n    apa:Dehaze=\"{:.2}\"\n    apa:CurveBlacks=\"{:.3}\"\n    apa:CurveShadows=\"{:.3}\"\n    apa:CurveMidtones=\"{:.3}\"\n    apa:CurveHighlights=\"{:.3}\"\n    apa:CurveWhites=\"{:.3}\"\n    apa:RotationQuarterTurns=\"{}\"",
+                e.exposure,
+                e.contrast,
+                e.highlights,
+                e.shadows,
+                e.whites,
+                e.blacks,
+                e.temperature,
+                e.tint,
+                e.saturation,
+                e.vibrance,
+                e.density,
+                e.sharpness,
+                e.clarity,
+                e.dehaze,
+                e.tone_curve[0],
+                e.tone_curve[1],
+                e.tone_curve[2],
+                e.tone_curve[3],
+                e.tone_curve[4],
+                e.rotation_quarter_turns,
             ));
-        }
-        if e.vignette_amount.abs() > 0.1 {
-            xml.push_str(&format!(
-                "\n    apa:VignetteAmount=\"{:.2}\"\n    apa:VignetteMidpoint=\"{:.2}\"\n    apa:VignetteFeather=\"{:.2}\"",
-                e.vignette_amount, e.vignette_midpoint, e.vignette_feather
-            ));
-        }
-        if e.grain_amount > 0.1 {
-            xml.push_str(&format!(
-                "\n    apa:GrainAmount=\"{:.2}\"\n    apa:GrainSize=\"{:.2}\"",
-                e.grain_amount, e.grain_size
-            ));
-        }
-        if e.halation > 0.1 {
-            xml.push_str(&format!("\n    apa:Halation=\"{:.2}\"", e.halation));
-        }
-        if e.bloom > 0.1 {
-            xml.push_str(&format!("\n    apa:Bloom=\"{:.2}\"", e.bloom));
-        }
-        if e.has_split_toning() {
-            xml.push_str(&format!(
-                "\n    apa:SplitShadowHue=\"{:.1}\"\n    apa:SplitShadowSat=\"{:.1}\"\n    apa:SplitHighlightHue=\"{:.1}\"\n    apa:SplitHighlightSat=\"{:.1}\"\n    apa:SplitBalance=\"{:.1}\"",
-                e.split_shadow_hue,
-                e.split_shadow_sat,
-                e.split_highlight_hue,
-                e.split_highlight_sat,
-                e.split_balance,
-            ));
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_r) {
-            xml.push_str(&format!(
-                "\n    apa:CurveR=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                e.tone_curve_r[0],
-                e.tone_curve_r[1],
-                e.tone_curve_r[2],
-                e.tone_curve_r[3],
-                e.tone_curve_r[4]
-            ));
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_g) {
-            xml.push_str(&format!(
-                "\n    apa:CurveG=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                e.tone_curve_g[0],
-                e.tone_curve_g[1],
-                e.tone_curve_g[2],
-                e.tone_curve_g[3],
-                e.tone_curve_g[4]
-            ));
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_b) {
-            xml.push_str(&format!(
-                "\n    apa:CurveB=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                e.tone_curve_b[0],
-                e.tone_curve_b[1],
-                e.tone_curve_b[2],
-                e.tone_curve_b[3],
-                e.tone_curve_b[4]
-            ));
-        }
-        if e.has_hsl()
-            && let Ok(json) = serde_json::to_string(&e.hsl)
-        {
-            xml.push_str(&format!("\n    apa:HslJson=\"{}\"", escape_xml(&json)));
-        }
-        if !e.crop.is_full() {
-            let c = e.crop.sanitized();
-            xml.push_str(&format!(
-                "\n    apa:CropX=\"{:.4}\"\n    apa:CropY=\"{:.4}\"\n    apa:CropW=\"{:.4}\"\n    apa:CropH=\"{:.4}\"",
-                c.x, c.y, c.w, c.h
-            ));
-        }
-        if !e.redactions.is_empty() {
-            let encoded = RedactRegion::serialize_list(&e.redactions);
-            xml.push_str(&format!("\n    apa:Redactions=\"{}\"", escape_xml(&encoded)));
-        }
-        if !e.layers.is_empty()
-            && let Ok(json) = serde_json::to_string(&e.layers)
-        {
-            xml.push_str(&format!("\n    apa:LayersJson=\"{}\"", escape_xml(&json)));
-        }
-        if !e.versions.is_empty()
-            && let Ok(json) = serde_json::to_string(&e.versions)
-        {
-            xml.push_str(&format!("\n    apa:VersionsJson=\"{}\"", escape_xml(&json)));
+            if e.straighten_degrees.abs() >= 0.01 {
+                xml.push_str(&format!("\n    apa:Straighten=\"{:.3}\"", e.straighten_degrees));
+            }
+            if e.flip_horizontal {
+                xml.push_str("\n    apa:FlipH=\"True\"");
+            }
+            if e.flip_vertical {
+                xml.push_str("\n    apa:FlipV=\"True\"");
+            }
+            if e.black_and_white {
+                xml.push_str("\n    apa:BlackAndWhite=\"True\"");
+            }
+            if e.hdr_enabled {
+                xml.push_str(&format!(
+                    "\n    apa:HdrEnabled=\"True\"\n    apa:HdrHeadroom=\"{:.2}\"",
+                    e.hdr_headroom_stops.clamp(0.5, 4.0)
+                ));
+            }
+            if e.vignette_amount.abs() > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:VignetteAmount=\"{:.2}\"\n    apa:VignetteMidpoint=\"{:.2}\"\n    apa:VignetteFeather=\"{:.2}\"",
+                    e.vignette_amount, e.vignette_midpoint, e.vignette_feather
+                ));
+            }
+            if e.grain_amount > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:GrainAmount=\"{:.2}\"\n    apa:GrainSize=\"{:.2}\"",
+                    e.grain_amount, e.grain_size
+                ));
+            }
+            if e.halation > 0.1 {
+                xml.push_str(&format!("\n    apa:Halation=\"{:.2}\"", e.halation));
+            }
+            if e.bloom > 0.1 {
+                xml.push_str(&format!("\n    apa:Bloom=\"{:.2}\"", e.bloom));
+            }
+            if e.has_split_toning() {
+                xml.push_str(&format!(
+                    "\n    apa:SplitShadowHue=\"{:.1}\"\n    apa:SplitShadowSat=\"{:.1}\"\n    apa:SplitHighlightHue=\"{:.1}\"\n    apa:SplitHighlightSat=\"{:.1}\"\n    apa:SplitBalance=\"{:.1}\"",
+                    e.split_shadow_hue,
+                    e.split_shadow_sat,
+                    e.split_highlight_hue,
+                    e.split_highlight_sat,
+                    e.split_balance,
+                ));
+            }
+            if EditSettings::curve_is_modified(&e.tone_curve_r) {
+                xml.push_str(&format!(
+                    "\n    apa:CurveR=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
+                    e.tone_curve_r[0],
+                    e.tone_curve_r[1],
+                    e.tone_curve_r[2],
+                    e.tone_curve_r[3],
+                    e.tone_curve_r[4]
+                ));
+            }
+            if EditSettings::curve_is_modified(&e.tone_curve_g) {
+                xml.push_str(&format!(
+                    "\n    apa:CurveG=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
+                    e.tone_curve_g[0],
+                    e.tone_curve_g[1],
+                    e.tone_curve_g[2],
+                    e.tone_curve_g[3],
+                    e.tone_curve_g[4]
+                ));
+            }
+            if EditSettings::curve_is_modified(&e.tone_curve_b) {
+                xml.push_str(&format!(
+                    "\n    apa:CurveB=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
+                    e.tone_curve_b[0],
+                    e.tone_curve_b[1],
+                    e.tone_curve_b[2],
+                    e.tone_curve_b[3],
+                    e.tone_curve_b[4]
+                ));
+            }
+            if e.has_hsl()
+                && let Ok(json) = serde_json::to_string(&e.hsl)
+            {
+                xml.push_str(&format!("\n    apa:HslJson=\"{}\"", escape_xml(&json)));
+            }
+            if !e.crop.is_full() {
+                let c = e.crop.sanitized();
+                xml.push_str(&format!(
+                    "\n    apa:CropX=\"{:.4}\"\n    apa:CropY=\"{:.4}\"\n    apa:CropW=\"{:.4}\"\n    apa:CropH=\"{:.4}\"",
+                    c.x, c.y, c.w, c.h
+                ));
+            }
+            if !e.redactions.is_empty() {
+                let encoded = RedactRegion::serialize_list(&e.redactions);
+                xml.push_str(&format!("\n    apa:Redactions=\"{}\"", escape_xml(&encoded)));
+            }
+            if !e.layers.is_empty()
+                && let Ok(json) = serde_json::to_string(&e.layers)
+            {
+                xml.push_str(&format!("\n    apa:LayersJson=\"{}\"", escape_xml(&json)));
+            }
+            if !e.versions.is_empty()
+                && let Ok(json) = serde_json::to_string(&e.versions)
+            {
+                xml.push_str(&format!("\n    apa:VersionsJson=\"{}\"", escape_xml(&json)));
+            }
         }
     }
 
     xml.push_str(">\n");
 
-    if !meta.title.trim().is_empty() {
-        write_alt(&mut xml, "dc:title", meta.title.trim());
-    }
+    // dc:title — preserve ordered localized language alternatives independently of Headline!
+    write_localized_titles(&mut xml, meta);
+
     if !meta.description.trim().is_empty() {
         write_alt(&mut xml, "dc:description", meta.description.trim());
+    }
+    if !meta.extended_description.trim().is_empty() {
+        write_alt(
+            &mut xml,
+            "Iptc4xmpCore:ExtDescrAccessibility",
+            meta.extended_description.trim(),
+        );
     }
     if !meta.copyright.trim().is_empty() {
         write_alt(&mut xml, "dc:rights", meta.copyright.trim());
@@ -1655,6 +2293,13 @@ pub fn serialize_xmp_preserving(
             &meta.organisation_in_image,
         );
     }
+    if !meta.organisation_in_image_code.is_empty() {
+        write_bag(
+            &mut xml,
+            "Iptc4xmpExt:OrganisationInImageCode",
+            &meta.organisation_in_image_code,
+        );
+    }
     if !meta.contact.is_empty() {
         xml.push_str("   <Iptc4xmpCore:CreatorContactInfo rdf:parseType=\"Resource\"");
         push_attr(&mut xml, "Iptc4xmpCore:CiAdrExtadr", &meta.contact.address);
@@ -1671,31 +2316,61 @@ pub fn serialize_xmp_preserving(
         push_attr(&mut xml, "Iptc4xmpCore:CiUrlWork", &meta.contact.website);
         xml.push_str("/>\n");
     }
-    if !meta.location_shown.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationShown>\n    <rdf:Bag>\n     <rdf:li rdf:parseType=\"Resource\"");
+    if !meta.location_created.is_empty() {
+        xml.push_str("   <Iptc4xmpExt:LocationCreated>\n    <rdf:Bag>\n     <rdf:li rdf:parseType=\"Resource\"");
         push_attr(
             &mut xml,
             "Iptc4xmpExt:Sublocation",
-            &meta.location_shown.sublocation,
+            &meta.location_created.sublocation,
         );
-        push_attr(&mut xml, "Iptc4xmpExt:City", &meta.location_shown.city);
+        push_attr(&mut xml, "Iptc4xmpExt:City", &meta.location_created.city);
         push_attr(
             &mut xml,
             "Iptc4xmpExt:ProvinceState",
-            &meta.location_shown.state,
+            &meta.location_created.state,
         );
         push_attr(
             &mut xml,
             "Iptc4xmpExt:CountryName",
-            &meta.location_shown.country,
+            &meta.location_created.country,
         );
         push_attr(
             &mut xml,
             "Iptc4xmpExt:CountryCode",
-            &meta.location_shown.country_code,
+            &meta.location_created.country_code,
         );
-        xml.push_str("/>\n    </rdf:Bag>\n   </Iptc4xmpExt:LocationShown>\n");
+        xml.push_str("/>\n    </rdf:Bag>\n   </Iptc4xmpExt:LocationCreated>\n");
     }
+    let all_shown = meta.all_locations_shown();
+    if !all_shown.is_empty() {
+        xml.push_str("   <Iptc4xmpExt:LocationShown>\n    <rdf:Bag>\n");
+        for loc in all_shown {
+            xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
+            push_attr(&mut xml, "Iptc4xmpExt:Sublocation", &loc.sublocation);
+            push_attr(&mut xml, "Iptc4xmpExt:City", &loc.city);
+            push_attr(&mut xml, "Iptc4xmpExt:ProvinceState", &loc.state);
+            push_attr(&mut xml, "Iptc4xmpExt:CountryName", &loc.country);
+            push_attr(&mut xml, "Iptc4xmpExt:CountryCode", &loc.country_code);
+            xml.push_str("/>\n");
+        }
+        xml.push_str("    </rdf:Bag>\n   </Iptc4xmpExt:LocationShown>\n");
+    }
+    if !meta.image_suppliers.is_empty() {
+        let non_empty: Vec<&ImageSupplier> =
+            meta.image_suppliers.iter().filter(|s| !s.is_empty()).collect();
+        if !non_empty.is_empty() {
+            xml.push_str("   <plus:ImageSupplier>\n    <rdf:Seq>\n");
+            for sup in non_empty {
+                xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
+                push_attr(&mut xml, "plus:ImageSupplierName", &sup.name);
+                push_attr(&mut xml, "plus:ImageSupplierID", &sup.id);
+                xml.push_str("/>\n");
+            }
+            xml.push_str("    </rdf:Seq>\n   </plus:ImageSupplier>\n");
+        }
+    }
+    write_cv_terms(&mut xml, "Iptc4xmpExt:AboutCvTerm", &meta.media_topics);
+    write_cv_terms(&mut xml, "Iptc4xmpExt:Genre", &meta.genres);
 
     // Standard ACR Tone Curve sequences
     if let Some(e) = edits {
@@ -1725,6 +2400,73 @@ pub fn serialize_xmp_preserving(
     xml.push_str("</x:xmpmeta>\n");
     xml.push_str("<?xpacket end=\"w\"?>\n");
     xml
+}
+
+fn write_localized_titles(xml: &mut String, meta: &PhotoMetadata) {
+    let mut entries: Vec<LocalizedText> = meta
+        .localized_titles
+        .iter()
+        .filter(|lt| !lt.value.trim().is_empty())
+        .cloned()
+        .collect();
+    let title_trimmed = meta.title.trim();
+    if !title_trimmed.is_empty() {
+        if let Some(existing) = entries
+            .iter_mut()
+            .find(|lt| lt.language.eq_ignore_ascii_case("x-default"))
+        {
+            existing.value = title_trimmed.to_string();
+        } else {
+            entries.insert(
+                0,
+                LocalizedText {
+                    language: "x-default".to_string(),
+                    value: title_trimmed.to_string(),
+                },
+            );
+        }
+    }
+    if entries.is_empty() {
+        return;
+    }
+    xml.push_str("   <dc:title>\n    <rdf:Alt>\n");
+    for lt in entries {
+        let lang = if lt.language.trim().is_empty() {
+            "x-default"
+        } else {
+            lt.language.trim()
+        };
+        xml.push_str(&format!(
+            "     <rdf:li xml:lang=\"{}\">{}</rdf:li>\n",
+            escape_xml(lang),
+            escape_xml(lt.value.trim())
+        ));
+    }
+    xml.push_str("    </rdf:Alt>\n   </dc:title>\n");
+}
+
+fn write_cv_terms(xml: &mut String, tag: &str, terms: &[CvTerm]) {
+    let non_empty: Vec<&CvTerm> = terms.iter().filter(|t| !t.is_empty()).collect();
+    if non_empty.is_empty() {
+        return;
+    }
+    xml.push_str(&format!("   <{tag}>\n    <rdf:Bag>\n"));
+    for t in non_empty {
+        xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
+        push_attr(xml, "Iptc4xmpExt:CvId", &t.cv_id);
+        push_attr(xml, "Iptc4xmpExt:CvTermId", &t.cv_term_id);
+        push_attr(xml, "Iptc4xmpExt:CvTermRefinedAbout", &t.cv_term_refined_about);
+        if t.cv_term_name.trim().is_empty() {
+            xml.push_str("/>\n");
+        } else {
+            xml.push_str(">\n");
+            xml.push_str(&format!(
+                "      <Iptc4xmpExt:CvTermName>\n       <rdf:Alt>\n        <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n       </rdf:Alt>\n      </Iptc4xmpExt:CvTermName>\n     </rdf:li>\n",
+                escape_xml(t.cv_term_name.trim())
+            ));
+        }
+    }
+    xml.push_str(&format!("    </rdf:Bag>\n   </{tag}>\n"));
 }
 
 fn write_crs_curve(xml: &mut String, tag: &str, pts: &[f32; 5]) {
@@ -1758,7 +2500,10 @@ fn write_seq(xml: &mut String, tag: &str, items: &[String]) {
     xml.push_str(&format!("   <{tag}>\n    <rdf:Seq>\n"));
     for item in items {
         if !item.trim().is_empty() {
-            xml.push_str(&format!("     <rdf:li>{}</rdf:li>\n", escape_xml(item.trim())));
+            xml.push_str(&format!(
+                "     <rdf:li>{}</rdf:li>\n",
+                escape_xml(item.trim())
+            ));
         }
     }
     xml.push_str(&format!("    </rdf:Seq>\n   </{tag}>\n"));
@@ -1768,7 +2513,10 @@ fn write_bag(xml: &mut String, tag: &str, items: &[String]) {
     xml.push_str(&format!("   <{tag}>\n    <rdf:Bag>\n"));
     for item in items {
         if !item.trim().is_empty() {
-            xml.push_str(&format!("     <rdf:li>{}</rdf:li>\n", escape_xml(item.trim())));
+            xml.push_str(&format!(
+                "     <rdf:li>{}</rdf:li>\n",
+                escape_xml(item.trim())
+            ));
         }
     }
     xml.push_str(&format!("    </rdf:Bag>\n   </{tag}>\n"));
@@ -1803,7 +2551,7 @@ fn parse_xmp_gps(s: &str) -> Option<f64> {
         return None;
     }
     if let Ok(d) = trimmed.parse::<f64>() {
-        return Some(d);
+        return d.is_finite().then_some(d);
     }
     let last = trimmed.chars().last()?;
     let sign = match last {
@@ -1816,13 +2564,29 @@ fn parse_xmp_gps(s: &str) -> Option<f64> {
     if parts.len() == 2 {
         let deg: f64 = parts[0].trim().parse().ok()?;
         let mins: f64 = parts[1].trim().parse().ok()?;
-        Some(sign * (deg + mins / 60.0))
+        let val = sign * (deg + mins / 60.0);
+        val.is_finite().then_some(val)
     } else if parts.len() == 3 {
         let deg: f64 = parts[0].trim().parse().ok()?;
         let mins: f64 = parts[1].trim().parse().ok()?;
         let secs: f64 = parts[2].trim().parse().ok()?;
-        Some(sign * (deg + mins / 60.0 + secs / 3600.0))
+        let val = sign * (deg + mins / 60.0 + secs / 3600.0);
+        val.is_finite().then_some(val)
     } else {
         None
     }
+}
+
+fn parse_xmp_rational_or_float(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if let Some((n, d)) = t.split_once('/') {
+        let num: f64 = n.trim().parse().ok()?;
+        let den: f64 = d.trim().parse().ok()?;
+        if den != 0.0 {
+            let v = num / den;
+            return v.is_finite().then_some(v);
+        }
+        return None;
+    }
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
 }

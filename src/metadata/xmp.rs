@@ -439,6 +439,18 @@ fn apply_scalar_property(
                 *has_apa_edits = true;
                 return;
             }
+            "HdrEnabled" => {
+                edits.hdr_enabled = value.eq_ignore_ascii_case("true") || value == "1";
+                *has_apa_edits = true;
+                return;
+            }
+            "HdrHeadroom" => {
+                if let Ok(v) = value.parse::<f32>() {
+                    edits.hdr_headroom_stops = v.clamp(0.5, 4.0);
+                    *has_apa_edits = true;
+                }
+                return;
+            }
             "Redactions" => {
                 let parsed = RedactRegion::parse_list(value);
                 if !parsed.is_empty() {
@@ -795,6 +807,20 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             }
             return;
         }
+        "HDREditMode" => {
+            crs.edits.hdr_enabled = value.eq_ignore_ascii_case("true") || value == "1";
+            if crs.edits.hdr_enabled {
+                crs.has_crs = true;
+            }
+            return;
+        }
+        "HDRMaxValue" => {
+            if let Ok(v) = value.parse::<f32>() {
+                crs.edits.hdr_headroom_stops = v.clamp(0.5, 4.0);
+                crs.has_crs = true;
+            }
+            return;
+        }
         _ => {}
     }
 
@@ -1016,6 +1042,8 @@ fn is_managed_attr(qname: &str) -> bool {
                 | "GrainAmount"
                 | "GrainSize"
                 | "ConvertToGrayscale"
+                | "HDREditMode"
+                | "HDRMaxValue"
                 | "SplitToningShadowHue"
                 | "SplitToningShadowSaturation"
                 | "SplitToningHighlightHue"
@@ -1389,6 +1417,12 @@ pub fn serialize_xmp_preserving(
         if e.black_and_white {
             xml.push_str("\n    crs:ConvertToGrayscale=\"True\"");
         }
+        if e.hdr_enabled {
+            xml.push_str(&format!(
+                "\n    crs:HDREditMode=\"1\"\n    crs:HDRMaxValue=\"{:.2}\"",
+                e.hdr_headroom_stops.clamp(0.5, 4.0)
+            ));
+        }
         if !e.crop.is_full() || e.straighten_degrees.abs() >= 0.01 {
             let c = e.crop.sanitized();
             xml.push_str(&format!(
@@ -1478,6 +1512,12 @@ pub fn serialize_xmp_preserving(
         }
         if e.black_and_white {
             xml.push_str("\n    apa:BlackAndWhite=\"True\"");
+        }
+        if e.hdr_enabled {
+            xml.push_str(&format!(
+                "\n    apa:HdrEnabled=\"True\"\n    apa:HdrHeadroom=\"{:.2}\"",
+                e.hdr_headroom_stops.clamp(0.5, 4.0)
+            ));
         }
         if e.vignette_amount.abs() > 0.1 {
             xml.push_str(&format!(

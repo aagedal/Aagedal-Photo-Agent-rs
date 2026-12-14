@@ -582,4 +582,39 @@ mod tests {
         assert_eq!(reparsed.metadata.event, "Parliament Press Briefing");
         assert_eq!(reparsed.metadata.organisation_in_image, vec!["Stortinget"]);
     }
+
+    #[test]
+    fn xmp_roundtrips_hdr_edit_mode_and_acr_crs() {
+        let meta = sample_journalist_meta();
+        let edits = EditSettings {
+            hdr_enabled: true,
+            hdr_headroom_stops: 3.0,
+            exposure: 0.5,
+            ..Default::default()
+        };
+        let xml = xmp::serialize_xmp_preserving(None, &meta, Some(&edits));
+        assert!(xml.contains("crs:HDREditMode=\"1\""));
+        assert!(xml.contains("crs:HDRMaxValue=\"3.00\""));
+        assert!(xml.contains("apa:HdrEnabled=\"True\""));
+        assert!(xml.contains("apa:HdrHeadroom=\"3.00\""));
+
+        let parsed = xmp::parse_xmp(&xml);
+        let round = parsed.edits.expect("parsed HDR edits");
+        assert!(round.hdr_enabled);
+        assert!((round.hdr_headroom_stops - 3.0).abs() < 1e-2);
+
+        // Also test pure Adobe Camera Raw HDR XMP without `apa:` tags
+        let acr_only = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:HDREditMode="1"
+    crs:HDRMaxValue="2.50"
+    crs:Exposure2012="0.75"/>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let acr_parsed = xmp::parse_xmp(acr_only).edits.expect("parsed ACR HDR");
+        assert!(acr_parsed.hdr_enabled);
+        assert!((acr_parsed.hdr_headroom_stops - 2.5).abs() < 1e-2);
+    }
 }

@@ -82,6 +82,7 @@ pub enum ShortcutAction {
     ToggleBeforeAfter,
     ToggleBeforeAfterSplit,
     ToggleClippingOverlay,
+    ToggleHdrVisualize,
     ToggleWbEyedropper,
     ToggleCropTool,
     AutoTone,
@@ -121,10 +122,10 @@ pub fn resolve_shortcut(
     let k = key.to_ascii_lowercase();
     let ch = key_char.unwrap_or("");
 
-    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H`
+    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit mode, `H` toggles HDR Headroom Map)
     if ch == "?"
         || (mods.primary && k == "/")
-        || (!mods.primary && !mods.alt && k == "h")
+        || (!mods.primary && !mods.alt && !mods.shift && k == "h" && ctx != ShortcutContext::Edit)
         || (!mods.primary && !mods.alt && mods.shift && k == "/")
     {
         return Some(ShortcutAction::ToggleShortcutsHelp);
@@ -296,6 +297,7 @@ pub fn resolve_shortcut(
             "]" => return Some(ShortcutAction::RotateCw),
             "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
             "j" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleClippingOverlay),
+            "h" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleHdrVisualize),
             "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
             "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
             "z" => return Some(ShortcutAction::ToggleZoom),
@@ -721,6 +723,10 @@ mod tests {
         assert_eq!(
             resolve_shortcut("j", None, ShortcutModifiers::default(), ShortcutContext::Edit),
             Some(ShortcutAction::ToggleClippingOverlay)
+        );
+        assert_eq!(
+            resolve_shortcut("h", None, ShortcutModifiers::default(), ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleHdrVisualize)
         );
     }
 }

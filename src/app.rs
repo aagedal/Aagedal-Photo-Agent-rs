@@ -4,9 +4,9 @@ use crate::decoder::{
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
-    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, MaskKind, MaskLayer, ScopeMode, SelectiveEditMask,
-    WhiteBalancePreset, apply_post_layers_bgra, compute_wb_from_neutral_rgb, eval_tone_curve,
-    render_scope_bgra8,
+    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, MaskKind, MaskLayer, ScopeMode, ScopeScale,
+    SelectiveEditMask, WhiteBalancePreset, apply_post_layers_bgra, compute_wb_from_neutral_rgb,
+    eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, WatermarkPosition,
@@ -465,6 +465,8 @@ pub enum SliderParam {
     HslHue(usize),
     HslSat(usize),
     HslLum(usize),
+    // HDR headroom
+    HdrHeadroom,
     // Local layer & tool sliders
     LayerOpacity,
     LayerFeather,
@@ -505,6 +507,7 @@ impl SliderParam {
             Self::SplitHighlightHue,
             Self::SplitHighlightSat,
             Self::SplitBalance,
+            Self::HdrHeadroom,
             Self::LayerOpacity,
             Self::LayerFeather,
             Self::BrushSize,
@@ -550,6 +553,7 @@ impl SliderParam {
             Self::SplitHighlightHue => "Highlight Hue",
             Self::SplitHighlightSat => "Highlight Sat",
             Self::SplitBalance => "Balance",
+            Self::HdrHeadroom => "HDR Headroom",
             Self::HslHue(_) => "Hue",
             Self::HslSat(_) => "Saturation",
             Self::HslLum(_) => "Luminance",
@@ -566,6 +570,7 @@ impl SliderParam {
     fn range(self) -> (f32, f32) {
         match self {
             Self::Exposure => (-5.0, 5.0),
+            Self::HdrHeadroom => (0.5, 4.0),
             Self::Straighten => (-45.0, 45.0),
             Self::SplitShadowHue | Self::SplitHighlightHue => (0.0, 360.0),
             Self::Sharpness
@@ -599,6 +604,7 @@ impl SliderParam {
             Self::GrainSize => 25.0,
             Self::SplitShadowHue => 220.0,
             Self::SplitHighlightHue => 40.0,
+            Self::HdrHeadroom => 2.0,
             _ => 0.0,
         }
     }
@@ -636,6 +642,7 @@ impl SliderParam {
             Self::SplitHighlightHue => s.split_highlight_hue,
             Self::SplitHighlightSat => s.split_highlight_sat,
             Self::SplitBalance => s.split_balance,
+            Self::HdrHeadroom => s.hdr_headroom_stops,
             Self::HslHue(i) => s.hsl.get(i).map(|h| h.hue).unwrap_or(0.0),
             Self::HslSat(i) => s.hsl.get(i).map(|h| h.saturation).unwrap_or(0.0),
             Self::HslLum(i) => s.hsl.get(i).map(|h| h.luminance).unwrap_or(0.0),
@@ -648,7 +655,7 @@ impl SliderParam {
         let clamped = value.clamp(min, max);
         let rounded = match self {
             Self::Exposure => (clamped * 100.0).round() / 100.0,
-            Self::Straighten => (clamped * 10.0).round() / 10.0,
+            Self::Straighten | Self::HdrHeadroom => (clamped * 10.0).round() / 10.0,
             _ => clamped.round(),
         };
         match self {
@@ -679,6 +686,7 @@ impl SliderParam {
             Self::SplitHighlightHue => s.split_highlight_hue = rounded,
             Self::SplitHighlightSat => s.split_highlight_sat = rounded,
             Self::SplitBalance => s.split_balance = rounded,
+            Self::HdrHeadroom => s.hdr_headroom_stops = rounded,
             Self::HslHue(i) => {
                 if let Some(h) = s.hsl.get_mut(i) {
                     h.hue = rounded;
@@ -762,6 +770,10 @@ impl SliderParam {
                 }
             }
             Self::Straighten => format!("{value:+.1}°"),
+            Self::HdrHeadroom => {
+                let nits = (203.0 * 2.0f32.powf(value.clamp(0.5, 4.0))).round() as u32;
+                format!("+{value:.1} EV ({nits})")
+            }
             Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
             Self::LayerOpacity
             | Self::LayerFeather
@@ -1618,9 +1630,12 @@ pub struct PhotoApp {
     manual_face_drag_curr: Option<(f32, f32)>,
     merge_source_cluster: Option<u64>,
 
-    // Scopes (Waveform / Parade / Vectorscope / Histogram)
+    // Scopes (Waveform / Parade / Vectorscope / Histogram) & HDR Telemetry
     scope_mode: ScopeMode,
+    scope_scale: ScopeScale,
     scope_image: Option<Arc<RenderImage>>,
+    hdr_stats: HdrStats,
+    hdr_visualize_headroom: bool,
 
     // Active editor state
     edit_load_gen: u64,
@@ -1842,7 +1857,10 @@ impl PhotoApp {
             manual_face_drag_curr: None,
             merge_source_cluster: None,
             scope_mode: ScopeMode::Waveform,
+            scope_scale: ScopeScale::Sdr,
             scope_image: None,
+            hdr_stats: HdrStats::default(),
+            hdr_visualize_headroom: false,
             edit_load_gen: 0,
             editing_path: None,
             working: None,
@@ -3239,27 +3257,77 @@ impl PhotoApp {
         let Some(entry) = self.photos.get(idx) else {
             return;
         };
-        let scope_bgra = self.thumbnails.get(&entry.path).map(|thumb| {
-            render_scope_bgra8(
-                &thumb.bgra,
-                thumb.width,
-                thumb.height,
-                self.scope_mode,
-                200,
-                112,
-            )
+        let headroom = self.current_edits().hdr_headroom_stops;
+        let scope_result = self.thumbnails.get(&entry.path).map(|thumb| {
+            if self.scope_scale == ScopeScale::Sdr {
+                (
+                    render_scope_bgra8(
+                        &thumb.bgra,
+                        thumb.width,
+                        thumb.height,
+                        self.scope_mode,
+                        220,
+                        112,
+                    ),
+                    None,
+                )
+            } else {
+                let mut rgb = Vec::with_capacity((thumb.width * thumb.height * 3) as usize);
+                for px in thumb.bgra.chunks_exact(4) {
+                    rgb.push(px[2]);
+                    rgb.push(px[1]);
+                    rgb.push(px[0]);
+                }
+                let lin = crate::edits::LinearImage::from_srgb_rgb8(thumb.width, thumb.height, &rgb);
+                let stats = HdrStats::from_linear(&lin);
+                let bgra = render_hdr_scope_bgra8(
+                    &lin,
+                    self.scope_mode,
+                    self.scope_scale,
+                    headroom,
+                    220,
+                    112,
+                );
+                (bgra, Some(stats))
+            }
         });
-        if let Some(bgra) = scope_bgra
-            && let Some(img) = bgra8_to_render_image(200, 112, bgra)
-            && let Some(old) = self.scope_image.replace(Arc::new(img))
-        {
-            let _ = window.drop_image(old);
+        if let Some((bgra, stats_opt)) = scope_result {
+            if let Some(stats) = stats_opt {
+                self.hdr_stats = stats;
+            }
+            if let Some(img) = bgra8_to_render_image(220, 112, bgra)
+                && let Some(old) = self.scope_image.replace(Arc::new(img))
+            {
+                let _ = window.drop_image(old);
+            }
         }
     }
 
     fn update_scope_image(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
         let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 200, 112);
         if let Some(img) = bgra8_to_render_image(200, 112, scope_bgra)
+            && let Some(old) = self.scope_image.replace(Arc::new(img))
+        {
+            let _ = window.drop_image(old);
+        }
+    }
+
+    fn update_scope_image_from_linear(
+        &mut self,
+        linear: &crate::edits::LinearImage,
+        hdr_headroom_stops: f32,
+        window: &mut Window,
+    ) {
+        self.hdr_stats = HdrStats::from_linear(linear);
+        let scope_bgra = render_hdr_scope_bgra8(
+            linear,
+            self.scope_mode,
+            self.scope_scale,
+            hdr_headroom_stops,
+            220,
+            112,
+        );
+        if let Some(img) = bgra8_to_render_image(220, 112, scope_bgra)
             && let Some(old) = self.scope_image.replace(Arc::new(img))
         {
             let _ = window.drop_image(old);
@@ -4295,13 +4363,22 @@ impl PhotoApp {
             .iter()
             .any(|l| l.enabled && l.has_tonal_adjustments());
 
-        let (w, h, mut bgra) = if has_linear_mask_tonal || !apply_crop || interactive_drag || self.show_clipping_overlay {
-            source_lin.render_bgra8_full_options(
+        let use_linear_hdr_pipeline = settings.hdr_enabled
+            || self.scope_scale != ScopeScale::Sdr
+            || has_linear_mask_tonal
+            || !apply_crop
+            || interactive_drag
+            || self.show_clipping_overlay;
+
+        let (w, h, mut bgra, edited_linear_opt) = if use_linear_hdr_pipeline {
+            let (w, h, bgra, lin) = source_lin.render_with_linear_output(
                 &settings,
                 overlay_id,
                 self.show_clipping_overlay && !self.show_before,
                 apply_crop,
-            )
+                self.hdr_visualize_headroom && !self.show_before,
+            );
+            (w, h, bgra, Some(lin))
         } else {
             // Fast cached global base path for painting/anonymizer brush strokes at full working res
             let mut global_key = settings.clone();
@@ -4328,7 +4405,7 @@ impl PhotoApp {
                 (bw, bh, base_bgra)
             };
             apply_post_layers_bgra(&mut b, bw, bh, &settings, overlay_id);
-            (bw, bh, b)
+            (bw, bh, b, None)
         };
 
         // Split-screen Before / After wipe compositing (left side = Original, right side = Edited)
@@ -4367,7 +4444,11 @@ impl PhotoApp {
         }
 
         if !self.layer_canvas_dragging && !interactive_drag {
-            self.update_scope_image(&bgra, w, h, window);
+            if let Some(ref lin) = edited_linear_opt {
+                self.update_scope_image_from_linear(lin, settings.hdr_headroom_stops, window);
+            } else {
+                self.update_scope_image(&bgra, w, h, window);
+            }
         }
         let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
 
@@ -6829,6 +6910,24 @@ impl PhotoApp {
                     self.reprocess_preview(window, cx);
                 }
             }
+            ShortcutAction::ToggleHdrVisualize => {
+                if self.mode == ViewMode::Edit && self.working.is_some() {
+                    self.hdr_visualize_headroom = !self.hdr_visualize_headroom;
+                    if self.hdr_visualize_headroom && !self.current_edits().hdr_enabled {
+                        self.update_current_edits(|s| s.hdr_enabled = true, true, window, cx);
+                        if self.scope_scale == ScopeScale::Sdr {
+                            self.scope_scale = ScopeScale::HdrStops;
+                        }
+                    }
+                    self.status_message = if self.hdr_visualize_headroom {
+                        "HDR Headroom Map ON (Cyan +1, Green +2, Gold +3, Orange +4, Magenta >+4 EV)"
+                            .to_string()
+                    } else {
+                        "HDR Headroom Map OFF".to_string()
+                    };
+                    self.reprocess_preview(window, cx);
+                }
+            }
             ShortcutAction::ToggleWbEyedropper => {
                 if self.mode == ViewMode::Edit && self.working.is_some() {
                     self.wb_eyedropper_active = !self.wb_eyedropper_active;
@@ -8834,10 +8933,65 @@ impl PhotoApp {
                                 .child(scope_tab("sc-vec", "Vec", ScopeMode::Vectorscope, cx))
                                 .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
                         )
+                        // Scope dynamic-range scale: SDR (0-100%) | +Stops (EDR headroom) | PQ Nits (ST 2084)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(ScopeScale::ALL.into_iter().map(|sc_scale| {
+                                    let active = self.scope_scale == sc_scale;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "sc-scale-{sc_scale:?}"
+                                        ))))
+                                        .flex_1()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(px(9.5))
+                                        .cursor_pointer()
+                                        .bg(if active {
+                                            if sc_scale == ScopeScale::Sdr {
+                                                rgb(BG_CARD_HOVER)
+                                            } else {
+                                                rgb(0x1f3652)
+                                            }
+                                        } else {
+                                            rgb(BG_SIDEBAR)
+                                        })
+                                        .border_1()
+                                        .border_color(if active && sc_scale != ScopeScale::Sdr {
+                                            rgb(0x38bdf8)
+                                        } else {
+                                            rgb(0x282830)
+                                        })
+                                        .text_color(if active {
+                                            if sc_scale == ScopeScale::Sdr {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(0x7dd3fc)
+                                            }
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.scope_scale = sc_scale;
+                                            if app.mode == ViewMode::Edit && app.working.is_some() {
+                                                app.reprocess_preview(window, cx);
+                                            } else {
+                                                app.refresh_scope_from_selection(window);
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(sc_scale.label())
+                                })),
+                        )
                         .child(
                             div()
                                 .w_full()
-                                .h(px(102.0))
+                                .h(px(108.0))
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(rgb(0x0e0e10))
@@ -8857,6 +9011,47 @@ impl PhotoApp {
                                         .child("No Scope")
                                         .into_any_element(),
                                 }),
+                        )
+                        // Scale legend + live HDR peak telemetry
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(9.5))
+                                .child(
+                                    div()
+                                        .text_color(if self.hdr_stats.peak_stops > 0.05 {
+                                            rgb(0x7dd3fc)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .child(if self.hdr_stats.peak_stops > 0.05 {
+                                            format!(
+                                                "Peak +{:.1} EV ({:.0} nits)",
+                                                self.hdr_stats.peak_stops,
+                                                self.hdr_stats.peak_nits
+                                            )
+                                        } else {
+                                            format!(
+                                                "Peak {:.0} nits (SDR)",
+                                                self.hdr_stats.peak_nits
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if self.hdr_stats.hdr_pixel_pct >= 0.1 {
+                                            format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                        } else {
+                                            match self.scope_scale {
+                                                ScopeScale::Sdr => "0-100%".to_string(),
+                                                ScopeScale::HdrStops => "203 nit | +4 EV".to_string(),
+                                                ScopeScale::HdrPqNits => "0-10k nits".to_string(),
+                                            }
+                                        }),
+                                ),
                         )
                         .child(
                             div()
@@ -13656,6 +13851,32 @@ impl PhotoApp {
                                 .child("SPLIT BEFORE | AFTER"),
                         )
                     })
+                    .when(cur_edits_for_vp.hdr_enabled && !self.show_before, |row| {
+                        row.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x132b3de8))
+                                .border_1()
+                                .border_color(rgb(0x38bdf8))
+                                .text_xs()
+                                .text_color(rgb(0x7dd3fc))
+                                .child(if self.hdr_visualize_headroom {
+                                    format!(
+                                        "HDR HEADROOM MAP (+{:.1} EV • Peak {:.0} nits)",
+                                        cur_edits_for_vp.hdr_headroom_stops,
+                                        self.hdr_stats.peak_nits
+                                    )
+                                } else {
+                                    format!(
+                                        "HDR +{:.1} EV (SDR Preview • Peak +{:.1} EV)",
+                                        cur_edits_for_vp.hdr_headroom_stops,
+                                        self.hdr_stats.peak_stops
+                                    )
+                                }),
+                        )
+                    })
                     .when(self.show_clipping_overlay, |row| {
                         row.child(
                             div()
@@ -14224,12 +14445,105 @@ impl PhotoApp {
                             )),
                     ),
             )
-            // Fast Develop Tool Strip: Split B/A | Clipping | WB Picker | Selective Copy/Paste
+            // Fast Develop Tool Strip: HDR | Map (H) | Split B/A | Clipping | WB Picker | Sync
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(3.0))
+                    .child(
+                        div()
+                            .id("btn-edit-hdr-mode")
+                            .px_1p5()
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .text_size(px(10.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .bg(if cur_edits.hdr_enabled {
+                                rgb(0x133248)
+                            } else {
+                                rgb(0x24242b)
+                            })
+                            .border_1()
+                            .border_color(if cur_edits.hdr_enabled {
+                                rgb(0x38bdf8)
+                            } else {
+                                rgb(0x34343d)
+                            })
+                            .text_color(if cur_edits.hdr_enabled {
+                                rgb(0x7dd3fc)
+                            } else {
+                                rgb(TEXT_PRIMARY)
+                            })
+                            .tooltip(make_tooltip(
+                                "Toggle Float32 HDR Editing (unbounded linear highlights above 203 nits)",
+                            ))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                let next = !app.current_edits().hdr_enabled;
+                                if next && app.scope_scale == ScopeScale::Sdr {
+                                    app.scope_scale = ScopeScale::HdrStops;
+                                } else if !next {
+                                    app.hdr_visualize_headroom = false;
+                                }
+                                app.update_current_edits(
+                                    |s| s.hdr_enabled = next,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                                app.status_message = if next {
+                                    "HDR Editing ON — float32 headroom & HDR scopes active"
+                                        .to_string()
+                                } else {
+                                    "HDR Editing OFF (SDR 0–100%)".to_string()
+                                };
+                            }))
+                            .child("HDR"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-edit-hdr-map")
+                            .px_1p5()
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .text_size(px(10.0))
+                            .cursor_pointer()
+                            .bg(if self.hdr_visualize_headroom {
+                                rgb(0x1f3b2c)
+                            } else {
+                                rgb(0x24242b)
+                            })
+                            .border_1()
+                            .border_color(if self.hdr_visualize_headroom {
+                                rgb(0x34d399)
+                            } else {
+                                rgb(0x34343d)
+                            })
+                            .text_color(if self.hdr_visualize_headroom {
+                                rgb(0x6ee7b7)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
+                            .tooltip(make_tooltip("Visualize HDR Stop Bands (H)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.hdr_visualize_headroom = !app.hdr_visualize_headroom;
+                                if app.hdr_visualize_headroom && !app.current_edits().hdr_enabled {
+                                    if app.scope_scale == ScopeScale::Sdr {
+                                        app.scope_scale = ScopeScale::HdrStops;
+                                    }
+                                    app.update_current_edits(
+                                        |s| s.hdr_enabled = true,
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    app.reprocess_preview(window, cx);
+                                }
+                            }))
+                            .child("Map (H)"),
+                    )
                     .child(
                         div()
                             .id("btn-edit-split-ba")
@@ -14446,6 +14760,72 @@ impl PhotoApp {
                         ),
                 )
             })
+            // Active HDR Headroom Controls & False-Color Stop Legend
+            .when(cur_edits.hdr_enabled, |col| {
+                col.child(
+                    div()
+                        .p_1p5()
+                        .rounded_md()
+                        .bg(rgb(0x14222f))
+                        .border_1()
+                        .border_color(rgb(0x285678))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(self.render_slider(SliderParam::HdrHeadroom, cx))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(9.5))
+                                .child(
+                                    div()
+                                        .text_color(rgb(0x7dd3fc))
+                                        .child(format!(
+                                            "Peak: +{:.1} EV ({:.0} nits)",
+                                            self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(format!(
+                                            "{:.1}% HDR",
+                                            self.hdr_stats.hdr_pixel_pct
+                                        )),
+                                ),
+                        )
+                        .when(self.hdr_visualize_headroom, |box_el| {
+                            box_el.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .pt(px(2.0))
+                                    .children([
+                                        ("+1", 0x38bdf8u32),
+                                        ("+2", 0x34d399u32),
+                                        ("+3", 0xfbbf24u32),
+                                        ("+4", 0xf97316u32),
+                                        (">4", 0xe879f9u32),
+                                    ].into_iter().map(|(lbl, hex)| {
+                                        div()
+                                            .flex_1()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(rgb(hex))
+                                            .flex()
+                                            .justify_center()
+                                            .text_size(px(8.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x0b0b0e))
+                                            .child(lbl)
+                                    })),
+                            )
+                        }),
+                )
+            })
             // Compact Docked Scopes (when Left Sidebar is closed)
             .when(!self.show_sidebar, |col| {
                 col.child(
@@ -14494,8 +14874,47 @@ impl PhotoApp {
                         )
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(ScopeScale::ALL.into_iter().map(|sc_scale| {
+                                    let active = self.scope_scale == sc_scale;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "edsc-scale-{sc_scale:?}"
+                                        ))))
+                                        .flex_1()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(px(9.0))
+                                        .cursor_pointer()
+                                        .bg(if active {
+                                            if sc_scale == ScopeScale::Sdr {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(0x133248)
+                                            }
+                                        } else {
+                                            rgb(0x1d1d22)
+                                        })
+                                        .text_color(if active {
+                                            rgb(0x7dd3fc)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.scope_scale = sc_scale;
+                                            app.reprocess_preview(window, cx);
+                                        }))
+                                        .child(sc_scale.label())
+                                })),
+                        )
+                        .child(
+                            div()
                                 .w_full()
-                                .h(px(76.0))
+                                .h(px(82.0))
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(rgb(0x0e0e10))
@@ -14513,6 +14932,22 @@ impl PhotoApp {
                                         .child("Scope")
                                         .into_any_element(),
                                 }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .text_size(px(9.0))
+                                .text_color(if self.hdr_stats.peak_stops > 0.05 {
+                                    rgb(0x7dd3fc)
+                                } else {
+                                    rgb(TEXT_MUTED)
+                                })
+                                .child(format!(
+                                    "Peak +{:.1} EV ({:.0} nits)",
+                                    self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
+                                ))
+                                .child(format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)),
                         ),
                 )
             })

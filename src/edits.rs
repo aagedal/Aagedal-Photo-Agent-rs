@@ -845,6 +845,11 @@ pub struct EditSettings {
 
     // Named Develop snapshots / versions (non-recursive JSON payloads)
     pub versions: Vec<EditVersion>,
+
+    // High Dynamic Range (HDR) editing: unbounded linear light above 1.0 (SDR diffuse white = 203 nits)
+    pub hdr_enabled: bool,
+    /// Target HDR highlight headroom above SDR white in stops (0.5..=4.0, default 2.0 stops ≈ 812 nits)
+    pub hdr_headroom_stops: f32,
 }
 
 impl Default for EditSettings {
@@ -890,6 +895,8 @@ impl Default for EditSettings {
             redactions: Vec::new(),
             layers: Vec::new(),
             versions: Vec::new(),
+            hdr_enabled: false,
+            hdr_headroom_stops: 2.0,
         }
     }
 }
@@ -921,8 +928,18 @@ impl EditSettings {
             || self.density.abs() > 1e-4
             || self.dehaze.abs() > 1e-4
             || self.black_and_white
+            || self.hdr_enabled
             || self.has_hsl()
             || self.has_split_toning()
+    }
+
+    /// Maximum linear scene luminance allowed in HDR mode (`1.0` = SDR diffuse white 203 nits).
+    pub fn hdr_peak_linear(&self) -> f32 {
+        if self.hdr_enabled {
+            2.0f32.powf(self.hdr_headroom_stops.clamp(0.5, 4.0))
+        } else {
+            1.0
+        }
     }
 
     #[allow(dead_code)]
@@ -999,6 +1016,8 @@ impl EditSettings {
             self.shadows = source.shadows;
             self.whites = source.whites;
             self.blacks = source.blacks;
+            self.hdr_enabled = source.hdr_enabled;
+            self.hdr_headroom_stops = source.hdr_headroom_stops;
         }
         if mask.color {
             self.temperature = source.temperature;
@@ -1100,6 +1119,442 @@ pub enum ScopeMode {
     Parade,
     Vectorscope,
     Histogram,
+}
+
+/// Vertical / horizontal dynamic-range scale for live scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScopeScale {
+    /// Classic 0–100% SDR (0–203 nits) gamma scale.
+    #[default]
+    Sdr,
+    /// Split SDR (0–100% bottom 55%) + EDR Headroom (+1..+4 stops top 45%, up to ~3248 nits).
+    HdrStops,
+    /// SMPTE ST 2084 PQ perceptual scale (0–10,000 nits with ticks at 100 / 203 / 1000 / 4000 nits).
+    HdrPqNits,
+}
+
+impl ScopeScale {
+    pub const ALL: [Self; 3] = [Self::Sdr, Self::HdrStops, Self::HdrPqNits];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sdr => "SDR",
+            Self::HdrStops => "+Stops",
+            Self::HdrPqNits => "PQ Nits",
+        }
+    }
+}
+
+/// Summary HDR telemetry measured directly from the unclamped float32 linear buffer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HdrStats {
+    #[allow(dead_code)]
+    pub peak_linear: f32,
+    pub peak_stops: f32,
+    pub peak_nits: f32,
+    pub hdr_pixel_pct: f32,
+}
+
+impl HdrStats {
+    pub fn from_linear(img: &LinearImage) -> Self {
+        let pixel_count = (img.width as usize) * (img.height as usize);
+        if pixel_count == 0 || img.pixels.len() < pixel_count * 3 {
+            return Self::default();
+        }
+        let step = (pixel_count / 40_000).max(1);
+        let mut peak = 0.0f32;
+        let mut hdr_count = 0usize;
+        let mut sampled = 0usize;
+        let mut i = 0usize;
+        while i < pixel_count {
+            let o = i * 3;
+            let m = img.pixels[o].max(img.pixels[o + 1]).max(img.pixels[o + 2]);
+            if m > peak {
+                peak = m;
+            }
+            if m > 1.01 {
+                hdr_count += 1;
+            }
+            sampled += 1;
+            i += step;
+        }
+        let peak_stops = if peak > 1.0 { peak.log2() } else { 0.0 };
+        let peak_nits = (peak * 203.0).clamp(0.0, 10_000.0);
+        let hdr_pixel_pct = if sampled > 0 {
+            (hdr_count as f32 / sampled as f32) * 100.0
+        } else {
+            0.0
+        };
+        Self {
+            peak_linear: peak,
+            peak_stops,
+            peak_nits,
+            hdr_pixel_pct,
+        }
+    }
+}
+
+/// SMPTE ST 2084 PQ OETF: converts absolute luminance in nits (`0..=10000`) to `[0.0, 1.0]`.
+#[inline(always)]
+pub fn nits_to_pq(nits: f32) -> f32 {
+    const M1: f32 = 2610.0 / 16384.0;
+    const M2: f32 = 2523.0 / 4096.0 * 128.0;
+    const C1: f32 = 3424.0 / 4096.0;
+    const C2: f32 = 2413.0 / 4096.0 * 32.0;
+    const C3: f32 = 2392.0 / 4096.0 * 32.0;
+    let y = (nits / 10_000.0).clamp(0.0, 1.0);
+    if y <= 0.0 {
+        return 0.0;
+    }
+    let ym1 = y.powf(M1);
+    ((C1 + C2 * ym1) / (1.0 + C3 * ym1)).powf(M2).clamp(0.0, 1.0)
+}
+
+/// Map a linear float channel value (`1.0` = 203 nits SDR diffuse white) to normalized `[0, 1]`
+/// scope coordinate according to `ScopeScale`.
+#[inline(always)]
+fn linear_to_scope_norm(val: f32, scale: ScopeScale) -> f32 {
+    let v = val.max(0.0);
+    match scale {
+        ScopeScale::Sdr => linear_to_srgb_exact(v.min(1.0)),
+        ScopeScale::HdrStops => {
+            // Bottom 55% = SDR 0..100% (sRGB transfer); top 45% = +0..+4 stops above SDR white
+            const SDR_SPLIT: f32 = 0.55;
+            if v <= 1.0 {
+                linear_to_srgb_exact(v) * SDR_SPLIT
+            } else {
+                let stops = (v.log2() / 4.0).clamp(0.0, 1.0);
+                SDR_SPLIT + stops * (1.0 - SDR_SPLIT)
+            }
+        }
+        ScopeScale::HdrPqNits => nits_to_pq(v * 203.0),
+    }
+}
+
+/// Render an unclamped float32 linear HDR/SDR Waveform, RGB Parade, Vectorscope, or Histogram
+/// directly from a `LinearImage` (`1.0` = SDR diffuse white 203 nits), with HDR graticules
+/// and luminous HDR headroom trace highlighting above `1.0`.
+pub fn render_hdr_scope_bgra8(
+    linear: &LinearImage,
+    mode: ScopeMode,
+    scale: ScopeScale,
+    hdr_headroom_stops: f32,
+    scope_w: u32,
+    scope_h: u32,
+) -> Vec<u8> {
+    let sw = scope_w as usize;
+    let sh = scope_h as usize;
+    let mut accum_r = vec![0u32; sw * sh];
+    let mut accum_g = vec![0u32; sw * sh];
+    let mut accum_b = vec![0u32; sw * sh];
+    let mut accum_hdr = vec![0u32; sw * sh];
+
+    let src_w = linear.width as usize;
+    let src_h = linear.height as usize;
+
+    if src_w > 0 && src_h > 0 && linear.pixels.len() >= src_w * src_h * 3 {
+        let step_x = (src_w / sw).max(1);
+        let step_y = (src_h / 140).max(1);
+
+        match mode {
+            ScopeMode::Waveform => {
+                for sy in (0..src_h).step_by(step_y) {
+                    let row_off = sy * src_w * 3;
+                    for sx in (0..src_w).step_by(step_x) {
+                        let o = row_off + sx * 3;
+                        let (r, g, b) = (linear.pixels[o], linear.pixels[o + 1], linear.pixels[o + 2]);
+                        let dx = ((sx * sw) / src_w).min(sw - 1);
+                        let nr = linear_to_scope_norm(r, scale);
+                        let ng = linear_to_scope_norm(g, scale);
+                        let nb = linear_to_scope_norm(b, scale);
+                        let yr = ((1.0 - nr) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+                        let yg = ((1.0 - ng) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+                        let yb = ((1.0 - nb) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+
+                        accum_r[yr * sw + dx] += 1;
+                        accum_g[yg * sw + dx] += 1;
+                        accum_b[yb * sw + dx] += 1;
+                        if r > 1.01 {
+                            accum_hdr[yr * sw + dx] += 1;
+                        }
+                        if g > 1.01 {
+                            accum_hdr[yg * sw + dx] += 1;
+                        }
+                        if b > 1.01 {
+                            accum_hdr[yb * sw + dx] += 1;
+                        }
+                    }
+                }
+            }
+            ScopeMode::Parade => {
+                let third = (sw / 3).max(1);
+                for sy in (0..src_h).step_by(step_y) {
+                    let row_off = sy * src_w * 3;
+                    for sx in (0..src_w).step_by(step_x) {
+                        let o = row_off + sx * 3;
+                        let (r, g, b) = (linear.pixels[o], linear.pixels[o + 1], linear.pixels[o + 2]);
+                        let col = ((sx * third) / src_w).min(third - 1);
+                        let nr = linear_to_scope_norm(r, scale);
+                        let ng = linear_to_scope_norm(g, scale);
+                        let nb = linear_to_scope_norm(b, scale);
+                        let yr = ((1.0 - nr) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+                        let yg = ((1.0 - ng) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+                        let yb = ((1.0 - nb) * (sh - 1) as f32).round().clamp(0.0, (sh - 1) as f32) as usize;
+
+                        let x_r = col;
+                        let x_g = (third + col).min(sw - 1);
+                        let x_b = (2 * third + col).min(sw - 1);
+                        accum_r[yr * sw + x_r] += 1;
+                        accum_g[yg * sw + x_g] += 1;
+                        accum_b[yb * sw + x_b] += 1;
+                        if r > 1.01 {
+                            accum_hdr[yr * sw + x_r] += 1;
+                        }
+                        if g > 1.01 {
+                            accum_hdr[yg * sw + x_g] += 1;
+                        }
+                        if b > 1.01 {
+                            accum_hdr[yb * sw + x_b] += 1;
+                        }
+                    }
+                }
+            }
+            ScopeMode::Vectorscope => {
+                let cx = sw as f32 * 0.5;
+                let cy = sh as f32 * 0.5;
+                let radius = (sw.min(sh) as f32 * 0.44).max(12.0);
+                for sy in (0..src_h).step_by(step_y) {
+                    let row_off = sy * src_w * 3;
+                    for sx in (0..src_w).step_by(step_x) {
+                        let o = row_off + sx * 3;
+                        let (lr, lg, lb) =
+                            (linear.pixels[o], linear.pixels[o + 1], linear.pixels[o + 2]);
+                        let is_hdr_px = lr > 1.01 || lg > 1.01 || lb > 1.01;
+                        // Perceptually map channels without clipping hue in HDR highlights
+                        let (rf, gf, bf) = if scale == ScopeScale::Sdr {
+                            (
+                                linear_to_srgb_exact(lr.min(1.0)),
+                                linear_to_srgb_exact(lg.min(1.0)),
+                                linear_to_srgb_exact(lb.min(1.0)),
+                            )
+                        } else {
+                            (
+                                nits_to_pq(lr * 203.0),
+                                nits_to_pq(lg * 203.0),
+                                nits_to_pq(lb * 203.0),
+                            )
+                        };
+                        let y = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+                        let cb = (bf - y) / 1.8556;
+                        let cr = (rf - y) / 1.5748;
+                        let px = (cx + cb * radius * 1.9).round() as isize;
+                        let py = (cy - cr * radius * 1.9).round() as isize;
+                        if px >= 0 && px < sw as isize && py >= 0 && py < sh as isize {
+                            let idx_s = (py as usize) * sw + (px as usize);
+                            accum_r[idx_s] += (rf * 2.0) as u32 + 1;
+                            accum_g[idx_s] += (gf * 2.0) as u32 + 1;
+                            accum_b[idx_s] += (bf * 2.0) as u32 + 1;
+                            if is_hdr_px {
+                                accum_hdr[idx_s] += 2;
+                            }
+                        }
+                    }
+                }
+            }
+            ScopeMode::Histogram => {
+                let mut hr = vec![0u32; sw];
+                let mut hg = vec![0u32; sw];
+                let mut hb = vec![0u32; sw];
+                for sy in (0..src_h).step_by(step_y) {
+                    let row_off = sy * src_w * 3;
+                    for sx in (0..src_w).step_by(step_x) {
+                        let o = row_off + sx * 3;
+                        let br = ((linear_to_scope_norm(linear.pixels[o], scale) * (sw - 1) as f32)
+                            .round()
+                            .clamp(0.0, (sw - 1) as f32)) as usize;
+                        let bg = ((linear_to_scope_norm(linear.pixels[o + 1], scale) * (sw - 1) as f32)
+                            .round()
+                            .clamp(0.0, (sw - 1) as f32)) as usize;
+                        let bb = ((linear_to_scope_norm(linear.pixels[o + 2], scale) * (sw - 1) as f32)
+                            .round()
+                            .clamp(0.0, (sw - 1) as f32)) as usize;
+                        hr[br] += 1;
+                        hg[bg] += 1;
+                        hb[bb] += 1;
+                    }
+                }
+                // Ignore extreme 0 / max spike bins when scaling histogram height
+                let max_c = hr[1..sw.saturating_sub(1)]
+                    .iter()
+                    .chain(hg[1..sw.saturating_sub(1)].iter())
+                    .chain(hb[1..sw.saturating_sub(1)].iter())
+                    .copied()
+                    .max()
+                    .or_else(|| hr.iter().chain(hg.iter()).chain(hb.iter()).copied().max())
+                    .unwrap_or(1)
+                    .max(1) as f32;
+                let sdr_x = (linear_to_scope_norm(1.0, scale) * (sw - 1) as f32).round() as usize;
+                for x in 0..sw {
+                    let yr = ((hr[x] as f32 / max_c).min(1.0).powf(0.7) * (sh - 2) as f32) as usize;
+                    let yg = ((hg[x] as f32 / max_c).min(1.0).powf(0.7) * (sh - 2) as f32) as usize;
+                    let yb = ((hb[x] as f32 / max_c).min(1.0).powf(0.7) * (sh - 2) as f32) as usize;
+                    let in_hdr_zone = scale != ScopeScale::Sdr && x > sdr_x;
+                    for y in 0..sh {
+                        let from_bot = sh - 1 - y;
+                        let idx_s = y * sw + x;
+                        if from_bot <= yr {
+                            accum_r[idx_s] = 4;
+                        }
+                        if from_bot <= yg {
+                            accum_g[idx_s] = 4;
+                        }
+                        if from_bot <= yb {
+                            accum_b[idx_s] = 4;
+                        }
+                        if in_hdr_zone && (from_bot <= yr || from_bot <= yg || from_bot <= yb) {
+                            accum_hdr[idx_s] = 2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Compute graticule positions for HDR/SDR reference lines
+    let sdr_line_norm = linear_to_scope_norm(1.0, scale);
+    let sdr_line_y = ((1.0 - sdr_line_norm) * (sh - 1) as f32).round() as usize;
+    let sdr_line_x = (sdr_line_norm * (sw - 1) as f32).round() as usize;
+
+    let headroom_linear = 2.0f32.powf(hdr_headroom_stops.clamp(0.5, 4.0));
+    let headroom_norm = linear_to_scope_norm(headroom_linear, scale);
+    let headroom_y = ((1.0 - headroom_norm) * (sh - 1) as f32).round() as usize;
+    let headroom_x = (headroom_norm * (sw - 1) as f32).round() as usize;
+
+    // Precompute horizontal tick rows for Waveform/Parade
+    let tick_rows: Vec<usize> = match scale {
+        ScopeScale::Sdr => vec![sh / 4, sh / 2, (sh * 3) / 4],
+        ScopeScale::HdrStops => {
+            // 50% SDR + +1, +2, +3 stops
+            [0.214f32, 2.0, 4.0, 8.0]
+                .into_iter()
+                .map(|v| ((1.0 - linear_to_scope_norm(v, scale)) * (sh - 1) as f32).round() as usize)
+                .collect()
+        }
+        ScopeScale::HdrPqNits => {
+            // 100 nits, 1000 nits, 4000 nits (203 nits is drawn as the amber SDR white line)
+            [100.0f32, 1000.0, 4000.0]
+                .into_iter()
+                .map(|n| ((1.0 - nits_to_pq(n)) * (sh - 1) as f32).round() as usize)
+                .collect()
+        }
+    };
+
+    let mut out = vec![0u8; sw * sh * 4];
+    let gain = if mode == ScopeMode::Histogram {
+        56.0f32
+    } else if mode == ScopeMode::Vectorscope {
+        65.0f32
+    } else {
+        80.0f32
+    };
+    let v_cx = sw as f32 * 0.5;
+    let v_cy = sh as f32 * 0.5;
+    let v_rad = (sw.min(sh) as f32 * 0.44).max(12.0);
+
+    for y in 0..sh {
+        let is_tick_row = tick_rows.contains(&y);
+        let is_sdr_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y == sdr_line_y;
+        let is_headroom_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y == headroom_y;
+        let in_hdr_band_y = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y < sdr_line_y;
+
+        for x in 0..sw {
+            let idx = y * sw + x;
+            let o = idx * 4;
+            let mut r = ((accum_r[idx] as f32).ln_1p() * gain).min(255.0) as u8;
+            let mut g = ((accum_g[idx] as f32).ln_1p() * gain).min(255.0) as u8;
+            let mut b = ((accum_b[idx] as f32).ln_1p() * gain).min(255.0) as u8;
+
+            // Give HDR headroom traces (> 203 nits) a crisp bright cyan/gold boost so they pop
+            if scale != ScopeScale::Sdr && accum_hdr[idx] > 0 {
+                let hboost = ((accum_hdr[idx] as f32).ln_1p() * 44.0).min(110.0) as u8;
+                r = r.saturating_add(hboost / 2);
+                g = g.saturating_add(hboost);
+                b = b.saturating_add(hboost);
+            }
+
+            let mut bg_r: u8 = 14;
+            let mut bg_g: u8 = 14;
+            let mut bg_b: u8 = 16;
+
+            // Subtle tinted HDR headroom background zone above 100% SDR (or right of SDR in Histogram)
+            if in_hdr_band_y || (mode == ScopeMode::Histogram && scale != ScopeScale::Sdr && x > sdr_line_x) {
+                bg_r = 16;
+                bg_g = 22;
+                bg_b = 30;
+            }
+
+            if mode == ScopeMode::Vectorscope {
+                let dx = x as f32 - v_cx;
+                let dy = y as f32 - v_cy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dx.abs() < 0.8
+                    || dy.abs() < 0.8
+                    || (dist - v_rad).abs() < 1.0
+                    || (dist - v_rad * 0.5).abs() < 0.8
+                {
+                    bg_r = 34;
+                    bg_g = 34;
+                    bg_b = 40;
+                }
+                if dx < 0.0 && dy < 0.0 && dist <= v_rad && (dy - dx * 1.45).abs() < 0.9 {
+                    bg_r = 56;
+                    bg_g = 46;
+                    bg_b = 34;
+                }
+            } else if mode == ScopeMode::Histogram {
+                if scale != ScopeScale::Sdr && x == sdr_line_x {
+                    bg_r = 180;
+                    bg_g = 126;
+                    bg_b = 42;
+                } else if scale != ScopeScale::Sdr && x == headroom_x && (y % 4 < 2) {
+                    bg_r = 56;
+                    bg_g = 152;
+                    bg_b = 200;
+                } else if x == sw / 4 || x == sw / 2 || x == (sw * 3) / 4 {
+                    bg_r = 26;
+                    bg_g = 26;
+                    bg_b = 30;
+                }
+            } else {
+                if is_sdr_row {
+                    // Amber SDR Reference White line (100% / 203 nits)
+                    bg_r = 188;
+                    bg_g = 128;
+                    bg_b = 44;
+                } else if is_headroom_row && (x % 6 < 3) {
+                    // Dashed cyan line at target HDR headroom ceiling
+                    bg_r = 56;
+                    bg_g = 168;
+                    bg_b = 216;
+                } else if is_tick_row {
+                    bg_r = 28;
+                    bg_g = 30;
+                    bg_b = 36;
+                }
+                if mode == ScopeMode::Parade && (x == sw / 3 || x == (sw * 2) / 3) {
+                    bg_r = 36;
+                    bg_g = 36;
+                    bg_b = 42;
+                }
+            }
+
+            out[o] = b.max(bg_b);
+            out[o + 1] = g.max(bg_g);
+            out[o + 2] = r.max(bg_r);
+            out[o + 3] = 255;
+        }
+    }
+    out
 }
 
 /// 64-bin RGB histogram computed from rendered BGRA8 output.
@@ -1768,6 +2223,187 @@ impl LinearImage {
     }
 
     /// Full-control render supporting optional ruby-lith mask overlay, highlight/shadow clipping indicators,
+    /// toggling crop application, and optional HDR headroom false-color visualization — returning BOTH the
+    /// display BGRA8 and the unclamped float32 edited `LinearImage` (for true HDR scopes & telemetry).
+    pub fn render_with_linear_output(
+        &self,
+        settings: &EditSettings,
+        overlay_layer_id: Option<u64>,
+        show_clipping: bool,
+        apply_crop: bool,
+        hdr_visualize_headroom: bool,
+    ) -> (u32, u32, Vec<u8>, LinearImage) {
+        let src_img = self.apply_geometry(settings, apply_crop);
+        let w = src_img.width as usize;
+        let h = src_img.height as usize;
+        let params = PrecomputedParams::from_settings(settings);
+        let mut lin_buf = vec![0.0f32; w * h * 3];
+
+        // 1. Global linear tonal & color pass (unclipped above 1.0!)
+        lin_buf
+            .par_chunks_mut(4096 * 3)
+            .zip(src_img.pixels.par_chunks(4096 * 3))
+            .for_each(|(dst_chunk, src_chunk)| {
+                for (dst, src) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                    let (r, g, b) = process_pixel_unclipped(src[0], src[1], src[2], &params);
+                    dst[0] = r;
+                    dst[1] = g;
+                    dst[2] = b;
+                }
+            });
+
+        // 2. Local mask tonal passes in full float32 linear space (preserves full HDR & RAW headroom!)
+        let projected_layers: Vec<MaskLayer> = if apply_crop && !settings.crop.is_full() {
+            settings
+                .layers
+                .iter()
+                .map(|l| l.project_into_crop(settings.crop))
+                .collect()
+        } else {
+            settings.layers.clone()
+        };
+
+        for layer in &projected_layers {
+            if !layer.enabled || !layer.has_tonal_adjustments() {
+                continue;
+            }
+            let mask = layer.rasterize_mask(w, h);
+            let local_settings = layer.to_edit_settings();
+            let lparams = PrecomputedParams::from_settings(&local_settings);
+            lin_buf
+                .par_chunks_mut(w * 3)
+                .zip(mask.par_chunks(w))
+                .for_each(|(row_lin, row_mask)| {
+                    for x in 0..w {
+                        let a = row_mask[x];
+                        if a <= 0.002 {
+                            continue;
+                        }
+                        let o = x * 3;
+                        let (lr, lg, lb) = (row_lin[o], row_lin[o + 1], row_lin[o + 2]);
+                        let (nr, ng, nb) = process_pixel_unclipped(lr, lg, lb, &lparams);
+                        let inv = 1.0 - a;
+                        row_lin[o] = lr * inv + nr * a;
+                        row_lin[o + 1] = lg * inv + ng * a;
+                        row_lin[o + 2] = lb * inv + nb * a;
+                    }
+                });
+        }
+
+        // 3. Apply linear vignette + HDR-extended tone curves directly in linear float32 space
+        //    so the returned `LinearImage` reflects the true edited HDR signal for HDR scopes!
+        let has_vignette = settings.vignette_amount.abs() > 0.25;
+        let has_any_curve =
+            params.has_rgb_curve || params.has_r_curve || params.has_g_curve || params.has_b_curve;
+        let hdr_peak = settings.hdr_peak_linear();
+        let hdr_mode = settings.hdr_enabled;
+
+        if has_vignette || has_any_curve || hdr_mode {
+            let vig_amt = settings.vignette_amount / 100.0;
+            let vig_mid = (settings.vignette_midpoint / 100.0).clamp(0.05, 0.98);
+            let vig_feather = (settings.vignette_feather / 100.0).clamp(0.05, 1.0);
+            let inv_w = if w > 1 { 1.0 / (w as f32 - 1.0) } else { 0.0 };
+            let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
+
+            lin_buf
+                .par_chunks_mut(w * 3)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let ny = y as f32 * inv_h * 2.0 - 1.0;
+                    let ny2 = ny * ny;
+                    for x in 0..w {
+                        let o = x * 3;
+                        let (mut r, mut g, mut b) = (row[o], row[o + 1], row[o + 2]);
+                        if has_vignette {
+                            let nx = x as f32 * inv_w * 2.0 - 1.0;
+                            let dist = (nx * nx + ny2).sqrt() / std::f32::consts::SQRT_2;
+                            let vm = eval_vignette(dist, vig_amt, vig_mid, vig_feather);
+                            r *= vm;
+                            g *= vm;
+                            b *= vm;
+                        }
+                        if has_any_curve {
+                            r = apply_linear_curve_hdr_safe(r, &settings.tone_curve, params.has_rgb_curve);
+                            g = apply_linear_curve_hdr_safe(g, &settings.tone_curve, params.has_rgb_curve);
+                            b = apply_linear_curve_hdr_safe(b, &settings.tone_curve, params.has_rgb_curve);
+                            if params.has_r_curve {
+                                r = apply_linear_curve_hdr_safe(r, &settings.tone_curve_r, true);
+                            }
+                            if params.has_g_curve {
+                                g = apply_linear_curve_hdr_safe(g, &settings.tone_curve_g, true);
+                            }
+                            if params.has_b_curve {
+                                b = apply_linear_curve_hdr_safe(b, &settings.tone_curve_b, true);
+                            }
+                        }
+                        if hdr_mode {
+                            // Soft roll-off ONLY near the user's HDR peak headroom (never at 1.0!)
+                            let knee = hdr_peak * 0.90;
+                            if r > knee {
+                                r = soft_clip_at(r, knee, hdr_peak);
+                            }
+                            if g > knee {
+                                g = soft_clip_at(g, knee, hdr_peak);
+                            }
+                            if b > knee {
+                                b = soft_clip_at(b, knee, hdr_peak);
+                            }
+                        }
+                        row[o] = r.max(0.0);
+                        row[o + 1] = g.max(0.0);
+                        row[o + 2] = b.max(0.0);
+                    }
+                });
+        }
+
+        // 4. Encode display BGRA8 (HDR false-color headroom, HDR tone-mapped SDR preview, or SDR)
+        let mut bgra = encode_linear_to_display_bgra(
+            &lin_buf,
+            w,
+            h,
+            settings,
+            &params,
+            hdr_visualize_headroom,
+        );
+
+        // 5. Post sRGB detail (clarity/sharpness) & film effects (skipped during false-color inspect)
+        if !(hdr_mode && hdr_visualize_headroom) {
+            apply_post_srgb_effects_bgra(&mut bgra, w, h, settings);
+        }
+
+        // 6. Anonymizer & ruby-lith mask overlays
+        apply_mask_anon_and_overlay_bgra(&mut bgra, w, h, &projected_layers, overlay_layer_id);
+
+        if !settings.redactions.is_empty() {
+            if apply_crop && !settings.crop.is_full() {
+                let projected: Vec<RedactRegion> = settings
+                    .redactions
+                    .iter()
+                    .filter_map(|r| r.project_into_crop(settings.crop))
+                    .collect();
+                apply_redactions_bgra(&mut bgra, w, h, &projected);
+            } else {
+                apply_redactions_bgra(&mut bgra, w, h, &settings.redactions);
+            }
+        }
+
+        if show_clipping {
+            if hdr_mode {
+                apply_hdr_clipping_overlay_bgra(&mut bgra, &lin_buf, hdr_peak);
+            } else {
+                apply_clipping_overlay_bgra(&mut bgra);
+            }
+        }
+
+        (
+            src_img.width,
+            src_img.height,
+            bgra,
+            LinearImage::new(src_img.width, src_img.height, lin_buf),
+        )
+    }
+
+    /// Full-control render supporting optional ruby-lith mask overlay, highlight/shadow clipping indicators,
     /// and toggling crop application (e.g., showing full uncropped frame during interactive crop drag).
     pub fn render_bgra8_full_options(
         &self,
@@ -1776,6 +2412,16 @@ impl LinearImage {
         show_clipping: bool,
         apply_crop: bool,
     ) -> (u32, u32, Vec<u8>) {
+        if settings.hdr_enabled {
+            let (w, h, bgra, _) = self.render_with_linear_output(
+                settings,
+                overlay_layer_id,
+                show_clipping,
+                apply_crop,
+                false,
+            );
+            return (w, h, bgra);
+        }
         let src_img = self.apply_geometry(settings, apply_crop);
         let has_linear_mask_tonal = settings
             .layers
@@ -2097,6 +2743,153 @@ fn apply_clipping_overlay_bgra(bgra: &mut [u8]) {
             }
         }
     });
+}
+
+/// HDR-aware clipping overlay: flags pixels exceeding `hdr_peak * 0.985` in red and crushed blacks in blue.
+fn apply_hdr_clipping_overlay_bgra(bgra: &mut [u8], lin_buf: &[f32], hdr_peak: f32) {
+    let hi_thresh = hdr_peak * 0.985;
+    bgra.par_chunks_mut(4096 * 4)
+        .zip(lin_buf.par_chunks(4096 * 3))
+        .for_each(|(dst_chunk, src_chunk)| {
+            for (px, lin) in dst_chunk.chunks_exact_mut(4).zip(src_chunk.chunks_exact(3)) {
+                let mx = lin[0].max(lin[1]).max(lin[2]);
+                if mx >= hi_thresh {
+                    px[0] = 45;
+                    px[1] = 45;
+                    px[2] = 245;
+                } else if mx <= 0.0002 {
+                    px[0] = 245;
+                    px[1] = 110;
+                    px[2] = 40;
+                }
+            }
+        });
+}
+
+/// Apply an sRGB-domain 5-point tone curve to a linear float channel while smoothly extending
+/// values `> 1.0` so HDR highlight headroom is preserved without clamping.
+#[inline(always)]
+fn apply_linear_curve_hdr_safe(v: f32, curve: &[f32; 5], enabled: bool) -> f32 {
+    if !enabled {
+        return v;
+    }
+    if v <= 1.0 {
+        let s = linear_to_srgb_exact(v.max(0.0));
+        srgb_to_linear(eval_tone_curve(curve, s))
+    } else {
+        // Preserve HDR highlights smoothly above the white point
+        let w_end = srgb_to_linear(eval_tone_curve(curve, 1.0)).max(0.05);
+        w_end * v
+    }
+}
+
+/// Soft shoulder roll-off starting at `knee` and asymptotically approaching `ceil`.
+#[inline(always)]
+fn soft_clip_at(x: f32, knee: f32, ceil: f32) -> f32 {
+    if x <= knee {
+        x
+    } else {
+        let range = (ceil - knee).max(1e-4);
+        knee + range * ((x - knee) / (range + (x - knee)))
+    }
+}
+
+/// Encode an edited float32 linear buffer into BGRA8 for SDR display:
+/// - In HDR Mode + `hdr_visualize_headroom`: false-color stop bands (`+0..+1` cyan, `+1..+2` green,
+///   `+2..+3` gold, `+3..+4` orange, `>+4` magenta) over a crisp SDR luminance base.
+/// - In HDR Mode (preview): smooth luminance-preserving Reinhard-extended shoulder compressing
+///   `0..hdr_peak` cleanly into SDR `0..1` so highlight detail stays visible on SDR monitors.
+/// - In SDR Mode: standard `soft_clip` + sRGB encoding.
+fn encode_linear_to_display_bgra(
+    lin_buf: &[f32],
+    w: usize,
+    h: usize,
+    settings: &EditSettings,
+    params: &PrecomputedParams,
+    hdr_visualize_headroom: bool,
+) -> Vec<u8> {
+    let mut bgra = vec![0u8; w * h * 4];
+    let hdr_mode = settings.hdr_enabled;
+    let hdr_peak = settings.hdr_peak_linear().max(1.01);
+    let soft_sdr = !hdr_mode && params.apply_soft_clip;
+
+    bgra.par_chunks_mut(w * 4)
+        .zip(lin_buf.par_chunks(w * 3))
+        .for_each(|(dst_row, src_row)| {
+            for x in 0..w {
+                let s = x * 3;
+                let d = x * 4;
+                let (mut r, mut g, mut b) = (src_row[s], src_row[s + 1], src_row[s + 2]);
+
+                if hdr_mode && hdr_visualize_headroom {
+                    let peak_c = r.max(g).max(b);
+                    if peak_c > 1.005 {
+                        let stops = peak_c.log2();
+                        let (fr, fg, fb) = if stops < 1.0 {
+                            (56u8, 189u8, 248u8) // +0..+1 stop: Cyan
+                        } else if stops < 2.0 {
+                            (52u8, 211u8, 153u8) // +1..+2 stops: Teal/Green
+                        } else if stops < 3.0 {
+                            (251u8, 191u8, 36u8) // +2..+3 stops: Gold
+                        } else if stops < 4.0 {
+                            (249u8, 115u8, 22u8) // +3..+4 stops: Orange
+                        } else {
+                            (232u8, 121u8, 249u8) // >+4 stops: Magenta
+                        };
+                        dst_row[d] = fb;
+                        dst_row[d + 1] = fg;
+                        dst_row[d + 2] = fr;
+                        dst_row[d + 3] = 255;
+                        continue;
+                    } else {
+                        // Desaturated SDR base so HDR stop bands stand out unmistakably
+                        let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+                        let sr = linear_to_srgb_u8((luma * 0.65 + r * 0.35).clamp(0.0, 1.0));
+                        let sg = linear_to_srgb_u8((luma * 0.65 + g * 0.35).clamp(0.0, 1.0));
+                        let sb = linear_to_srgb_u8((luma * 0.65 + b * 0.35).clamp(0.0, 1.0));
+                        dst_row[d] = sb;
+                        dst_row[d + 1] = sg;
+                        dst_row[d + 2] = sr;
+                        dst_row[d + 3] = 255;
+                        continue;
+                    }
+                }
+
+                if hdr_mode {
+                    // Perceptual HDR-to-SDR preview shoulder above 0.72 linear: keeps midtones &
+                    // shadows untouched while compressing 0.72..hdr_peak cleanly into 0.72..1.0.
+                    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(1e-6);
+                    if luma > 0.72 {
+                        let excess = luma - 0.72;
+                        let max_ex = (hdr_peak - 0.72).max(0.28);
+                        let mapped = 0.72 + 0.28 * (excess / (excess + max_ex * 0.42))
+                            * ((max_ex + max_ex * 0.42) / max_ex);
+                        let scale = (mapped.min(1.0) / luma).clamp(0.0, 1.0);
+                        r *= scale;
+                        g *= scale;
+                        b *= scale;
+                    }
+                    // Gentle per-channel desaturation roll-off for extreme chromatic HDR highlights
+                    let mx = r.max(g).max(b);
+                    if mx > 1.0 {
+                        let inv = 1.0 / mx;
+                        r *= inv;
+                        g *= inv;
+                        b *= inv;
+                    }
+                } else if soft_sdr && (r > 0.96 || g > 0.96 || b > 0.96) {
+                    r = soft_clip(r);
+                    g = soft_clip(g);
+                    b = soft_clip(b);
+                }
+
+                dst_row[d] = linear_to_srgb_u8(b.clamp(0.0, 1.0));
+                dst_row[d + 1] = linear_to_srgb_u8(g.clamp(0.0, 1.0));
+                dst_row[d + 2] = linear_to_srgb_u8(r.clamp(0.0, 1.0));
+                dst_row[d + 3] = 255;
+            }
+        });
+    bgra
 }
 
 /// Apply projected `settings.layers` + `settings.redactions` onto a pre-rendered base BGRA8 buffer.
@@ -3477,5 +4270,77 @@ mod tests {
         });
         let mid = (8 * 16 + 8) * 3;
         assert!(recovered[mid] < 210 && recovered[mid] > 140, "got {}", recovered[mid]);
+    }
+
+    #[test]
+    fn hdr_linear_pipeline_headroom_false_color_and_hdr_scopes_work() {
+        // Build a 32x16 linear image: left half SDR (0.5), right half HDR (+2.0 stops = 4.0 linear ≈ 812 nits)
+        let mut pixels = vec![0.0f32; 32 * 16 * 3];
+        for y in 0..16 {
+            for x in 0..32 {
+                let o = (y * 32 + x) * 3;
+                let v = if x < 16 { 0.5 } else { 4.0 };
+                pixels[o] = v;
+                pixels[o + 1] = v;
+                pixels[o + 2] = v;
+            }
+        }
+        let img = LinearImage::new(32, 16, pixels);
+
+        let mut hdr_settings = EditSettings::default();
+        hdr_settings.hdr_enabled = true;
+        hdr_settings.hdr_headroom_stops = 3.0; // Peak 8.0 linear (~1624 nits)
+
+        // 1. Linear output preserves full float32 HDR headroom (> 1.0) without clipping at 1.0
+        let (w, h, preview_bgra, edited_lin) =
+            img.render_with_linear_output(&hdr_settings, None, false, true, false);
+        assert_eq!((w, h), (32, 16));
+        assert_eq!(preview_bgra.len(), 32 * 16 * 4);
+        let right_o = (8 * 32 + 24) * 3;
+        assert!(
+            edited_lin.pixels[right_o] > 3.5,
+            "HDR linear headroom must stay > 3.5, got {}",
+            edited_lin.pixels[right_o]
+        );
+
+        // 2. HDR telemetry computes accurate stops, nits, and % HDR
+        let stats = HdrStats::from_linear(&edited_lin);
+        assert!((stats.peak_stops - 2.0).abs() < 0.1, "peak_stops={}", stats.peak_stops);
+        assert!((stats.peak_nits - 812.0).abs() < 20.0, "peak_nits={}", stats.peak_nits);
+        assert!(stats.hdr_pixel_pct > 45.0 && stats.hdr_pixel_pct < 55.0);
+
+        // 3. Visualize HDR headroom false-color maps +2.0 EV (4.0 linear) to Gold (251, 191, 36)
+        let (_, _, map_bgra, _) =
+            img.render_with_linear_output(&hdr_settings, None, false, true, true);
+        let px_hdr = (8 * 32 + 24) * 4;
+        assert_eq!(
+            (map_bgra[px_hdr + 2], map_bgra[px_hdr + 1], map_bgra[px_hdr]),
+            (251, 191, 36)
+        );
+
+        // 4. SMPTE ST 2084 PQ curve landmarks
+        assert!((nits_to_pq(203.0) - 0.581).abs() < 0.01);
+        assert!((nits_to_pq(1000.0) - 0.752).abs() < 0.01);
+        assert!((nits_to_pq(10_000.0) - 1.0).abs() < 1e-4);
+
+        // 5. HDR scopes render cleanly across all modes & scales, with HDR energy plotted in upper band
+        for mode in [
+            ScopeMode::Waveform,
+            ScopeMode::Parade,
+            ScopeMode::Vectorscope,
+            ScopeMode::Histogram,
+        ] {
+            for scale in ScopeScale::ALL {
+                let sc = render_hdr_scope_bgra8(&edited_lin, mode, scale, 3.0, 120, 80);
+                assert_eq!(sc.len(), 120 * 80 * 4);
+            }
+        }
+        // In +Stops Waveform, right half (4.0 linear = +2 stops -> norm ≈ 0.775 -> y ≈ 18) must be bright
+        let wf = render_hdr_scope_bgra8(&edited_lin, ScopeMode::Waveform, ScopeScale::HdrStops, 3.0, 120, 80);
+        let hdr_sample_o = (18 * 120 + 90) * 4;
+        assert!(
+            wf[hdr_sample_o + 1] > 120 || wf[hdr_sample_o + 2] > 120,
+            "expected luminous HDR trace in upper +Stops zone"
+        );
     }
 }

@@ -7,6 +7,7 @@ pub enum ShortcutContext {
     Loupe,
     Compare,
     Caption,
+    Faces,
     Edit,
 }
 
@@ -15,6 +16,8 @@ pub enum ShortcutContext {
 pub struct ShortcutModifiers {
     /// Cmd on macOS or Ctrl on Linux/Windows.
     pub primary: bool,
+    /// Explicit Control key (⌃ on macOS, Ctrl on Linux/Windows) for `Control + 1..9` template shortcuts.
+    pub control: bool,
     pub shift: bool,
     pub alt: bool,
 }
@@ -70,11 +73,14 @@ pub enum ShortcutAction {
     ToggleTemplatesDrawer,
     ToggleVariablesDrawer,
     ToggleKeywordsDrawer,
+    ToggleTeamsDrawer,
     ToggleMetadataToolsDrawer,
     ToggleRenameDrawer,
     ToggleExportDrawer,
     ToggleIngestDrawer,
     ToggleUploadDrawer,
+    OpenQuickTemplateModal,
+    ApplyTemplateShortcut(u8),
     ApplyTemplateSlot(usize),
 
     // Editing, geometry, zoom & export
@@ -99,6 +105,7 @@ pub enum ShortcutAction {
     ToggleInspector,
     ToggleInfoHud,
     ToggleFaceUi,
+    ToggleExpandedFaceView,
     CycleScopeMode,
     CycleSortField,
     ToggleSortDirection,
@@ -137,11 +144,21 @@ pub fn resolve_shortcut(
         return Some(ShortcutAction::CopyImagePaths);
     }
 
+    // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
+    if mods.control && !mods.alt && !mods.shift && k.len() == 1 {
+        if let Some(d) = k.chars().next().and_then(|c| c.to_digit(10))
+            && (1..=9).contains(&d)
+        {
+            return Some(ShortcutAction::ApplyTemplateShortcut(d as u8));
+        }
+    }
+
     // Primary modifier (Cmd on macOS, Ctrl on Linux/Windows) shortcuts
     if mods.primary && !mods.alt {
         return match (k.as_str(), mods.shift) {
             ("s", false) => Some(ShortcutAction::Save),
             ("s", true) => Some(ShortcutAction::SaveAndExpandVariables),
+            ("t", false) => Some(ShortcutAction::OpenQuickTemplateModal),
             ("a", false) => Some(ShortcutAction::SelectAll),
             ("d", false) => Some(ShortcutAction::DeselectOthers),
             ("c", false) => Some(ShortcutAction::CopyMetadata),
@@ -242,6 +259,8 @@ pub fn resolve_shortcut(
             ("x", _) => return Some(ShortcutAction::ToggleRejectFlag),
             ("s", _) => return Some(ShortcutAction::ToggleSortDirection),
             ("k", _) => return Some(ShortcutAction::ToggleKeywordsDrawer),
+            ("t", _) => return Some(ShortcutAction::ToggleTeamsDrawer),
+            ("f", _) => return Some(ShortcutAction::ToggleExpandedFaceView),
             ("v", _) => return Some(ShortcutAction::SortBySimilarity),
             ("i", _) => return Some(ShortcutAction::ToggleInspector),
             ("w", _) if ctx == ShortcutContext::Edit => {
@@ -316,7 +335,10 @@ pub fn resolve_shortcut(
                     ShortcutContext::Loupe | ShortcutContext::Compare => {
                         ShortcutAction::ToggleInfoHud
                     }
-                    ShortcutContext::Browser | ShortcutContext::Caption | ShortcutContext::Edit => {
+                    ShortcutContext::Browser
+                    | ShortcutContext::Caption
+                    | ShortcutContext::Faces
+                    | ShortcutContext::Edit => {
                         ShortcutAction::ToggleInspector
                     }
                 });
@@ -472,12 +494,16 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Focus metadata search bar",
             },
             ShortcutDoc {
-                keys: "T / V / Shift+K",
-                description: "Toggle Templates / Variables / Keywords drawer",
+                keys: "T / V / Shift+K / Shift+T",
+                description: "Toggle Templates / Variables / Keywords / Team Manager drawer",
             },
             ShortcutDoc {
-                keys: "Cmd/Ctrl + 1–9",
-                description: "Quick-apply Template #1–9 to selected photos",
+                keys: "Cmd/Ctrl + T",
+                description: "Quick-Apply Metadata Template palette (filter & Enter to apply)",
+            },
+            ShortcutDoc {
+                keys: "Control + 1–9",
+                description: "Apply metadata template assigned to shortcut slot ⌃1–⌃9",
             },
             ShortcutDoc {
                 keys: "F2 / Cmd+Shift+R",
@@ -546,8 +572,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle Loupe HUD or Right Inspector",
             },
             ShortcutDoc {
-                keys: "F",
-                description: "Toggle Face Bar (Browser) or Face Boxes (Loupe)",
+                keys: "F / Shift+F",
+                description: "Toggle Face Bar (or Loupe Boxes) / Expanded Face Group View",
             },
             ShortcutDoc {
                 keys: "W",
@@ -692,6 +718,7 @@ mod tests {
                     primary: true,
                     alt: true,
                     shift: false,
+                    ..Default::default()
                 },
                 ShortcutContext::Browser
             ),
@@ -733,6 +760,54 @@ mod tests {
         assert_eq!(
             resolve_shortcut("h", None, ShortcutModifiers::default(), ShortcutContext::Edit),
             Some(ShortcutAction::ToggleHdrVisualize)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "f",
+                None,
+                ShortcutModifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser
+            ),
+            Some(ShortcutAction::ToggleExpandedFaceView)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "t",
+                None,
+                ShortcutModifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser
+            ),
+            Some(ShortcutAction::ToggleTeamsDrawer)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "t",
+                None,
+                ShortcutModifiers {
+                    primary: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser
+            ),
+            Some(ShortcutAction::OpenQuickTemplateModal)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "3",
+                None,
+                ShortcutModifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser
+            ),
+            Some(ShortcutAction::ApplyTemplateShortcut(3))
         );
     }
 }

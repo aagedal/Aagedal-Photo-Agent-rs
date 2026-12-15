@@ -7,7 +7,7 @@ Cross-platform (macOS & Linux) pure-Rust photojournalism browser, IPTC/XMP metad
 - **Unified macOS-Style Toolbar, Native Menu Bar & Workspace Chrome (`src/ui/icons.rs`, `src/main.rs`)**:
   - Transparent titlebar with integrated traffic lights and draggable unified 52px toolbar featuring a crisp **View Mode Segmented Controller** (distinct icons for Browser Grid, Loupe Preview, Side-by-Side Compare, and Edit / Develop), Aspect/Framing & Display Options dropdown, **Multi-Select Color Label + Vector Star Filter pill** (including Unlabeled `○`), Metadata/Quick Filter dropdown, Sort Direction + Sort Field dropdown (`Name`, `Date Added`, `Date Captured`, `Rating`, `File Size`, `Similarity`), and Search capsule.
   - Full native application menu bar (`Aagedal Photo Agent | File | Edit | View | Rating & Label | Metadata | Upload | Window | Help`) and persistent workspace preferences (`settings.json`).
-  - Left sidebar with **Favorites** (expanding active folder's subfolders inline), **Locations** (Home + mounted volumes/SD cards), and collapsible **Activity / Scopes & EXIF** footer.
+  - Left sidebar with **Favorites** (expanding active folder's subfolders inline), **Locations** (Home + mounted volumes/SD cards), a dedicated **Activity** monitor & background task log footer, and a dedicated **Scopes & EXIF** toggle with square 1:1 Waveform/Parade/Vectorscope/Histogram display.
   - Continuous draggable **Thumbnail Size Slider** in the bottom bar + circular Uploaded (blue ✓), Metadata (orange ≡), and Edited (purple ✳) status badges on grid thumbnails.
 - **Photo Ingest & Upload Delivery (`src/ingest.rs`, `src/upload.rs`)**:
   - **Ingest / Import (`Cmd/Ctrl+Shift+I`)**: One-click mounted SD card / volume discovery (`DCIM/...`), SHA-256 checksum verification, optional **Secondary Backup (Dual-Copy)** root, variable-based dated subfolders (`{date:YYYY-MM-DD}_{event}`), rename-on-ingest with live filename preview, duplicate skipping, `.xmp` sidecar sync, and automatic Metadata Template stamping.
@@ -25,8 +25,12 @@ Cross-platform (macOS & Linux) pure-Rust photojournalism browser, IPTC/XMP metad
 - **Batch Rename with Linked Sidecar & RAW+JPEG Pair Sync (`src/rename.rs`)**:
   - Reusable rename recipes using `{variable}` patterns, find-and-replace, case transforms (`Keep`/`lower`/`UPPER`/`Title`), starting sequence numbers, and live Before → After preview (`F2` / `Cmd/Ctrl+Shift+R`).
   - Two-phase atomic renaming with automatic rollback prevents cyclic collisions and automatically keeps `.xmp` sidecars, `.edits.json`, and linked RAW+JPEG pairs in sync.
-- **Cross-Platform Face Recognition & Left-to-Right Tagging (`src/faces.rs`)**:
-  - Pure-Rust face detection, clustering, avatar cropping, inline person naming (with automatic merge on matching names), cluster filtering, `.face_data/faces.json` persistence, and 1-click **Apply L→R** to write recognized people into `Person Shown` in left-to-right order.
+- **Cross-Platform Face Recognition, Full Face Groups View & Left-to-Right Tagging (`src/faces.rs`)**:
+  - Native **Apple Vision** (`VNDetectFaceRectanglesRequest`) face detection on macOS (Neural Engine accelerated, near-zero false positives) with a hardened pure-Rust structural fallback on Linux, plus clustering, avatar cropping, inline person naming (with automatic merge on matching names), cluster filtering, `.face_data/faces.json` persistence, and 1-click **Apply L→R** to write recognized people into `Person Shown` in left-to-right order.
+  - **Face Groups View (`Shift+F` / toolbar Face mode / double-click any face group)**: Dedicated full-workspace view mode showing all face groups (`All`, `Named`, `Unnamed`, `Hidden`) plus a per-group detail workspace with every individual cropped face detection, multi-select **Split Out**, **Move To…**, **Merge Group Into…**, **★ Set as Key Face**, **Open in Loupe**, **Delete Detection / Delete Group**, and 1-click Team Roster naming.
+- **Team Manager & Assignment Rosters (`src/teams.rs`)**:
+  - Manage reusable sports/editorial teams and rosters (`Shift+T` / `Metadata → Team Manager & Rosters...`), persisted in `teams.json`, with **Active Assignment Team** starring, quick member entry, **Bulk Roster Import** (TSV / CSV / space-separated / Photo Mechanic format), **Copy TSV** export, and 1-click **Apply Organisation & Keywords**.
+  - Integrated across the app: type jersey numbers or short codes (`9`, `#9`, `nor9`) directly in **Person Shown** or **Face Rename**, pick from live roster autocomplete chips, or expand Photo Mechanic-style `\nor9\` inline codes in captions/headlines with `Cmd/Ctrl+Shift+S`.
 - **Fast Photojournalism Culling & Visual Similarity Sorting (`Browser`, `Loupe`, `Compare`, `src/similarity.rs`)**:
   - **Browser Grid**: Quick filters (`All`, `RAW`, `Edited`, `No Caption`), star/color/face/text filtering, local pixel-based **Visual Similarity Sorting (`Shift+V` / `≈ Similar`)** with live similarity percentage badges (`REF` / `94%`), grid-aware arrow navigation, and `S`/`M`/`L` thumbnail sizing.
   - **Loupe Full-Screen Preview (`Space`)**: Adjacent-photo background prefetching, zoom (`Fit` ↔ `100%`–`400%`) with drag-to-pan, toggleable Info HUD (`I`), face bounding box overlay (`F`), and Photo Mechanic-style **Auto-Advance** (`Shift+A`).
@@ -90,9 +94,10 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 | `M` / `K` / `P` | Focus Headline / Add Keyword / Add Person input |
 | `Tab` / `Shift + Tab` | Move to next / previous field in Metadata Inspector |
 | `/` or `Cmd/Ctrl + F` | Focus metadata search bar |
-| `T` / `V` / `Shift + K` | Toggle Templates / `{ }` Variables / Structured Keywords drawer |
+| `T` / `V` / `Shift + K` / `Shift + T` | Toggle Templates / `{ }` Variables / Structured Keywords / Team Manager drawer |
 | `Cmd/Ctrl + Shift + H` | Open Batch Find & Replace / Shift Date & Time drawer |
-| `Cmd/Ctrl + 1`–`9` | Quick-apply Metadata Template #1–9 to selected photos |
+| `Cmd/Ctrl + T` | Open Quick-Apply Metadata Template palette (filter & Enter to apply) |
+| `Control + 1`–`9` | Apply metadata template explicitly assigned to shortcut slot `⌃1`–`⌃9` |
 | `F2` / `Cmd/Ctrl + Shift + R` | Open Batch Rename drawer (syncs XMP sidecars & RAW+JPEG pairs) |
 | `Cmd/Ctrl + A` / `D` | Select all visible / Deselect extra photos |
 
@@ -116,7 +121,7 @@ Press `?` or `H` inside the app at any time to open the interactive Keyboard Sho
 |---|---|
 | `B` / `Cmd/Ctrl + \` | Toggle Left Sidebar |
 | `I` / `Cmd/Ctrl + I` | Toggle Info HUD (Loupe/Compare) or Right Inspector |
-| `F` | Toggle Face Bar (Browser) or Face Bounding Boxes (Loupe) |
+| `F` / `Shift + F` | Toggle Face Bar (Browser) or Face Bounding Boxes (Loupe) / Open Expanded Face Group View |
 | `W` | Cycle Scopes (Waveform → Parade → Histogram) |
 | `S` / `Shift + S` / `Shift + V` | Cycle Sort field / Reverse sort order / Sort by Visual Similarity |
 | `O` / `Cmd/Ctrl + R` | Open photo folder / Refresh current folder |

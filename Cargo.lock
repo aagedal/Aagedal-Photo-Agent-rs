@@ -16,6 +16,7 @@ dependencies = [
  "image",
  "jxl-oxide",
  "quick-xml",
+ "raw-window-handle",
  "rawler",
  "rayon",
  "regex",

@@ -146,3 +146,9 @@ pub const INVERT_MASK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" widt
 
 pub const TRASH: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6.5 20 6.5"/><path d="M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5l1 13a1.8 1.8 0 0 0 1.8 1.7h5.4a1.8 1.8 0 0 0 1.8-1.7l1-13"/></svg>"##;
 
+// Expand / fullscreen corners (arrow.up.left.and.arrow.down.right)
+pub const EXPAND: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 4 20 4 20 9"/><line x1="14" y1="10" x2="20" y2="4"/><polyline points="9 20 4 20 4 15"/><line x1="10" y1="14" x2="4" y2="20"/></svg>"##;
+
+// Team / People Roster (person.3)
+pub const TEAM_USERS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.6-3 2.7-4.7 5.5-4.7s4.9 1.7 5.5 4.7"/><circle cx="16.8" cy="9.5" r="2.3"/><path d="M16.8 14.5c2.1 0 3.7 1.3 4.2 3.8"/></svg>"##;
+

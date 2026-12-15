@@ -520,6 +520,9 @@ pub struct MetadataTemplate {
     pub digital_source_type: DigitalSourceType,
     pub rating: Option<u8>,
     pub color_label: Option<ColorLabel>,
+    /// Optional assigned keyboard shortcut slot (`1..=9`), triggered globally via `Control + 1..9`.
+    #[serde(default)]
+    pub shortcut_slot: Option<u8>,
 }
 
 impl MetadataTemplate {
@@ -554,6 +557,7 @@ impl MetadataTemplate {
             } else {
                 None
             },
+            shortcut_slot: None,
         }
     }
 
@@ -771,6 +775,34 @@ pub fn resolve_metadata_in_place(
     meta.contact.email = resolve_variables(&meta.contact.email, &ctx);
     meta.contact.phone = resolve_variables(&meta.contact.phone, &ctx);
     meta.contact.website = resolve_variables(&meta.contact.website, &ctx);
+}
+
+/// Assign a `Control + 1..9` shortcut slot to `templates[tpl_idx]`, clearing that slot from any
+/// other template so every slot uniquely maps to at most one template.
+pub fn assign_template_shortcut(
+    templates: &mut [MetadataTemplate],
+    tpl_idx: usize,
+    slot: Option<u8>,
+) {
+    let valid_slot = slot.filter(|&s| (1..=9).contains(&s));
+    if let Some(s) = valid_slot {
+        for (i, t) in templates.iter_mut().enumerate() {
+            if i != tpl_idx && t.shortcut_slot == Some(s) {
+                t.shortcut_slot = None;
+            }
+        }
+    }
+    if let Some(t) = templates.get_mut(tpl_idx) {
+        t.shortcut_slot = valid_slot;
+    }
+}
+
+/// Find the template index explicitly assigned to `Control + slot` (`1..=9`).
+pub fn find_template_for_shortcut(templates: &[MetadataTemplate], slot: u8) -> Option<usize> {
+    if !(1..=9).contains(&slot) {
+        return None;
+    }
+    templates.iter().position(|t| t.shortcut_slot == Some(slot))
 }
 
 /// Versioned backup envelope for exporting/importing templates (compatible with SwiftUI backup workflow).
@@ -1440,5 +1472,27 @@ mod tests {
         assert!(!toggle_media_topic(&mut meta, "11009000", "parliament"));
         assert!(meta.keywords.is_empty());
         assert!(meta.subject_code.is_empty());
+    }
+
+    #[test]
+    fn template_shortcut_assignment_is_unique_and_persists() {
+        let mut tpls = default_templates();
+        assert!(tpls.len() >= 2);
+
+        assign_template_shortcut(&mut tpls, 0, Some(1));
+        assign_template_shortcut(&mut tpls, 1, Some(2));
+        assert_eq!(find_template_for_shortcut(&tpls, 1), Some(0));
+        assert_eq!(find_template_for_shortcut(&tpls, 2), Some(1));
+
+        // Reassigning slot 1 to template #1 clears it from template #0
+        assign_template_shortcut(&mut tpls, 1, Some(1));
+        assert_eq!(tpls[0].shortcut_slot, None);
+        assert_eq!(tpls[1].shortcut_slot, Some(1));
+        assert_eq!(find_template_for_shortcut(&tpls, 1), Some(1));
+        assert_eq!(find_template_for_shortcut(&tpls, 2), None);
+
+        // Clearing works and out-of-range slots are ignored
+        assign_template_shortcut(&mut tpls, 1, Some(0));
+        assert_eq!(tpls[1].shortcut_slot, None);
     }
 }

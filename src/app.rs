@@ -4,9 +4,9 @@ use crate::decoder::{
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
-    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, MaskKind, MaskLayer, ScopeMode, ScopeScale,
-    SelectiveEditMask, WhiteBalancePreset, apply_post_layers_bgra, compute_wb_from_neutral_rgb,
-    eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
+    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer, ScopeMode,
+    ScopeScale, SelectiveEditMask, WhiteBalancePreset, apply_post_layers_bgra,
+    compute_wb_from_neutral_rgb, eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
@@ -19,6 +19,7 @@ use crate::ingest::{
     IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, resolve_ingest_filename,
     run_ingest_batch, scan_ingest_sources,
 };
+use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
 use crate::metadata::{
     ColorLabel, DigitalSourceType, MetadataBundle, PhotoMetadata, TechnicalMeta, read_metadata,
@@ -37,13 +38,16 @@ use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, resolve_shortcut,
 };
 use crate::similarity::VisualFingerprint;
+use crate::teams::{
+    TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
+};
 use crate::templates::{
     IPTC_MEDIA_TOPICS, KeywordCategory, MetadataTemplate, VARIABLE_CATALOG, VariableContext,
-    WorkspaceSettings, export_templates_to_path, import_templates_from_path, load_custom_variables,
-    load_favorites, load_keyword_tree, load_templates, load_workspace_settings,
-    resolve_metadata_in_place, resolve_variables, save_custom_variables, save_favorites,
-    save_keyword_tree, save_templates, save_workspace_settings, toggle_media_topic,
-    toggle_structured_keyword,
+    WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
+    find_template_for_shortcut, import_templates_from_path, load_custom_variables, load_favorites,
+    load_keyword_tree, load_templates, load_workspace_settings, resolve_metadata_in_place,
+    resolve_variables, save_custom_variables, save_favorites, save_keyword_tree, save_templates,
+    save_workspace_settings, toggle_media_topic, toggle_structured_keyword,
 };
 use crate::trash::{
     DiskTrashedItem, TrashBatch, delete_disk_trashed_item_permanently, empty_folder_trash,
@@ -65,12 +69,19 @@ use gpui::{
     rgba,
 };
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Sender};
 use std::time::Instant;
+
+#[derive(Debug, Clone)]
+struct ActivityLogEntry {
+    time: String,
+    message: String,
+    is_error: bool,
+}
 
 struct MetadataWriteJob {
     path: PathBuf,
@@ -150,6 +161,7 @@ pub enum ViewMode {
     Loupe,
     Compare,
     Caption,
+    Faces,
     Edit,
 }
 
@@ -160,6 +172,7 @@ impl ViewMode {
             Self::Loupe => ShortcutContext::Loupe,
             Self::Compare => ShortcutContext::Compare,
             Self::Caption => ShortcutContext::Caption,
+            Self::Faces => ShortcutContext::Faces,
             Self::Edit => ShortcutContext::Edit,
         }
     }
@@ -317,12 +330,34 @@ pub enum ActiveDrawer {
     Variables,
     Templates,
     Keywords,
+    Teams,
     MetadataTools,
     Rename,
     Export,
     Ingest,
     Upload,
     Trash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceGroupFilter {
+    All,
+    Named,
+    Unnamed,
+    Hidden,
+}
+
+impl FaceGroupFilter {
+    pub const ALL: [Self; 4] = [Self::All, Self::Named, Self::Unnamed, Self::Hidden];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Named => "Named",
+            Self::Unnamed => "Unnamed",
+            Self::Hidden => "Hidden",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -370,7 +405,18 @@ pub enum InputFieldId {
     NewVarKey,
     NewVarValue,
     NewTemplateName,
+    QuickTemplateFilter,
     RenameFaceCluster(u64),
+    ExpandedFaceSearch,
+    TeamSearch,
+    TeamNewName,
+    TeamNewCode,
+    TeamNewCategory,
+    TeamNewOrg,
+    TeamMemberNum,
+    TeamMemberName,
+    TeamMemberRole,
+    TeamBulkImport,
     RenamePattern,
     RenameFind,
     RenameReplace,
@@ -1646,6 +1692,10 @@ pub struct PhotoApp {
     show_face_boxes: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
+    show_quick_template_modal: bool,
+    quick_template_query: TextFieldBuffer,
+    quick_template_cursor: usize,
+    assigning_template_shortcut: Option<usize>,
     show_sidebar_scopes: bool,
     auto_advance: bool,
     pair_raw_jpeg: bool,
@@ -1806,12 +1856,33 @@ pub struct PhotoApp {
     // Face recognition state
     face_db: FaceDatabase,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
+    face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
     is_scanning_faces: bool,
     manual_face_draw_mode: bool,
     manual_face_drag_start: Option<(f32, f32)>,
     manual_face_drag_curr: Option<(f32, f32)>,
     merge_source_cluster: Option<u64>,
+    expanded_face_cluster: Option<u64>,
+    expanded_face_filter: FaceGroupFilter,
+    expanded_face_search: TextFieldBuffer,
+    selected_face_detections: HashSet<u64>,
+    face_move_picker_open: bool,
+
+    // Team Manager & Assignment Rosters state
+    team_store: TeamStore,
+    selected_team_id: Option<String>,
+    team_search_buf: TextFieldBuffer,
+    team_new_name: TextFieldBuffer,
+    team_new_code: TextFieldBuffer,
+    team_new_category: TextFieldBuffer,
+    team_new_org: TextFieldBuffer,
+    team_show_new_form: bool,
+    team_member_num: TextFieldBuffer,
+    team_member_name: TextFieldBuffer,
+    team_member_role: TextFieldBuffer,
+    team_bulk_import_buf: TextFieldBuffer,
+    team_show_bulk_import: bool,
 
     // Scopes (Waveform / Parade / Vectorscope / Histogram) & HDR Telemetry
     scope_mode: ScopeMode,
@@ -1820,7 +1891,10 @@ pub struct PhotoApp {
     hdr_stats: HdrStats,
     hdr_visualize_headroom: bool,
 
-    // Active editor state
+    // Active editor state & macOS EDR hardware presentation
+    edr_host: Option<Rc<MacEdrPhotoHost>>,
+    hdr_preview_cache: HashMap<PathBuf, Arc<LinearImage>>,
+    rendered_hdr_linear: Option<Arc<LinearImage>>,
     edit_load_gen: u64,
     editing_path: Option<PathBuf>,
     working: Option<DecodedWorking>,
@@ -1871,7 +1945,9 @@ pub struct PhotoApp {
 
     // Activity & Status
     context_menu: Option<PhotoContextMenu>,
+    show_sidebar_activity: bool,
     activity_text: String,
+    activity_log: VecDeque<ActivityLogEntry>,
     status_message: String,
 }
 
@@ -1892,6 +1968,8 @@ impl PhotoApp {
         let ingest_config = IngestConfig::default();
         let upload_destinations = load_upload_destinations();
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
+        let team_store = load_team_store();
+        let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
         let ws = load_workspace_settings();
         let startup_dir = initial_dir.or_else(|| {
             ws.last_dir
@@ -1913,6 +1991,10 @@ impl PhotoApp {
             show_face_boxes: false,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
+            show_quick_template_modal: false,
+            quick_template_query: TextFieldBuffer::single_line(""),
+            quick_template_cursor: 0,
+            assigning_template_shortcut: None,
             show_sidebar_scopes: ws.show_sidebar_scopes,
             auto_advance: ws.auto_advance,
             pair_raw_jpeg: ws.pair_raw_jpeg,
@@ -2053,17 +2135,39 @@ impl PhotoApp {
             similarity_gen: 0,
             face_db: FaceDatabase::new(),
             face_avatars: HashMap::new(),
+            face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
             is_scanning_faces: false,
             manual_face_draw_mode: false,
             manual_face_drag_start: None,
             manual_face_drag_curr: None,
             merge_source_cluster: None,
+            expanded_face_cluster: None,
+            expanded_face_filter: FaceGroupFilter::All,
+            expanded_face_search: TextFieldBuffer::single_line(""),
+            selected_face_detections: HashSet::new(),
+            face_move_picker_open: false,
+            team_store,
+            selected_team_id,
+            team_search_buf: TextFieldBuffer::single_line(""),
+            team_new_name: TextFieldBuffer::single_line(""),
+            team_new_code: TextFieldBuffer::single_line(""),
+            team_new_category: TextFieldBuffer::single_line(""),
+            team_new_org: TextFieldBuffer::single_line(""),
+            team_show_new_form: false,
+            team_member_num: TextFieldBuffer::single_line(""),
+            team_member_name: TextFieldBuffer::single_line(""),
+            team_member_role: TextFieldBuffer::single_line(""),
+            team_bulk_import_buf: TextFieldBuffer::multi_line(""),
+            team_show_bulk_import: false,
             scope_mode: ScopeMode::Waveform,
             scope_scale: ScopeScale::Sdr,
             scope_image: None,
             hdr_stats: HdrStats::default(),
             hdr_visualize_headroom: false,
+            edr_host: MacEdrPhotoHost::attach(window).map(Rc::new),
+            hdr_preview_cache: HashMap::new(),
+            rendered_hdr_linear: None,
             edit_load_gen: 0,
             editing_path: None,
             working: None,
@@ -2106,7 +2210,9 @@ impl PhotoApp {
             tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
             tone_curve_drag: None,
             context_menu: None,
+            show_sidebar_activity: false,
             activity_text: "Idle".to_string(),
+            activity_log: VecDeque::new(),
             status_message:
                 "Open a folder of RAW/JPEG/JXL photos or click Demo to explore IPTC/XMP, variables & faces."
                     .to_string(),
@@ -2117,6 +2223,22 @@ impl PhotoApp {
         }
 
         app
+    }
+
+    fn log_activity(&mut self, msg: impl Into<String>, is_error: bool) {
+        let message = msg.into();
+        if message.trim().is_empty() {
+            return;
+        }
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        self.activity_log.push_front(ActivityLogEntry {
+            time,
+            message,
+            is_error,
+        });
+        while self.activity_log.len() > 40 {
+            self.activity_log.pop_back();
+        }
     }
 
     fn save_workspace_settings(&self) {
@@ -2202,9 +2324,20 @@ impl PhotoApp {
             let _ = window.drop_image(prev);
         }
         self.preview_order.clear();
+        self.hdr_preview_cache.clear();
+        self.rendered_hdr_linear = None;
+        if let Some(ref host) = self.edr_host {
+            host.set_hidden(true);
+        }
         for (_, av) in self.face_avatars.drain() {
             let _ = window.drop_image(av);
         }
+        for (_, av) in self.face_detection_avatars.drain() {
+            let _ = window.drop_image(av);
+        }
+        self.expanded_face_cluster = None;
+        self.selected_face_detections.clear();
+        self.face_move_picker_open = false;
         if let Some(prev) = self.rendered_preview.take() {
             let _ = window.drop_image(prev);
         }
@@ -2265,6 +2398,17 @@ impl PhotoApp {
                     self.primary_index = Some(0);
                 }
                 self.activity_text = format!("Loading {} photos...", entries.len());
+                self.log_activity(
+                    format!(
+                        "Opened {} ({} photos, {} RAW)",
+                        dir.file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("folder"),
+                        entries.len(),
+                        raw_count
+                    ),
+                    false,
+                );
                 self.status_message = format!(
                     "Loaded {} photos ({} RAW) in {}",
                     entries.len(),
@@ -2955,7 +3099,7 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
-            ViewMode::Browser | ViewMode::Compare => {
+            ViewMode::Browser | ViewMode::Compare | ViewMode::Faces => {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
@@ -2999,7 +3143,7 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
-            ViewMode::Browser => {
+            ViewMode::Browser | ViewMode::Faces => {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
@@ -3328,6 +3472,7 @@ impl PhotoApp {
         if let Some((_, _, old)) = self.preview_cache.remove(path) {
             let _ = window.drop_image(old);
         }
+        self.hdr_preview_cache.remove(path);
         self.preview_order.retain(|p| p != path);
     }
 
@@ -3379,17 +3524,36 @@ impl PhotoApp {
                 .background_executor()
                 .spawn(async move {
                     let decoded = decoder.load_fast_preview(&path, 1920)?;
-                    let (w, h, bgra) = decoded.linear.render_bgra8_rotated(&settings);
-                    Ok::<(PathBuf, u32, u32, Vec<u8>), anyhow::Error>((path, w, h, bgra))
+                    let want_hdr = decoded.meta.is_hdr || settings.hdr_enabled;
+                    if want_hdr {
+                        let mut eff = settings.clone();
+                        if decoded.meta.is_hdr {
+                            eff.hdr_enabled = true;
+                        }
+                        let (w, h, bgra, linear_out) =
+                            decoded.linear.render_with_linear_output(&eff, None, false, true, false);
+                        Ok::<(PathBuf, u32, u32, Vec<u8>, Option<(LinearImage, f32)>), anyhow::Error>(
+                            (path, w, h, bgra, Some((linear_out, eff.hdr_headroom_stops))),
+                        )
+                    } else {
+                        let (w, h, bgra) = decoded.linear.render_bgra8_rotated(&settings);
+                        Ok((path, w, h, bgra, None))
+                    }
                 })
                 .await;
 
-            if let Ok((p, w, h, bgra)) = res {
+            if let Ok((p, w, h, bgra, hdr_linear_opt)) = res {
                 let _ = this.update_in(cx, |app, window, cx| {
                     if app.loupe_load_gen != generation {
                         return;
                     }
-                    if update_scope {
+                    let hdr_arc = hdr_linear_opt.map(|(lin, headroom)| {
+                        if update_scope {
+                            app.update_scope_image_from_linear(&lin, headroom, window);
+                        }
+                        Arc::new(lin)
+                    });
+                    if hdr_arc.is_none() && update_scope {
                         app.update_scope_image(&bgra, w, h, window);
                     }
                     if let Some(render_img) = bgra8_to_render_image(w, h, bgra) {
@@ -3399,6 +3563,11 @@ impl PhotoApp {
                             {
                                 let _ = window.drop_image(old);
                             }
+                            if let Some(lin_arc) = hdr_arc {
+                                app.hdr_preview_cache.insert(p.clone(), lin_arc);
+                            } else {
+                                app.hdr_preview_cache.remove(&p);
+                            }
                             app.preview_order.retain(|x| x != &p);
                             app.preview_order.push(p);
                             while app.preview_order.len() > 16 {
@@ -3406,6 +3575,7 @@ impl PhotoApp {
                                 if let Some((_, _, old)) = app.preview_cache.remove(&evict) {
                                     let _ = window.drop_image(old);
                                 }
+                                app.hdr_preview_cache.remove(&evict);
                             }
                         } else if let Some(old) = app.rendered_preview.replace(arc) {
                             let _ = window.drop_image(old);
@@ -3471,8 +3641,8 @@ impl PhotoApp {
                         thumb.width,
                         thumb.height,
                         self.scope_mode,
-                        220,
-                        112,
+                        240,
+                        240,
                     ),
                     None,
                 )
@@ -3490,8 +3660,8 @@ impl PhotoApp {
                     self.scope_mode,
                     self.scope_scale,
                     headroom,
-                    220,
-                    112,
+                    240,
+                    240,
                 );
                 (bgra, Some(stats))
             }
@@ -3500,7 +3670,7 @@ impl PhotoApp {
             if let Some(stats) = stats_opt {
                 self.hdr_stats = stats;
             }
-            if let Some(img) = bgra8_to_render_image(220, 112, bgra)
+            if let Some(img) = bgra8_to_render_image(240, 240, bgra)
                 && let Some(old) = self.scope_image.replace(Arc::new(img))
             {
                 let _ = window.drop_image(old);
@@ -3509,8 +3679,8 @@ impl PhotoApp {
     }
 
     fn update_scope_image(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
-        let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 200, 112);
-        if let Some(img) = bgra8_to_render_image(200, 112, scope_bgra)
+        let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 240, 240);
+        if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
             && let Some(old) = self.scope_image.replace(Arc::new(img))
         {
             let _ = window.drop_image(old);
@@ -3529,10 +3699,10 @@ impl PhotoApp {
             self.scope_mode,
             self.scope_scale,
             hdr_headroom_stops,
-            220,
-            112,
+            240,
+            240,
         );
-        if let Some(img) = bgra8_to_render_image(220, 112, scope_bgra)
+        if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
             && let Some(old) = self.scope_image.replace(Arc::new(img))
         {
             let _ = window.drop_image(old);
@@ -3777,7 +3947,7 @@ impl PhotoApp {
                         self.ensure_preview_loaded(s0, false, window, cx);
                     }
                 }
-                ViewMode::Browser => {}
+                ViewMode::Browser | ViewMode::Faces => {}
             }
         }
 
@@ -3906,6 +4076,8 @@ impl PhotoApp {
                 self.form.write_into(meta, batch_mode);
                 if expand_vars {
                     resolve_metadata_in_place(meta, &path, &tech, &self.custom_vars, seq + 1);
+                    meta.headline = self.team_store.expand_inline_codes(&meta.headline);
+                    meta.description = self.team_store.expand_inline_codes(&meta.description);
                 }
                 meta.has_saved_metadata = meta.has_descriptive_content();
                 let meta_clone = meta.clone();
@@ -3957,11 +4129,97 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
+        let hk_suffix = tpl
+            .shortcut_slot
+            .map(|s| format!(" (⌃{s})"))
+            .unwrap_or_default();
         self.status_message = format!(
-            "Applied template '{}' to {count} photo(s) with variables resolved",
+            "Applied template '{}'{hk_suffix} to {count} photo(s) with variables resolved",
             tpl.name
         );
         cx.notify();
+    }
+
+    fn apply_template_by_shortcut_slot(
+        &mut self,
+        slot: u8,
+        fallback_positional: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target_idx = find_template_for_shortcut(&self.templates, slot).or_else(|| {
+            if fallback_positional {
+                let pos = slot.saturating_sub(1) as usize;
+                (pos < self.templates.len()).then_some(pos)
+            } else {
+                None
+            }
+        });
+        if let Some(idx) = target_idx {
+            if self.show_quick_template_modal {
+                self.show_quick_template_modal = false;
+                if self.active_input == Some(InputFieldId::QuickTemplateFilter) {
+                    self.active_input = None;
+                }
+            }
+            self.apply_template_to_selection(idx, cx);
+        } else {
+            self.status_message = format!(
+                "No template assigned to ⌃{slot} — press ⌘T or open Templates to assign a shortcut"
+            );
+            cx.notify();
+        }
+    }
+
+    fn open_quick_template_modal(&mut self, cx: &mut Context<Self>) {
+        self.show_quick_template_modal = true;
+        self.quick_template_query.clear();
+        self.quick_template_cursor = 0;
+        self.assigning_template_shortcut = None;
+        self.toolbar_popover = ToolbarPopover::None;
+        self.context_menu = None;
+        self.active_input = Some(InputFieldId::QuickTemplateFilter);
+        cx.notify();
+    }
+
+    fn close_quick_template_modal(&mut self, cx: &mut Context<Self>) {
+        self.show_quick_template_modal = false;
+        self.assigning_template_shortcut = None;
+        if self.active_input == Some(InputFieldId::QuickTemplateFilter) {
+            self.active_input = None;
+        }
+        cx.notify();
+    }
+
+    fn filtered_quick_template_indices(&self) -> Vec<usize> {
+        let raw_q = self.quick_template_query.value.trim().to_ascii_lowercase();
+        let q_digit = raw_q
+            .trim_start_matches('^')
+            .trim_start_matches('⌃')
+            .parse::<u8>()
+            .ok()
+            .filter(|&d| (1..=9).contains(&d));
+        self.templates
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                if raw_q.is_empty() {
+                    return true;
+                }
+                if let Some(d) = q_digit
+                    && t.shortcut_slot == Some(d)
+                {
+                    return true;
+                }
+                t.name.to_ascii_lowercase().contains(&raw_q)
+                    || t.headline.to_ascii_lowercase().contains(&raw_q)
+                    || t.description.to_ascii_lowercase().contains(&raw_q)
+                    || t.event.to_ascii_lowercase().contains(&raw_q)
+                    || t.keywords
+                        .iter()
+                        .any(|k| k.to_ascii_lowercase().contains(&raw_q))
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     fn insert_variable_token(&mut self, token: &str, cx: &mut Context<Self>) {
@@ -4006,6 +4264,7 @@ impl PhotoApp {
         self.is_scanning_faces = true;
         self.activity_text = format!("Scanning faces across {} photos...", self.photos.len());
         self.status_message = self.activity_text.clone();
+        self.log_activity(self.activity_text.clone(), false);
         cx.notify();
 
         let entries: Vec<(PathBuf, String)> = self
@@ -4024,7 +4283,7 @@ impl PhotoApp {
                     let candidates: Vec<_> = entries
                         .into_par_iter()
                         .flat_map(|(path, name)| {
-                            let Ok(img) = decoder.load_preview_dynamic(&path, 640) else {
+                            let Ok(img) = decoder.load_preview_dynamic(&path, 1280) else {
                                 return Vec::new();
                             };
                             detect_faces_in_image(&img)
@@ -4049,6 +4308,7 @@ impl PhotoApp {
                 app.status_message = format!(
                     "Face scan complete: {face_count} face(s) grouped into {cluster_count} cluster(s)"
                 );
+                app.log_activity(app.status_message.clone(), false);
                 if let Some(d) = app.current_dir.clone() {
                     app.spawn_face_avatar_loader(d, window, cx);
                 }
@@ -4143,6 +4403,359 @@ impl PhotoApp {
                 "Applied named faces (L→R, preserving manual names) on {updated_photos} photo(s)"
             )
         };
+        cx.notify();
+    }
+
+    fn open_expanded_face_view(
+        &mut self,
+        cluster_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        } else {
+            self.maybe_auto_save_dirty_form(cx);
+        }
+        self.mode = ViewMode::Faces;
+        self.expanded_face_cluster = cluster_id;
+        self.selected_face_detections.clear();
+        self.face_move_picker_open = false;
+        self.toolbar_popover = ToolbarPopover::None;
+        self.context_menu = None;
+        self.reset_zoom_pan();
+        if let Some(dir) = self.current_dir.clone() {
+            if let Some(cid) = cluster_id {
+                self.spawn_cluster_detection_avatars(cid, dir, window, cx);
+            } else {
+                // Ensure avatars are loaded for hidden/restored groups too
+                self.spawn_all_cluster_avatars(dir, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn spawn_all_cluster_avatars(
+        &self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let jobs: Vec<(u64, PathBuf, crate::faces::FaceBox)> = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !self.face_avatars.contains_key(&c.id))
+            .filter_map(|c| {
+                let rep = self.face_db.representative_detection(c.id)?;
+                Some((c.id, dir.join(&rep.photo_name), rep.bbox))
+            })
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        let decoder = self.decoder.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let avatars = cx
+                .background_executor()
+                .spawn(async move {
+                    use rayon::prelude::*;
+                    jobs.into_par_iter()
+                        .filter_map(|(cid, path, bbox)| {
+                            let img = decoder.load_preview_dynamic(&path, 512).ok()?;
+                            let render = crop_face_avatar(&img, bbox)?;
+                            Some((cid, render))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                for (cid, av) in avatars {
+                    if let Some(old) = app.face_avatars.insert(cid, av) {
+                        let _ = window.drop_image(old);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn spawn_cluster_detection_avatars(
+        &self,
+        cluster_id: u64,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Group detections by photo so we only decode each photo once when cropping multiple faces
+        let mut by_photo: HashMap<String, Vec<(u64, crate::faces::FaceBox)>> = HashMap::new();
+        for det in self.face_db.detections_for_cluster(cluster_id) {
+            if !self.face_detection_avatars.contains_key(&det.id) {
+                by_photo
+                    .entry(det.photo_name.clone())
+                    .or_default()
+                    .push((det.id, det.bbox));
+            }
+        }
+        if by_photo.is_empty() {
+            return;
+        }
+        let jobs: Vec<(PathBuf, Vec<(u64, crate::faces::FaceBox)>)> = by_photo
+            .into_iter()
+            .map(|(name, items)| (dir.join(name), items))
+            .collect();
+        let decoder = self.decoder.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let avatars = cx
+                .background_executor()
+                .spawn(async move {
+                    use rayon::prelude::*;
+                    jobs.into_par_iter()
+                        .flat_map(|(path, items)| {
+                            let Ok(img) = decoder.load_preview_dynamic(&path, 1280) else {
+                                return Vec::new();
+                            };
+                            items
+                                .into_iter()
+                                .filter_map(|(fid, bbox)| {
+                                    let render = crop_face_avatar(&img, bbox)?;
+                                    Some((fid, render))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                for (fid, av) in avatars {
+                    if let Some(old) = app.face_detection_avatars.insert(fid, av) {
+                        let _ = window.drop_image(old);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_cluster_avatar(
+        &mut self,
+        cluster_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rep) = self.face_db.representative_detection(cluster_id)
+            && let Some(cached) = self.face_detection_avatars.get(&rep.id).cloned()
+        {
+            self.face_avatars.insert(cluster_id, cached);
+            cx.notify();
+            return;
+        }
+        if let Some(old) = self.face_avatars.remove(&cluster_id) {
+            let _ = window.drop_image(old);
+        }
+        if let Some(dir) = self.current_dir.clone() {
+            self.spawn_all_cluster_avatars(dir, window, cx);
+        }
+    }
+
+    fn apply_single_cluster_to_metadata(&mut self, cluster_id: u64, cx: &mut Context<Self>) {
+        let Some(person_name) = self
+            .face_db
+            .clusters
+            .iter()
+            .find(|c| c.id == cluster_id && !c.ignored)
+            .and_then(|c| c.name.clone())
+        else {
+            self.status_message = "Name this face group first before applying to photos.".to_string();
+            cx.notify();
+            return;
+        };
+        let photo_names = self.face_db.photos_for_cluster(cluster_id);
+        let mut updated = 0usize;
+        for entry in &self.photos {
+            if !photo_names.contains(&entry.file_name) {
+                continue;
+            }
+            let persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let path = entry.path.clone();
+            let meta = self.metadata_map.entry(path.clone()).or_default();
+            let mut merged = persons;
+            for existing in &meta.person_shown {
+                if !merged.iter().any(|p| p.eq_ignore_ascii_case(existing)) {
+                    merged.push(existing.clone());
+                }
+            }
+            meta.person_shown = merged;
+            meta.has_saved_metadata = meta.has_descriptive_content();
+            let meta_clone = meta.clone();
+            let ed = self.edits.get(&path).cloned();
+            self.enqueue_metadata_write(path, meta_clone, ed);
+            updated += 1;
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!("Applied '{person_name}' (L→R) to {updated} photo(s)");
+        cx.notify();
+    }
+
+    fn open_photo_by_filename_in_loupe(
+        &mut self,
+        file_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(idx) = self.photos.iter().position(|p| p.file_name == file_name) {
+            self.selected_indices.clear();
+            self.selected_indices.insert(idx);
+            self.primary_index = Some(idx);
+            self.mode = ViewMode::Loupe;
+            self.show_face_boxes = true;
+            self.sync_form_from_selection();
+            self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+            self.status_message = format!("Viewing {file_name} with face overlays");
+            cx.notify();
+        }
+    }
+
+    fn rename_cluster_with_team_lookup(
+        &mut self,
+        cid: u64,
+        raw_input: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resolved_name = self
+            .team_store
+            .lookup_code(raw_input)
+            .map(|m| m.member.name)
+            .unwrap_or_else(|| raw_input.trim().to_string());
+        let surviving = self.face_db.rename_cluster(cid, &resolved_name);
+        if surviving != cid {
+            if self.filter_face_cluster == Some(cid) {
+                self.filter_face_cluster = Some(surviving);
+            }
+            if self.expanded_face_cluster == Some(cid) {
+                self.expanded_face_cluster = Some(surviving);
+                if let Some(dir) = self.current_dir.clone() {
+                    self.spawn_cluster_detection_avatars(surviving, dir, window, cx);
+                }
+            }
+            if let Some(old) = self.face_avatars.remove(&cid) {
+                let _ = window.drop_image(old);
+            }
+        }
+        if let Some(dir) = &self.current_dir {
+            let _ = self.face_db.save(dir);
+        }
+        self.active_input = None;
+        self.status_message = if resolved_name.is_empty() {
+            "Cleared face cluster name".to_string()
+        } else if surviving != cid {
+            format!("Merged into existing person '{resolved_name}'")
+        } else {
+            format!("Named face group '{resolved_name}' — click Apply to write Person Shown to IPTC/XMP")
+        };
+        cx.notify();
+    }
+
+    fn create_team_from_form(&mut self, cx: &mut Context<Self>) {
+        let name = self.team_new_name.value.trim().to_string();
+        if name.is_empty() {
+            self.status_message = "Enter a team or roster name first.".to_string();
+            cx.notify();
+            return;
+        }
+        let code = self.team_new_code.value.trim().to_string();
+        let cat = self.team_new_category.value.trim().to_string();
+        let org = self.team_new_org.value.trim().to_string();
+        let tid = self.team_store.create_team(name.clone(), code, cat, org);
+        self.team_store.toggle_active(&tid);
+        save_team_store(&self.team_store);
+        self.selected_team_id = Some(tid);
+        self.team_new_name.clear();
+        self.team_new_code.clear();
+        self.team_new_category.clear();
+        self.team_new_org.clear();
+        self.team_show_new_form = false;
+        self.active_input = None;
+        self.status_message = format!("Created and activated team '{name}'");
+        cx.notify();
+    }
+
+    fn add_team_member_from_form(&mut self, cx: &mut Context<Self>) {
+        let Some(tid) = self.selected_team_id.clone() else {
+            return;
+        };
+        let name = self.team_member_name.value.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let member = TeamMember {
+            number: self.team_member_num.value.trim().to_string(),
+            name: name.clone(),
+            role: self.team_member_role.value.trim().to_string(),
+            code: String::new(),
+        };
+        if self.team_store.upsert_member(&tid, member) {
+            save_team_store(&self.team_store);
+            self.team_member_num.clear();
+            self.team_member_name.clear();
+            self.team_member_role.clear();
+            self.active_input = Some(InputFieldId::TeamMemberNum);
+            self.status_message = format!("Added '{name}' to roster");
+        }
+        cx.notify();
+    }
+
+    fn apply_team_metadata_to_selection(&mut self, team_id: &str, cx: &mut Context<Self>) {
+        let Some(team) = self.team_store.teams.iter().find(|t| t.id == team_id).cloned() else {
+            return;
+        };
+        let targets = self.selected_indices_in_display_order();
+        if targets.is_empty() {
+            self.status_message = "Select at least one photo to apply team metadata.".to_string();
+            cx.notify();
+            return;
+        }
+        let count = targets.len();
+        for idx in targets {
+            let group = self.expand_with_paired_siblings(&[idx]);
+            for gidx in group {
+                let Some(entry) = self.photos.get(gidx) else {
+                    continue;
+                };
+                let path = entry.path.clone();
+                let meta = self.metadata_map.entry(path.clone()).or_default();
+                let org_name = if !team.organization.trim().is_empty() {
+                    team.organization.trim()
+                } else {
+                    team.name.trim()
+                };
+                if !org_name.is_empty()
+                    && !meta
+                        .organisation_in_image
+                        .iter()
+                        .any(|o| o.eq_ignore_ascii_case(org_name))
+                {
+                    meta.organisation_in_image.push(org_name.to_string());
+                }
+                for kw in &team.default_keywords {
+                    meta.add_keyword(kw);
+                }
+                meta.has_saved_metadata = meta.has_descriptive_content();
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!(
+            "Applied team '{}' organization & keywords to {count} photo(s)",
+            team.name
+        );
         cx.notify();
     }
 
@@ -4241,13 +4854,25 @@ impl PhotoApp {
                                 tech.lens = decoded.meta.lens.clone();
                             }
                         }
+                        let is_hdr_source = decoded.meta.is_hdr;
                         app.status_message = format!(
-                            "Developed {} ({}×{} linear proxy) in {:.0} ms",
+                            "Developed {} ({}×{} linear{}) in {:.0} ms",
                             entry.file_name,
                             decoded.linear.width,
                             decoded.linear.height,
+                            if is_hdr_source { " HDR" } else { " proxy" },
                             decoded.total_ms
                         );
+                        // Auto-enable HDR editing when opening an HDR image with no prior edits
+                        if is_hdr_source {
+                            let ed = app.edits.entry(entry.path.clone()).or_default();
+                            if !ed.hdr_enabled && ed.is_identity() {
+                                ed.hdr_enabled = true;
+                            }
+                            if app.scope_scale == ScopeScale::Sdr {
+                                app.scope_scale = ScopeScale::HdrStops;
+                            }
+                        }
                         app.working = Some(decoded);
                         app.edit_base_cache = None;
                         app.reprocess_preview(window, cx);
@@ -4789,13 +5414,17 @@ impl PhotoApp {
             }
         }
 
-        if !self.layer_canvas_dragging && !interactive_drag {
-            if let Some(ref lin) = edited_linear_opt {
-                self.update_scope_image_from_linear(lin, settings.hdr_headroom_stops, window);
-            } else {
-                self.update_scope_image(&bgra, w, h, window);
-            }
+        // Update scopes & HDR telemetry live on every adjustment frame (including active drags).
+        if let Some(ref lin) = edited_linear_opt {
+            self.update_scope_image_from_linear(lin, settings.hdr_headroom_stops, window);
+        } else {
+            self.update_scope_image(&bgra, w, h, window);
         }
+        self.rendered_hdr_linear = if settings.hdr_enabled && !self.show_before {
+            edited_linear_opt.map(Arc::new)
+        } else {
+            None
+        };
         let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
 
         if let Some(render_img) = bgra8_to_render_image(w, h, bgra)
@@ -5697,6 +6326,7 @@ impl PhotoApp {
                             ms
                         )
                     };
+                    app.log_activity(app.status_message.clone(), err > 0);
                     cx.notify();
                 });
             })
@@ -5916,6 +6546,7 @@ impl PhotoApp {
         self.is_ingesting = true;
         self.activity_text = format!("Ingesting {} photo(s)...", sources.len());
         self.status_message = self.activity_text.clone();
+        self.log_activity(self.activity_text.clone(), false);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -5938,6 +6569,7 @@ impl PhotoApp {
                             summary.failed,
                             dest_dir.display()
                         );
+                        app.log_activity(app.status_message.clone(), summary.failed > 0);
                         app.active_drawer = ActiveDrawer::None;
                         if dest_dir.is_dir() && (summary.ingested > 0 || summary.skipped > 0) {
                             app.load_directory(dest_dir, window, cx);
@@ -5947,6 +6579,7 @@ impl PhotoApp {
                     }
                     Err(err) => {
                         app.status_message = format!("Ingest failed: {err}");
+                        app.log_activity(app.status_message.clone(), true);
                         cx.notify();
                     }
                 }
@@ -6160,11 +6793,13 @@ impl PhotoApp {
                 if failed == 0 {
                     app.status_message =
                         format!("Uploaded {ok_count} photo(s) to '{dest_name}'");
+                    app.log_activity(app.status_message.clone(), false);
                 } else {
                     app.status_message = format!(
                         "Uploaded {ok_count}, {failed} failed ({})",
                         first_err.unwrap_or_else(|| "error".to_string())
                     );
+                    app.log_activity(app.status_message.clone(), true);
                 }
                 cx.notify();
             });
@@ -6616,7 +7251,18 @@ impl PhotoApp {
             InputFieldId::NewVarKey => &mut self.new_var_key,
             InputFieldId::NewVarValue => &mut self.new_var_value,
             InputFieldId::NewTemplateName => &mut self.new_template_name,
+            InputFieldId::QuickTemplateFilter => &mut self.quick_template_query,
             InputFieldId::RenameFaceCluster(_) => &mut self.face_rename_buf,
+            InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
+            InputFieldId::TeamSearch => &mut self.team_search_buf,
+            InputFieldId::TeamNewName => &mut self.team_new_name,
+            InputFieldId::TeamNewCode => &mut self.team_new_code,
+            InputFieldId::TeamNewCategory => &mut self.team_new_category,
+            InputFieldId::TeamNewOrg => &mut self.team_new_org,
+            InputFieldId::TeamMemberNum => &mut self.team_member_num,
+            InputFieldId::TeamMemberName => &mut self.team_member_name,
+            InputFieldId::TeamMemberRole => &mut self.team_member_role,
+            InputFieldId::TeamBulkImport => &mut self.team_bulk_import_buf,
             InputFieldId::RenamePattern => &mut self.rename_pattern_buf,
             InputFieldId::RenameFind => &mut self.rename_find_buf,
             InputFieldId::RenameReplace => &mut self.rename_replace_buf,
@@ -6653,7 +7299,18 @@ impl PhotoApp {
                 | InputFieldId::NewVarKey
                 | InputFieldId::NewVarValue
                 | InputFieldId::NewTemplateName
+                | InputFieldId::QuickTemplateFilter
                 | InputFieldId::RenameFaceCluster(_)
+                | InputFieldId::ExpandedFaceSearch
+                | InputFieldId::TeamSearch
+                | InputFieldId::TeamNewName
+                | InputFieldId::TeamNewCode
+                | InputFieldId::TeamNewCategory
+                | InputFieldId::TeamNewOrg
+                | InputFieldId::TeamMemberNum
+                | InputFieldId::TeamMemberName
+                | InputFieldId::TeamMemberRole
+                | InputFieldId::TeamBulkImport
                 | InputFieldId::RenamePattern
                 | InputFieldId::RenameFind
                 | InputFieldId::RenameReplace
@@ -7075,6 +7732,17 @@ impl PhotoApp {
             &[InputFieldId::NewVarKey, InputFieldId::NewVarValue],
             &[InputFieldId::NewKeywordCategory, InputFieldId::NewKeywordTag],
             &[
+                InputFieldId::TeamNewName,
+                InputFieldId::TeamNewCode,
+                InputFieldId::TeamNewCategory,
+                InputFieldId::TeamNewOrg,
+            ],
+            &[
+                InputFieldId::TeamMemberNum,
+                InputFieldId::TeamMemberName,
+                InputFieldId::TeamMemberRole,
+            ],
+            &[
                 InputFieldId::RenamePattern,
                 InputFieldId::RenameFind,
                 InputFieldId::RenameReplace,
@@ -7151,6 +7819,7 @@ impl PhotoApp {
     ) {
         let mods = ShortcutModifiers {
             primary: event.keystroke.modifiers.platform || event.keystroke.modifiers.control,
+            control: event.keystroke.modifiers.control,
             shift: event.keystroke.modifiers.shift,
             alt: event.keystroke.modifiers.alt,
         };
@@ -7165,6 +7834,16 @@ impl PhotoApp {
                 self.apply_form_to_selection(false, cx);
             }
             cx.quit();
+            return;
+        }
+
+        // Global Cmd/Ctrl+T opens/toggles Quick-Apply Metadata Template palette even while typing!
+        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("t") {
+            if self.show_quick_template_modal {
+                self.close_quick_template_modal(cx);
+            } else {
+                self.open_quick_template_modal(cx);
+            }
             return;
         }
 
@@ -7189,16 +7868,55 @@ impl PhotoApp {
             self.jump_to_next_metadata_issue(window, cx);
             return;
         }
-        // Global Cmd/Ctrl+1..9 applies metadata template even while typing in Caption Workspace!
-        if mods.primary && !mods.alt && !mods.shift && key.len() == 1 {
+        // Global Control+1..9 applies explicitly assigned metadata template (works everywhere, even while typing!)
+        if event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && !mods.alt
+            && !mods.shift
+            && key.len() == 1
+        {
             if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
                 && (1..=9).contains(&d)
             {
-                let slot = (d - 1) as usize;
-                if slot < self.templates.len() {
-                    self.apply_template_to_selection(slot, cx);
-                    return;
+                self.apply_template_by_shortcut_slot(d as u8, false, cx);
+                return;
+            }
+        }
+        // Global Cmd+1..9 also applies assigned template (falling back to positional slot 1..9)
+        if event.keystroke.modifiers.platform && !mods.alt && !mods.shift && key.len() == 1 {
+            if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
+                && (1..=9).contains(&d)
+            {
+                self.apply_template_by_shortcut_slot(d as u8, true, cx);
+                return;
+            }
+        }
+
+        // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
+        if self.show_quick_template_modal {
+            if key == "escape" {
+                self.close_quick_template_modal(cx);
+                return;
+            }
+            if key == "down" {
+                let len = self.filtered_quick_template_indices().len();
+                if len > 0 {
+                    self.quick_template_cursor = (self.quick_template_cursor + 1) % len;
+                    cx.notify();
                 }
+                return;
+            }
+            if key == "up" {
+                let len = self.filtered_quick_template_indices().len();
+                if len > 0 {
+                    self.quick_template_cursor = if self.quick_template_cursor == 0 {
+                        len - 1
+                    } else {
+                        self.quick_template_cursor - 1
+                    };
+                    cx.notify();
+                }
+                return;
             }
         }
 
@@ -7221,6 +7939,8 @@ impl PhotoApp {
                 TextKeyAction::Changed => {
                     if Self::is_metadata_form_field(field_id) {
                         self.form.mark_touched(field_id);
+                    } else if field_id == InputFieldId::QuickTemplateFilter {
+                        self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {
                         self.prune_selection_to_visible(window);
                     } else if matches!(
@@ -7329,7 +8049,11 @@ impl PhotoApp {
             ShortcutAction::DeselectOthers => self.deselect_others(window, cx),
 
             ShortcutAction::ToggleLoupe => match self.mode {
-                ViewMode::Browser | ViewMode::Compare | ViewMode::Caption | ViewMode::Edit => {
+                ViewMode::Browser
+                | ViewMode::Compare
+                | ViewMode::Caption
+                | ViewMode::Faces
+                | ViewMode::Edit => {
                     let target = self
                         .primary_index
                         .or_else(|| self.visible_indices().first().copied());
@@ -7419,6 +8143,13 @@ impl PhotoApp {
                     self.selected_layer_id = None;
                     self.show_mask_overlay = false;
                     self.reprocess_preview(window, cx);
+                } else if self.mode == ViewMode::Faces && self.face_move_picker_open {
+                    self.face_move_picker_open = false;
+                    cx.notify();
+                } else if self.mode == ViewMode::Faces && self.expanded_face_cluster.is_some() {
+                    self.expanded_face_cluster = None;
+                    self.selected_face_detections.clear();
+                    cx.notify();
                 } else if self.zoom_level > 1.05 {
                     self.reset_zoom_pan();
                     self.status_message = "Zoom: Fit".to_string();
@@ -7556,6 +8287,14 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
+            ShortcutAction::ToggleTeamsDrawer => {
+                self.active_drawer = if self.active_drawer == ActiveDrawer::Teams {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Teams
+                };
+                cx.notify();
+            }
             ShortcutAction::ToggleMetadataToolsDrawer => {
                 self.active_drawer = if self.active_drawer == ActiveDrawer::MetadataTools {
                     ActiveDrawer::None
@@ -7597,16 +8336,18 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
-            ShortcutAction::ApplyTemplateSlot(slot) => {
-                if slot < self.templates.len() {
-                    self.apply_template_to_selection(slot, cx);
+            ShortcutAction::OpenQuickTemplateModal => {
+                if self.show_quick_template_modal {
+                    self.close_quick_template_modal(cx);
                 } else {
-                    self.status_message = format!(
-                        "No template in slot #{} (press T to manage templates)",
-                        slot + 1
-                    );
-                    cx.notify();
+                    self.open_quick_template_modal(cx);
                 }
+            }
+            ShortcutAction::ApplyTemplateShortcut(slot) => {
+                self.apply_template_by_shortcut_slot(slot, false, cx);
+            }
+            ShortcutAction::ApplyTemplateSlot(slot) => {
+                self.apply_template_by_shortcut_slot((slot + 1) as u8, true, cx);
             }
 
             ShortcutAction::RotateCcw => {
@@ -7781,6 +8522,15 @@ impl PhotoApp {
                 }
                 cx.notify();
             }
+            ShortcutAction::ToggleExpandedFaceView => {
+                if self.mode == ViewMode::Faces {
+                    self.mode = ViewMode::Browser;
+                    cx.notify();
+                } else {
+                    let initial_cluster = self.filter_face_cluster;
+                    self.open_expanded_face_view(initial_cluster, window, cx);
+                }
+            }
             ShortcutAction::CycleScopeMode => {
                 self.scope_mode = match self.scope_mode {
                     ScopeMode::Waveform => ScopeMode::Parade,
@@ -7861,35 +8611,42 @@ impl PhotoApp {
             }
             InputFieldId::AddPerson => {
                 let raw = self.form.add_person.value.clone();
+                let mut resolved_notes = Vec::new();
                 for part in raw.split(',') {
-                    self.form.add_person_in_form(part);
+                    let trimmed = part.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some(matched) = self.team_store.lookup_code(trimmed) {
+                        self.form.add_person_in_form(&matched.member.name);
+                        resolved_notes.push(format!("{trimmed} → {}", matched.member.name));
+                    } else {
+                        self.form.add_person_in_form(trimmed);
+                    }
                 }
                 self.form.add_person.clear();
+                if !resolved_notes.is_empty() {
+                    self.status_message = format!("Team roster lookup: {}", resolved_notes.join(", "));
+                }
                 cx.notify();
             }
             InputFieldId::RenameFaceCluster(cid) => {
                 let name = self.face_rename_buf.value.clone();
-                let surviving = self.face_db.rename_cluster(cid, &name);
-                if surviving != cid {
-                    if self.filter_face_cluster == Some(cid) {
-                        self.filter_face_cluster = Some(surviving);
-                    }
-                    self.face_avatars.remove(&cid);
-                }
-                if let Some(dir) = &self.current_dir {
-                    let _ = self.face_db.save(dir);
-                }
+                self.rename_cluster_with_team_lookup(cid, &name, window, cx);
+            }
+            InputFieldId::TeamNewName
+            | InputFieldId::TeamNewCode
+            | InputFieldId::TeamNewCategory
+            | InputFieldId::TeamNewOrg => {
+                self.create_team_from_form(cx);
+            }
+            InputFieldId::TeamMemberNum
+            | InputFieldId::TeamMemberName
+            | InputFieldId::TeamMemberRole => {
+                self.add_team_member_from_form(cx);
+            }
+            InputFieldId::ExpandedFaceSearch | InputFieldId::TeamSearch => {
                 self.active_input = None;
-                self.status_message = if name.trim().is_empty() {
-                    "Cleared face cluster name".to_string()
-                } else if surviving != cid {
-                    format!("Merged into existing person '{}'", name.trim())
-                } else {
-                    format!(
-                        "Named face cluster '{}' — click Apply to write Person Shown to IPTC/XMP",
-                        name.trim()
-                    )
-                };
                 cx.notify();
             }
             InputFieldId::NewVarValue => {
@@ -7904,6 +8661,15 @@ impl PhotoApp {
                 }
                 cx.notify();
             }
+            InputFieldId::QuickTemplateFilter => {
+                let matches = self.filtered_quick_template_indices();
+                if let Some(&idx) = matches.get(self.quick_template_cursor).or_else(|| matches.first()) {
+                    self.close_quick_template_modal(cx);
+                    self.apply_template_to_selection(idx, cx);
+                } else {
+                    self.close_quick_template_modal(cx);
+                }
+            }
             InputFieldId::NewTemplateName => {
                 let name = self.new_template_name.value.trim().to_string();
                 if !name.is_empty() {
@@ -7915,11 +8681,13 @@ impl PhotoApp {
                         let prev_desc_mode = existing.description_mode;
                         let prev_kw_append = existing.append_keywords;
                         let prev_p_append = existing.append_persons;
+                        let prev_shortcut = existing.shortcut_slot;
                         *existing = MetadataTemplate::from_metadata(name.clone(), &snap);
                         existing.headline_mode = prev_hl_mode;
                         existing.description_mode = prev_desc_mode;
                         existing.append_keywords = prev_kw_append;
                         existing.append_persons = prev_p_append;
+                        existing.shortcut_slot = prev_shortcut;
                         self.status_message = format!("Updated metadata template '{name}'");
                     } else {
                         let tpl = MetadataTemplate::from_metadata(name.clone(), &snap);
@@ -8515,6 +9283,21 @@ impl PhotoApp {
                                         .or_else(|| app.visible_indices().first().copied())
                                     {
                                         app.open_in_caption(idx, window, cx);
+                                    }
+                                }),
+                            ))
+                            .child(view_seg_btn(
+                                "tb-mode-faces",
+                                icons::FACE_SCAN,
+                                "Face Groups View (Shift+F)",
+                                self.mode == ViewMode::Faces,
+                                Box::new(|app, window, cx| {
+                                    if app.mode == ViewMode::Faces {
+                                        app.mode = ViewMode::Browser;
+                                        cx.notify();
+                                    } else {
+                                        let initial = app.filter_face_cluster;
+                                        app.open_expanded_face_view(initial, window, cx);
                                     }
                                 }),
                             ))
@@ -9355,11 +10138,14 @@ impl PhotoApp {
                 div()
                     .id(ElementId::Name(SharedString::from(format!("tech-{id_suffix}"))))
                     .flex()
+                    .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_1p5()
                     .px(px(2.0))
+                    .py(px(0.5))
                     .rounded_sm()
-                    .text_xs()
+                    .text_size(px(10.0))
+                    .line_height(px(12.5))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x26262c)))
                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -9367,9 +10153,10 @@ impl PhotoApp {
                         app.status_message = format!("Copied {label}: {v_copy}");
                         cx.notify();
                     }))
-                    .child(div().text_color(rgb(TEXT_MUTED)).child(label))
+                    .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
                     .child(
                         div()
+                            .min_w_0()
                             .text_color(rgb(TEXT_PRIMARY))
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -9777,18 +10564,22 @@ impl PhotoApp {
                             )
                     }),
             )
-            // Collapsible Scopes + Technical EXIF drawer (auto-shown in Edit mode or via toggle)
+            // Collapsible Scopes + Technical EXIF panel (auto-shown in Edit mode or via Scopes toggle)
             .when(show_scopes_panel, |col| {
                 col.child(
                     div()
+                        .id("sidebar-scopes-panel")
+                        .flex_shrink_0()
+                        .max_h(px(540.0))
                         .border_t_1()
                         .border_color(rgb(0x2d2d33))
                         .p_2p5()
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -9800,6 +10591,7 @@ impl PhotoApp {
                         // Scope dynamic-range scale: SDR (0-100%) | +Stops (EDR headroom) | PQ Nits (ST 2084)
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -9855,7 +10647,9 @@ impl PhotoApp {
                         .child(
                             div()
                                 .w_full()
-                                .h(px(108.0))
+                                .h(px(216.0))
+                                .min_h(px(216.0))
+                                .flex_shrink_0()
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(rgb(0x0e0e10))
@@ -9879,6 +10673,7 @@ impl PhotoApp {
                         // Scale legend + live HDR peak telemetry
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -9919,18 +10714,23 @@ impl PhotoApp {
                         )
                         .child(
                             div()
+                                .id("sidebar-exif-scroll")
+                                .flex_1()
+                                .min_h(px(96.0))
+                                .max_h(px(235.0))
+                                .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.0))
+                                .gap(px(1.0))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .mb(px(2.0))
+                                        .mb(px(1.0))
                                         .child(
                                             div()
-                                                .text_size(px(10.0))
+                                                .text_size(px(9.0))
                                                 .text_color(rgb(TEXT_MUTED))
                                                 .child("TECHNICAL EXIF (click to copy)"),
                                         )
@@ -9938,13 +10738,13 @@ impl PhotoApp {
                                             div()
                                                 .id("btn-open-raw-meta-json")
                                                 .px_1p5()
-                                                .py(px(1.0))
+                                                .py(px(0.5))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .border_1()
                                                 .border_color(rgb(BORDER_SUBTLE))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_size(px(10.0))
+                                                .text_size(px(9.0))
                                                 .text_color(rgb(0x93c5fd))
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|app, _, _, cx| {
@@ -9996,60 +10796,321 @@ impl PhotoApp {
                         ),
                 )
             })
-            // Sleek bottom Activity footer (matches screenshots; click toggles Scopes/EXIF)
+            // Collapsible Activity Monitor & Background Task Log (toggled by Activity footer button)
+            .when(self.show_sidebar_activity, |col| {
+                let total_photos = self.photos.len();
+                let thumbs_loading = total_photos > 0 && self.thumb_loaded_count < total_photos;
+                let meta_err = self
+                    .meta_write_error
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                let mut active_tasks: Vec<(String, String, Option<f32>)> = Vec::new();
+                if thumbs_loading {
+                    let frac = (self.thumb_loaded_count as f32 / total_photos.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Thumbnails".to_string(),
+                        format!("{}/{}", self.thumb_loaded_count, total_photos),
+                        Some(frac),
+                    ));
+                }
+                if self.is_scanning_faces {
+                    active_tasks.push((
+                        "Face Detection".to_string(),
+                        format!("{} photos", total_photos),
+                        None,
+                    ));
+                }
+                if self.is_analyzing_similarity {
+                    let frac = (self.similarity_done as f32
+                        / self.similarity_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Visual Similarity".to_string(),
+                        format!("{}/{}", self.similarity_done, self.similarity_total),
+                        Some(frac),
+                    ));
+                }
+                if self.is_developing_raw {
+                    active_tasks.push(("RAW Develop".to_string(), "Processing…".to_string(), None));
+                }
+                if active_tasks.is_empty() && self.activity_text != "Idle" {
+                    active_tasks.push((
+                        "Task".to_string(),
+                        self.activity_text.clone(),
+                        None,
+                    ));
+                }
+
+                col.child(
+                    div()
+                        .id("sidebar-activity-panel")
+                        .max_h(px(260.0))
+                        .border_t_1()
+                        .border_color(rgb(0x2d2d33))
+                        .bg(rgb(0x18181b))
+                        .p_2p5()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("ACTIVITY"),
+                                )
+                                .when(!self.activity_log.is_empty(), |r| {
+                                    r.child(
+                                        div()
+                                            .id("btn-clear-activity-log")
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.activity_log.clear();
+                                                cx.notify();
+                                            }))
+                                            .child("Clear"),
+                                    )
+                                }),
+                        )
+                        // Active background tasks
+                        .child(if active_tasks.is_empty() {
+                            div()
+                                .px_2()
+                                .py_1p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("All background tasks idle")
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .children(active_tasks.into_iter().map(|(label, detail, pct)| {
+                                    div()
+                                        .px_2()
+                                        .py_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(0x232632))
+                                        .border_1()
+                                        .border_color(rgb(0x364463))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(rgb(0xfbbf24))
+                                                        .child(label),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .child(detail),
+                                                ),
+                                        )
+                                        .when_some(pct, |c, frac| {
+                                            c.child(
+                                                div()
+                                                    .w_full()
+                                                    .h(px(4.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0x16161a))
+                                                    .overflow_hidden()
+                                                    .child(
+                                                        div()
+                                                            .h_full()
+                                                            .w(relative(frac))
+                                                            .bg(rgb(ACCENT_BLUE)),
+                                                    ),
+                                            )
+                                        })
+                                }))
+                                .into_any_element()
+                        })
+                        // Metadata writer error banner if any
+                        .when_some(meta_err, |c, err_text| {
+                            c.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x3a1d24))
+                                    .border_1()
+                                    .border_color(rgb(0x7f1d1d))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xfca5a5))
+                                    .child(err_text),
+                            )
+                        })
+                        // Recent activity log
+                        .when(!self.activity_log.is_empty(), |c| {
+                            c.child(
+                                div()
+                                    .id("sidebar-activity-log-scroll")
+                                    .max_h(px(120.0))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .children(self.activity_log.iter().map(|entry| {
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .gap_1p5()
+                                            .text_size(px(10.0))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(entry.time.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .text_color(if entry.is_error {
+                                                        rgb(0xfca5a5)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .child(entry.message.clone()),
+                                            )
+                                    })),
+                            )
+                        }),
+                )
+            })
+            // Bottom Sidebar Footer: dedicated Activity toggle + dedicated Scopes/EXIF toggle
             .child(
                 div()
-                    .id("sidebar-activity-footer")
-                    .h(px(30.0))
-                    .px_2p5()
+                    .h(px(32.0))
                     .border_t_1()
                     .border_color(rgb(0x2d2d33))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .text_xs()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x242429)))
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.show_sidebar_scopes = !app.show_sidebar_scopes;
-                        app.save_workspace_settings();
-                        if app.show_sidebar_scopes {
-                            app.refresh_scope_from_selection(window);
-                        }
-                        cx.notify();
-                    }))
                     .child(
                         div()
+                            .id("sidebar-activity-footer")
+                            .flex_1()
+                            .h_full()
+                            .px_2()
                             .flex()
                             .items_center()
-                            .gap_1p5()
+                            .justify_between()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if self.show_sidebar_activity {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Show / hide live background activities & log"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_sidebar_activity = !app.show_sidebar_activity;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(icons::icon(
+                                        icons::CLOCK_ACTIVITY,
+                                        13.0,
+                                        if self.activity_text == "Idle" {
+                                            TEXT_SECONDARY
+                                        } else {
+                                            ACCENT_ORANGE
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_color(if self.activity_text == "Idle" {
+                                                rgb(TEXT_SECONDARY)
+                                            } else {
+                                                rgb(ACCENT_ORANGE)
+                                            })
+                                            .child(if self.activity_text == "Idle" {
+                                                "Activity".to_string()
+                                            } else {
+                                                self.activity_text.clone()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(if self.show_sidebar_activity { "▾" } else { "▴" }),
+                            ),
+                    )
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x2d2d33)))
+                    .child(
+                        div()
+                            .id("sidebar-scopes-footer")
+                            .h_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if show_scopes_panel {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Show / hide Scopes & Technical EXIF"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                                app.save_workspace_settings();
+                                if app.show_sidebar_scopes {
+                                    app.refresh_scope_from_selection(window);
+                                }
+                                cx.notify();
+                            }))
                             .child(icons::icon(
-                                icons::CLOCK_ACTIVITY,
-                                13.0,
-                                if self.activity_text == "Idle" {
-                                    TEXT_SECONDARY
+                                icons::SLIDERS,
+                                12.0,
+                                if show_scopes_panel {
+                                    0x93c5fd
                                 } else {
-                                    ACCENT_ORANGE
+                                    TEXT_SECONDARY
                                 },
                             ))
                             .child(
                                 div()
-                                    .text_color(if self.activity_text == "Idle" {
+                                    .text_color(if show_scopes_panel {
+                                        rgb(0x93c5fd)
+                                    } else {
                                         rgb(TEXT_SECONDARY)
-                                    } else {
-                                        rgb(ACCENT_ORANGE)
                                     })
-                                    .child(if self.activity_text == "Idle" {
-                                        "Activity".to_string()
-                                    } else {
-                                        self.activity_text.clone()
-                                    }),
+                                    .child("Scopes"),
                             ),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(if show_scopes_panel { "▾" } else { "▴" }),
                     ),
             )
     }
@@ -10086,20 +11147,65 @@ impl PhotoApp {
                 )
                 .child(
                     div()
-                        .id("btn-show-faces")
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.show_face_bar = true;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }))
-                        .child("Show Faces")
-                        .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                        .gap_3()
+                        .child(
+                            div()
+                                .id("btn-expand-faces-collapsed")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(0x93c5fd))
+                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    let initial = app.filter_face_cluster;
+                                    app.open_expanded_face_view(initial, window, cx);
+                                }))
+                                .child(icons::icon(icons::EXPAND, 10.0, 0x93c5fd))
+                                .child("Expand Groups"),
+                        )
+                        .child(
+                            div()
+                                .id("btn-teams-collapsed")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Teams
+                                    {
+                                        ActiveDrawer::None
+                                    } else {
+                                        ActiveDrawer::Teams
+                                    };
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::TEAM_USERS, 11.0, TEXT_SECONDARY))
+                                .child("Teams"),
+                        )
+                        .child(
+                            div()
+                                .id("btn-show-faces")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_face_bar = true;
+                                    app.save_workspace_settings();
+                                    cx.notify();
+                                }))
+                                .child("Show Faces")
+                                .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                        ),
                 )
                 .into_any_element();
         }
@@ -10291,6 +11397,100 @@ impl PhotoApp {
                                 .child(icons::icon(icons::FACE_MORE, 20.0, TEXT_PRIMARY))
                                 .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Restore")),
                         )
+                        .child(
+                            div()
+                                .id("btn-faces-expand")
+                                .px_1p5()
+                                .py_1()
+                                .rounded_md()
+                                .bg(if self.mode == ViewMode::Faces {
+                                    rgb(0x283a56)
+                                } else {
+                                    rgb(0x1b1b1e)
+                                })
+                                .hover(|s| s.bg(rgb(0x28282f)))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.0))
+                                .tooltip(make_tooltip(
+                                    "Switch to Face Groups View (Shift+F) — full workspace to inspect, split, move, and set key faces",
+                                ))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    let initial = app.filter_face_cluster;
+                                    app.open_expanded_face_view(initial, window, cx);
+                                }))
+                                .child(icons::icon(
+                                    icons::EXPAND,
+                                    19.0,
+                                    if self.mode == ViewMode::Faces {
+                                        ACCENT_BLUE
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Expand"),
+                                ),
+                        )
+                    })
+                    .child({
+                        let teams_open = self.active_drawer == ActiveDrawer::Teams;
+                        let active_teams = self.team_store.active_team_ids.len();
+                        div()
+                            .id("btn-faces-teams")
+                            .px_1p5()
+                            .py_1()
+                            .rounded_md()
+                            .bg(if teams_open {
+                                rgb(0x283a56)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x28282f)))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(4.0))
+                            .tooltip(make_tooltip(
+                                "Open Team Manager & Rosters (Shift+T) — fast jersey/code lookup for faces & Person Shown",
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
+                                    ActiveDrawer::None
+                                } else {
+                                    ActiveDrawer::Teams
+                                };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::TEAM_USERS,
+                                20.0,
+                                if teams_open || active_teams > 0 {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_PRIMARY
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if teams_open {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .child(if active_teams > 0 {
+                                        format!("Teams ({active_teams})")
+                                    } else {
+                                        "Teams".to_string()
+                                    }),
+                            )
                     }),
             )
             // Middle: scrollable square-rounded portrait cards with count pill
@@ -10341,7 +11541,12 @@ impl PhotoApp {
                                     })
                                     .relative()
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                    .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, window, cx| {
+                                        if ev.click_count() >= 2 && app.merge_source_cluster.is_none()
+                                        {
+                                            app.open_expanded_face_view(Some(cid), window, cx);
+                                            return;
+                                        }
                                         if let Some(src) = app.merge_source_cluster {
                                             if src == 0 {
                                                 app.merge_source_cluster = Some(cid);
@@ -10420,7 +11625,32 @@ impl PhotoApp {
                                                 .text_color(rgb(0xffffff))
                                                 .child(format!("{count}")),
                                         )
-                                    }),
+                                    })
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "face-open-exp-{cid}"
+                                            ))))
+                                            .absolute()
+                                            .bottom(px(2.0))
+                                            .right(px(2.0))
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .bg(rgba(0x161618d8))
+                                            .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "Inspect all faces in this group (or double-click)",
+                                            ))
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.open_expanded_face_view(Some(cid), window, cx);
+                                            }))
+                                            .child(icons::icon(icons::EXPAND, 9.5, 0xffffff)),
+                                    ),
                             )
                             .child(if is_renaming {
                                 div()
@@ -11642,8 +12872,45 @@ impl PhotoApp {
                         })),
                 )
             })
-            // Person Shown chips + add input
-            .child(field_header("Person Shown", None, cx))
+            // Person Shown chips + add input + Team Manager quick button
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .mt_1()
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Person Shown"))
+                    .child(
+                        div()
+                            .id("btn-insp-open-teams")
+                            .px_1p5()
+                            .py(px(1.0))
+                            .rounded_sm()
+                            .bg(if self.active_drawer == ActiveDrawer::Teams {
+                                rgb(0x283a56)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_size(px(10.0))
+                            .text_color(rgb(0x93c5fd))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
+                                    ActiveDrawer::None
+                                } else {
+                                    ActiveDrawer::Teams
+                                };
+                                cx.notify();
+                            }))
+                            .child(if self.team_store.active_team_ids.is_empty() {
+                                "Teams".to_string()
+                            } else {
+                                format!("Teams ({})", self.team_store.active_team_ids.len())
+                            }),
+                    ),
+            )
             .when(!self.form.person_shown.is_empty(), |col| {
                 col.child(
                     div()
@@ -11685,10 +12952,63 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddPerson,
                 &self.form.add_person,
-                "Add person name (press Enter)",
+                "Add person or team code (e.g. 9, nor9 — Enter)",
                 false,
                 cx,
             ))
+            .when_some(
+                {
+                    let team_hits: Vec<_> = self
+                        .team_store
+                        .search_members(&self.form.add_person.value, 6)
+                        .into_iter()
+                        .filter(|m| {
+                            !self
+                                .form
+                                .person_shown
+                                .iter()
+                                .any(|ep| ep.eq_ignore_ascii_case(&m.member.name))
+                        })
+                        .collect();
+                    if team_hits.is_empty() {
+                        None
+                    } else {
+                        Some(team_hits)
+                    }
+                },
+                |col, team_hits| {
+                    col.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(team_hits.into_iter().enumerate().map(|(i, m)| {
+                                let name_add = m.member.name.clone();
+                                let label = m.display_label();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "sug-team-per-{i}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x1b2b42))
+                                    .border_1()
+                                    .border_color(rgb(0x365580))
+                                    .hover(|s| s.bg(rgb(0x253b5c)))
+                                    .text_xs()
+                                    .text_color(rgb(0xbfdbfe))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.form.add_person_in_form(&name_add);
+                                        app.form.add_person.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {label}"))
+                            })),
+                    )
+                },
+            )
             .when(!suggested_persons.is_empty(), |col| {
                 col.child(
                     div()
@@ -12792,6 +14112,13 @@ impl PhotoApp {
 
         let vp_size_cell = self.loupe_viewport_size.clone();
         let face_bounds_cell = self.edit_viewport_bounds.clone();
+        let edr_host_loupe = self.edr_host.clone();
+        let loupe_hdr_linear = self.active_loupe_edr_linear(&entry.path);
+        let loupe_edr_active = loupe_hdr_linear.is_some() && edr_host_loupe.is_some();
+        let loupe_edr_headroom = edr_host_loupe
+            .as_ref()
+            .map(|h| h.screen_edr_headroom().0)
+            .unwrap_or(1.0);
         let (vp_w, vp_h) = self.loupe_viewport_size.get();
         let zoomed = self.zoom_level > 1.05;
 
@@ -12939,7 +14266,19 @@ impl PhotoApp {
                                     move |bounds, _, _| {
                                         face_bounds_cell.set(bounds);
                                     },
-                                    |_, _, _, _| {},
+                                    move |bounds, _, window, _| {
+                                        if let Some(ref host) = edr_host_loupe {
+                                            if let Some(ref lin) = loupe_hdr_linear {
+                                                host.present_linear(
+                                                    lin,
+                                                    bounds,
+                                                    window.scale_factor(),
+                                                );
+                                            } else {
+                                                host.set_hidden(true);
+                                            }
+                                        }
+                                    },
                                 )
                                 .absolute()
                                 .inset_0(),
@@ -13141,6 +14480,25 @@ impl PhotoApp {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(loupe_edr_active, |row| {
+                        row.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x133248e8))
+                                .border_1()
+                                .border_color(rgb(0x38bdf8))
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x7dd3fc))
+                                .child(if loupe_edr_headroom > 1.05 {
+                                    format!("HDR · EDR {:.1}×", loupe_edr_headroom)
+                                } else {
+                                    "HDR · EDR".to_string()
+                                }),
+                        )
+                    })
                     .when(self.manual_face_draw_mode, |row| {
                         row.child(
                             div()
@@ -13931,10 +15289,63 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddPerson,
                 &self.form.add_person,
-                "Add person shown (Enter)",
+                "Add person or team code (e.g. 9, nor9 — Enter)",
                 false,
                 cx,
             ))
+            .when_some(
+                {
+                    let team_hits: Vec<_> = self
+                        .team_store
+                        .search_members(&self.form.add_person.value, 6)
+                        .into_iter()
+                        .filter(|m| {
+                            !self
+                                .form
+                                .person_shown
+                                .iter()
+                                .any(|ep| ep.eq_ignore_ascii_case(&m.member.name))
+                        })
+                        .collect();
+                    if team_hits.is_empty() {
+                        None
+                    } else {
+                        Some(team_hits)
+                    }
+                },
+                |col, team_hits| {
+                    col.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(team_hits.into_iter().enumerate().map(|(i, m)| {
+                                let name_add = m.member.name.clone();
+                                let label = m.display_label();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "cap-sug-team-per-{i}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x1b2b42))
+                                    .border_1()
+                                    .border_color(rgb(0x365580))
+                                    .hover(|s| s.bg(rgb(0x253b5c)))
+                                    .text_xs()
+                                    .text_color(rgb(0xbfdbfe))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.form.add_person_in_form(&name_add);
+                                        app.form.add_person.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {label}"))
+                            })),
+                    )
+                },
+            )
             .when(!suggested_persons.is_empty(), |col| {
                 col.child(
                     div()
@@ -14475,6 +15886,8 @@ impl PhotoApp {
         let visible = self.visible_indices();
         let zoomed = self.zoom_level > 1.05;
         let bounds_cell = self.edit_viewport_bounds.clone();
+        let edr_host_edit = self.edr_host.clone();
+        let edit_hdr_linear = self.active_edit_edr_linear();
         let cur_edits_for_vp = self.current_edits();
         let active_layer_kind = self.selected_layer_id.and_then(|lid| {
             cur_edits_for_vp
@@ -14611,7 +16024,15 @@ impl PhotoApp {
                     move |bounds, _, _| {
                         bounds_cell.set(bounds);
                     },
-                    |_, _, _, _| {},
+                    move |bounds, _, window, _| {
+                        if let Some(ref host) = edr_host_edit {
+                            if let Some(ref lin) = edit_hdr_linear {
+                                host.present_linear(lin, bounds, window.scale_factor());
+                            } else {
+                                host.set_hidden(true);
+                            }
+                        }
+                    },
                 )
                 .absolute()
                 .inset_4(),
@@ -14900,6 +16321,16 @@ impl PhotoApp {
                                         "HDR HEADROOM MAP (+{:.1} EV • Peak {:.0} nits)",
                                         cur_edits_for_vp.hdr_headroom_stops,
                                         self.hdr_stats.peak_nits
+                                    )
+                                } else if self.active_edit_edr_linear().is_some()
+                                    && let Some(ref host) = self.edr_host
+                                {
+                                    let (cur, _) = host.screen_edr_headroom();
+                                    format!(
+                                        "HDR +{:.1} EV (EDR {:.1}× • Peak +{:.1} EV)",
+                                        cur_edits_for_vp.hdr_headroom_stops,
+                                        cur,
+                                        self.hdr_stats.peak_stops
                                     )
                                 } else {
                                     format!(
@@ -15811,22 +17242,37 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .justify_between()
+                                .gap_2()
                                 .text_size(px(9.5))
                                 .child(
                                     div()
                                         .text_color(rgb(0x7dd3fc))
                                         .child(format!(
-                                            "Peak: +{:.1} EV ({:.0} nits)",
+                                            "Peak +{:.1} EV ({:.0} nits)",
                                             self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
                                         )),
                                 )
                                 .child(
                                     div()
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child(format!(
-                                            "{:.1}% HDR",
-                                            self.hdr_stats.hdr_pixel_pct
-                                        )),
+                                        .child({
+                                            let edr_str = self
+                                                .edr_host
+                                                .as_ref()
+                                                .map(|h| {
+                                                    let (cur, _) = h.screen_edr_headroom();
+                                                    if self.active_edit_edr_linear().is_some() {
+                                                        format!("EDR {:.1}× · ", cur)
+                                                    } else {
+                                                        String::new()
+                                                    }
+                                                })
+                                                .unwrap_or_default();
+                                            format!(
+                                                "{edr_str}{:.1}% HDR",
+                                                self.hdr_stats.hdr_pixel_pct
+                                            )
+                                        }),
                                 ),
                         )
                         .when(self.hdr_visualize_headroom, |box_el| {
@@ -15947,7 +17393,9 @@ impl PhotoApp {
                         .child(
                             div()
                                 .w_full()
-                                .h(px(82.0))
+                                .h(px(216.0))
+                                .min_h(px(216.0))
+                                .flex_shrink_0()
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(rgb(0x0e0e10))
@@ -17675,7 +19123,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("⌘1..⌘9 apply templates anywhere (even while typing). Use ▲/▼ to reorder slots or click modes to cycle Replace / Append / Keep."),
+                            .child("Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts."),
                     )
                     // Save current form as new or updated template
                     .child(
@@ -17735,11 +19183,15 @@ impl PhotoApp {
                     .children(self.templates.iter().enumerate().map(|(i, tpl)| {
                         let sel = self.selected_indices.len();
                         let editing_this = self.editing_template_index == Some(i);
-                        let hotkey = if i < 9 {
-                            Some(format!("⌘{}", i + 1))
-                        } else {
-                            None
-                        };
+                        let assigning_this = self.assigning_template_shortcut == Some(i);
+                        let assigned_slot = tpl.shortcut_slot;
+                        let used_slots: Vec<u8> = self
+                            .templates
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, _)| *idx != i)
+                            .filter_map(|(_, t)| t.shortcut_slot)
+                            .collect();
                         let resolved_desc = if !tpl.description.is_empty() {
                             Some(self.resolve_preview_for_primary(&tpl.description))
                         } else {
@@ -17757,6 +19209,8 @@ impl PhotoApp {
                             .border_1()
                             .border_color(if editing_this {
                                 rgb(ACCENT_ORANGE)
+                            } else if assigning_this {
+                                rgb(ACCENT_BLUE)
                             } else {
                                 rgb(BORDER_SUBTLE)
                             })
@@ -17773,19 +19227,50 @@ impl PhotoApp {
                                             .flex()
                                             .items_center()
                                             .gap_1p5()
-                                            .when_some(hotkey, |row, hk| {
-                                                row.child(
-                                                    div()
-                                                        .px_1()
-                                                        .rounded_sm()
-                                                        .bg(rgb(BG_CANVAS))
-                                                        .border_1()
-                                                        .border_color(rgb(BORDER_SUBTLE))
-                                                        .text_xs()
-                                                        .text_color(rgb(0x93c5fd))
-                                                        .child(hk),
-                                                )
-                                            })
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "tpl-hk-{i}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(if assigned_slot.is_some() {
+                                                        rgb(0x1f3254)
+                                                    } else {
+                                                        rgb(BG_CANVAS)
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if assigned_slot.is_some() || assigning_this {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(BORDER_SUBTLE)
+                                                    })
+                                                    .hover(|s| s.bg(rgb(0x28416e)))
+                                                    .text_size(px(10.0))
+                                                    .text_color(if assigned_slot.is_some() {
+                                                        rgb(0x93c5fd)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Assign Control + 1..9 keyboard shortcut to this template",
+                                                    ))
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        app.assigning_template_shortcut =
+                                                            if app.assigning_template_shortcut == Some(i) {
+                                                                None
+                                                            } else {
+                                                                Some(i)
+                                                            };
+                                                        cx.notify();
+                                                    }))
+                                                    .child(match assigned_slot {
+                                                        Some(s) => format!("⌃{s}"),
+                                                        None => "+ ⌃#".to_string(),
+                                                    }),
+                                            )
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -17878,6 +19363,110 @@ impl PhotoApp {
                                             ),
                                     ),
                             )
+                            .when(assigning_this, |card| {
+                                card.child(
+                                    div()
+                                        .p_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(0x182030))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0x93c5fd))
+                                                .child("Assign Control + 1..9 shortcut:"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap(px(3.0))
+                                                .child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("tpl-slot-{i}-none"),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(if assigned_slot.is_none() {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            assign_template_shortcut(
+                                                                &mut app.templates,
+                                                                i,
+                                                                None,
+                                                            );
+                                                            save_templates(&app.templates);
+                                                            app.assigning_template_shortcut = None;
+                                                            app.status_message =
+                                                                "Cleared template keyboard shortcut"
+                                                                    .to_string();
+                                                            cx.notify();
+                                                        }))
+                                                        .child("None"),
+                                                )
+                                                .children((1u8..=9).map(|s| {
+                                                    let is_this = assigned_slot == Some(s);
+                                                    let is_taken = used_slots.contains(&s);
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("tpl-slot-{i}-{s}"),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(if is_this {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else if is_taken {
+                                                            rgb(0x28233a)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .hover(|st| st.bg(rgb(ACCENT_BLUE)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(if is_this {
+                                                            rgb(0xffffff)
+                                                        } else if is_taken {
+                                                            rgb(0xc4b5fd)
+                                                        } else {
+                                                            rgb(TEXT_PRIMARY)
+                                                        })
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            let tname = app
+                                                                .templates
+                                                                .get(i)
+                                                                .map(|t| t.name.clone())
+                                                                .unwrap_or_default();
+                                                            assign_template_shortcut(
+                                                                &mut app.templates,
+                                                                i,
+                                                                Some(s),
+                                                            );
+                                                            save_templates(&app.templates);
+                                                            app.assigning_template_shortcut = None;
+                                                            app.status_message = format!(
+                                                                "Assigned ⌃{s} to template '{tname}'"
+                                                            );
+                                                            cx.notify();
+                                                        }))
+                                                        .child(format!("⌃{s}"))
+                                                })),
+                                        ),
+                                )
+                            })
                             // Per-field merge mode toggles
                             .child(
                                 div()
@@ -21686,6 +23275,896 @@ impl PhotoApp {
                     }))
                     .into_any_element()
             }),
+            ActiveDrawer::Teams => Some({
+                let selected_id = self
+                    .selected_team_id
+                    .clone()
+                    .filter(|id| self.team_store.teams.iter().any(|t| &t.id == id))
+                    .or_else(|| self.team_store.teams.first().map(|t| t.id.clone()));
+                let selected_team = selected_id
+                    .as_deref()
+                    .and_then(|id| self.team_store.teams.iter().find(|t| t.id == id))
+                    .cloned();
+                let roster_q = self.team_search_buf.value.trim().to_ascii_lowercase();
+                let bulk_preview_count = parse_roster_lines(&self.team_bulk_import_buf.value).len();
+                let active_face_filter = self.filter_face_cluster;
+
+                div()
+                    .id("drawer-teams")
+                    .w(px(396.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SURFACE))
+                    .border_l_1()
+                    .border_color(rgb(ACCENT_BLUE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    // Header
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::TEAM_USERS, 15.0, 0x93c5fd))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Team Manager & Rosters"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("btn-team-new-toggle")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(if self.team_show_new_form {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.team_show_new_form = !app.team_show_new_form;
+                                                if app.team_show_new_form {
+                                                    app.active_input =
+                                                        Some(InputFieldId::TeamNewName);
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("+ New Team"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-close-teams-drawer")
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.active_drawer = ActiveDrawer::None;
+                                                cx.notify();
+                                            }))
+                                            .child("Close ✕"),
+                                    ),
+                            ),
+                    )
+                    // Usage hint + Active assignment teams summary
+                    .child({
+                        let active_names: Vec<String> = self
+                            .team_store
+                            .active_teams()
+                            .into_iter()
+                            .map(|t| {
+                                if !t.short_code.is_empty() {
+                                    format!("{} ({})", t.name, t.short_code)
+                                } else {
+                                    t.name.clone()
+                                }
+                            })
+                            .collect();
+                        let active_line = if active_names.is_empty() {
+                            "No active teams starred — click ☆ next to a team for #number lookup."
+                                .to_string()
+                        } else {
+                            format!("Active: {}", active_names.join(" · "))
+                        };
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(rgb(0x1b2434))
+                            .border_1()
+                            .border_color(rgb(0x2d4061))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(0xfde68a))
+                                    .child(active_line),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .child("Type '9', '#9', or 'nor9' in Person Shown or Face Rename, or '\\nor9\\' in Captions + Cmd/Ctrl+Shift+S."),
+                            )
+                    })
+                    // Collapsible New Team form
+                    .when(self.team_show_new_form, |col| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Create New Team / Roster"),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamNewName,
+                                    &self.team_new_name,
+                                    "Team Name (e.g. Rosenborg BK)",
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().w(px(92.0)).child(self.render_text_box(
+                                            InputFieldId::TeamNewCode,
+                                            &self.team_new_code,
+                                            "Code (RBK)",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::TeamNewCategory,
+                                            &self.team_new_category,
+                                            "Sport / Category",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamNewOrg,
+                                    &self.team_new_org,
+                                    "IPTC Organisation (optional)",
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("btn-team-create-cancel")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_SURFACE))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.team_show_new_form = false;
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-team-create-submit")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.create_team_from_form(cx);
+                                                }))
+                                                .child("Create Team"),
+                                        ),
+                                ),
+                        )
+                    })
+                    // Teams list
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(self.team_store.teams.iter().enumerate().map(|(i, team)| {
+                                let tid = team.id.clone();
+                                let tid_act = team.id.clone();
+                                let tid_del = team.id.clone();
+                                let is_sel = selected_id.as_deref() == Some(team.id.as_str());
+                                let is_active = self.team_store.is_active(&team.id);
+                                let sc = team.short_code.clone();
+                                let count = team.members.len();
+
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("team-row-{i}"))))
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(if is_sel {
+                                        rgb(0x233046)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if is_sel {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.selected_team_id = Some(tid.clone());
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("team-act-{i}"),
+                                                    )))
+                                                    .px_1()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .text_color(if is_active {
+                                                        rgb(0xfbbf24)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Toggle Active Assignment Team (enables #number lookup)",
+                                                    ))
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        let now_on =
+                                                            app.team_store.toggle_active(&tid_act);
+                                                        save_team_store(&app.team_store);
+                                                        app.status_message = if now_on {
+                                                            "Activated team for current assignment"
+                                                                .to_string()
+                                                        } else {
+                                                            "Deactivated team".to_string()
+                                                        };
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if is_active { "★" } else { "☆" }),
+                                            )
+                                            .when(!sc.is_empty(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .px_1()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2a2a33))
+                                                        .text_size(px(9.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(sc),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(team.name.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{count}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("team-del-{i}"),
+                                                    )))
+                                                    .px_1()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if app.team_store.delete_team(&tid_del) {
+                                                            save_team_store(&app.team_store);
+                                                            if app.selected_team_id.as_deref()
+                                                                == Some(tid_del.as_str())
+                                                            {
+                                                                app.selected_team_id = app
+                                                                    .team_store
+                                                                    .teams
+                                                                    .first()
+                                                                    .map(|t| t.id.clone());
+                                                            }
+                                                            app.status_message =
+                                                                "Deleted team".to_string();
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child("×"),
+                                            ),
+                                    )
+                            })),
+                    )
+                    // Selected Team Roster Editor
+                    .when_some(selected_team, |col, team| {
+                        let tid = team.id.clone();
+                        let tid_apply = team.id.clone();
+                        let tid_tsv = team.id.clone();
+                        let tid_import = team.id.clone();
+                        let sc = team.short_code.clone();
+                        let filtered_members: Vec<(usize, TeamMember)> = team
+                            .members
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| {
+                                if roster_q.is_empty() {
+                                    true
+                                } else {
+                                    m.name.to_ascii_lowercase().contains(&roster_q)
+                                        || m.number.to_ascii_lowercase().contains(&roster_q)
+                                        || m.role.to_ascii_lowercase().contains(&roster_q)
+                                        || m.effective_code(&sc).contains(&roster_q)
+                                }
+                            })
+                            .map(|(i, m)| (i, m.clone()))
+                            .collect();
+
+                        col.child(
+                            div()
+                                .mt_1()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(format!(
+                                                            "{} Roster ({})",
+                                                            team.name,
+                                                            team.members.len()
+                                                        )),
+                                                )
+                                                .when(!team.organization.is_empty() || !team.category.is_empty(), |c| {
+                                                    c.child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!(
+                                                                "{}{}",
+                                                                team.category,
+                                                                if !team.organization.is_empty() {
+                                                                    if team.category.is_empty() {
+                                                                        team.organization.clone()
+                                                                    } else {
+                                                                        format!(" · {}", team.organization)
+                                                                    }
+                                                                } else {
+                                                                    String::new()
+                                                                }
+                                                            )),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-apply-meta")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x1f3254))
+                                                        .border_1()
+                                                        .border_color(rgb(ACCENT_BLUE))
+                                                        .hover(|s| s.bg(rgb(0x28416e)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Stamp team Organisation & Keywords onto selected photo(s)",
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.apply_team_metadata_to_selection(
+                                                                    &tid_apply, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child("Apply Org"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-copy-tsv")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Copy roster as Photo Mechanic TSV code replacements",
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                if let Some(tsv) = app
+                                                                    .team_store
+                                                                    .export_team_tsv(&tid_tsv)
+                                                                {
+                                                                    cx.write_to_clipboard(
+                                                                        ClipboardItem::new_string(
+                                                                            tsv,
+                                                                        ),
+                                                                    );
+                                                                    app.status_message =
+                                                                        "Copied team roster TSV to clipboard"
+                                                                            .to_string();
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        ))
+                                                        .child("TSV"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-bulk-toggle")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(if self.team_show_bulk_import {
+                                                            rgb(0x283a56)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.team_show_bulk_import =
+                                                                !app.team_show_bulk_import;
+                                                            if app.team_show_bulk_import {
+                                                                app.active_input = Some(
+                                                                    InputFieldId::TeamBulkImport,
+                                                                );
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Import"),
+                                                ),
+                                        ),
+                                )
+                                // Collapsible Bulk Import multiline box
+                                .when(self.team_show_bulk_import, |c| {
+                                    c.child(
+                                        div()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child("Paste one member per line: '9, Name, Role' or '9 Name' or TSV"),
+                                            )
+                                            .child(self.render_text_box(
+                                                InputFieldId::TeamBulkImport,
+                                                &self.team_bulk_import_buf,
+                                                "9, Erling Braut Haaland, Forward\n10, Martin Ødegaard, Midfielder",
+                                                true,
+                                                cx,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_SECONDARY))
+                                                            .child(format!(
+                                                                "{bulk_preview_count} member(s) detected"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("btn-team-bulk-run")
+                                                            .px_2p5()
+                                                            .py_1()
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_BLUE))
+                                                            .text_xs()
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    let raw = app
+                                                                        .team_bulk_import_buf
+                                                                        .value
+                                                                        .clone();
+                                                                    let n = app
+                                                                        .team_store
+                                                                        .import_roster_text(
+                                                                            &tid_import, &raw,
+                                                                        );
+                                                                    if n > 0 {
+                                                                        save_team_store(
+                                                                            &app.team_store,
+                                                                        );
+                                                                        app.team_bulk_import_buf
+                                                                            .clear();
+                                                                        app.team_show_bulk_import =
+                                                                            false;
+                                                                        app.status_message = format!(
+                                                                            "Imported {n} roster member(s)"
+                                                                        );
+                                                                    }
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child("Import Roster"),
+                                                    ),
+                                            ),
+                                    )
+                                })
+                                // Quick Add Member inline inputs
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(div().w(px(46.0)).child(self.render_text_box(
+                                            InputFieldId::TeamMemberNum,
+                                            &self.team_member_num,
+                                            "#",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::TeamMemberName,
+                                            &self.team_member_name,
+                                            "Full Name (Enter)",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().w(px(88.0)).child(self.render_text_box(
+                                            InputFieldId::TeamMemberRole,
+                                            &self.team_member_role,
+                                            "Role",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(
+                                            div()
+                                                .id("btn-team-add-member")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.add_team_member_from_form(cx);
+                                                }))
+                                                .child("+"),
+                                        ),
+                                )
+                                // Search filter inside roster
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamSearch,
+                                    &self.team_search_buf,
+                                    "Filter roster by #, name, role, or code…",
+                                    false,
+                                    cx,
+                                ))
+                                // Roster member rows
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(filtered_members.into_iter().map(
+                                            |(orig_idx, member)| {
+                                                let tid_rm = tid.clone();
+                                                let name_add = member.name.clone();
+                                                let name_face = member.name.clone();
+                                                let eff_code = member.effective_code(&sc);
+                                                let num_str = member.number.clone();
+                                                let role_str = member.role.clone();
+
+                                                div()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .when(!num_str.is_empty(), |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .min_w(px(24.0))
+                                                                        .px_1()
+                                                                        .py(px(1.0))
+                                                                        .rounded_sm()
+                                                                        .bg(rgb(0x283246))
+                                                                        .flex()
+                                                                        .justify_center()
+                                                                        .text_size(px(10.0))
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(rgb(0x93c5fd))
+                                                                        .child(num_str),
+                                                                )
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .flex()
+                                                                    .flex_col()
+                                                                    .child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .text_color(rgb(
+                                                                                TEXT_PRIMARY,
+                                                                            ))
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .child(
+                                                                                member.name.clone(),
+                                                                            ),
+                                                                    )
+                                                                    .when(
+                                                                        !role_str.is_empty()
+                                                                            || !eff_code.is_empty(),
+                                                                        |c| {
+                                                                            c.child(
+                                                                                div()
+                                                                                    .text_size(px(
+                                                                                        9.5,
+                                                                                    ))
+                                                                                    .text_color(rgb(
+                                                                                        TEXT_MUTED,
+                                                                                    ))
+                                                                                    .child(format!(
+                                                                                        "{}{}",
+                                                                                        role_str,
+                                                                                        if !eff_code.is_empty() {
+                                                                                            if role_str.is_empty() {
+                                                                                                eff_code.clone()
+                                                                                            } else {
+                                                                                                format!(" · {eff_code}")
+                                                                                            }
+                                                                                        } else {
+                                                                                            String::new()
+                                                                                        }
+                                                                                    )),
+                                                                            )
+                                                                        },
+                                                                    ),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id(ElementId::Name(
+                                                                        SharedString::from(format!(
+                                                                            "team-add-per-{orig_idx}"
+                                                                        )),
+                                                                    ))
+                                                                    .px_1p5()
+                                                                    .py(px(2.0))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x28233a))
+                                                                    .border_1()
+                                                                    .border_color(rgb(0x5b4699))
+                                                                    .hover(|s| s.bg(rgb(0x3a3257)))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(0xd8b4fe))
+                                                                    .cursor_pointer()
+                                                                    .tooltip(make_tooltip(
+                                                                        "Add to Person Shown on selected photo(s)",
+                                                                    ))
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, _, cx| {
+                                                                            app.form
+                                                                                .add_person_in_form(
+                                                                                    &name_add,
+                                                                                );
+                                                                            app.status_message = format!(
+                                                                                "Added '{}' to Person Shown",
+                                                                                name_add
+                                                                            );
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                    .child("+ Person"),
+                                                            )
+                                                            .when_some(
+                                                                active_face_filter,
+                                                                |row, fcid| {
+                                                                    row.child(
+                                                                        div()
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "team-name-face-{orig_idx}"
+                                                                                    ),
+                                                                                ),
+                                                                            ))
+                                                                            .px_1p5()
+                                                                            .py(px(2.0))
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(0x1f3254))
+                                                                            .hover(|s| {
+                                                                                s.bg(rgb(0x28416e))
+                                                                            })
+                                                                            .text_size(px(9.5))
+                                                                            .text_color(rgb(
+                                                                                0xbfdbfe,
+                                                                            ))
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip(
+                                                                                "Name the active face group as this person",
+                                                                            ))
+                                                                            .on_click(cx.listener(
+                                                                                move |app, _, window, cx| {
+                                                                                    app.rename_cluster_with_team_lookup(
+                                                                                        fcid,
+                                                                                        &name_face,
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ))
+                                                                            .child("Face"),
+                                                                    )
+                                                                },
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id(ElementId::Name(
+                                                                        SharedString::from(format!(
+                                                                            "team-rm-mem-{orig_idx}"
+                                                                        )),
+                                                                    ))
+                                                                    .px_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_MUTED))
+                                                                    .hover(|s| {
+                                                                        s.text_color(rgb(0xe5484d))
+                                                                    })
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, _, cx| {
+                                                                            if app
+                                                                                .team_store
+                                                                                .remove_member(
+                                                                                    &tid_rm,
+                                                                                    orig_idx,
+                                                                                )
+                                                                            {
+                                                                                save_team_store(
+                                                                                    &app.team_store,
+                                                                                );
+                                                                                cx.notify();
+                                                                            }
+                                                                        },
+                                                                    ))
+                                                                    .child("×"),
+                                                            ),
+                                                    )
+                                            },
+                                        )),
+                                ),
+                        )
+                    })
+                    .into_any_element()
+            }),
         }
     }
 
@@ -22408,6 +24887,1423 @@ impl PhotoApp {
         )
     }
 
+    fn render_faces_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_count = self.face_db.clusters.iter().filter(|c| !c.ignored).count();
+        let named_count = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored && c.name.is_some())
+            .count();
+        let hidden_count = self.face_db.clusters.iter().filter(|c| c.ignored).count();
+
+        let body = if let Some(cid) = self.expanded_face_cluster {
+            if let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cid).cloned() {
+                let detections: Vec<_> = self
+                    .face_db
+                    .detections_for_cluster(cid)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                let photo_count = self.face_db.photo_count_for_cluster(cid);
+                let rep_id = self.face_db.representative_detection(cid).map(|d| d.id);
+                let avatar = self.face_avatars.get(&cid).cloned();
+                let is_renaming =
+                    self.active_input == Some(InputFieldId::RenameFaceCluster(cid));
+                let display_name = cluster
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "Unnamed Person".to_string());
+                let name_for_edit = cluster.name.clone().unwrap_or_default();
+                let selected_in_cluster: Vec<u64> = detections
+                    .iter()
+                    .filter(|d| self.selected_face_detections.contains(&d.id))
+                    .map(|d| d.id)
+                    .collect();
+                let sel_count = selected_in_cluster.len();
+
+                // Live team roster suggestions for fast 1-click cluster naming!
+                let roster_query = if is_renaming {
+                    self.face_rename_buf.value.as_str()
+                } else {
+                    ""
+                };
+                let roster_suggestions = self.team_store.search_members(roster_query, 8);
+
+                // Candidate destination clusters for Move To / Merge Into
+                let other_clusters: Vec<_> = self
+                    .face_db
+                    .clusters
+                    .iter()
+                    .filter(|c| c.id != cid && !c.ignored)
+                    .cloned()
+                    .collect();
+
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    // Cluster detail header row
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .pb_2()
+                            .border_b_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-back")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.expanded_face_cluster = None;
+                                                app.selected_face_detections.clear();
+                                                app.face_move_picker_open = false;
+                                                if let Some(d) = app.current_dir.clone() {
+                                                    app.spawn_all_cluster_avatars(d, window, cx);
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("← All Groups"),
+                                    )
+                                    .child(
+                                        div()
+                                            .size(px(54.0))
+                                            .flex_shrink_0()
+                                            .rounded_md()
+                                            .overflow_hidden()
+                                            .bg(rgb(0x26262c))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .child(match avatar {
+                                                Some(av) => img(av)
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Cover)
+                                                    .into_any_element(),
+                                                None => div()
+                                                    .size_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{}", detections.len()))
+                                                    .into_any_element(),
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(if is_renaming {
+                                                div()
+                                                    .w(px(280.0))
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_INPUT))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .text_sm()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(
+                                                        self.face_rename_buf
+                                                            .display_with_caret(true),
+                                                    )
+                                                    .into_any_element()
+                                            } else {
+                                                let n_edit = name_for_edit.clone();
+                                                div()
+                                                    .id("exp-face-title-rename")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .cursor_text()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        app.face_rename_buf
+                                                            .set_value(n_edit.clone());
+                                                        app.active_input = Some(
+                                                            InputFieldId::RenameFaceCluster(cid),
+                                                        );
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .text_base()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(if cluster.name.is_some() {
+                                                                rgb(TEXT_PRIMARY)
+                                                            } else {
+                                                                rgb(TEXT_MUTED)
+                                                            })
+                                                            .child(display_name),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .px_1p5()
+                                                            .py(px(1.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(0x93c5fd))
+                                                            .child("Rename / #code"),
+                                                    )
+                                                    .into_any_element()
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!(
+                                                        "{} face detection(s) across {} photo(s){}",
+                                                        detections.len(),
+                                                        photo_count,
+                                                        if cluster.ignored {
+                                                            " · Hidden"
+                                                        } else {
+                                                            ""
+                                                        }
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-filter")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.filter_face_cluster = Some(cid);
+                                                app.mode = ViewMode::Browser;
+                                                app.prune_selection_to_visible(window);
+                                                app.status_message =
+                                                    "Filtered Browser Grid to selected face group"
+                                                        .to_string();
+                                                cx.notify();
+                                            }))
+                                            .child("Filter Grid"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-apply")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(0x1f3254))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x28416e)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.apply_single_cluster_to_metadata(cid, cx);
+                                            }))
+                                            .child("Apply L→R"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-hide")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                let next = !cluster.ignored;
+                                                app.face_db.set_ignored(cid, next);
+                                                if next && app.filter_face_cluster == Some(cid) {
+                                                    app.filter_face_cluster = None;
+                                                }
+                                                if let Some(d) = &app.current_dir {
+                                                    let _ = app.face_db.save(d);
+                                                }
+                                                app.status_message = if next {
+                                                    "Hidden face group".to_string()
+                                                } else {
+                                                    "Restored face group".to_string()
+                                                };
+                                                cx.notify();
+                                            }))
+                                            .child(if cluster.ignored { "Restore" } else { "Hide" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-del-group")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(0x3a1d24))
+                                            .border_1()
+                                            .border_color(rgb(0x7f1d1d))
+                                            .hover(|s| s.bg(rgb(0x52222c)))
+                                            .text_xs()
+                                            .text_color(rgb(0xfca5a5))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.face_db.delete_cluster(cid);
+                                                if app.filter_face_cluster == Some(cid) {
+                                                    app.filter_face_cluster = None;
+                                                }
+                                                if let Some(old) = app.face_avatars.remove(&cid) {
+                                                    let _ = window.drop_image(old);
+                                                }
+                                                app.expanded_face_cluster = None;
+                                                app.selected_face_detections.clear();
+                                                if let Some(d) = &app.current_dir {
+                                                    let _ = app.face_db.save(d);
+                                                }
+                                                app.status_message =
+                                                    "Deleted face group and detections".to_string();
+                                                cx.notify();
+                                            }))
+                                            .child("Delete Group"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-close-detail")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.mode = ViewMode::Browser;
+                                                cx.notify();
+                                            }))
+                                            .child("Browser"),
+                                    ),
+                            ),
+                    )
+                    // Active team quick-assign bar (1-click name cluster from Team Manager roster)
+                    .when(!roster_suggestions.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .mr_1()
+                                        .child("Quick name from Team Roster:"),
+                                )
+                                .children(roster_suggestions.into_iter().enumerate().map(
+                                    |(i, m)| {
+                                        let full_name = m.member.name.clone();
+                                        let label = m.display_label();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "exp-roster-pick-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_full()
+                                            .bg(rgb(0x1f2b3f))
+                                            .border_1()
+                                            .border_color(rgb(0x36507a))
+                                            .hover(|s| s.bg(rgb(0x2a3b57)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(0xbfdbfe))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.rename_cluster_with_team_lookup(
+                                                    cid,
+                                                    &full_name,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(label)
+                                    },
+                                )),
+                        )
+                    })
+                    // Batch selection & Move/Split toolbar for faces inside this group
+                    .child(
+                        div()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_SURFACE))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(if sel_count == 0 {
+                                                "Click face tiles to select for batch Split / Move / Delete".to_string()
+                                            } else {
+                                                format!("{sel_count} face(s) selected")
+                                            }),
+                                    )
+                                    .child({
+                                        let all_ids: Vec<u64> =
+                                            detections.iter().map(|d| d.id).collect();
+                                        div()
+                                            .id("btn-exp-sel-all")
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if app.selected_face_detections.len()
+                                                    == all_ids.len()
+                                                {
+                                                    app.selected_face_detections.clear();
+                                                } else {
+                                                    app.selected_face_detections =
+                                                        all_ids.iter().copied().collect();
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(if sel_count == detections.len() && sel_count > 0 {
+                                                "Clear Selection"
+                                            } else {
+                                                "Select All"
+                                            })
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(sel_count > 0, |row| {
+                                        let split_ids = selected_in_cluster.clone();
+                                        let del_ids = selected_in_cluster.clone();
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-batch-split")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3254))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_BLUE))
+                                                .hover(|s| s.bg(rgb(0x28416e)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    if let Some(new_cid) = app
+                                                        .face_db
+                                                        .split_detections_to_new_cluster(&split_ids)
+                                                    {
+                                                        app.selected_face_detections.clear();
+                                                        app.face_move_picker_open = false;
+                                                        if let Some(d) = &app.current_dir {
+                                                            let _ = app.face_db.save(d);
+                                                        }
+                                                        app.refresh_cluster_avatar(cid, window, cx);
+                                                        app.open_expanded_face_view(
+                                                            Some(new_cid),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        app.status_message = format!(
+                                                            "Split {} face(s) into new unnamed group",
+                                                            split_ids.len()
+                                                        );
+                                                    }
+                                                }))
+                                                .child(format!("Split Out ({sel_count})")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-exp-batch-del")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x3a1d24))
+                                                .border_1()
+                                                .border_color(rgb(0x7f1d1d))
+                                                .hover(|s| s.bg(rgb(0x52222c)))
+                                                .text_xs()
+                                                .text_color(rgb(0xfca5a5))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    let n = app.face_db.delete_detections(&del_ids);
+                                                    app.selected_face_detections.clear();
+                                                    if !app
+                                                        .face_db
+                                                        .clusters
+                                                        .iter()
+                                                        .any(|c| c.id == cid)
+                                                    {
+                                                        app.expanded_face_cluster = None;
+                                                    } else {
+                                                        app.refresh_cluster_avatar(cid, window, cx);
+                                                    }
+                                                    if let Some(d) = &app.current_dir {
+                                                        let _ = app.face_db.save(d);
+                                                    }
+                                                    app.status_message =
+                                                        format!("Deleted {n} face detection(s)");
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("Delete ({sel_count})")),
+                                        )
+                                    })
+                                    .when(!other_clusters.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-toggle-move-picker")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(if self.face_move_picker_open {
+                                                    rgb(0x283a56)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if self.face_move_picker_open {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.face_move_picker_open =
+                                                        !app.face_move_picker_open;
+                                                    cx.notify();
+                                                }))
+                                                .child(if sel_count > 0 {
+                                                    format!("Move {sel_count} To…")
+                                                } else {
+                                                    "Merge Group Into…".to_string()
+                                                }),
+                                        )
+                                    }),
+                            ),
+                    )
+                    // Optional inline destination picker for moving selected detections or merging the whole cluster
+                    .when(self.face_move_picker_open && !other_clusters.is_empty(), |col| {
+                        let sel_for_move = selected_in_cluster.clone();
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x19202e))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(if sel_for_move.is_empty() {
+                                            "Click a target person group to merge this entire group into:"
+                                        } else {
+                                            "Click a target person group to move selected face(s) into:"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1p5()
+                                        .children(other_clusters.into_iter().map(|target| {
+                                            let tid = target.id;
+                                            let tlabel = target
+                                                .name
+                                                .clone()
+                                                .unwrap_or_else(|| format!("Group #{tid}"));
+                                            let tlabel_click = tlabel.clone();
+                                            let tcount = target.face_ids.len();
+                                            let move_ids = sel_for_move.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-move-dst-{tid}"
+                                                ))))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    if move_ids.is_empty() {
+                                                        app.face_db.merge_clusters(cid, tid);
+                                                        if app.filter_face_cluster == Some(cid) {
+                                                            app.filter_face_cluster = Some(tid);
+                                                        }
+                                                        if let Some(old) =
+                                                            app.face_avatars.remove(&cid)
+                                                        {
+                                                            let _ = window.drop_image(old);
+                                                        }
+                                                        app.face_move_picker_open = false;
+                                                        if let Some(d) = &app.current_dir {
+                                                            let _ = app.face_db.save(d);
+                                                        }
+                                                        app.open_expanded_face_view(
+                                                            Some(tid),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        app.status_message = format!(
+                                                            "Merged group into '{tlabel_click}'"
+                                                        );
+                                                    } else {
+                                                        let moved = app
+                                                            .face_db
+                                                            .move_detections_to_cluster(
+                                                                &move_ids, tid,
+                                                            );
+                                                        app.selected_face_detections.clear();
+                                                        app.face_move_picker_open = false;
+                                                        if !app
+                                                            .face_db
+                                                            .clusters
+                                                            .iter()
+                                                            .any(|c| c.id == cid)
+                                                        {
+                                                            app.expanded_face_cluster = Some(tid);
+                                                        } else {
+                                                            app.refresh_cluster_avatar(
+                                                                cid, window, cx,
+                                                            );
+                                                        }
+                                                        if let Some(d) = &app.current_dir {
+                                                            let _ = app.face_db.save(d);
+                                                        }
+                                                        app.status_message = format!(
+                                                            "Moved {moved} face(s) into '{tlabel_click}'"
+                                                        );
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(format!("{tlabel} ({tcount})"))
+                                        })),
+                                ),
+                        )
+                    })
+                    // Scrollable grid of every individual face detection in this cluster (fills full workspace height)
+                    .child(
+                        div()
+                            .id("exp-face-det-grid")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_wrap()
+                            .content_start()
+                            .gap_3()
+                            .p_1()
+                            .children(detections.into_iter().map(|det| {
+                                let fid = det.id;
+                                let is_sel = self.selected_face_detections.contains(&fid);
+                                let is_key = rep_id == Some(fid);
+                                let det_av = self.face_detection_avatars.get(&fid).cloned();
+                                let fname = det.photo_name.clone();
+                                let fname_open = det.photo_name.clone();
+                                let conf_pct = (det.confidence * 100.0).round() as u32;
+
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "exp-det-card-{fid}"
+                                    ))))
+                                    .w(px(148.0))
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(if is_sel {
+                                        rgb(0x1f2d47)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if is_sel {
+                                        rgb(ACCENT_BLUE)
+                                    } else if is_key {
+                                        rgb(0xd97706)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if app.selected_face_detections.contains(&fid) {
+                                            app.selected_face_detections.remove(&fid);
+                                        } else {
+                                            app.selected_face_detections.insert(fid);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(px(116.0))
+                                            .rounded_sm()
+                                            .overflow_hidden()
+                                            .bg(rgb(0x1c1c21))
+                                            .relative()
+                                            .child(match det_av {
+                                                Some(av) => img(av)
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Cover)
+                                                    .into_any_element(),
+                                                None => div()
+                                                    .size_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child("Loading…")
+                                                    .into_any_element(),
+                                            })
+                                            .when(is_key, |el| {
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(4.0))
+                                                        .left(px(4.0))
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_full()
+                                                        .bg(rgba(0xd97706e6))
+                                                        .text_size(px(9.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .child("★ Key"),
+                                                )
+                                            })
+                                            .when(is_sel, |el| {
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(4.0))
+                                                        .right(px(4.0))
+                                                        .size(px(18.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(ACCENT_BLUE))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0xffffff))
+                                                        .child("✓"),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(fname),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{conf_pct}%")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("exp-det-key-{fid}"),
+                                                    )))
+                                                    .px_1()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_SURFACE))
+                                                    .hover(|s| s.bg(rgb(0x4a3310)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(if is_key {
+                                                        rgb(0xfbbf24)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Set as Key Face avatar for this group",
+                                                    ))
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            if app
+                                                                .face_db
+                                                                .set_representative_face(cid, fid)
+                                                            {
+                                                                if let Some(d) = &app.current_dir {
+                                                                    let _ = app.face_db.save(d);
+                                                                }
+                                                                app.refresh_cluster_avatar(
+                                                                    cid, window, cx,
+                                                                );
+                                                                app.status_message =
+                                                                    "Updated group key face"
+                                                                        .to_string();
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child("★"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("exp-det-loupe-{fid}"),
+                                                    )))
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_SURFACE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            app.open_photo_by_filename_in_loupe(
+                                                                &fname_open,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child("Loupe"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("exp-det-split-{fid}"),
+                                                    )))
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_SURFACE))
+                                                    .hover(|s| s.bg(rgb(0x283a56)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            if let Some(new_cid) = app
+                                                                .face_db
+                                                                .split_detection_to_new_cluster(fid)
+                                                            {
+                                                                app.selected_face_detections
+                                                                    .remove(&fid);
+                                                                if let Some(d) = &app.current_dir {
+                                                                    let _ = app.face_db.save(d);
+                                                                }
+                                                                app.refresh_cluster_avatar(
+                                                                    cid, window, cx,
+                                                                );
+                                                                app.open_expanded_face_view(
+                                                                    Some(new_cid),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                                app.status_message =
+                                                                    "Split face into new group"
+                                                                        .to_string();
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child("Split"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("exp-det-del-{fid}"),
+                                                    )))
+                                                    .px_1()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_SURFACE))
+                                                    .hover(|s| s.bg(rgb(0x4c1d24)))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0xfca5a5))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            if app.face_db.delete_detection(fid) {
+                                                                app.selected_face_detections
+                                                                    .remove(&fid);
+                                                                if !app
+                                                                    .face_db
+                                                                    .clusters
+                                                                    .iter()
+                                                                    .any(|c| c.id == cid)
+                                                                {
+                                                                    app.expanded_face_cluster =
+                                                                        None;
+                                                                } else {
+                                                                    app.refresh_cluster_avatar(
+                                                                        cid, window, cx,
+                                                                    );
+                                                                }
+                                                                if let Some(d) = &app.current_dir {
+                                                                    let _ = app.face_db.save(d);
+                                                                }
+                                                                app.status_message =
+                                                                    "Removed face detection"
+                                                                        .to_string();
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child("×"),
+                                            ),
+                                    )
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .p_6()
+                    .text_sm()
+                    .text_color(rgb(TEXT_MUTED))
+                    .child("Face group no longer exists.")
+                    .into_any_element()
+            }
+        } else {
+            // Mode B: All Face Groups Overview Grid
+            let q = self.expanded_face_search.value.trim().to_ascii_lowercase();
+            let filtered_clusters: Vec<_> = self
+                .face_db
+                .clusters
+                .iter()
+                .filter(|c| match self.expanded_face_filter {
+                    FaceGroupFilter::All => !c.ignored,
+                    FaceGroupFilter::Named => !c.ignored && c.name.is_some(),
+                    FaceGroupFilter::Unnamed => !c.ignored && c.name.is_none(),
+                    FaceGroupFilter::Hidden => c.ignored,
+                })
+                .filter(|c| {
+                    if q.is_empty() {
+                        true
+                    } else {
+                        c.name
+                            .as_deref()
+                            .unwrap_or("unnamed")
+                            .to_ascii_lowercase()
+                            .contains(&q)
+                    }
+                })
+                .cloned()
+                .collect();
+
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_3()
+                // Overview header
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pb_2()
+                        .border_b_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Expanded Face Groups"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!(
+                                            "{active_count} active · {named_count} named · {hidden_count} hidden — click any group to inspect, split, move, or pick key faces"
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-scan")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.scan_faces_in_folder(window, cx);
+                                        }))
+                                        .child(if self.is_scanning_faces {
+                                            "Scanning…"
+                                        } else {
+                                            "Scan / Refine"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-apply")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(0x1f3254))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(0x28416e)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.apply_named_faces_to_metadata(cx);
+                                        }))
+                                        .child("Apply All (L→R)"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-teams")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.active_drawer =
+                                                if app.active_drawer == ActiveDrawer::Teams {
+                                                    ActiveDrawer::None
+                                                } else {
+                                                    ActiveDrawer::Teams
+                                                };
+                                            cx.notify();
+                                        }))
+                                        .child("Teams"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-close")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.mode = ViewMode::Browser;
+                                            cx.notify();
+                                        }))
+                                        .child("Browser (G)"),
+                                ),
+                        ),
+                )
+                // Filter tabs + search
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(FaceGroupFilter::ALL.into_iter().map(|tab| {
+                                    let active = self.expanded_face_filter == tab;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "exp-ftab-{tab:?}"
+                                        ))))
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(if active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .hover(|s| {
+                                            s.bg(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_CARD_HOVER)
+                                            })
+                                        })
+                                        .text_xs()
+                                        .text_color(if active {
+                                            rgb(0xffffff)
+                                        } else {
+                                            rgb(TEXT_SECONDARY)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.expanded_face_filter = tab;
+                                            cx.notify();
+                                        }))
+                                        .child(tab.label())
+                                })),
+                        )
+                        .child(div().w(px(260.0)).child(self.render_text_box(
+                            InputFieldId::ExpandedFaceSearch,
+                            &self.expanded_face_search,
+                            "Filter face groups by name…",
+                            false,
+                            cx,
+                        ))),
+                )
+                // Multi-column face groups grid
+                .child(if filtered_clusters.is_empty() {
+                    div()
+                        .flex_1()
+                        .min_h(px(280.0))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .text_sm()
+                        .text_color(rgb(TEXT_MUTED))
+                        .child(if self.face_db.clusters.is_empty() {
+                            "No face groups yet — click 'Scan / Refine' to detect faces across this folder."
+                        } else {
+                            "No face groups match the current filter."
+                        })
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("exp-face-groups-grid")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .content_start()
+                        .gap_3()
+                        .p_1()
+                        .children(filtered_clusters.into_iter().map(|cluster| {
+                            let cid = cluster.id;
+                            let count = cluster.face_ids.len();
+                            let pcount = self.face_db.photo_count_for_cluster(cid);
+                            let avatar = self.face_avatars.get(&cid).cloned();
+                            let is_renaming =
+                                self.active_input == Some(InputFieldId::RenameFaceCluster(cid));
+                            let label = cluster
+                                .name
+                                .clone()
+                                .unwrap_or_else(|| "Unnamed".to_string());
+                            let edit_seed = cluster.name.clone().unwrap_or_default();
+                            let ignored = cluster.ignored;
+
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "exp-grp-card-{cid}"
+                                ))))
+                                .w(px(166.0))
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(if self.filter_face_cluster == Some(cid) {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.border_color(rgb(0x4c4c57)))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "exp-grp-av-{cid}"
+                                        ))))
+                                        .size(px(108.0))
+                                        .rounded_md()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x1c1c21))
+                                        .relative()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.open_expanded_face_view(Some(cid), window, cx);
+                                        }))
+                                        .child(match avatar {
+                                            Some(av) => img(av)
+                                                .size_full()
+                                                .object_fit(ObjectFit::Cover)
+                                                .into_any_element(),
+                                            None => div()
+                                                .size_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_sm()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(format!("{count}"))
+                                                .into_any_element(),
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(px(4.0))
+                                                .right(px(4.0))
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_full()
+                                                .bg(rgba(0x141418dc))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xffffff))
+                                                .child(format!("{count}")),
+                                        ),
+                                )
+                                .child(if is_renaming {
+                                    div()
+                                        .w_full()
+                                        .px_1p5()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_INPUT))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(self.face_rename_buf.display_with_caret(true))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "exp-grp-name-{cid}"
+                                        ))))
+                                        .w_full()
+                                        .flex()
+                                        .justify_center()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(if cluster.name.is_some() {
+                                            rgb(TEXT_PRIMARY)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .cursor_text()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.face_rename_buf.set_value(edit_seed.clone());
+                                            app.active_input =
+                                                Some(InputFieldId::RenameFaceCluster(cid));
+                                            cx.notify();
+                                        }))
+                                        .child(label)
+                                        .into_any_element()
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!("{count} face(s) · {pcount} photo(s)")),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-grp-open-{cid}"
+                                                ))))
+                                                .flex_1()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3254))
+                                                .hover(|s| s.bg(rgb(0x28416e)))
+                                                .flex()
+                                                .justify_center()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xbfdbfe))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.open_expanded_face_view(
+                                                        Some(cid),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("Inspect"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-grp-flt-{cid}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_SURFACE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.filter_face_cluster = Some(cid);
+                                                    app.mode = ViewMode::Browser;
+                                                    app.prune_selection_to_visible(window);
+                                                    cx.notify();
+                                                }))
+                                                .child("Filter"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-grp-ign-{cid}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_SURFACE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.face_db.set_ignored(cid, !ignored);
+                                                    if !ignored
+                                                        && app.filter_face_cluster == Some(cid)
+                                                    {
+                                                        app.filter_face_cluster = None;
+                                                    }
+                                                    if let Some(d) = &app.current_dir {
+                                                        let _ = app.face_db.save(d);
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child(if ignored { "Show" } else { "Hide" }),
+                                        ),
+                                )
+                        }))
+                        .into_any_element()
+                })
+                .into_any_element()
+        };
+
+        div()
+            .id("faces-center-view")
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .bg(rgb(BG_CANVAS))
+            .p_4()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(body)
+    }
+
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(24.0))
@@ -22458,12 +26354,444 @@ impl PhotoApp {
                     .child("Space: Loupe  C: Compare  D: Edit  0-5: Stars  6-9: Color  X: Trash  Cmd+Z: Undo  ?: Shortcuts"),
             )
     }
+    fn render_quick_template_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_quick_template_modal {
+            return None;
+        }
+        let sel_count = self.selected_indices.len();
+        let filtered = self.filtered_quick_template_indices();
+        let cursor = if filtered.is_empty() {
+            0
+        } else {
+            self.quick_template_cursor.min(filtered.len() - 1)
+        };
+
+        Some(
+            div()
+                .id("quick-tpl-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x09090bc0))
+                .flex()
+                .items_start()
+                .justify_center()
+                .pt(px(96.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.close_quick_template_modal(cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .id("quick-tpl-modal")
+                        .w(px(560.0))
+                        .max_h(px(540.0))
+                        .rounded_lg()
+                        .bg(rgb(BG_SIDEBAR))
+                        .border_1()
+                        .border_color(rgb(ACCENT_BLUE))
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child("Quick-Apply Metadata Template"),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3254))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(format!("{sel_count} selected")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-qtpl-manage")
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.close_quick_template_modal(cx);
+                                                    app.active_drawer = ActiveDrawer::Templates;
+                                                    cx.notify();
+                                                }))
+                                                .child("Manage & Assign ⌃1–9…"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-qtpl-close")
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.close_quick_template_modal(cx);
+                                                }))
+                                                .child("Esc"),
+                                        ),
+                                ),
+                        )
+                        .child(self.render_text_box(
+                            InputFieldId::QuickTemplateFilter,
+                            &self.quick_template_query,
+                            "Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…",
+                            false,
+                            cx,
+                        ))
+                        .child(if filtered.is_empty() {
+                            div()
+                                .py_6()
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("No matching metadata templates.")
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("quick-tpl-list")
+                                .max_h(px(370.0))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(filtered.into_iter().enumerate().map(|(pos, tpl_idx)| {
+                                    let tpl = &self.templates[tpl_idx];
+                                    let is_cur = pos == cursor;
+                                    let slot = tpl.shortcut_slot;
+                                    let assigning = self.assigning_template_shortcut == Some(tpl_idx);
+                                    let preview = if !tpl.headline.trim().is_empty() {
+                                        self.resolve_preview_for_primary(&tpl.headline)
+                                    } else if !tpl.description.trim().is_empty() {
+                                        self.resolve_preview_for_primary(&tpl.description)
+                                    } else if !tpl.keywords.is_empty() {
+                                        tpl.keywords.join(", ")
+                                    } else {
+                                        "Metadata fields".to_string()
+                                    };
+
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "qtpl-row-{tpl_idx}"
+                                                ))))
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(if is_cur {
+                                                    rgb(0x23344f)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_cur {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .hover(|s| s.bg(rgb(0x283c5c)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.close_quick_template_modal(cx);
+                                                    app.apply_template_to_selection(tpl_idx, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(1.5))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .child(tpl.name.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(10.5))
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .child(preview),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "qtpl-hk-{tpl_idx}"
+                                                                    )),
+                                                                ))
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(if slot.is_some() {
+                                                                    rgb(0x1f3254)
+                                                                } else {
+                                                                    rgb(BG_SURFACE)
+                                                                })
+                                                                .border_1()
+                                                                .border_color(if slot.is_some() || assigning {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(BORDER_SUBTLE)
+                                                                })
+                                                                .hover(|s| s.bg(rgb(0x28416e)))
+                                                                .text_size(px(10.0))
+                                                                .text_color(if slot.is_some() {
+                                                                    rgb(0x93c5fd)
+                                                                } else {
+                                                                    rgb(TEXT_MUTED)
+                                                                })
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip(
+                                                                    "Assign Control + 1..9 shortcut",
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        app.assigning_template_shortcut =
+                                                                            if app.assigning_template_shortcut
+                                                                                == Some(tpl_idx)
+                                                                            {
+                                                                                None
+                                                                            } else {
+                                                                                Some(tpl_idx)
+                                                                            };
+                                                                        cx.notify();
+                                                                    },
+                                                                ))
+                                                                .child(match slot {
+                                                                    Some(s) => format!("⌃{s}"),
+                                                                    None => "+ ⌃#".to_string(),
+                                                                }),
+                                                        )
+                                                        .when(is_cur, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(0x93c5fd))
+                                                                    .child("↵"),
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                        .when(assigning, |col| {
+                                            col.child(
+                                                div()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x182030))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .flex()
+                                                    .items_center()
+                                                    .flex_wrap()
+                                                    .gap(px(3.0))
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                SharedString::from(format!(
+                                                                    "qtpl-slot-{tpl_idx}-none"
+                                                                )),
+                                                            ))
+                                                            .px_1p5()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .bg(if slot.is_none() {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(BG_CARD)
+                                                            })
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    assign_template_shortcut(
+                                                                        &mut app.templates,
+                                                                        tpl_idx,
+                                                                        None,
+                                                                    );
+                                                                    save_templates(&app.templates);
+                                                                    app.assigning_template_shortcut =
+                                                                        None;
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child("None"),
+                                                    )
+                                                    .children((1u8..=9).map(|s| {
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                SharedString::from(format!(
+                                                                    "qtpl-slot-{tpl_idx}-{s}"
+                                                                )),
+                                                            ))
+                                                            .px_1p5()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .bg(if slot == Some(s) {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(BG_CARD)
+                                                            })
+                                                            .hover(|st| st.bg(rgb(ACCENT_BLUE)))
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    let tname = app
+                                                                        .templates
+                                                                        .get(tpl_idx)
+                                                                        .map(|t| t.name.clone())
+                                                                        .unwrap_or_default();
+                                                                    assign_template_shortcut(
+                                                                        &mut app.templates,
+                                                                        tpl_idx,
+                                                                        Some(s),
+                                                                    );
+                                                                    save_templates(&app.templates);
+                                                                    app.assigning_template_shortcut =
+                                                                        None;
+                                                                    app.status_message = format!(
+                                                                        "Assigned ⌃{s} to template '{tname}'"
+                                                                    );
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(format!("⌃{s}"))
+                                                    })),
+                                            )
+                                        })
+                                }))
+                                .into_any_element()
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .text_size(px(10.0))
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("↑/↓ select • Enter apply • ⌃1–9 instant apply assigned slot")
+                                .child("Click any + ⌃# pill to bind a shortcut"),
+                        ),
+                ),
+        )
+    }
+
+    fn edr_overlay_blocked(&self) -> bool {
+        self.show_shortcuts_help
+            || self.show_raw_metadata_modal
+            || self.show_quick_template_modal
+            || self.toolbar_popover != ToolbarPopover::None
+            || self.context_menu.is_some()
+            || self.zoom_level > 1.05
+            || self.show_before
+    }
+
+    fn active_edit_edr_linear(&self) -> Option<Arc<LinearImage>> {
+        if self.mode != ViewMode::Edit
+            || self.edr_overlay_blocked()
+            || self.show_crop_panel
+            || self.show_before_split
+            || self.show_clipping_overlay
+            || self.hdr_visualize_headroom
+            || self.show_mask_overlay
+            || self.brush_painting
+            || self.selected_layer_id.is_some()
+        {
+            return None;
+        }
+        self.rendered_hdr_linear.clone()
+    }
+
+    fn active_loupe_edr_linear(&self, path: &PathBuf) -> Option<Arc<LinearImage>> {
+        if self.mode != ViewMode::Loupe
+            || self.edr_overlay_blocked()
+            || self.show_face_boxes
+            || self.manual_face_draw_mode
+        {
+            return None;
+        }
+        self.hdr_preview_cache.get(path).cloned()
+    }
 }
 
 impl Render for PhotoApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
+        }
+        // Immediately hide the native macOS EDR Metal layer whenever we are not actively
+        // presenting an HDR image in Edit or Loupe (so Browser/Modals/Popovers are never covered).
+        if let Some(ref host) = self.edr_host {
+            let keep_edr = match self.mode {
+                ViewMode::Edit => self.active_edit_edr_linear().is_some(),
+                ViewMode::Loupe => self
+                    .primary_index
+                    .and_then(|i| self.photos.get(i))
+                    .and_then(|e| self.active_loupe_edr_linear(&e.path))
+                    .is_some(),
+                _ => false,
+            };
+            if !keep_edr {
+                host.set_hidden(true);
+            }
         }
         div()
             .id("root-app")
@@ -22635,6 +26963,10 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::ViewCompare, window, cx| {
                 app.open_in_compare(window, cx);
             }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewFaces, window, cx| {
+                let initial = app.filter_face_cluster;
+                app.open_expanded_face_view(initial, window, cx);
+            }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewEdit, window, cx| {
                 if let Some(idx) = app
                     .primary_index
@@ -22759,6 +27091,9 @@ impl Render for PhotoApp {
                 };
                 cx.notify();
             }))
+            .on_action(cx.listener(|app, _: &menu_actions::QuickApplyTemplate, _, cx| {
+                app.open_quick_template_modal(cx);
+            }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleTemplates, _, cx| {
                 app.active_drawer = if app.active_drawer == ActiveDrawer::Templates {
                     ActiveDrawer::None
@@ -22772,6 +27107,14 @@ impl Render for PhotoApp {
                     ActiveDrawer::None
                 } else {
                     ActiveDrawer::Keywords
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTeams, _, cx| {
+                app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
+                    ActiveDrawer::None
+                } else {
+                    ActiveDrawer::Teams
                 };
                 cx.notify();
             }))
@@ -22789,6 +27132,17 @@ impl Render for PhotoApp {
                 app.show_face_bar = true;
                 app.scan_faces_in_folder(window, cx);
             }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ToggleExpandedFaces, window, cx| {
+                    if app.mode == ViewMode::Faces {
+                        app.mode = ViewMode::Browser;
+                        cx.notify();
+                    } else {
+                        let initial = app.filter_face_cluster;
+                        app.open_expanded_face_view(initial, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|app, _: &menu_actions::ApplyFaces, _, cx| {
                 app.apply_named_faces_to_metadata(cx);
             }))
@@ -23027,17 +27381,26 @@ impl Render for PhotoApp {
                         ViewMode::Loupe => self.render_loupe_center(cx).into_any_element(),
                         ViewMode::Caption => self.render_caption_center(cx).into_any_element(),
                         ViewMode::Compare => self.render_compare_center(cx).into_any_element(),
+                        ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
                         ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
                     })
                     .children(self.render_drawer(cx))
-                    .when(self.show_inspector && self.mode != ViewMode::Caption, |row| {
-                        row.child(match self.mode {
-                            ViewMode::Edit => self.render_edit_inspector(cx).into_any_element(),
-                            ViewMode::Browser | ViewMode::Loupe | ViewMode::Compare | ViewMode::Caption => {
-                                self.render_metadata_inspector(cx).into_any_element()
-                            }
-                        })
-                    }),
+                    .when(
+                        self.show_inspector
+                            && !matches!(self.mode, ViewMode::Caption | ViewMode::Faces),
+                        |row| {
+                            row.child(match self.mode {
+                                ViewMode::Edit => self.render_edit_inspector(cx).into_any_element(),
+                                ViewMode::Browser
+                                | ViewMode::Loupe
+                                | ViewMode::Compare
+                                | ViewMode::Caption
+                                | ViewMode::Faces => {
+                                    self.render_metadata_inspector(cx).into_any_element()
+                                }
+                            })
+                        },
+                    ),
             )
             .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
                 col.child(self.render_status_bar(cx))
@@ -23046,6 +27409,7 @@ impl Render for PhotoApp {
             .children(self.render_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
+            .children(self.render_quick_template_modal(cx))
     }
 }
 

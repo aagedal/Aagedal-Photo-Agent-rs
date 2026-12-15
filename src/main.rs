@@ -4,11 +4,13 @@ mod edits;
 mod export;
 mod faces;
 mod ingest;
+mod macos_edr;
 mod metadata;
 mod metadata_tools;
 mod rename;
 mod shortcuts;
 mod similarity;
+mod teams;
 mod templates;
 mod trash;
 mod ui;
@@ -57,6 +59,7 @@ pub mod menu_actions {
             ViewLoupe,
             ViewCaption,
             ViewCompare,
+            ViewFaces,
             ViewEdit,
             ToggleSidebar,
             ToggleInspector,
@@ -88,10 +91,13 @@ pub mod menu_actions {
             FixNextMetadataIssue,
             ToggleVariables,
             ToggleTemplates,
+            QuickApplyTemplate,
             ToggleKeywords,
+            ToggleTeams,
             ToggleMetadataTools,
             ScanFaces,
             ApplyFaces,
+            ToggleExpandedFaces,
             ShowShortcuts,
             MinimizeWindow,
             ZoomWindow,
@@ -147,6 +153,7 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Loupe Preview", ViewLoupe),
             MenuItem::action("Caption Workspace", ViewCaption),
             MenuItem::action("Side-by-Side Compare", ViewCompare),
+            MenuItem::action("Face Groups View", ViewFaces),
             MenuItem::action("Edit / Develop", ViewEdit),
             MenuItem::separator(),
             MenuItem::action("Toggle Left Sidebar", ToggleSidebar),
@@ -186,11 +193,14 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Jump to Next Missing Field", FixNextMetadataIssue),
             MenuItem::separator(),
             MenuItem::action("Variables { }...", ToggleVariables),
+            MenuItem::action("Quick-Apply Metadata Template (⌘T)...", QuickApplyTemplate),
             MenuItem::action("Metadata Templates...", ToggleTemplates),
             MenuItem::action("Structured Keywords & IPTC Topics...", ToggleKeywords),
+            MenuItem::action("Team Manager & Rosters...", ToggleTeams),
             MenuItem::action("Batch Find & Replace / Shift Time...", ToggleMetadataTools),
             MenuItem::separator(),
             MenuItem::action("Scan Faces in Folder", ScanFaces),
+            MenuItem::action("Expanded Face Group View...", ToggleExpandedFaces),
             MenuItem::action("Apply Named Faces (L→R)", ApplyFaces),
         ]),
         Menu::new("Delivery").items([

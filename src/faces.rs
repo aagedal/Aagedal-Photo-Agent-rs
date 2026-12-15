@@ -39,6 +39,8 @@ pub struct FaceCluster {
     pub name: Option<String>,
     pub face_ids: Vec<u64>,
     pub ignored: bool,
+    #[serde(default)]
+    pub representative_face_id: Option<u64>,
 }
 
 /// Folder-local face database persisted in `<folder>/.face_data/faces.json`.
@@ -140,6 +142,7 @@ impl FaceDatabase {
                 name: trimmed_name.map(str::to_string),
                 face_ids: vec![next_face_id],
                 ignored: false,
+                representative_face_id: None,
             });
             cid
         };
@@ -163,28 +166,132 @@ impl FaceDatabase {
         let det = self.detections.remove(pos);
         if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == det.cluster_id) {
             cluster.face_ids.retain(|&id| id != face_id);
+            if cluster.representative_face_id == Some(face_id) {
+                cluster.representative_face_id = None;
+            }
         }
         self.clusters.retain(|c| !c.face_ids.is_empty());
         true
     }
 
+    /// Delete multiple detections at once and prune any emptied clusters.
+    pub fn delete_detections(&mut self, face_ids: &[u64]) -> usize {
+        let mut removed = 0;
+        for &fid in face_ids {
+            if self.delete_detection(fid) {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Delete an entire face cluster and all of its detections.
+    pub fn delete_cluster(&mut self, cluster_id: u64) -> bool {
+        let before = self.clusters.len();
+        self.clusters.retain(|c| c.id != cluster_id);
+        if self.clusters.len() == before {
+            return false;
+        }
+        self.detections.retain(|d| d.cluster_id != cluster_id);
+        true
+    }
+
+    /// Pin a specific detection as the key representative avatar for `cluster_id`.
+    pub fn set_representative_face(&mut self, cluster_id: u64, face_id: u64) -> bool {
+        if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == cluster_id)
+            && cluster.face_ids.contains(&face_id)
+        {
+            cluster.representative_face_id = Some(face_id);
+            return true;
+        }
+        false
+    }
+
     /// Split a misclustered detection out into a brand-new unnamed cluster.
     pub fn split_detection_to_new_cluster(&mut self, face_id: u64) -> Option<u64> {
-        let det_idx = self.detections.iter().position(|d| d.id == face_id)?;
-        let old_cid = self.detections[det_idx].cluster_id;
-        let new_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-        if let Some(old) = self.clusters.iter_mut().find(|c| c.id == old_cid) {
-            old.face_ids.retain(|&id| id != face_id);
+        self.split_detections_to_new_cluster(&[face_id])
+    }
+
+    /// Split one or more selected detections into a single new unnamed cluster.
+    pub fn split_detections_to_new_cluster(&mut self, face_ids: &[u64]) -> Option<u64> {
+        let valid_ids: Vec<u64> = face_ids
+            .iter()
+            .copied()
+            .filter(|fid| self.detections.iter().any(|d| d.id == *fid))
+            .collect();
+        if valid_ids.is_empty() {
+            return None;
         }
-        self.detections[det_idx].cluster_id = new_cid;
+        let valid_set: HashSet<u64> = valid_ids.iter().copied().collect();
+        let new_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+
+        for cluster in &mut self.clusters {
+            cluster.face_ids.retain(|id| !valid_set.contains(id));
+            if let Some(rep) = cluster.representative_face_id
+                && valid_set.contains(&rep)
+            {
+                cluster.representative_face_id = None;
+            }
+        }
+        for det in &mut self.detections {
+            if valid_set.contains(&det.id) {
+                det.cluster_id = new_cid;
+            }
+        }
+        let mut deduped = Vec::new();
+        for fid in valid_ids {
+            if !deduped.contains(&fid) {
+                deduped.push(fid);
+            }
+        }
         self.clusters.push(FaceCluster {
             id: new_cid,
             name: None,
-            face_ids: vec![face_id],
+            face_ids: deduped,
             ignored: false,
+            representative_face_id: None,
         });
         self.clusters.retain(|c| !c.face_ids.is_empty());
         Some(new_cid)
+    }
+
+    /// Move one or more detections into an existing `target_cluster_id`.
+    /// Returns the number of detections moved.
+    pub fn move_detections_to_cluster(&mut self, face_ids: &[u64], target_cluster_id: u64) -> usize {
+        if !self.clusters.iter().any(|c| c.id == target_cluster_id) {
+            return 0;
+        }
+        let move_set: HashSet<u64> = face_ids.iter().copied().collect();
+        let mut moved_ids = Vec::new();
+
+        for det in &mut self.detections {
+            if move_set.contains(&det.id) && det.cluster_id != target_cluster_id {
+                det.cluster_id = target_cluster_id;
+                moved_ids.push(det.id);
+            }
+        }
+        if moved_ids.is_empty() {
+            return 0;
+        }
+        let moved_set: HashSet<u64> = moved_ids.iter().copied().collect();
+        for cluster in &mut self.clusters {
+            if cluster.id == target_cluster_id {
+                for &fid in &moved_ids {
+                    if !cluster.face_ids.contains(&fid) {
+                        cluster.face_ids.push(fid);
+                    }
+                }
+            } else {
+                cluster.face_ids.retain(|id| !moved_set.contains(id));
+                if let Some(rep) = cluster.representative_face_id
+                    && moved_set.contains(&rep)
+                {
+                    cluster.representative_face_id = None;
+                }
+            }
+        }
+        self.clusters.retain(|c| !c.face_ids.is_empty());
+        moved_ids.len()
     }
 
     /// Update stored `photo_name` keys after a Batch Rename so face boxes stay attached.
@@ -274,7 +381,39 @@ impl FaceDatabase {
             .collect()
     }
 
+    /// Return all detections belonging to `cluster_id`, ordered by photo name then left-to-right.
+    pub fn detections_for_cluster(&self, cluster_id: u64) -> Vec<&FaceDetection> {
+        let mut out: Vec<&FaceDetection> = self
+            .detections
+            .iter()
+            .filter(|d| d.cluster_id == cluster_id)
+            .collect();
+        out.sort_by(|a, b| {
+            a.photo_name
+                .cmp(&b.photo_name)
+                .then_with(|| a.bbox.center_x().total_cmp(&b.bbox.center_x()))
+        });
+        out
+    }
+
+    /// Count distinct photos containing at least one face from `cluster_id`.
+    pub fn photo_count_for_cluster(&self, cluster_id: u64) -> usize {
+        self.photos_for_cluster(cluster_id).len()
+    }
+
     pub fn representative_detection(&self, cluster_id: u64) -> Option<&FaceDetection> {
+        if let Some(rep_id) = self
+            .clusters
+            .iter()
+            .find(|c| c.id == cluster_id)
+            .and_then(|c| c.representative_face_id)
+            && let Some(det) = self
+                .detections
+                .iter()
+                .find(|d| d.id == rep_id && d.cluster_id == cluster_id)
+        {
+            return Some(det);
+        }
         self.detections
             .iter()
             .filter(|d| d.cluster_id == cluster_id)
@@ -360,6 +499,7 @@ impl FaceDatabase {
                     name: matched_name,
                     face_ids: vec![face_id],
                     ignored: false,
+                    representative_face_id: None,
                 });
                 centroids.push((cid, embedding.clone()));
                 cid
@@ -387,13 +527,380 @@ impl FaceDatabase {
     }
 }
 
-/// Pure-Rust cross-platform face detector + visual descriptor extractor.
+/// Cross-platform face detector + visual descriptor extractor.
 ///
-/// Works on both macOS and Linux with zero native runtime dependencies.
-/// Designed so an optional ONNX (`ort` + YuNet/AuraFace) backend can replace
-/// `detect_faces_in_image` with identical output types.
+/// - On **macOS**, uses Apple's native Neural Engine **Vision** framework
+///   (`VNDetectFaceRectanglesRequest`) for high-precision face detection with
+///   near-zero false positives on walls, wood, hands, or backgrounds.
+/// - On **Linux / other platforms** (or if Vision is unavailable), falls back to
+///   a hardened pure-Rust structural face detector.
 pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)> {
-    let small = img.thumbnail(320, 320).to_rgb8();
+    let work = if img.width().max(img.height()) > 1280 {
+        img.thumbnail(1280, 1280)
+    } else {
+        img.clone()
+    };
+    let (w, h) = work.dimensions();
+    if w < 24 || h < 24 {
+        return Vec::new();
+    }
+
+    let raw_boxes: Vec<(FaceBox, f32)> = {
+        #[cfg(target_os = "macos")]
+        {
+            match apple_vision::detect_faces_vision(&work) {
+                Some(boxes) => boxes,
+                None => detect_faces_heuristic(&work),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            detect_faces_heuristic(&work)
+        }
+    };
+
+    if raw_boxes.is_empty() {
+        return Vec::new();
+    }
+
+    let filtered = nms_face_boxes(raw_boxes, 0.45);
+    let rgb = work.to_rgb8();
+    let mut results: Vec<(FaceBox, f32, Vec<f32>)> = filtered
+        .into_iter()
+        .take(24)
+        .map(|(bbox, conf)| {
+            let emb = extract_face_embedding(&rgb, bbox);
+            (bbox, conf, emb)
+        })
+        .collect();
+    results.sort_by(|a, b| b.1.total_cmp(&a.1));
+    results
+}
+
+fn box_iou(a: FaceBox, b: FaceBox) -> f32 {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    let inter = (x1 - x0).max(0.0) * (y1 - y0).max(0.0);
+    if inter <= 0.0 {
+        return 0.0;
+    }
+    let union = (a.w * a.h + b.w * b.h - inter).max(1e-6);
+    inter / union
+}
+
+fn nms_face_boxes(mut boxes: Vec<(FaceBox, f32)>, iou_thresh: f32) -> Vec<(FaceBox, f32)> {
+    boxes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut kept: Vec<(FaceBox, f32)> = Vec::with_capacity(boxes.len());
+    for cand in boxes {
+        if kept.iter().all(|(k, _)| box_iou(*k, cand.0) <= iou_thresh) {
+            kept.push(cand);
+        }
+    }
+    kept
+}
+
+#[cfg(target_os = "macos")]
+mod apple_vision {
+    use super::FaceBox;
+    use image::DynamicImage;
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr;
+
+    type Id = *mut c_void;
+    type Sel = *mut c_void;
+    type Class = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "objc", kind = "dylib")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> Class;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+        fn objc_msgSend();
+        #[cfg(target_arch = "x86_64")]
+        fn objc_msgSend_stret();
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+        fn CGColorSpaceRelease(space: *mut c_void);
+        fn CGDataProviderCreateWithData(
+            info: *mut c_void,
+            data: *const u8,
+            size: usize,
+            release_data: *const c_void,
+        ) -> *mut c_void;
+        fn CGDataProviderRelease(provider: *mut c_void);
+        fn CGImageCreate(
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bits_per_pixel: usize,
+            bytes_per_row: usize,
+            space: *mut c_void,
+            bitmap_info: u32,
+            provider: *mut c_void,
+            decode: *const f64,
+            should_interpolate: bool,
+            intent: i32,
+        ) -> *mut c_void;
+        fn CGImageRelease(image: *mut c_void);
+    }
+
+    // Force-link Vision & Foundation so VNDetectFaceRectanglesRequest is registered at runtime.
+    #[link(name = "Vision", kind = "framework")]
+    #[link(name = "Foundation", kind = "framework")]
+    unsafe extern "C" {}
+
+    #[inline]
+    unsafe fn sel(name: &CStr) -> Sel {
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    #[inline]
+    unsafe fn msg_id(obj: Id, s: Sel) -> Id {
+        let f: unsafe extern "C" fn(Id, Sel) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+
+    #[inline]
+    unsafe fn msg_void(obj: Id, s: Sel) {
+        let f: unsafe extern "C" fn(Id, Sel) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+
+    #[inline]
+    unsafe fn msg_usize(obj: Id, s: Sel) -> usize {
+        let f: unsafe extern "C" fn(Id, Sel) -> usize =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+
+    #[inline]
+    unsafe fn msg_f32(obj: Id, s: Sel) -> f32 {
+        let f: unsafe extern "C" fn(Id, Sel) -> f32 =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+
+    #[inline]
+    unsafe fn msg_cgrect(obj: Id, s: Sel) -> CGRect {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let f: unsafe extern "C" fn(Id, Sel) -> CGRect =
+                unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+            unsafe { f(obj, s) }
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: 0.0,
+                    height: 0.0,
+                },
+            };
+            let f: unsafe extern "C" fn(*mut CGRect, Id, Sel) =
+                unsafe { std::mem::transmute(objc_msgSend_stret as *const ()) };
+            unsafe { f(&mut rect, obj, s) };
+            rect
+        }
+    }
+
+    /// Detect human faces using Apple Vision (`VNDetectFaceRectanglesRequest`).
+    /// Returns `Some(faces)` on success (including `Some(vec![])` when no faces exist),
+    /// or `None` only if Vision failed to initialize or execute.
+    pub fn detect_faces_vision(img: &DynamicImage) -> Option<Vec<(FaceBox, f32)>> {
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        if w < 16 || h < 16 {
+            return Some(Vec::new());
+        }
+        let bytes = rgba.as_raw();
+
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let result = (|| -> Option<Vec<(FaceBox, f32)>> {
+                let req_cls = objc_getClass(c"VNDetectFaceRectanglesRequest".as_ptr());
+                let handler_cls = objc_getClass(c"VNImageRequestHandler".as_ptr());
+                let array_cls = objc_getClass(c"NSArray".as_ptr());
+                let dict_cls = objc_getClass(c"NSDictionary".as_ptr());
+                if req_cls.is_null()
+                    || handler_cls.is_null()
+                    || array_cls.is_null()
+                    || dict_cls.is_null()
+                {
+                    return None;
+                }
+
+                let color_space = CGColorSpaceCreateDeviceRGB();
+                if color_space.is_null() {
+                    return None;
+                }
+                let provider = CGDataProviderCreateWithData(
+                    ptr::null_mut(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    ptr::null(),
+                );
+                if provider.is_null() {
+                    CGColorSpaceRelease(color_space);
+                    return None;
+                }
+                // kCGImageAlphaNoneSkipLast (5) | kCGBitmapByteOrderDefault (0)
+                let cg_image = CGImageCreate(
+                    w as usize,
+                    h as usize,
+                    8,
+                    32,
+                    (w as usize) * 4,
+                    color_space,
+                    5,
+                    provider,
+                    ptr::null(),
+                    false,
+                    0,
+                );
+                CGDataProviderRelease(provider);
+                CGColorSpaceRelease(color_space);
+                if cg_image.is_null() {
+                    return None;
+                }
+
+                let sel_alloc = sel(c"alloc");
+                let sel_init = sel(c"init");
+                let sel_release = sel(c"release");
+
+                // request = [[VNDetectFaceRectanglesRequest alloc] init]
+                let request = msg_id(msg_id(req_cls, sel_alloc), sel_init);
+                if request.is_null() {
+                    CGImageRelease(cg_image);
+                    return None;
+                }
+
+                // options = [NSDictionary dictionary]
+                let options = msg_id(dict_cls, sel(c"dictionary"));
+
+                // handler = [[VNImageRequestHandler alloc] initWithCGImage:cg_image options:options]
+                let handler_alloc = msg_id(handler_cls, sel_alloc);
+                let init_cg: unsafe extern "C" fn(Id, Sel, *mut c_void, Id) -> Id =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let handler = init_cg(
+                    handler_alloc,
+                    sel(c"initWithCGImage:options:"),
+                    cg_image,
+                    options,
+                );
+                if handler.is_null() {
+                    msg_void(request, sel_release);
+                    CGImageRelease(cg_image);
+                    return None;
+                }
+
+                // req_array = [NSArray arrayWithObject:request]
+                let array_with_obj: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let req_array = array_with_obj(array_cls, sel(c"arrayWithObject:"), request);
+
+                // ok = [handler performRequests:req_array error:&err]
+                let mut err: Id = ptr::null_mut();
+                let perform_fn: unsafe extern "C" fn(Id, Sel, Id, *mut Id) -> bool =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let ok = perform_fn(handler, sel(c"performRequests:error:"), req_array, &mut err);
+
+                let mut out = Vec::new();
+                if ok {
+                    let results = msg_id(request, sel(c"results"));
+                    if !results.is_null() {
+                        let count = msg_usize(results, sel(c"count"));
+                        let obj_at: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+                            std::mem::transmute(objc_msgSend as *const ());
+                        let sel_obj_at = sel(c"objectAtIndex:");
+                        let sel_bbox = sel(c"boundingBox");
+                        let sel_conf = sel(c"confidence");
+
+                        for i in 0..count {
+                            let obs = obj_at(results, sel_obj_at, i);
+                            if obs.is_null() {
+                                continue;
+                            }
+                            let conf = msg_f32(obs, sel_conf);
+                            if conf < 0.55 {
+                                continue;
+                            }
+                            let rect = msg_cgrect(obs, sel_bbox);
+                            let rw = rect.size.width as f32;
+                            let rh = rect.size.height as f32;
+                            if rw < 0.015 || rh < 0.015 {
+                                continue;
+                            }
+                            // Vision uses bottom-left normalized coordinates; convert to top-left
+                            let rx = rect.origin.x as f32;
+                            let ry = 1.0 - (rect.origin.y as f32 + rh);
+
+                            // Slight portrait padding around the tight Vision face box
+                            let pad_x = rw * 0.12;
+                            let pad_top = rh * 0.20;
+                            let pad_bot = rh * 0.10;
+                            let x0 = (rx - pad_x).clamp(0.0, 0.96);
+                            let y0 = (ry - pad_top).clamp(0.0, 0.96);
+                            let x1 = (rx + rw + pad_x).clamp(x0 + 0.02, 1.0);
+                            let y1 = (ry + rh + pad_bot).clamp(y0 + 0.02, 1.0);
+
+                            out.push((
+                                FaceBox {
+                                    x: x0,
+                                    y: y0,
+                                    w: x1 - x0,
+                                    h: y1 - y0,
+                                },
+                                conf.clamp(0.1, 0.99),
+                            ));
+                        }
+                    }
+                }
+
+                msg_void(handler, sel_release);
+                msg_void(request, sel_release);
+                CGImageRelease(cg_image);
+
+                if ok { Some(out) } else { None }
+            })();
+            objc_autoreleasePoolPop(pool);
+            result
+        }
+    }
+}
+
+/// Hardened pure-Rust structural face detector fallback (used on Linux or if Vision fails).
+fn detect_faces_heuristic(img: &DynamicImage) -> Vec<(FaceBox, f32)> {
+    let small = img.thumbnail(360, 360).to_rgb8();
     let (w, h) = small.dimensions();
     if w < 24 || h < 24 {
         return Vec::new();
@@ -403,7 +910,7 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
     let h_us = h as usize;
     let raw = small.as_raw();
 
-    // 1. Build skin-likelihood mask in YCbCr + RGB domain
+    // 1. Tight skin-likelihood mask in YCbCr + RGB domain
     let mut mask = vec![false; w_us * h_us];
     let mut luma = vec![0.0f32; w_us * h_us];
     for y in 0..h_us {
@@ -418,16 +925,21 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
             let cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
             luma[y * w_us + x] = y_val / 255.0;
 
-            let is_skin = y_val > 45.0
-                && (77.0..=127.0).contains(&cb)
-                && (133.0..=178.0).contains(&cr)
-                && r > b
-                && (r - g).abs() < 95.0;
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let is_skin = y_val > 55.0
+                && y_val < 245.0
+                && (80.0..=125.0).contains(&cb)
+                && (135.0..=173.0).contains(&cr)
+                && r > g
+                && g > b
+                && (r - g) > 10.0
+                && (max_c - min_c) > 18.0;
             mask[y * w_us + x] = is_skin;
         }
     }
 
-    // 2. Light 3x3 majority filter to suppress single-pixel noise
+    // 2. 3x3 morphological cleanup
     let mut clean = vec![false; w_us * h_us];
     for y in 1..h_us - 1 {
         for x in 1..w_us - 1 {
@@ -443,11 +955,11 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
         }
     }
 
-    // 3. Connected components (4-connected BFS) to find candidate face blobs
+    // 3. Connected components (4-connected BFS) + facial-feature zone verification
     let mut visited = vec![false; w_us * h_us];
     let mut results = Vec::new();
-    let min_area = ((w_us * h_us) as f32 * 0.005).max(120.0) as usize;
-    let max_area = ((w_us * h_us) as f32 * 0.45) as usize;
+    let min_area = ((w_us * h_us) as f32 * 0.008).max(180.0) as usize;
+    let max_area = ((w_us * h_us) as f32 * 0.30) as usize;
     let mut queue = Vec::with_capacity(256);
 
     for start_y in 1..h_us - 1 {
@@ -497,28 +1009,31 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
 
             let bw = (max_x - min_x + 1) as f32;
             let bh = (max_y - min_y + 1) as f32;
+            if bw < 14.0 || bh < 16.0 {
+                continue;
+            }
             let aspect = bw / bh.max(1.0);
             let fill_ratio = area as f32 / (bw * bh).max(1.0);
 
-            // Faces have plausible bounding aspect ratio and density
-            if !(0.48..=1.55).contains(&aspect) || fill_ratio < 0.36 {
+            if !(0.55..=1.28).contains(&aspect) || !(0.46..=0.96).contains(&fill_ratio) {
                 continue;
             }
 
-            // Trim neck/chest if component is tall portrait blob (> 1.35x taller than wide)
             let face_h = if bh > bw * 1.35 { bw * 1.25 } else { bh };
             let fy0 = min_y;
             let fy1 = (min_y as f32 + face_h).min((h_us - 1) as f32) as usize;
 
-            // Facial structure heuristic: check horizontal symmetry & internal feature variance
-            // (distinguishes real faces from flat walls/wooden backgrounds)
-            let (symmetry, variance) =
+            let (symmetry, variance, edge_density, eye_band_contrast) =
                 facial_structure_score(&luma, w_us, min_x, fy0, max_x, fy1);
-            if variance < 0.004 || symmetry < 0.45 {
+            // Reject uniform walls/wood/arms/paper: require real eye-socket contrast, edges, and symmetry
+            if variance < 0.008
+                || symmetry < 0.56
+                || edge_density < 0.032
+                || eye_band_contrast < 0.025
+            {
                 continue;
             }
 
-            // Pad bounding box slightly for clean portrait framing
             let pad_x = bw * 0.14;
             let pad_y = face_h * 0.16;
             let x0 = ((min_x as f32 - pad_x) / w as f32).clamp(0.0, 0.95);
@@ -532,14 +1047,15 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
                 w: x1 - x0,
                 h: y1 - y0,
             };
-            let confidence = (0.45 * symmetry + 0.35 * fill_ratio + 0.20 * (variance * 25.0).min(1.0))
-                .clamp(0.1, 0.99);
-            let embedding = extract_face_embedding(&small, bbox);
-            results.push((bbox, confidence, embedding));
+            let confidence = (0.35 * symmetry
+                + 0.25 * fill_ratio
+                + 0.20 * (variance * 20.0).min(1.0)
+                + 0.20 * (eye_band_contrast * 8.0).min(1.0))
+            .clamp(0.1, 0.99);
+            results.push((bbox, confidence));
         }
     }
 
-    // Sort strongest first and keep up to 12 faces per photo
     results.sort_by(|a, b| b.1.total_cmp(&a.1));
     results.truncate(12);
     results
@@ -571,7 +1087,7 @@ fn facial_structure_score(
     y0: usize,
     x1: usize,
     y1: usize,
-) -> (f32, f32) {
+) -> (f32, f32, f32, f32) {
     let bw = x1.saturating_sub(x0).max(1);
     let bh = y1.saturating_sub(y0).max(1);
 
@@ -580,11 +1096,23 @@ fn facial_structure_score(
     let mut count = 0.0f32;
     let mut sym_diff = 0.0f32;
     let mut sym_count = 0.0f32;
+    let mut grad_sum = 0.0f32;
+    let mut grad_count = 0.0f32;
+
+    // Band luminance averages: forehead (0.08..0.25), eye sockets (0.25..0.48), cheeks (0.48..0.68)
+    let mut forehead_sum = 0.0f32;
+    let mut forehead_n = 0.0f32;
+    let mut eye_sum = 0.0f32;
+    let mut eye_n = 0.0f32;
+    let mut cheek_sum = 0.0f32;
+    let mut cheek_n = 0.0f32;
 
     for y in y0..=y1 {
         let row = y * stride;
+        let ry = (y - y0) as f32 / bh as f32;
         for x in x0..=x1 {
             let v = luma[row + x];
+            let rx = (x - x0) as f32 / bw as f32;
             sum += v;
             sum_sq += v * v;
             count += 1.0;
@@ -594,14 +1122,40 @@ fn facial_structure_score(
                 sym_diff += (v - luma[row + mirror_x]).abs();
                 sym_count += 1.0;
             }
+            if x < x1 && y < y1 {
+                let gx = (luma[row + x + 1] - v).abs();
+                let gy = (luma[row + stride + x] - v).abs();
+                grad_sum += gx + gy;
+                grad_count += 1.0;
+            }
+            // Central 70% horizontally avoids background bleed along edges
+            if (0.15..=0.85).contains(&rx) {
+                if (0.08..0.25).contains(&ry) {
+                    forehead_sum += v;
+                    forehead_n += 1.0;
+                } else if (0.25..0.48).contains(&ry) {
+                    eye_sum += v;
+                    eye_n += 1.0;
+                } else if (0.48..0.68).contains(&ry) {
+                    cheek_sum += v;
+                    cheek_n += 1.0;
+                }
+            }
         }
     }
 
     let mean = sum / count.max(1.0);
     let variance = (sum_sq / count.max(1.0) - mean * mean).max(0.0);
     let symmetry = (1.0 - (sym_diff / sym_count.max(1.0)) * 2.0).clamp(0.0, 1.0);
-    let _ = bh;
-    (symmetry, variance)
+    let edge_density = grad_sum / grad_count.max(1.0);
+
+    let forehead_mean = forehead_sum / forehead_n.max(1.0);
+    let eye_mean = eye_sum / eye_n.max(1.0);
+    let cheek_mean = cheek_sum / cheek_n.max(1.0);
+    // Real faces have darker eye sockets relative to forehead/cheeks
+    let eye_band_contrast = ((forehead_mean.max(cheek_mean)) - eye_mean).max(0.0);
+
+    (symmetry, variance, edge_density, eye_band_contrast)
 }
 
 /// Extract a 64-dimensional L2-normalized spatial appearance descriptor from a face crop
@@ -829,5 +1383,71 @@ mod tests {
         // Delete the first detection
         assert!(db.delete_detection(db.detections[0].id));
         assert_eq!(db.named_persons_left_to_right("img01.jpg"), vec!["Bob"]);
+    }
+
+    #[test]
+    fn expanded_group_key_face_move_batch_split_and_delete_cluster_work() {
+        let mut db = FaceDatabase::default();
+        let b = FaceBox {
+            x: 0.2,
+            y: 0.2,
+            w: 0.2,
+            h: 0.2,
+        };
+        let cid_a = db.add_manual_face("p1.jpg".into(), b, Some("Alice"));
+        db.add_manual_face("p2.jpg".into(), b, Some("Alice"));
+        db.add_manual_face("p3.jpg".into(), b, Some("Alice"));
+        let cid_b = db.add_manual_face("p4.jpg".into(), b, Some("Bob"));
+
+        assert_eq!(db.photo_count_for_cluster(cid_a), 3);
+        let dets_a: Vec<u64> = db.detections_for_cluster(cid_a).iter().map(|d| d.id).collect();
+        assert_eq!(dets_a.len(), 3);
+
+        // Pin key representative face
+        assert!(db.set_representative_face(cid_a, dets_a[1]));
+        assert_eq!(db.representative_detection(cid_a).map(|d| d.id), Some(dets_a[1]));
+
+        // Move pinned face to Bob's cluster — Alice's pin clears, Bob gets the detection
+        let moved = db.move_detections_to_cluster(&[dets_a[1]], cid_b);
+        assert_eq!(moved, 1);
+        assert_eq!(db.detections_for_cluster(cid_a).len(), 2);
+        assert_eq!(db.detections_for_cluster(cid_b).len(), 2);
+        assert_eq!(
+            db.clusters.iter().find(|c| c.id == cid_a).unwrap().representative_face_id,
+            None
+        );
+
+        // Batch split remaining 2 faces of Alice into a new unnamed cluster (pruning empty cid_a)
+        let new_cid = db
+            .split_detections_to_new_cluster(&[dets_a[0], dets_a[2]])
+            .expect("batch split succeeds");
+        assert!(db.clusters.iter().all(|c| c.id != cid_a));
+        assert_eq!(db.detections_for_cluster(new_cid).len(), 2);
+
+        // Delete entire cluster
+        assert!(db.delete_cluster(new_cid));
+        assert!(db.detections_for_cluster(new_cid).is_empty());
+        assert_eq!(db.detections.len(), 2);
+    }
+
+    #[test]
+    fn rejects_skin_colored_walls_and_uniform_wood_backgrounds() {
+        // Warm beige/wooden gradient that previously triggered naive skin-blob false positives
+        let mut buf = image::RgbImage::new(320, 240);
+        for y in 0..240 {
+            for x in 0..320 {
+                let r = (195 + ((x + y) % 12)) as u8;
+                let g = (145 + ((x / 4) % 10)) as u8;
+                let b = (110 + ((y / 4) % 8)) as u8;
+                buf.put_pixel(x, y, image::Rgb([r, g, b]));
+            }
+        }
+        let img = DynamicImage::ImageRgb8(buf);
+        let faces = detect_faces_in_image(&img);
+        assert!(
+            faces.is_empty(),
+            "Uniform warm/wooden background should not produce false-positive faces, got {}",
+            faces.len()
+        );
     }
 }

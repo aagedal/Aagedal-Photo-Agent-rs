@@ -166,6 +166,20 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(resize_dynamic_max_edge(&img, max_edge));
         }
 
+        #[cfg(target_os = "macos")]
+        if is_macos_imageio_only_path(path)
+            && let Some((lin, is_hdr)) = macos_imageio::decode_imageio_hdr_linear(path, max_edge)
+        {
+            let mut settings = crate::edits::EditSettings::default();
+            if is_hdr {
+                settings.hdr_enabled = true;
+            }
+            let rgb = lin.render_rgb8(&settings);
+            let buf = RgbImage::from_raw(lin.width, lin.height, rgb)
+                .ok_or_else(|| anyhow!("build imageio rgb"))?;
+            return Ok(DynamicImage::ImageRgb8(buf));
+        }
+
         let img = open_oriented_raster(path)?;
         Ok(resize_dynamic_max_edge(&img, max_edge))
     }
@@ -259,6 +273,24 @@ impl PhotoDecoder for RawlerDecoder {
                 bgra,
                 elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
                 source_kind: "jxl-oxide",
+            });
+        }
+
+        #[cfg(target_os = "macos")]
+        if is_macos_imageio_only_path(path)
+            && let Some((lin, is_hdr)) = macos_imageio::decode_imageio_hdr_linear(path, max_edge)
+        {
+            let mut settings = crate::edits::EditSettings::default();
+            if is_hdr {
+                settings.hdr_enabled = true;
+            }
+            let bgra = lin.render_bgra8(&settings);
+            return Ok(DecodedThumbnail {
+                width: lin.width,
+                height: lin.height,
+                bgra,
+                elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
+                source_kind: if is_hdr { "imageio-hdr" } else { "imageio" },
             });
         }
 
@@ -418,6 +450,38 @@ impl PhotoDecoder for RawlerDecoder {
         }
 
         let t0 = Instant::now();
+        #[cfg(target_os = "macos")]
+        if let Some((linear, is_hdr)) = macos_imageio::decode_imageio_hdr_linear(path, max_edge) {
+            let total_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("IMG")
+                .to_ascii_uppercase();
+            let orig_w = linear.width;
+            let orig_h = linear.height;
+            return Ok(DecodedWorking {
+                linear,
+                meta: PhotoMeta {
+                    orig_width: orig_w,
+                    orig_height: orig_h,
+                    is_raw: false,
+                    is_hdr,
+                    format_label: if is_hdr { format!("{ext} HDR") } else { ext },
+                    ..Default::default()
+                },
+                unpack_ms: total_ms,
+                develop_ms: 0.0,
+                downscale_ms: 0.0,
+                total_ms,
+                backend: if is_hdr {
+                    "Apple ImageIO float32 HDR"
+                } else {
+                    "Apple ImageIO linear"
+                },
+            });
+        }
+
         let img = open_oriented_raster(path)?;
         let orig_w = img.width();
         let orig_h = img.height();
@@ -499,6 +563,11 @@ impl PhotoDecoder for RawlerDecoder {
 
         if is_jxl_path(path) {
             let (linear, _) = decode_jxl_linear(path)?;
+            return Ok(linear);
+        }
+
+        #[cfg(target_os = "macos")]
+        if let Some((linear, _)) = macos_imageio::decode_imageio_hdr_linear(path, 0) {
             return Ok(linear);
         }
 
@@ -681,10 +750,311 @@ pub fn is_supported_photo(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
+    #[cfg(target_os = "macos")]
+    if matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "heic" | "heif" | "hif" | "avif"
+    ) {
+        return true;
+    }
     matches!(
         ext.to_ascii_lowercase().as_str(),
         "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "bmp" | "jxl"
     )
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_imageio_only_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "heic" | "heif" | "hif" | "avif"
+            )
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+mod macos_imageio {
+    use crate::edits::LinearImage;
+    use std::ffi::{CStr, c_char, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    const RTLD_DEFAULT: *mut c_void = (-2isize) as *mut c_void;
+
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *mut c_void);
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *mut c_void,
+            buffer: *const u8,
+            buf_len: isize,
+            is_directory: u8,
+        ) -> *mut c_void;
+        fn CFDictionaryCreate(
+            allocator: *mut c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *mut c_void;
+        fn CFNumberCreate(
+            allocator: *mut c_void,
+            the_type: isize,
+            value_ptr: *const c_void,
+        ) -> *mut c_void;
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageSourceCreateWithURL(url: *mut c_void, options: *mut c_void) -> *mut c_void;
+        fn CGImageSourceCreateImageAtIndex(
+            isrc: *mut c_void,
+            index: usize,
+            options: *mut c_void,
+        ) -> *mut c_void;
+        fn CGImageSourceCreateThumbnailAtIndex(
+            isrc: *mut c_void,
+            index: usize,
+            options: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageGetWidth(image: *mut c_void) -> usize;
+        fn CGImageGetHeight(image: *mut c_void) -> usize;
+        fn CGImageRelease(image: *mut c_void);
+        fn CGColorSpaceCreateWithName(name: *mut c_void) -> *mut c_void;
+        fn CGColorSpaceRelease(space: *mut c_void);
+        fn CGBitmapContextCreate(
+            data: *mut c_void,
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bytes_per_row: usize,
+            space: *mut c_void,
+            bitmap_info: u32,
+        ) -> *mut c_void;
+        fn CGContextDrawImage(c: *mut c_void, rect: CGRect, image: *mut c_void);
+        fn CGContextRelease(c: *mut c_void);
+    }
+
+    unsafe fn lookup_cf_const(name: &CStr) -> *mut c_void {
+        let sym = unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) };
+        if sym.is_null() {
+            return ptr::null_mut();
+        }
+        unsafe { *(sym as *const *mut c_void) }
+    }
+
+    unsafe fn lookup_sym_addr(name: &CStr) -> *const c_void {
+        unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) as *const c_void }
+    }
+
+    /// Decode an image via macOS ImageIO requesting HDR (`kCGImageSourceDecodeToHDR` on macOS 14+)
+    /// and drawing into a 32-bit float `kCGColorSpaceExtendedLinearSRGB` bitmap context.
+    /// Supports Apple/ISO Gain-Map JPEGs, Canon/Sony/iPhone HEIC/HIF PQ/HLG, AVIF, HDR PNG, and TIFF.
+    /// `max_edge == 0` decodes full native resolution; `max_edge > 0` decodes oriented thumbnail up to `max_edge`.
+    pub fn decode_imageio_hdr_linear(path: &Path, max_edge: u32) -> Option<(LinearImage, bool)> {
+        let bytes = path.as_os_str().as_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        unsafe {
+            let url = CFURLCreateFromFileSystemRepresentation(
+                ptr::null_mut(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                0,
+            );
+            if url.is_null() {
+                return None;
+            }
+            let src = CGImageSourceCreateWithURL(url, ptr::null_mut());
+            CFRelease(url);
+            if src.is_null() {
+                return None;
+            }
+
+            let key_cbs = lookup_sym_addr(c"kCFTypeDictionaryKeyCallBacks");
+            let val_cbs = lookup_sym_addr(c"kCFTypeDictionaryValueCallBacks");
+            let cf_true = lookup_cf_const(c"kCFBooleanTrue");
+            let k_decode_req = lookup_cf_const(c"kCGImageSourceDecodeRequest");
+            let v_decode_hdr = lookup_cf_const(c"kCGImageSourceDecodeToHDR");
+            let k_thumb_always = lookup_cf_const(c"kCGImageSourceCreateThumbnailFromImageAlways");
+            let k_thumb_xform = lookup_cf_const(c"kCGImageSourceCreateThumbnailWithTransform");
+            let k_thumb_max = lookup_cf_const(c"kCGImageSourceThumbnailMaxPixelSize");
+            let k_cache_imm = lookup_cf_const(c"kCGImageSourceShouldCacheImmediately");
+
+            let mut keys: Vec<*const c_void> = Vec::with_capacity(5);
+            let mut vals: Vec<*const c_void> = Vec::with_capacity(5);
+            let mut owned_num: *mut c_void = ptr::null_mut();
+
+            if !k_decode_req.is_null() && !v_decode_hdr.is_null() {
+                keys.push(k_decode_req);
+                vals.push(v_decode_hdr);
+            }
+            if !k_cache_imm.is_null() && !cf_true.is_null() {
+                keys.push(k_cache_imm);
+                vals.push(cf_true);
+            }
+
+            let cg_img = if max_edge > 0 && !k_thumb_max.is_null() && !cf_true.is_null() {
+                if !k_thumb_always.is_null() {
+                    keys.push(k_thumb_always);
+                    vals.push(cf_true);
+                }
+                if !k_thumb_xform.is_null() {
+                    keys.push(k_thumb_xform);
+                    vals.push(cf_true);
+                }
+                let max_i32 = max_edge as i32;
+                // kCFNumberSInt32Type = 3
+                owned_num = CFNumberCreate(ptr::null_mut(), 3, &max_i32 as *const i32 as *const c_void);
+                if !owned_num.is_null() {
+                    keys.push(k_thumb_max);
+                    vals.push(owned_num);
+                }
+                let opts = CFDictionaryCreate(
+                    ptr::null_mut(),
+                    keys.as_ptr(),
+                    vals.as_ptr(),
+                    keys.len() as isize,
+                    key_cbs,
+                    val_cbs,
+                );
+                let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts);
+                if !opts.is_null() {
+                    CFRelease(opts);
+                }
+                img
+            } else {
+                let opts = CFDictionaryCreate(
+                    ptr::null_mut(),
+                    keys.as_ptr(),
+                    vals.as_ptr(),
+                    keys.len() as isize,
+                    key_cbs,
+                    val_cbs,
+                );
+                let img = CGImageSourceCreateImageAtIndex(src, 0, opts);
+                if !opts.is_null() {
+                    CFRelease(opts);
+                }
+                img
+            };
+
+            if !owned_num.is_null() {
+                CFRelease(owned_num);
+            }
+            CFRelease(src);
+            if cg_img.is_null() {
+                return None;
+            }
+
+            let w = CGImageGetWidth(cg_img);
+            let h = CGImageGetHeight(cg_img);
+            if w == 0 || h == 0 || w > 16384 || h > 16384 {
+                CGImageRelease(cg_img);
+                return None;
+            }
+
+            let cs_name = lookup_cf_const(c"kCGColorSpaceExtendedLinearSRGB");
+            if cs_name.is_null() {
+                CGImageRelease(cg_img);
+                return None;
+            }
+            let cs = CGColorSpaceCreateWithName(cs_name);
+            if cs.is_null() {
+                CGImageRelease(cg_img);
+                return None;
+            }
+
+            let mut rgba_f32 = vec![0.0f32; w * h * 4];
+            // kCGImageAlphaPremultipliedLast (1) | kCGBitmapFloatComponents (1 << 8) | kCGBitmapByteOrder32Host (2 << 12)
+            let bitmap_info: u32 = 1 | (1 << 8) | (2 << 12);
+            let ctx = CGBitmapContextCreate(
+                rgba_f32.as_mut_ptr() as *mut c_void,
+                w,
+                h,
+                32,
+                w * 16,
+                cs,
+                bitmap_info,
+            );
+            CGColorSpaceRelease(cs);
+            if ctx.is_null() {
+                CGImageRelease(cg_img);
+                return None;
+            }
+
+            CGContextDrawImage(
+                ctx,
+                CGRect {
+                    origin: CGPoint { x: 0.0, y: 0.0 },
+                    size: CGSize {
+                        width: w as f64,
+                        height: h as f64,
+                    },
+                },
+                cg_img,
+            );
+            CGContextRelease(ctx);
+            CGImageRelease(cg_img);
+
+            let mut flat = Vec::with_capacity(w * h * 3);
+            let mut peak = 0.0f32;
+            for px in rgba_f32.chunks_exact(4) {
+                let a = px[3];
+                let (r, g, b) = if a > 1e-4 && a < 0.999 {
+                    (px[0] / a, px[1] / a, px[2] / a)
+                } else {
+                    (px[0], px[1], px[2])
+                };
+                let r = if r.is_finite() { r.max(0.0) } else { 0.0 };
+                let g = if g.is_finite() { g.max(0.0) } else { 0.0 };
+                let b = if b.is_finite() { b.max(0.0) } else { 0.0 };
+                peak = peak.max(r).max(g).max(b);
+                flat.push(r);
+                flat.push(g);
+                flat.push(b);
+            }
+
+            let is_hdr = peak > 1.05;
+            Some((LinearImage::new(w as u32, h as u32, flat), is_hdr))
+        }
+    }
 }
 
 pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {

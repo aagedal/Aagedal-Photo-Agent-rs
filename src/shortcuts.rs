@@ -112,6 +112,8 @@ pub enum ShortcutAction {
     SortBySimilarity,
     OpenFolder,
     RefreshFolder,
+    OpenSettings,
+    OpenTemplateEditor,
     ToggleShortcutsHelp,
     Quit,
 }
@@ -158,7 +160,9 @@ pub fn resolve_shortcut(
         return match (k.as_str(), mods.shift) {
             ("s", false) => Some(ShortcutAction::Save),
             ("s", true) => Some(ShortcutAction::SaveAndExpandVariables),
+            (",", false) => Some(ShortcutAction::OpenSettings),
             ("t", false) => Some(ShortcutAction::OpenQuickTemplateModal),
+            ("t", true) => Some(ShortcutAction::OpenTemplateEditor),
             ("a", false) => Some(ShortcutAction::SelectAll),
             ("d", false) => Some(ShortcutAction::DeselectOthers),
             ("c", false) => Some(ShortcutAction::CopyMetadata),
@@ -498,8 +502,12 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle Templates / Variables / Keywords / Team Manager drawer",
             },
             ShortcutDoc {
-                keys: "Cmd/Ctrl + T",
-                description: "Quick-Apply Metadata Template palette (filter & Enter to apply)",
+                keys: "Cmd/Ctrl + ,",
+                description: "Open Settings window (General, Metadata, Templates, Keywords, Faces, Import)",
+            },
+            ShortcutDoc {
+                keys: "Cmd/Ctrl + T / Shift+T",
+                description: "Quick-Apply Template palette / Open Full Template Editor",
             },
             ShortcutDoc {
                 keys: "Control + 1–9",

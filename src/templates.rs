@@ -1300,6 +1300,20 @@ pub struct WorkspaceSettings {
     pub auto_save_metadata: bool,
     pub sort_field: String,
     pub sort_ascending: bool,
+    // Extended SwiftUI-style Settings preferences
+    pub reopen_last_folder: bool,
+    pub include_parent_keywords: bool,
+    pub include_keyword_synonyms: bool,
+    pub face_similarity_threshold: f32,
+    pub auto_match_known_people: bool,
+    pub show_face_boxes_in_loupe: bool,
+    pub default_creator: String,
+    pub default_copyright: String,
+    pub default_credit: String,
+    pub default_source: String,
+    pub default_rights_usage_terms: String,
+    pub default_caption_writer: String,
+    pub default_digital_source_type: DigitalSourceType,
 }
 
 impl Default for WorkspaceSettings {
@@ -1319,6 +1333,19 @@ impl Default for WorkspaceSettings {
             auto_save_metadata: true,
             sort_field: "name".to_string(),
             sort_ascending: true,
+            reopen_last_folder: true,
+            include_parent_keywords: true,
+            include_keyword_synonyms: false,
+            face_similarity_threshold: 0.80,
+            auto_match_known_people: true,
+            show_face_boxes_in_loupe: false,
+            default_creator: String::new(),
+            default_copyright: String::new(),
+            default_credit: String::new(),
+            default_source: String::new(),
+            default_rights_usage_terms: String::new(),
+            default_caption_writer: String::new(),
+            default_digital_source_type: DigitalSourceType::DigitalCapture,
         }
     }
 }
@@ -1362,6 +1389,7 @@ mod tests {
             auto_save_metadata: false,
             sort_field: "date".to_string(),
             sort_ascending: false,
+            ..WorkspaceSettings::default()
         };
         let json = serde_json::to_string_pretty(&s).unwrap();
         let parsed: WorkspaceSettings = serde_json::from_str(&json).unwrap();

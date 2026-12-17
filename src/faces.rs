@@ -525,6 +525,309 @@ impl FaceDatabase {
 
         db
     }
+
+    /// Compute the normalized average embedding centroid for `cluster_id`.
+    pub fn cluster_centroid(&self, cluster_id: u64) -> Option<Vec<f32>> {
+        let embs: Vec<&[f32]> = self
+            .detections
+            .iter()
+            .filter(|d| d.cluster_id == cluster_id && !d.embedding.is_empty())
+            .map(|d| d.embedding.as_slice())
+            .collect();
+        if embs.is_empty() {
+            return None;
+        }
+        Some(average_embedding(&embs))
+    }
+
+    /// Merge multiple clusters into `target_id` in one batch operation.
+    pub fn merge_multiple_clusters(&mut self, source_ids: &[u64], target_id: u64) -> usize {
+        let mut merged = 0;
+        for &sid in source_ids {
+            if sid != target_id && self.clusters.iter().any(|c| c.id == sid) {
+                self.merge_clusters(sid, target_id);
+                merged += 1;
+            }
+        }
+        merged
+    }
+
+    /// Suggest visually similar non-ignored clusters for `cluster_id` sorted by descending similarity.
+    pub fn suggest_similar_clusters(
+        &self,
+        cluster_id: u64,
+        min_similarity: f32,
+        limit: usize,
+    ) -> Vec<(u64, f32)> {
+        let Some(ref_centroid) = self.cluster_centroid(cluster_id) else {
+            return Vec::new();
+        };
+        let mut scored: Vec<(u64, f32)> = self
+            .clusters
+            .iter()
+            .filter(|c| c.id != cluster_id && !c.ignored)
+            .filter_map(|c| {
+                let cent = self.cluster_centroid(c.id)?;
+                let sim = cosine_similarity(&ref_centroid, &cent);
+                if sim >= min_similarity {
+                    Some((c.id, sim))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        scored.truncate(limit);
+        scored
+    }
+
+    /// Re-cluster all non-ignored UNNAMED faces using a new cosine similarity threshold,
+    /// leaving all named and hidden/ignored clusters untouched!
+    pub fn recluster_unnamed(&mut self, similarity_threshold: f32) -> usize {
+        let unnamed_cids: HashSet<u64> = self
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored && c.name.is_none())
+            .map(|c| c.id)
+            .collect();
+        if unnamed_cids.is_empty() {
+            return 0;
+        }
+
+        // Remove old unnamed clusters
+        self.clusters.retain(|c| !unnamed_cids.contains(&c.id));
+
+        let mut next_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let mut centroids: Vec<(u64, Vec<f32>, usize)> = Vec::new(); // (cid, centroid, count)
+        let mut new_clusters: Vec<FaceCluster> = Vec::new();
+
+        for det in &mut self.detections {
+            if !unnamed_cids.contains(&det.cluster_id) {
+                continue;
+            }
+            let best = if det.embedding.is_empty() {
+                None
+            } else {
+                centroids
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, cent, _))| !cent.is_empty())
+                    .map(|(idx, (_, cent, _))| (idx, cosine_similarity(&det.embedding, cent)))
+                    .filter(|(_, sim)| *sim >= similarity_threshold)
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+            };
+
+            if let Some((c_idx, _)) = best {
+                let cid = centroids[c_idx].0;
+                let n = centroids[c_idx].2 as f32;
+                for (c, &e) in centroids[c_idx].1.iter_mut().zip(det.embedding.iter()) {
+                    *c = (*c * n + e) / (n + 1.0);
+                }
+                normalize_vec(&mut centroids[c_idx].1);
+                centroids[c_idx].2 += 1;
+                det.cluster_id = cid;
+                new_clusters[c_idx].face_ids.push(det.id);
+            } else {
+                let cid = next_cid;
+                next_cid += 1;
+                det.cluster_id = cid;
+                new_clusters.push(FaceCluster {
+                    id: cid,
+                    name: None,
+                    face_ids: vec![det.id],
+                    ignored: false,
+                    representative_face_id: None,
+                });
+                centroids.push((cid, det.embedding.clone(), 1));
+            }
+        }
+
+        let created = new_clusters.len();
+        self.clusters.extend(new_clusters);
+        self.clusters.sort_by(|a, b| {
+            b.name
+                .is_some()
+                .cmp(&a.name.is_some())
+                .then_with(|| b.face_ids.len().cmp(&a.face_ids.len()))
+        });
+        created
+    }
+
+    /// Match unnamed, non-ignored clusters against the global `KnownPeopleDatabase`.
+    /// Returns the number of clusters automatically named/merged.
+    pub fn match_against_known_people(
+        &mut self,
+        known: &KnownPeopleDatabase,
+        threshold: f32,
+    ) -> usize {
+        if known.people.is_empty() {
+            return 0;
+        }
+        let unnamed_ids: Vec<u64> = self
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored && c.name.is_none())
+            .map(|c| c.id)
+            .collect();
+
+        let mut matches: Vec<(u64, String)> = Vec::new();
+        for cid in unnamed_ids {
+            let Some(cent) = self.cluster_centroid(cid) else {
+                continue;
+            };
+            if let Some((person, _sim)) = known.find_best_match(&cent, threshold) {
+                matches.push((cid, person.name.clone()));
+            }
+        }
+
+        let count = matches.len();
+        for (cid, name) in matches {
+            self.rename_cluster(cid, &name);
+        }
+        count
+    }
+}
+
+/// A saved identity in the global Known People database (persisted across all folders).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KnownPerson {
+    pub id: u64,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub embedding: Vec<f32>,
+    pub sample_count: usize,
+    pub notes: String,
+}
+
+/// Global Known People library stored in `app_config_dir()/known_people.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KnownPeopleDatabase {
+    pub version: u32,
+    pub next_id: u64,
+    pub people: Vec<KnownPerson>,
+}
+
+impl KnownPeopleDatabase {
+    pub fn load() -> Self {
+        let path = crate::templates::app_config_dir().join("known_people.json");
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(db) = serde_json::from_str::<Self>(&text)
+        {
+            return db;
+        }
+        Self {
+            version: 1,
+            next_id: 1,
+            people: Vec::new(),
+        }
+    }
+
+    pub fn save(&self) {
+        let dir = crate::templates::app_config_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(dir.join("known_people.json"), json);
+        }
+    }
+
+    /// Add or update a known person from a named cluster's centroid embedding.
+    pub fn upsert_from_cluster(&mut self, name: &str, embedding: Vec<f32>, sample_count: usize) -> u64 {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return 0;
+        }
+        if let Some(existing) = self
+            .people
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(trimmed))
+        {
+            if !embedding.is_empty() {
+                if existing.embedding.len() == embedding.len() {
+                    let old_w = existing.sample_count.max(1) as f32;
+                    let new_w = sample_count.max(1) as f32;
+                    for (dst, &src) in existing.embedding.iter_mut().zip(embedding.iter()) {
+                        *dst = (*dst * old_w + src * new_w) / (old_w + new_w);
+                    }
+                    normalize_vec(&mut existing.embedding);
+                } else {
+                    existing.embedding = embedding;
+                }
+            }
+            existing.sample_count = existing.sample_count.saturating_add(sample_count.max(1));
+            return existing.id;
+        }
+
+        let id = self.next_id.max(self.people.iter().map(|p| p.id).max().unwrap_or(0) + 1);
+        self.next_id = id + 1;
+        self.people.push(KnownPerson {
+            id,
+            name: trimmed.to_string(),
+            aliases: Vec::new(),
+            embedding,
+            sample_count: sample_count.max(1),
+            notes: String::new(),
+        });
+        self.people
+            .sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        id
+    }
+
+    pub fn rename_person(&mut self, id: u64, new_name: &str) -> bool {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(p) = self.people.iter_mut().find(|p| p.id == id) {
+            p.name = trimmed.to_string();
+            self.people
+                .sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+            return true;
+        }
+        false
+    }
+
+    pub fn delete_person(&mut self, id: u64) -> bool {
+        let before = self.people.len();
+        self.people.retain(|p| p.id != id);
+        self.people.len() != before
+    }
+
+    pub fn contains_name(&self, name: &str) -> bool {
+        let trimmed = name.trim();
+        self.people
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(trimmed))
+    }
+
+    pub fn find_best_match(&self, embedding: &[f32], threshold: f32) -> Option<(&KnownPerson, f32)> {
+        if embedding.is_empty() {
+            return None;
+        }
+        self.people
+            .iter()
+            .filter(|p| !p.embedding.is_empty() && p.embedding.len() == embedding.len())
+            .map(|p| (p, cosine_similarity(embedding, &p.embedding)))
+            .filter(|(_, sim)| *sim >= threshold)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Search known people by name or alias for inline face-rename autocomplete.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<&KnownPerson> {
+        let q = query.trim().to_ascii_lowercase();
+        self.people
+            .iter()
+            .filter(|p| {
+                q.is_empty()
+                    || p.name.to_ascii_lowercase().contains(&q)
+                    || p.aliases
+                        .iter()
+                        .any(|a| a.to_ascii_lowercase().contains(&q))
+            })
+            .take(limit)
+            .collect()
+    }
 }
 
 /// Cross-platform face detector + visual descriptor extractor.
@@ -1449,5 +1752,47 @@ mod tests {
             "Uniform warm/wooden background should not produce false-positive faces, got {}",
             faces.len()
         );
+    }
+
+    #[test]
+    fn known_people_matching_similarity_suggestions_and_recluster_work() {
+        let b = FaceBox {
+            x: 0.2,
+            y: 0.2,
+            w: 0.2,
+            h: 0.2,
+        };
+        let candidates = vec![
+            ("p1.jpg".into(), b, 0.9, vec![1.0, 0.0, 0.0, 0.0]),
+            ("p2.jpg".into(), b, 0.9, vec![0.92, 0.39, 0.0, 0.0]),
+            ("p3.jpg".into(), b, 0.9, vec![0.0, 0.0, 1.0, 0.0]),
+        ];
+        // Strict threshold splits p1 and p2 into separate unnamed clusters
+        let mut db = FaceDatabase::build_from_candidates(candidates, 0.96, None);
+        assert_eq!(db.clusters.len(), 3);
+
+        // Suggest similar clusters finds p2 as top match for p1
+        let c1 = db.detections[0].cluster_id;
+        let c2 = db.detections[1].cluster_id;
+        let sims = db.suggest_similar_clusters(c1, 0.80, 5);
+        assert_eq!(sims.len(), 1);
+        assert_eq!(sims[0].0, c2);
+
+        // Known People matching automatically names matching clusters
+        let mut known = KnownPeopleDatabase::default();
+        known.upsert_from_cluster("Erling Haaland", vec![0.99, 0.14, 0.0, 0.0], 2);
+        let matched = db.match_against_known_people(&known, 0.90);
+        assert_eq!(matched, 2);
+        // Both matching clusters auto-merged into one named cluster
+        assert_eq!(db.clusters.len(), 2);
+        assert!(db
+            .clusters
+            .iter()
+            .any(|c| c.name.as_deref() == Some("Erling Haaland") && c.face_ids.len() == 2));
+
+        // Re-cluster unnamed leaves named cluster untouched
+        let created = db.recluster_unnamed(0.75);
+        assert_eq!(created, 1);
+        assert_eq!(db.clusters.len(), 2);
     }
 }

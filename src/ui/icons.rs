@@ -152,3 +152,25 @@ pub const EXPAND: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24
 // Team / People Roster (person.3)
 pub const TEAM_USERS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.6-3 2.7-4.7 5.5-4.7s4.9 1.7 5.5 4.7"/><circle cx="16.8" cy="9.5" r="2.3"/><path d="M16.8 14.5c2.1 0 3.7 1.3 4.2 3.8"/></svg>"##;
 
+// Settings gear (gearshape)
+pub const SETTINGS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>"##;
+
+// Right inspector toggle (sidebar.right)
+pub const INSPECTOR_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="8.5" x2="18.5" y2="8.5"/><line x1="17.2" y1="11.5" x2="18.5" y2="11.5"/><line x1="17.2" y1="14.5" x2="18.5" y2="14.5"/></svg>"##;
+
+// Tag / Structured Keywords (tag)
+pub const TAG_LIST: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 3.6H6.2A2.6 2.6 0 0 0 3.6 6.2v6.4a2.2 2.2 0 0 0 .64 1.56l6.7 6.7a2.2 2.2 0 0 0 3.12 0l6.4-6.4a2.2 2.2 0 0 0 0-3.12l-6.7-6.7a2.2 2.2 0 0 0-1.16-.64z"/><circle cx="8.2" cy="8.2" r="1.4" fill="#ffffff" stroke="none"/></svg>"##;
+
+// Document / Structured Metadata Import (doc.badge.arrow.up / table)
+pub const STRUCTURED_DOC: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="9.5" y1="9.5" x2="9.5" y2="20"/><line x1="3.5" y1="14.7" x2="20.5" y2="14.7"/></svg>"##;
+
+// Keyboard / Shortcuts
+pub const KEYBOARD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><line x1="6.5" y1="9.5" x2="7.5" y2="9.5"/><line x1="10.5" y1="9.5" x2="11.5" y2="9.5"/><line x1="14.5" y1="9.5" x2="15.5" y2="9.5"/><line x1="17.5" y1="9.5" x2="17.8" y2="9.5"/><line x1="6.5" y1="12.5" x2="7.5" y2="12.5"/><line x1="10.5" y1="12.5" x2="11.5" y2="12.5"/><line x1="14.5" y1="12.5" x2="15.5" y2="12.5"/><line x1="7.5" y1="15.5" x2="16.5" y2="15.5"/></svg>"##;
+
+// Merge clusters (arrow.triangle.merge)
+pub const MERGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6" r="2.2"/><circle cx="17" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7 8.2v1.3c0 2.2 5 2.6 5 5.2v1.1"/><path d="M17 8.2v1.3c0 2.2-5 2.6-5 5.2"/></svg>"##;
+
+// Bookmark / Known Person star-badge
+pub const BOOKMARK_STAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5A2 2 0 0 1 8 2.5h8a2 2 0 0 1 2 2V21l-6-3.8L6 21V4.5z"/></svg>"##;
+
+

@@ -8,8 +8,10 @@ mod macos_edr;
 mod metadata;
 mod metadata_tools;
 mod rename;
+mod settings_window;
 mod shortcuts;
 mod similarity;
+mod structured_import;
 mod teams;
 mod templates;
 mod trash;
@@ -98,6 +100,10 @@ pub mod menu_actions {
             ScanFaces,
             ApplyFaces,
             ToggleExpandedFaces,
+            OpenSettings,
+            OpenTemplateEditor,
+            OpenStructuredImport,
+            OpenKnownPeople,
             ShowShortcuts,
             MinimizeWindow,
             ZoomWindow,
@@ -109,6 +115,7 @@ fn build_app_menus() -> Vec<Menu> {
     use menu_actions::*;
     vec![
         Menu::new("Aagedal Photo Agent").items([
+            MenuItem::action("Settings...", OpenSettings),
             MenuItem::action("Keyboard Shortcuts...", ShowShortcuts),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
@@ -194,13 +201,15 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Variables { }...", ToggleVariables),
             MenuItem::action("Quick-Apply Metadata Template (⌘T)...", QuickApplyTemplate),
-            MenuItem::action("Metadata Templates...", ToggleTemplates),
+            MenuItem::action("Template Editor (⇧⌘T)...", OpenTemplateEditor),
+            MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", OpenStructuredImport),
             MenuItem::action("Structured Keywords & IPTC Topics...", ToggleKeywords),
             MenuItem::action("Team Manager & Rosters...", ToggleTeams),
             MenuItem::action("Batch Find & Replace / Shift Time...", ToggleMetadataTools),
             MenuItem::separator(),
             MenuItem::action("Scan Faces in Folder", ScanFaces),
             MenuItem::action("Expanded Face Group View...", ToggleExpandedFaces),
+            MenuItem::action("Known People Library...", OpenKnownPeople),
             MenuItem::action("Apply Named Faces (L→R)", ApplyFaces),
         ]),
         Menu::new("Delivery").items([
@@ -236,9 +245,15 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_action(|_: &menu_actions::Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
-        cx.bind_keys([KeyBinding::new("cmd-q", menu_actions::Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", menu_actions::Quit, None),
+            KeyBinding::new("cmd-,", menu_actions::OpenSettings, None),
+        ]);
         #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([KeyBinding::new("ctrl-q", menu_actions::Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-q", menu_actions::Quit, None),
+            KeyBinding::new("ctrl-,", menu_actions::OpenSettings, None),
+        ]);
         cx.set_menus(build_app_menus());
         cx.activate(true);
 

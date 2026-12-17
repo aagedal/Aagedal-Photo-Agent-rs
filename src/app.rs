@@ -14,7 +14,7 @@ use crate::export::{
     export_single_photo, load_export_presets, resize_label, resolve_export_filename,
     save_export_presets,
 };
-use crate::faces::{FaceDatabase, crop_face_avatar, detect_faces_in_image};
+use crate::faces::{FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image};
 use crate::ingest::{
     IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, resolve_ingest_filename,
     run_ingest_batch, scan_ingest_sources,
@@ -34,10 +34,16 @@ use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
     load_rename_recipes, path_file_name, save_rename_recipes,
 };
+use crate::settings_window::{SettingsTab, SettingsWindow};
 use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, resolve_shortcut,
 };
 use crate::similarity::VisualFingerprint;
+use crate::structured_import::{
+    AppBackupBundle, FlattenedKeywordEntry, MetadataImportMergeMode, StructuredImportPreview,
+    StructuredKeywordList, StructuredMetadataBatch, load_structured_keyword_lists,
+    save_structured_keyword_lists, search_structured_keywords, toggle_structured_entry,
+};
 use crate::teams::{
     TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
 };
@@ -65,8 +71,8 @@ use gpui::{
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions, Pixels, Point, Render,
     RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage, Window, WindowControlArea, canvas, div, img, point, px, relative, rgb,
-    rgba,
+    Styled, StyledImage, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle,
+    WindowOptions, canvas, div, img, point, px, relative, rgb, rgba, size,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -228,7 +234,7 @@ impl QuickFilter {
         Self::RejectedOnly,
     ];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::All => "All Images",
             Self::RawOnly => "RAW Only",
@@ -262,7 +268,7 @@ impl SortField {
         Self::Similarity,
     ];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
             Self::DateAdded => "Date Added",
@@ -344,17 +350,25 @@ pub enum FaceGroupFilter {
     All,
     Named,
     Unnamed,
+    Singletons,
     Hidden,
 }
 
 impl FaceGroupFilter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Named, Self::Unnamed, Self::Hidden];
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Named,
+        Self::Unnamed,
+        Self::Singletons,
+        Self::Hidden,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Named => "Named",
             Self::Unnamed => "Unnamed",
+            Self::Singletons => "Singletons",
             Self::Hidden => "Hidden",
         }
     }
@@ -630,7 +644,7 @@ impl SliderParam {
         out
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Temperature => "WB Temp",
             Self::Tint => "Tint",
@@ -1685,11 +1699,12 @@ pub struct PhotoApp {
 
     // Layout & navigation
     mode: ViewMode,
-    show_sidebar: bool,
-    show_inspector: bool,
-    show_face_bar: bool,
+    pub(crate) settings_window: Option<WindowHandle<SettingsWindow>>,
+    pub(crate) show_sidebar: bool,
+    pub(crate) show_inspector: bool,
+    pub(crate) show_face_bar: bool,
     show_loupe_hud: bool,
-    show_face_boxes: bool,
+    pub(crate) show_face_boxes: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
     show_quick_template_modal: bool,
@@ -1697,9 +1712,10 @@ pub struct PhotoApp {
     quick_template_cursor: usize,
     assigning_template_shortcut: Option<usize>,
     show_sidebar_scopes: bool,
-    auto_advance: bool,
-    pair_raw_jpeg: bool,
-    auto_save_metadata: bool,
+    pub(crate) auto_advance: bool,
+    pub(crate) pair_raw_jpeg: bool,
+    pub(crate) auto_save_metadata: bool,
+    pub(crate) reopen_last_folder: bool,
     browser_scroll_handle: ScrollHandle,
     active_drawer: ActiveDrawer,
     toolbar_popover: ToolbarPopover,
@@ -1709,9 +1725,9 @@ pub struct PhotoApp {
     thumb_card_width: f32,
     thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_slider_dragging: bool,
-    thumb_fill: bool,
-    show_format_badge: bool,
-    show_filename: bool,
+    pub(crate) thumb_fill: bool,
+    pub(crate) show_format_badge: bool,
+    pub(crate) show_filename: bool,
     grid_width: Rc<Cell<f32>>,
     loupe_viewport_size: Rc<Cell<(f32, f32)>>,
     favorites: Vec<PathBuf>,
@@ -1724,8 +1740,8 @@ pub struct PhotoApp {
     star_filter_mode: StarFilterMode,
     filter_face_cluster: Option<u64>,
     quick_filter: QuickFilter,
-    sort_field: SortField,
-    sort_ascending: bool,
+    pub(crate) sort_field: SortField,
+    pub(crate) sort_ascending: bool,
     search_input: TextFieldBuffer,
     color_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
     color_filter_drag: Option<(bool, usize)>,
@@ -1734,8 +1750,8 @@ pub struct PhotoApp {
 
     // Folder & photo state
     current_dir: Option<PathBuf>,
-    photos: Vec<PhotoEntry>,
-    selected_indices: BTreeSet<usize>,
+    pub(crate) photos: Vec<PhotoEntry>,
+    pub(crate) selected_indices: BTreeSet<usize>,
     primary_index: Option<usize>,
     compare_select_index: Option<usize>,
     compare_candidate_index: Option<usize>,
@@ -1775,17 +1791,27 @@ pub struct PhotoApp {
     expand_loc_created: bool,
     expand_loc_shown: bool,
 
-    // Variables & Templates
-    custom_vars: BTreeMap<String, String>,
+    // Variables, Default Stamp & Templates
+    pub(crate) custom_vars: BTreeMap<String, String>,
+    pub(crate) default_creator: String,
+    pub(crate) default_copyright: String,
+    pub(crate) default_credit: String,
+    pub(crate) default_source: String,
+    pub(crate) default_rights_usage_terms: String,
+    pub(crate) default_caption_writer: String,
+    pub(crate) default_digital_source_type: DigitalSourceType,
     new_var_key: TextFieldBuffer,
     new_var_value: TextFieldBuffer,
-    templates: Vec<MetadataTemplate>,
+    pub(crate) templates: Vec<MetadataTemplate>,
     new_template_name: TextFieldBuffer,
     editing_template_index: Option<usize>,
 
-    // Structured Keyword Tree & Offline IPTC Media Topics
+    // Structured Keyword Lists & Offline IPTC Media Topics
     keyword_tree: Vec<KeywordCategory>,
-    include_parent_keyword: bool,
+    pub(crate) structured_keyword_lists: Vec<StructuredKeywordList>,
+    active_keyword_list_idx: usize,
+    pub(crate) include_parent_keyword: bool,
+    pub(crate) include_keyword_synonyms: bool,
     keywords_show_media_topics: bool,
     keyword_filter_buf: TextFieldBuffer,
     new_kw_cat: TextFieldBuffer,
@@ -1854,7 +1880,10 @@ pub struct PhotoApp {
     similarity_gen: u64,
 
     // Face recognition state
-    face_db: FaceDatabase,
+    pub(crate) face_db: FaceDatabase,
+    pub(crate) known_people: KnownPeopleDatabase,
+    pub(crate) face_similarity_threshold: f32,
+    pub(crate) auto_match_known_people: bool,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
@@ -1867,6 +1896,7 @@ pub struct PhotoApp {
     expanded_face_filter: FaceGroupFilter,
     expanded_face_search: TextFieldBuffer,
     selected_face_detections: HashSet<u64>,
+    selected_face_groups: HashSet<u64>,
     face_move_picker_open: bool,
 
     // Team Manager & Assignment Rosters state
@@ -1948,7 +1978,7 @@ pub struct PhotoApp {
     show_sidebar_activity: bool,
     activity_text: String,
     activity_log: VecDeque<ActivityLogEntry>,
-    status_message: String,
+    pub(crate) status_message: String,
 }
 
 impl PhotoApp {
@@ -1972,10 +2002,15 @@ impl PhotoApp {
         let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
         let ws = load_workspace_settings();
         let startup_dir = initial_dir.or_else(|| {
-            ws.last_dir
-                .clone()
-                .filter(|p| p.is_dir())
+            if ws.reopen_last_folder {
+                ws.last_dir.clone().filter(|p| p.is_dir())
+            } else {
+                None
+            }
         });
+        let legacy_keyword_tree = load_keyword_tree();
+        let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
+        let known_people = KnownPeopleDatabase::load();
 
         let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let mut app = Self {
@@ -1984,11 +2019,12 @@ impl PhotoApp {
             meta_writer_tx: spawn_metadata_writer_thread(Arc::clone(&meta_write_error)),
             meta_write_error,
             mode: ViewMode::Browser,
+            settings_window: None,
             show_sidebar: ws.show_sidebar,
             show_inspector: ws.show_inspector,
             show_face_bar: ws.show_face_bar,
             show_loupe_hud: true,
-            show_face_boxes: false,
+            show_face_boxes: ws.show_face_boxes_in_loupe,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
             show_quick_template_modal: false,
@@ -1999,6 +2035,7 @@ impl PhotoApp {
             auto_advance: ws.auto_advance,
             pair_raw_jpeg: ws.pair_raw_jpeg,
             auto_save_metadata: ws.auto_save_metadata,
+            reopen_last_folder: ws.reopen_last_folder,
             browser_scroll_handle: ScrollHandle::new(),
             active_drawer: ActiveDrawer::None,
             toolbar_popover: ToolbarPopover::None,
@@ -2064,13 +2101,23 @@ impl PhotoApp {
             expand_loc_created: false,
             expand_loc_shown: false,
             custom_vars: load_custom_variables(),
+            default_creator: ws.default_creator.clone(),
+            default_copyright: ws.default_copyright.clone(),
+            default_credit: ws.default_credit.clone(),
+            default_source: ws.default_source.clone(),
+            default_rights_usage_terms: ws.default_rights_usage_terms.clone(),
+            default_caption_writer: ws.default_caption_writer.clone(),
+            default_digital_source_type: ws.default_digital_source_type,
             new_var_key: TextFieldBuffer::single_line(""),
             new_var_value: TextFieldBuffer::single_line(""),
             templates: load_templates(),
             new_template_name: TextFieldBuffer::single_line(""),
             editing_template_index: None,
-            keyword_tree: load_keyword_tree(),
-            include_parent_keyword: true,
+            keyword_tree: legacy_keyword_tree,
+            structured_keyword_lists,
+            active_keyword_list_idx: 0,
+            include_parent_keyword: ws.include_parent_keywords,
+            include_keyword_synonyms: ws.include_keyword_synonyms,
             keywords_show_media_topics: false,
             keyword_filter_buf: TextFieldBuffer::single_line(""),
             new_kw_cat: TextFieldBuffer::single_line(""),
@@ -2134,6 +2181,9 @@ impl PhotoApp {
             similarity_total: 0,
             similarity_gen: 0,
             face_db: FaceDatabase::new(),
+            known_people,
+            face_similarity_threshold: ws.face_similarity_threshold.clamp(0.55, 0.96),
+            auto_match_known_people: ws.auto_match_known_people,
             face_avatars: HashMap::new(),
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
@@ -2146,6 +2196,7 @@ impl PhotoApp {
             expanded_face_filter: FaceGroupFilter::All,
             expanded_face_search: TextFieldBuffer::single_line(""),
             selected_face_detections: HashSet::new(),
+            selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
             team_store,
             selected_team_id,
@@ -2241,8 +2292,8 @@ impl PhotoApp {
         }
     }
 
-    fn save_workspace_settings(&self) {
-        save_workspace_settings(&WorkspaceSettings {
+    pub(crate) fn export_workspace_settings(&self) -> WorkspaceSettings {
+        WorkspaceSettings {
             last_dir: self.current_dir.clone(),
             thumb_card_width: self.thumb_card_width,
             thumb_fill: self.thumb_fill,
@@ -2257,7 +2308,386 @@ impl PhotoApp {
             auto_save_metadata: self.auto_save_metadata,
             sort_field: self.sort_field.as_key().to_string(),
             sort_ascending: self.sort_ascending,
+            reopen_last_folder: self.reopen_last_folder,
+            include_parent_keywords: self.include_parent_keyword,
+            include_keyword_synonyms: self.include_keyword_synonyms,
+            face_similarity_threshold: self.face_similarity_threshold,
+            auto_match_known_people: self.auto_match_known_people,
+            show_face_boxes_in_loupe: self.show_face_boxes,
+            default_creator: self.default_creator.clone(),
+            default_copyright: self.default_copyright.clone(),
+            default_credit: self.default_credit.clone(),
+            default_source: self.default_source.clone(),
+            default_rights_usage_terms: self.default_rights_usage_terms.clone(),
+            default_caption_writer: self.default_caption_writer.clone(),
+            default_digital_source_type: self.default_digital_source_type,
+        }
+    }
+
+    pub(crate) fn save_workspace_settings(&self) {
+        save_workspace_settings(&self.export_workspace_settings());
+    }
+
+    /// Open (or focus & switch tab in) the native macOS-style Settings window.
+    pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(tab, None, cx);
+    }
+
+    pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(SettingsTab::Templates, Some(tpl_idx), cx);
+    }
+
+    fn open_settings_window_inner(
+        &mut self,
+        tab: SettingsTab,
+        template_idx: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.settings_window {
+            let ok = handle
+                .update(cx, |win_view, window, cx| {
+                    if let Some(idx) = template_idx {
+                        win_view.open_template_at(idx, cx);
+                    } else {
+                        win_view.select_tab(tab, cx);
+                    }
+                    window.activate_window();
+                })
+                .is_ok();
+            if ok {
+                return;
+            }
+            self.settings_window = None;
+        }
+
+        let app_entity = cx.entity();
+        let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Settings — Aagedal Photo Agent".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.0), px(14.0))),
+            }),
+            app_owns_titlebar_drag: true,
+            ..Default::default()
+        };
+        let open_task = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Settings — Aagedal Photo Agent");
+            cx.new(|cx| SettingsWindow::new(app_entity, tab, template_idx, window, cx))
         });
+        cx.spawn(async move |this, cx| {
+            if let Ok(handle) = open_task.await {
+                let _ = this.update(cx, |app, _| {
+                    app.settings_window = Some(handle);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn active_photo_metadata_snapshot(&self) -> PhotoMetadata {
+        if let Some(idx) = self.primary_index
+            && let Some(entry) = self.photos.get(idx)
+            && let Some(meta) = self.metadata_map.get(&entry.path)
+        {
+            return meta.clone();
+        }
+        self.form.to_snapshot_metadata()
+    }
+
+    pub(crate) fn stamp_metadata_defaults_to_selection(&mut self, cx: &mut Context<Self>) -> usize {
+        let targets: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices_in_display_order()
+        };
+        let mut stamped = 0usize;
+        for (seq, idx) in targets.into_iter().enumerate() {
+            let Some(entry) = self.photos.get(idx) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+            let meta = self.metadata_map.entry(path.clone()).or_default();
+            let snap = meta.clone();
+            let vctx = VariableContext {
+                photo_path: &path,
+                metadata: &snap,
+                technical: &tech,
+                custom_vars: &self.custom_vars,
+                sequence_index: seq + 1,
+            };
+            let mut changed = false;
+            if meta.creators.is_empty() && !self.default_creator.trim().is_empty() {
+                meta.creators = self
+                    .default_creator
+                    .split(',')
+                    .map(|s| resolve_variables(s.trim(), &vctx))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                changed = true;
+            }
+            if meta.copyright.trim().is_empty() && !self.default_copyright.trim().is_empty() {
+                meta.copyright = resolve_variables(&self.default_copyright, &vctx);
+                changed = true;
+            }
+            if meta.credit.trim().is_empty() && !self.default_credit.trim().is_empty() {
+                meta.credit = resolve_variables(&self.default_credit, &vctx);
+                changed = true;
+            }
+            if meta.source.trim().is_empty() && !self.default_source.trim().is_empty() {
+                meta.source = resolve_variables(&self.default_source, &vctx);
+                changed = true;
+            }
+            if meta.rights_usage_terms.trim().is_empty()
+                && !self.default_rights_usage_terms.trim().is_empty()
+            {
+                meta.rights_usage_terms =
+                    resolve_variables(&self.default_rights_usage_terms, &vctx);
+                changed = true;
+            }
+            if meta.caption_writer.trim().is_empty()
+                && !self.default_caption_writer.trim().is_empty()
+            {
+                meta.caption_writer = resolve_variables(&self.default_caption_writer, &vctx);
+                changed = true;
+            }
+            if meta.digital_source_type == DigitalSourceType::None
+                && self.default_digital_source_type != DigitalSourceType::None
+            {
+                meta.digital_source_type = self.default_digital_source_type;
+                changed = true;
+            }
+            if changed {
+                meta.has_saved_metadata = meta.has_descriptive_content();
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+                stamped += 1;
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!("Stamped default metadata onto {stamped} photo(s)");
+        cx.notify();
+        stamped
+    }
+
+    pub(crate) fn apply_structured_metadata_batch(
+        &mut self,
+        batch: &StructuredMetadataBatch,
+        preview: &StructuredImportPreview,
+        mode: MetadataImportMergeMode,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut updated = 0usize;
+        for m in &preview.matched {
+            let Some(row) = batch.rows.get(m.row_index) else {
+                continue;
+            };
+            let Some(entry) = self.photos.get(m.photo_index) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let meta = self.metadata_map.entry(path.clone()).or_default();
+            if row.apply_to(meta, mode) > 0 {
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+                updated += 1;
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!(
+            "Structured metadata import: updated {updated} photo(s) from {}",
+            batch.source_name
+        );
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+        updated
+    }
+
+    pub(crate) fn build_app_backup_bundle(&self) -> AppBackupBundle {
+        AppBackupBundle {
+            version: 1,
+            exported_at: chrono::Local::now().to_rfc3339(),
+            workspace_settings: self.export_workspace_settings(),
+            templates: self.templates.clone(),
+            custom_vars: self.custom_vars.clone(),
+            structured_keyword_lists: self.structured_keyword_lists.clone(),
+            team_store: self.team_store.clone(),
+            known_people: self.known_people.clone(),
+            export_presets: self.export_presets.clone(),
+            favorites: self.favorites.clone(),
+        }
+    }
+
+    pub(crate) fn restore_app_backup_bundle(
+        &mut self,
+        bundle: AppBackupBundle,
+        cx: &mut Context<Self>,
+    ) {
+        if !bundle.templates.is_empty() {
+            self.templates = bundle.templates;
+            save_templates(&self.templates);
+        }
+        if !bundle.custom_vars.is_empty() {
+            self.custom_vars = bundle.custom_vars;
+            save_custom_variables(&self.custom_vars);
+        }
+        if !bundle.structured_keyword_lists.is_empty() {
+            self.structured_keyword_lists = bundle.structured_keyword_lists;
+            save_structured_keyword_lists(&self.structured_keyword_lists);
+        }
+        if !bundle.team_store.teams.is_empty() {
+            self.team_store = bundle.team_store;
+            save_team_store(&self.team_store);
+        }
+        if !bundle.known_people.people.is_empty() {
+            self.known_people = bundle.known_people;
+            self.known_people.save();
+        }
+        if !bundle.export_presets.is_empty() {
+            self.export_presets = bundle.export_presets;
+            save_export_presets(&self.export_presets);
+        }
+        if !bundle.favorites.is_empty() {
+            self.favorites = bundle.favorites;
+            save_favorites(&self.favorites);
+        }
+        let ws = bundle.workspace_settings;
+        self.default_creator = ws.default_creator;
+        self.default_copyright = ws.default_copyright;
+        self.default_credit = ws.default_credit;
+        self.default_source = ws.default_source;
+        self.default_rights_usage_terms = ws.default_rights_usage_terms;
+        self.default_caption_writer = ws.default_caption_writer;
+        self.default_digital_source_type = ws.default_digital_source_type;
+        self.include_parent_keyword = ws.include_parent_keywords;
+        self.include_keyword_synonyms = ws.include_keyword_synonyms;
+        self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.55, 0.96);
+        self.auto_match_known_people = ws.auto_match_known_people;
+        self.save_workspace_settings();
+        self.status_message = "Restored complete Aagedal Photo Agent backup".to_string();
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+    }
+
+    pub(crate) fn save_cluster_to_known_people(
+        &mut self,
+        cluster_id: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cluster_id) else {
+            return false;
+        };
+        let Some(name) = cluster.name.clone() else {
+            return false;
+        };
+        let emb = self
+            .face_db
+            .cluster_centroid(cluster_id)
+            .unwrap_or_default();
+        let count = cluster.face_ids.len().max(1);
+        self.known_people.upsert_from_cluster(&name, emb, count);
+        self.known_people.save();
+        self.status_message = format!("Saved '{name}' to global Known People library");
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn save_all_named_clusters_to_known_people(&mut self, cx: &mut Context<Self>) -> usize {
+        let named: Vec<(u64, String, usize)> = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored)
+            .filter_map(|c| c.name.clone().map(|n| (c.id, n, c.face_ids.len())))
+            .collect();
+        let mut saved = 0usize;
+        for (cid, name, count) in named {
+            let emb = self.face_db.cluster_centroid(cid).unwrap_or_default();
+            self.known_people.upsert_from_cluster(&name, emb, count.max(1));
+            saved += 1;
+        }
+        if saved > 0 {
+            self.known_people.save();
+            self.status_message = format!("Saved {saved} named person(s) to Known People library");
+            cx.notify();
+        }
+        saved
+    }
+
+    pub(crate) fn match_folder_against_known_people(&mut self, cx: &mut Context<Self>) -> usize {
+        let matched = self
+            .face_db
+            .match_against_known_people(&self.known_people, self.face_similarity_threshold);
+        if matched > 0 {
+            if let Some(d) = &self.current_dir {
+                let _ = self.face_db.save(d);
+            }
+            self.status_message = format!("Auto-matched {matched} face group(s) from Known People");
+            self.log_activity(self.status_message.clone(), false);
+            cx.notify();
+        }
+        matched
+    }
+
+    pub(crate) fn recluster_unnamed_faces(&mut self, cx: &mut Context<Self>) -> usize {
+        let created = self
+            .face_db
+            .recluster_unnamed(self.face_similarity_threshold);
+        if let Some(d) = &self.current_dir {
+            let _ = self.face_db.save(d);
+        }
+        self.selected_face_groups.clear();
+        self.status_message = format!(
+            "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",
+            self.face_similarity_threshold * 100.0
+        );
+        cx.notify();
+        created
+    }
+
+    fn apply_structured_entry_to_selection(
+        &mut self,
+        entry: &FlattenedKeywordEntry,
+        cx: &mut Context<Self>,
+    ) {
+        let targets: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices_in_display_order()
+        };
+        if targets.is_empty() || entry.non_exportable {
+            return;
+        }
+        let inc_parents = self.include_parent_keyword;
+        let inc_syns = self.include_keyword_synonyms;
+        let mut added_any = false;
+        for idx in &targets {
+            if let Some(photo) = self.photos.get(*idx) {
+                let path = photo.path.clone();
+                let meta = self.metadata_map.entry(path.clone()).or_default();
+                if toggle_structured_entry(meta, entry, inc_parents, inc_syns) {
+                    added_any = true;
+                }
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = if added_any {
+            format!("Added keyword '{}' to {} photo(s)", entry.name, targets.len())
+        } else {
+            format!(
+                "Removed keyword '{}' from {} photo(s)",
+                entry.name,
+                targets.len()
+            )
+        };
+        cx.notify();
     }
 
     /// Queue an asynchronous metadata/XMP write onto the dedicated coalescing background thread
@@ -3304,7 +3734,7 @@ impl PhotoApp {
         issues
     }
 
-    fn resolve_preview_for_primary(&self, input: &str) -> String {
+    pub(crate) fn resolve_preview_for_primary(&self, input: &str) -> String {
         if !input.contains('{') {
             return input.to_string();
         }
@@ -4102,7 +4532,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    fn apply_template_to_selection(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
+    pub(crate) fn apply_template_to_selection(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
         let Some(tpl) = self.templates.get(tpl_idx).cloned() else {
             return;
         };
@@ -4274,9 +4704,12 @@ impl PhotoApp {
             .collect();
         let decoder = self.decoder.clone();
         let prev_db = self.face_db.clone();
+        let sim_threshold = self.face_similarity_threshold;
+        let auto_match_kp = self.auto_match_known_people;
+        let known_snapshot = self.known_people.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let db = cx
+            let (db, auto_named) = cx
                 .background_executor()
                 .spawn(async move {
                     use rayon::prelude::*;
@@ -4293,9 +4726,15 @@ impl PhotoApp {
                         })
                         .collect();
 
-                    let db = FaceDatabase::build_from_candidates(candidates, 0.84, Some(&prev_db));
+                    let mut db =
+                        FaceDatabase::build_from_candidates(candidates, sim_threshold, Some(&prev_db));
+                    let auto_named = if auto_match_kp {
+                        db.match_against_known_people(&known_snapshot, sim_threshold)
+                    } else {
+                        0
+                    };
                     let _ = db.save(&dir);
-                    db
+                    (db, auto_named)
                 })
                 .await;
 
@@ -4305,9 +4744,15 @@ impl PhotoApp {
                 let face_count = db.detections.len();
                 let cluster_count = db.clusters.len();
                 app.face_db = db;
-                app.status_message = format!(
-                    "Face scan complete: {face_count} face(s) grouped into {cluster_count} cluster(s)"
-                );
+                app.status_message = if auto_named > 0 {
+                    format!(
+                        "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({auto_named} matched from Known People)"
+                    )
+                } else {
+                    format!(
+                        "Face scan complete: {face_count} face(s) grouped into {cluster_count} cluster(s)"
+                    )
+                };
                 app.log_activity(app.status_message.clone(), false);
                 if let Some(d) = app.current_dir.clone() {
                     app.spawn_face_avatar_loader(d, window, cx);
@@ -5936,6 +6381,7 @@ impl PhotoApp {
         self.export_preset = preset;
     }
 
+    #[allow(dead_code)]
     fn apply_structured_keyword_to_selection(
         &mut self,
         category: &str,
@@ -7837,6 +8283,18 @@ impl PhotoApp {
             return;
         }
 
+        // Global Cmd/Ctrl+, opens native Settings window even while typing!
+        if mods.primary && !mods.alt && !mods.shift && key == "," {
+            self.open_settings_window(SettingsTab::General, cx);
+            return;
+        }
+
+        // Global Cmd/Ctrl+Shift+T opens full Template Editor in Settings window!
+        if mods.primary && !mods.alt && mods.shift && key.eq_ignore_ascii_case("t") {
+            self.open_settings_window(SettingsTab::Templates, cx);
+            return;
+        }
+
         // Global Cmd/Ctrl+T opens/toggles Quick-Apply Metadata Template palette even while typing!
         if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("t") {
             if self.show_quick_template_modal {
@@ -8578,6 +9036,12 @@ impl PhotoApp {
                 if let Some(dir) = self.current_dir.clone() {
                     self.load_directory(dir, window, cx);
                 }
+            }
+            ShortcutAction::OpenSettings => {
+                self.open_settings_window(SettingsTab::General, cx);
+            }
+            ShortcutAction::OpenTemplateEditor => {
+                self.open_settings_window(SettingsTab::Templates, cx);
             }
             ShortcutAction::ToggleShortcutsHelp => {
                 self.show_shortcuts_help = !self.show_shortcuts_help;
@@ -9761,6 +10225,64 @@ impl PhotoApp {
                                         .child("×"),
                                 )
                             }),
+                    )
+                    // Settings Window Gear Button (Cmd/Ctrl+,)
+                    .child(
+                        div()
+                            .id("tb-btn-settings")
+                            .size(px(32.0))
+                            .rounded_full()
+                            .bg(rgb(TB_PILL_BG))
+                            .border_1()
+                            .border_color(rgb(TB_PILL_BORDER))
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .tooltip(make_tooltip("Settings & Template Editor (⌘,)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover = ToolbarPopover::None;
+                                app.open_settings_window(SettingsTab::General, cx);
+                            }))
+                            .child(icons::icon(icons::SETTINGS, 15.0, TEXT_PRIMARY)),
+                    )
+                    // Right Inspector Toggle Button (Cmd/Ctrl+I)
+                    .child(
+                        div()
+                            .id("tb-btn-inspector")
+                            .size(px(32.0))
+                            .rounded_full()
+                            .bg(if self.show_inspector {
+                                rgb(TB_PILL_BG)
+                            } else {
+                                rgb(0x252529)
+                            })
+                            .border_1()
+                            .border_color(rgb(TB_PILL_BORDER))
+                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .tooltip(make_tooltip("Toggle Right Inspector (⌘I)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_inspector = !app.show_inspector;
+                                app.toolbar_popover = ToolbarPopover::None;
+                                app.save_workspace_settings();
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::INSPECTOR_RIGHT,
+                                15.0,
+                                if self.show_inspector {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            )),
                     ),
             )
     }
@@ -12747,6 +13269,91 @@ impl PhotoApp {
                             ),
                     ),
             )
+            // Compact SwiftUI-style workflow pills (Template Editor, Structured Keywords, Structured Import)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("insp-quick-tpl")
+                            .flex_1()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Open Full Template Editor (⇧⌘T)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.open_settings_window(SettingsTab::Templates, cx);
+                            }))
+                            .child("Templates"),
+                    )
+                    .child(
+                        div()
+                            .id("insp-quick-kw")
+                            .flex_1()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(if self.active_drawer == ActiveDrawer::Keywords {
+                                rgb(0x1f3254)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if self.active_drawer == ActiveDrawer::Keywords {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Structured Keywords & IPTC Topics (⇧K)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
+                                    ActiveDrawer::None
+                                } else {
+                                    ActiveDrawer::Keywords
+                                };
+                                cx.notify();
+                            }))
+                            .child("Keywords"),
+                    )
+                    .child(
+                        div()
+                            .id("insp-quick-import")
+                            .flex_1()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(10.5))
+                            .text_color(rgb(0x93c5fd))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(
+                                "Structured Metadata Import (CSV / TSV / JSON)",
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.open_settings_window(SettingsTab::StructuredImport, cx);
+                            }))
+                            .child("Import…"),
+                    ),
+            )
             // Headline
             .child(field_header("Headline", Some(InputFieldId::Headline), cx))
             .child(self.render_text_box(
@@ -12844,6 +13451,61 @@ impl PhotoApp {
                 false,
                 cx,
             ))
+            .when(!self.form.add_keyword.value.trim().is_empty(), |col| {
+                let struct_hits: Vec<FlattenedKeywordEntry> = search_structured_keywords(
+                    &self.structured_keyword_lists,
+                    self.form.add_keyword.value.trim(),
+                    6,
+                )
+                .into_iter()
+                .filter(|e| {
+                    !self
+                        .form
+                        .keywords
+                        .iter()
+                        .any(|ek| ek.eq_ignore_ascii_case(&e.name))
+                })
+                .collect();
+                col.when(!struct_hits.is_empty(), |c| {
+                    c.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(struct_hits.into_iter().enumerate().map(|(i, entry)| {
+                                let label = entry.display_path();
+                                let list_name = entry.list_name.clone();
+                                let entry_apply = entry.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "struct-sug-kw-{i}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x1b2940))
+                                    .border_1()
+                                    .border_color(rgb(0x36507a))
+                                    .hover(|s| s.bg(rgb(0x253959)))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(format!("From {list_name}: {label}")))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        for tag in entry_apply.resolved_tags(
+                                            app.include_parent_keyword,
+                                            app.include_keyword_synonyms,
+                                        ) {
+                                            app.form.add_keyword_in_form(&tag);
+                                        }
+                                        app.form.add_keyword.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {label}"))
+                            })),
+                    )
+                })
+            })
             .when(!suggested_kws.is_empty(), |col| {
                 col.child(
                     div()
@@ -18769,6 +19431,7 @@ impl PhotoApp {
         self.rename_plan_dirty = false;
     }
 
+    #[allow(dead_code)]
     fn load_template_for_editing(&mut self, idx: usize, cx: &mut Context<Self>) {
         let Some(tpl) = self.templates.get(idx).cloned() else {
             return;
@@ -19084,6 +19747,22 @@ impl PhotoApp {
                                     .gap_2()
                                     .child(
                                         div()
+                                            .id("btn-open-full-tpl-editor")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2563eb)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.open_settings_window(SettingsTab::Templates, cx);
+                                            }))
+                                            .child("Full Editor…"),
+                                    )
+                                    .child(
+                                        div()
                                             .id("btn-import-tpls")
                                             .text_xs()
                                             .text_color(rgb(0x93c5fd))
@@ -19336,7 +20015,7 @@ impl PhotoApp {
                                                     .text_color(rgb(0x93c5fd))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |app, _, _, cx| {
-                                                        app.load_template_for_editing(i, cx);
+                                                        app.open_template_editor_at(i, cx);
                                                     }))
                                                     .child("Edit"),
                                             )
@@ -19736,213 +20415,269 @@ impl PhotoApp {
                         cx,
                     ))
                     .when(!self.keywords_show_media_topics, |col| {
+                        let enabled_lists: Vec<(usize, &StructuredKeywordList)> = self
+                            .structured_keyword_lists
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, l)| l.enabled)
+                            .collect();
+                        let active_list_pos = if enabled_lists.is_empty() {
+                            0
+                        } else {
+                            self.active_keyword_list_idx.min(enabled_lists.len() - 1)
+                        };
+                        let active_entries: Vec<FlattenedKeywordEntry> = enabled_lists
+                            .get(active_list_pos)
+                            .map(|(_, list)| {
+                                list.flatten()
+                                    .into_iter()
+                                    .filter(|e| {
+                                        q.is_empty()
+                                            || e.name.to_ascii_lowercase().contains(&q)
+                                            || e.synonyms
+                                                .iter()
+                                                .any(|s| s.to_ascii_lowercase().contains(&q))
+                                            || e.path
+                                                .iter()
+                                                .any(|p| p.to_ascii_lowercase().contains(&q))
+                                    })
+                                    .take(240)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+
                         col.child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_between()
+                                .gap_1()
                                 .text_xs()
                                 .child(
                                     div()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(format!("Click tag to toggle on {sel_count} photo(s)")),
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id("btn-toggle-parent-kw")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .cursor_pointer()
+                                                .bg(if self.include_parent_keyword {
+                                                    rgb(0x23385c)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if self.include_parent_keyword {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.include_parent_keyword =
+                                                        !app.include_parent_keyword;
+                                                    app.save_workspace_settings();
+                                                    cx.notify();
+                                                }))
+                                                .child(if self.include_parent_keyword {
+                                                    "Parents: ON"
+                                                } else {
+                                                    "Parents: OFF"
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-toggle-syn-kw")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .cursor_pointer()
+                                                .bg(if self.include_keyword_synonyms {
+                                                    rgb(0x23385c)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if self.include_keyword_synonyms {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.include_keyword_synonyms =
+                                                        !app.include_keyword_synonyms;
+                                                    app.save_workspace_settings();
+                                                    cx.notify();
+                                                }))
+                                                .child(if self.include_keyword_synonyms {
+                                                    "Synonyms: ON"
+                                                } else {
+                                                    "Synonyms: OFF"
+                                                }),
+                                        ),
                                 )
                                 .child(
                                     div()
-                                        .id("btn-toggle-parent-kw")
+                                        .id("btn-manage-kw-lists")
                                         .px_2()
-                                        .py(px(1.0))
+                                        .py(px(1.5))
                                         .rounded_sm()
-                                        .cursor_pointer()
-                                        .bg(if self.include_parent_keyword {
-                                            rgb(0x23385c)
-                                        } else {
-                                            rgb(BG_CARD)
-                                        })
+                                        .bg(rgb(BG_CARD))
                                         .border_1()
-                                        .border_color(if self.include_parent_keyword {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(BORDER_SUBTLE)
-                                        })
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
                                         .on_click(cx.listener(|app, _, _, cx| {
-                                            app.include_parent_keyword = !app.include_parent_keyword;
-                                            cx.notify();
+                                            app.open_settings_window(SettingsTab::Keywords, cx);
                                         }))
-                                        .child(if self.include_parent_keyword {
-                                            "Include Parent: ON"
-                                        } else {
-                                            "Include Parent: OFF"
-                                        }),
+                                        .child("Import / Manage…"),
                                 ),
                         )
+                        // Active structured keyword list switcher
+                        .when(enabled_lists.len() > 1, |c| {
+                            c.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(enabled_lists.iter().enumerate().map(
+                                        |(pos, (_, list))| {
+                                            let active = pos == active_list_pos;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "kw-list-pill-{pos}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_full()
+                                                .bg(if active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .text_size(px(10.5))
+                                                .text_color(if active {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(TEXT_SECONDARY)
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.active_keyword_list_idx = pos;
+                                                    cx.notify();
+                                                }))
+                                                .child(list.name.clone())
+                                        },
+                                    )),
+                            )
+                        })
                         .child(
                             div()
-                                .flex()
-                                .gap_1()
-                                .child(div().w(px(108.0)).child(self.render_text_box(
-                                    InputFieldId::NewKeywordCategory,
-                                    &self.new_kw_cat,
-                                    "Category",
-                                    false,
-                                    cx,
-                                )))
-                                .child(div().flex_1().child(self.render_text_box(
-                                    InputFieldId::NewKeywordTag,
-                                    &self.new_kw_tag,
-                                    "New tag (Enter)",
-                                    false,
-                                    cx,
-                                ))),
+                                .text_size(px(10.5))
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(format!(
+                                    "Click any keyword to toggle on {sel_count} photo(s)"
+                                )),
                         )
-                        .children(self.keyword_tree.iter().enumerate().filter_map(|(ci, cat)| {
-                            let cat_matches = q.is_empty()
-                                || cat.name.to_ascii_lowercase().contains(&q);
-                            let filtered_tags: Vec<(usize, String)> = cat
-                                .tags
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, t)| {
-                                    cat_matches || t.to_ascii_lowercase().contains(&q)
+                        // Hierarchical Structured Keywords List
+                        .children(active_entries.into_iter().enumerate().map(|(ei, entry)| {
+                            let indent = (entry.depth as f32) * 14.0;
+                            let has_tag =
+                                !entry.non_exportable
+                                    && active_tags.contains(&entry.name.to_ascii_lowercase());
+                            let non_exp = entry.non_exportable;
+                            let entry_click = entry.clone();
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!("skw-node-{ei}"))))
+                                .pl(px(8.0 + indent))
+                                .pr_2()
+                                .py(px(3.5))
+                                .rounded_sm()
+                                .bg(if has_tag {
+                                    rgb(0x1f3b2c)
+                                } else if non_exp {
+                                    rgb(BG_SURFACE)
+                                } else {
+                                    rgb(BG_CARD)
                                 })
-                                .map(|(ti, t)| (ti, t.clone()))
-                                .collect();
-                            if !cat_matches && filtered_tags.is_empty() {
-                                return None;
-                            }
-                            let cat_name = cat.name.clone();
-                            Some(
-                                div()
-                                    .p_2()
-                                    .rounded_md()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
+                                .border_1()
+                                .border_color(if has_tag {
+                                    rgb(ACCENT_GREEN)
+                                } else if non_exp {
+                                    rgb(BG_SURFACE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .when(!non_exp, |d| {
+                                    d.cursor_pointer()
+                                        .hover(|s| {
+                                            s.bg(if has_tag {
+                                                rgb(0x264937)
+                                            } else {
+                                                rgb(BG_CARD_HOVER)
+                                            })
+                                        })
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.apply_structured_entry_to_selection(
+                                                &entry_click,
+                                                cx,
+                                            );
+                                        }))
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(if non_exp {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if has_tag {
+                                                    rgb(0x86efac)
+                                                } else if non_exp {
+                                                    rgb(TEXT_SECONDARY)
+                                                } else {
+                                                    rgb(TEXT_PRIMARY)
+                                                })
+                                                .child(if has_tag {
+                                                    format!("✓ {}", entry.name)
+                                                } else if non_exp {
+                                                    format!("[{}]", entry.name)
+                                                } else {
+                                                    entry.name.clone()
+                                                }),
+                                        )
+                                        .when(!entry.synonyms.is_empty(), |r| {
+                                            r.child(
                                                 div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .child(cat.name.clone()),
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .child(format!(
+                                                        "{{{}}}",
+                                                        entry.synonyms.join(", ")
+                                                    )),
                                             )
-                                            .child(
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(
-                                                        format!("rm-kwcat-{ci}"),
-                                                    )))
-                                                    .text_xs()
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                                        if ci < app.keyword_tree.len() {
-                                                            app.keyword_tree.remove(ci);
-                                                            save_keyword_tree(&app.keyword_tree);
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                                    .child("×"),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_1()
-                                            .children(filtered_tags.into_iter().map(
-                                                |(ti, tag)| {
-                                                    let has_tag = active_tags
-                                                        .contains(&tag.to_ascii_lowercase());
-                                                    let c = cat_name.clone();
-                                                    let t = tag.clone();
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .rounded_sm()
-                                                        .bg(if has_tag {
-                                                            rgb(0x1f3b2c)
-                                                        } else {
-                                                            rgb(BG_SURFACE)
-                                                        })
-                                                        .border_1()
-                                                        .border_color(if has_tag {
-                                                            rgb(ACCENT_GREEN)
-                                                        } else {
-                                                            rgb(BORDER_SUBTLE)
-                                                        })
-                                                        .child(
-                                                            div()
-                                                                .id(ElementId::Name(
-                                                                    SharedString::from(format!(
-                                                                        "skw-{ci}-{ti}"
-                                                                    )),
-                                                                ))
-                                                                .px_1p5()
-                                                                .py(px(2.0))
-                                                                .text_xs()
-                                                                .cursor_pointer()
-                                                                .text_color(if has_tag {
-                                                                    rgb(0x86efac)
-                                                                } else {
-                                                                    rgb(TEXT_PRIMARY)
-                                                                })
-                                                                .on_click(cx.listener(
-                                                                    move |app, _, _, cx| {
-                                                                        app.apply_structured_keyword_to_selection(
-                                                                            &c, &t, cx,
-                                                                        );
-                                                                    },
-                                                                ))
-                                                                .child(if has_tag {
-                                                                    format!("✓ {tag}")
-                                                                } else {
-                                                                    tag.clone()
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id(ElementId::Name(
-                                                                    SharedString::from(format!(
-                                                                        "skw-rm-{ci}-{ti}"
-                                                                    )),
-                                                                ))
-                                                                .pr_1()
-                                                                .text_size(px(10.0))
-                                                                .text_color(rgb(TEXT_MUTED))
-                                                                .hover(|s| {
-                                                                    s.text_color(rgb(0xe5484d))
-                                                                })
-                                                                .cursor_pointer()
-                                                                .on_click(cx.listener(
-                                                                    move |app, _, _, cx| {
-                                                                        if let Some(cat) =
-                                                                            app.keyword_tree
-                                                                                .get_mut(ci)
-                                                                            && ti < cat.tags.len()
-                                                                        {
-                                                                            cat.tags.remove(ti);
-                                                                            save_keyword_tree(
-                                                                                &app.keyword_tree,
-                                                                            );
-                                                                            cx.notify();
-                                                                        }
-                                                                    },
-                                                                ))
-                                                                .child("×"),
-                                                        )
-                                                },
-                                            )),
-                                    ),
-                            )
+                                        }),
+                                )
                         }))
                     })
                     .when(self.keywords_show_media_topics, |col| {
@@ -24895,6 +25630,13 @@ impl PhotoApp {
             .iter()
             .filter(|c| !c.ignored && c.name.is_some())
             .count();
+        let unnamed_count = active_count.saturating_sub(named_count);
+        let singleton_count = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored && c.face_ids.len() == 1)
+            .count();
         let hidden_count = self.face_db.clusters.iter().filter(|c| c.ignored).count();
 
         let body = if let Some(cid) = self.expanded_face_cluster {
@@ -24915,6 +25657,11 @@ impl PhotoApp {
                     .clone()
                     .unwrap_or_else(|| "Unnamed Person".to_string());
                 let name_for_edit = cluster.name.clone().unwrap_or_default();
+                let is_saved_known = cluster
+                    .name
+                    .as_deref()
+                    .map(|n| self.known_people.contains_name(n))
+                    .unwrap_or(false);
                 let selected_in_cluster: Vec<u64> = detections
                     .iter()
                     .filter(|d| self.selected_face_detections.contains(&d.id))
@@ -24922,13 +25669,46 @@ impl PhotoApp {
                     .collect();
                 let sel_count = selected_in_cluster.len();
 
-                // Live team roster suggestions for fast 1-click cluster naming!
+                // Live team roster + Known People suggestions for fast 1-click cluster naming!
                 let roster_query = if is_renaming {
                     self.face_rename_buf.value.as_str()
                 } else {
                     ""
                 };
-                let roster_suggestions = self.team_store.search_members(roster_query, 8);
+                let roster_suggestions = self.team_store.search_members(roster_query, 6);
+                let known_suggestions: Vec<String> = self
+                    .known_people
+                    .search(roster_query, 6)
+                    .into_iter()
+                    .map(|p| p.name.clone())
+                    .collect();
+
+                // Suggested similar clusters ranked by embedding cosine similarity
+                let similar_suggestions: Vec<(u64, String, usize, f32)> = self
+                    .face_db
+                    .suggest_similar_clusters(cid, 0.66, 5)
+                    .into_iter()
+                    .filter_map(|(scid, sim)| {
+                        let c = self.face_db.clusters.iter().find(|x| x.id == scid)?;
+                        Some((
+                            scid,
+                            c.name
+                                .clone()
+                                .unwrap_or_else(|| format!("Group #{}", scid)),
+                            c.face_ids.len(),
+                            sim,
+                        ))
+                    })
+                    .collect();
+
+                // Sidebar groups for instant master-detail navigation
+                let sidebar_clusters: Vec<_> = self
+                    .face_db
+                    .clusters
+                    .iter()
+                    .filter(|c| !c.ignored || c.id == cid)
+                    .cloned()
+                    .collect();
 
                 // Candidate destination clusters for Move To / Merge Into
                 let other_clusters: Vec<_> = self
@@ -24943,10 +25723,176 @@ impl PhotoApp {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .flex_col()
-                    .gap_3()
-                    // Cluster detail header row
+                    .gap_4()
+                    // Left Master Sidebar of Face Groups (instant group switching)
                     .child(
+                        div()
+                            .w(px(216.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .rounded_lg()
+                            .bg(rgb(BG_SIDEBAR))
+                            .border_1()
+                            .border_color(rgb(0x2d2d35))
+                            .p_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px_1()
+                                    .pb_1()
+                                    .border_b_1()
+                                    .border_color(rgb(0x2a2a32))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!("Groups ({active_count})")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-face-back-sb")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.expanded_face_cluster = None;
+                                                app.selected_face_detections.clear();
+                                                app.face_move_picker_open = false;
+                                                if let Some(d) = app.current_dir.clone() {
+                                                    app.spawn_all_cluster_avatars(d, window, cx);
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("Grid"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("exp-face-sidebar-list")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .children(sidebar_clusters.into_iter().map(|sc| {
+                                        let scid = sc.id;
+                                        let is_cur = scid == cid;
+                                        let av = self.face_avatars.get(&scid).cloned();
+                                        let nm = sc
+                                            .name
+                                            .clone()
+                                            .unwrap_or_else(|| "Unnamed".to_string());
+                                        let cnt = sc.face_ids.len();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "exp-sb-grp-{scid}"
+                                            ))))
+                                            .px_1p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(if is_cur {
+                                                rgb(0x213659)
+                                            } else {
+                                                rgb(BG_SIDEBAR)
+                                            })
+                                            .border_1()
+                                            .border_color(if is_cur {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_SIDEBAR)
+                                            })
+                                            .hover(|s| {
+                                                s.bg(if is_cur {
+                                                    rgb(0x213659)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                            })
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.open_expanded_face_view(Some(scid), window, cx);
+                                            }))
+                                            .child(
+                                                div()
+                                                    .size(px(30.0))
+                                                    .flex_shrink_0()
+                                                    .rounded_full()
+                                                    .overflow_hidden()
+                                                    .bg(rgb(BG_CARD))
+                                                    .child(match av {
+                                                        Some(im) => img(im)
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Cover)
+                                                            .into_any_element(),
+                                                        None => div()
+                                                            .size_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!("{cnt}"))
+                                                            .into_any_element(),
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_xs()
+                                                    .font_weight(if is_cur {
+                                                        gpui::FontWeight::SEMIBOLD
+                                                    } else {
+                                                        gpui::FontWeight::NORMAL
+                                                    })
+                                                    .text_color(if sc.name.is_some() {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .child(nm),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(BG_CARD))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{cnt}")),
+                                            )
+                                    })),
+                            ),
+                    )
+                    // Right Detail Workspace
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            // Cluster detail header row
+                            .child(
                         div()
                             .flex()
                             .items_center()
@@ -25119,6 +26065,42 @@ impl PhotoApp {
                                             }))
                                             .child("Filter Grid"),
                                     )
+                                    .when(cluster.name.is_some(), |r| {
+                                        r.child(
+                                            div()
+                                                .id("btn-exp-face-save-known")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(if is_saved_known {
+                                                    rgb(0x1f3b2c)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_saved_known {
+                                                    rgb(ACCENT_GREEN)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(if is_saved_known {
+                                                    rgb(0x86efac)
+                                                } else {
+                                                    rgb(TEXT_PRIMARY)
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.save_cluster_to_known_people(cid, cx);
+                                                }))
+                                                .child(if is_saved_known {
+                                                    "★ Known"
+                                                } else {
+                                                    "+ Known People"
+                                                }),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .id("btn-exp-face-apply")
@@ -25219,8 +26201,73 @@ impl PhotoApp {
                                     ),
                             ),
                     )
-                    // Active team quick-assign bar (1-click name cluster from Team Manager roster)
-                    .when(!roster_suggestions.is_empty(), |col| {
+                    // Suggested Similar Groups (1-click Merge based on cosine similarity)
+                    .when(!similar_suggestions.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(rgb(0x1b2434))
+                                .border_1()
+                                .border_color(rgb(0x2d4368))
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(icons::icon(icons::MERGE, 12.0, 0x93c5fd))
+                                        .child("Similar Groups — click to merge:"),
+                                )
+                                .children(similar_suggestions.into_iter().map(
+                                    |(scid, sname, scnt, sim)| {
+                                        let pct = (sim * 100.0).round() as u32;
+                                        let sname_msg = sname.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "exp-sim-merge-{scid}"
+                                            ))))
+                                            .px_2()
+                                            .py(px(2.5))
+                                            .rounded_full()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(0x3a527a))
+                                            .hover(|s| s.bg(rgb(0x2a3b57)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.face_db.merge_clusters(scid, cid);
+                                                if app.filter_face_cluster == Some(scid) {
+                                                    app.filter_face_cluster = Some(cid);
+                                                }
+                                                if let Some(d) = &app.current_dir {
+                                                    let _ = app.face_db.save(d);
+                                                }
+                                                if let Some(d) = app.current_dir.clone() {
+                                                    app.spawn_cluster_detection_avatars(
+                                                        cid, d, window, cx,
+                                                    );
+                                                }
+                                                app.status_message =
+                                                    format!("Merged '{sname_msg}' into group");
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{sname} ({scnt}) · {pct}%"))
+                                    },
+                                )),
+                        )
+                    })
+                    // Active Known People + Team Roster quick-assign bar
+                    .when(!roster_suggestions.is_empty() || !known_suggestions.is_empty(), |col| {
                         col.child(
                             div()
                                 .flex()
@@ -25232,8 +26279,33 @@ impl PhotoApp {
                                         .text_size(px(10.5))
                                         .text_color(rgb(TEXT_MUTED))
                                         .mr_1()
-                                        .child("Quick name from Team Roster:"),
+                                        .child("Quick Name:"),
                                 )
+                                .children(known_suggestions.into_iter().enumerate().map(
+                                    |(i, kname)| {
+                                        let kn = kname.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "exp-known-pick-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_full()
+                                            .bg(rgb(0x1f3629))
+                                            .border_1()
+                                            .border_color(rgb(0x2f6b47))
+                                            .hover(|s| s.bg(rgb(0x284936)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(0x86efac))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.rename_cluster_with_team_lookup(
+                                                    cid, &kn, window, cx,
+                                                );
+                                            }))
+                                            .child(format!("★ {kname}"))
+                                    },
+                                ))
                                 .children(roster_suggestions.into_iter().enumerate().map(
                                     |(i, m)| {
                                         let full_name = m.member.name.clone();
@@ -25839,6 +26911,7 @@ impl PhotoApp {
                                             ),
                                     )
                             })),
+                    ),
                     )
                     .into_any_element()
             } else {
@@ -25850,7 +26923,7 @@ impl PhotoApp {
                     .into_any_element()
             }
         } else {
-            // Mode B: All Face Groups Overview Grid
+            // Mode B: All Face Groups Overview Grid (with Multi-Select Batch Merge / Known People)
             let q = self.expanded_face_search.value.trim().to_ascii_lowercase();
             let filtered_clusters: Vec<_> = self
                 .face_db
@@ -25860,6 +26933,7 @@ impl PhotoApp {
                     FaceGroupFilter::All => !c.ignored,
                     FaceGroupFilter::Named => !c.ignored && c.name.is_some(),
                     FaceGroupFilter::Unnamed => !c.ignored && c.name.is_none(),
+                    FaceGroupFilter::Singletons => !c.ignored && c.face_ids.len() == 1,
                     FaceGroupFilter::Hidden => c.ignored,
                 })
                 .filter(|c| {
@@ -25875,6 +26949,16 @@ impl PhotoApp {
                 })
                 .cloned()
                 .collect();
+
+            let sel_group_ids: Vec<u64> = self
+                .face_db
+                .clusters
+                .iter()
+                .filter(|c| self.selected_face_groups.contains(&c.id))
+                .map(|c| c.id)
+                .collect();
+            let sel_group_count = sel_group_ids.len();
+            let kp_count = self.known_people.people.len();
 
             div()
                 .flex_1()
@@ -25900,14 +26984,14 @@ impl PhotoApp {
                                         .text_base()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Expanded Face Groups"),
+                                        .child("Face Groups & People"),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
                                         .child(format!(
-                                            "{active_count} active · {named_count} named · {hidden_count} hidden — click any group to inspect, split, move, or pick key faces"
+                                            "{active_count} active · {named_count} named · {unnamed_count} unnamed · {kp_count} in Known People library"
                                         )),
                                 ),
                         )
@@ -25921,7 +27005,7 @@ impl PhotoApp {
                                         .id("btn-exp-overview-scan")
                                         .px_2p5()
                                         .py_1()
-                                        .rounded_sm()
+                                        .rounded_md()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
@@ -25938,18 +27022,65 @@ impl PhotoApp {
                                             "Scan / Refine"
                                         }),
                                 )
+                                .when(kp_count > 0, |r| {
+                                    r.child(
+                                        div()
+                                            .id("btn-exp-overview-automatch")
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x1f3629))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_GREEN))
+                                            .hover(|s| s.bg(rgb(0x284936)))
+                                            .text_xs()
+                                            .text_color(rgb(0x86efac))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                let n = app.match_folder_against_known_people(cx);
+                                                if n == 0 {
+                                                    app.status_message =
+                                                        "No new matches found in Known People library"
+                                                            .to_string();
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("Auto-Match Known"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-known-lib")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.open_settings_window(SettingsTab::Faces, cx);
+                                        }))
+                                        .child(icons::icon(icons::BOOKMARK_STAR, 11.0, 0x86efac))
+                                        .child(format!("Known People ({kp_count})")),
+                                )
                                 .child(
                                     div()
                                         .id("btn-exp-overview-apply")
                                         .px_2p5()
                                         .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(0x1f3254))
-                                        .border_1()
-                                        .border_color(rgb(ACCENT_BLUE))
-                                        .hover(|s| s.bg(rgb(0x28416e)))
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(0x2563eb)))
                                         .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(0xffffff))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.apply_named_faces_to_metadata(cx);
@@ -25961,7 +27092,7 @@ impl PhotoApp {
                                         .id("btn-exp-overview-teams")
                                         .px_2p5()
                                         .py_1()
-                                        .rounded_sm()
+                                        .rounded_md()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
@@ -25985,7 +27116,7 @@ impl PhotoApp {
                                         .id("btn-exp-overview-close")
                                         .px_2p5()
                                         .py_1()
-                                        .rounded_sm()
+                                        .rounded_md()
                                         .bg(rgb(BG_CARD))
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                         .text_xs()
@@ -25999,7 +27130,7 @@ impl PhotoApp {
                                 ),
                         ),
                 )
-                // Filter tabs + search
+                // Filter segmented pill + search
                 .child(
                     div()
                         .flex()
@@ -26008,28 +27139,40 @@ impl PhotoApp {
                         .gap_3()
                         .child(
                             div()
+                                .p(px(2.0))
+                                .rounded_md()
+                                .bg(rgb(BG_SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
                                 .flex()
                                 .items_center()
-                                .gap_1()
+                                .gap(px(2.0))
                                 .children(FaceGroupFilter::ALL.into_iter().map(|tab| {
                                     let active = self.expanded_face_filter == tab;
+                                    let tab_cnt = match tab {
+                                        FaceGroupFilter::All => active_count,
+                                        FaceGroupFilter::Named => named_count,
+                                        FaceGroupFilter::Unnamed => unnamed_count,
+                                        FaceGroupFilter::Singletons => singleton_count,
+                                        FaceGroupFilter::Hidden => hidden_count,
+                                    };
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "exp-ftab-{tab:?}"
                                         ))))
                                         .px_2p5()
-                                        .py_1()
+                                        .py(px(3.5))
                                         .rounded_sm()
                                         .bg(if active {
                                             rgb(ACCENT_BLUE)
                                         } else {
-                                            rgb(BG_CARD)
+                                            rgb(BG_SURFACE)
                                         })
                                         .hover(|s| {
                                             s.bg(if active {
                                                 rgb(ACCENT_BLUE)
                                             } else {
-                                                rgb(BG_CARD_HOVER)
+                                                rgb(BG_CARD)
                                             })
                                         })
                                         .text_xs()
@@ -26043,7 +27186,7 @@ impl PhotoApp {
                                             app.expanded_face_filter = tab;
                                             cx.notify();
                                         }))
-                                        .child(tab.label())
+                                        .child(format!("{} ({tab_cnt})", tab.label()))
                                 })),
                         )
                         .child(div().w(px(260.0)).child(self.render_text_box(
@@ -26054,6 +27197,184 @@ impl PhotoApp {
                             cx,
                         ))),
                 )
+                // Multi-Group Selection Batch Action Bar
+                .when(sel_group_count > 0, |col| {
+                    let merge_ids = sel_group_ids.clone();
+                    let hide_ids = sel_group_ids.clone();
+                    let del_ids = sel_group_ids.clone();
+                    let save_ids = sel_group_ids.clone();
+                    col.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(rgb(0x1b2638))
+                            .border_1()
+                            .border_color(rgb(ACCENT_BLUE))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xdbeafe))
+                                    .child(format!("{sel_group_count} face group(s) selected")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(sel_group_count >= 2, |r| {
+                                        r.child(
+                                            div()
+                                                .id("btn-batch-grp-merge")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .hover(|s| s.bg(rgb(0x2563eb)))
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    // Prefer merging into the first named group, else first selected
+                                                    let target = merge_ids
+                                                        .iter()
+                                                        .copied()
+                                                        .find(|id| {
+                                                            app.face_db
+                                                                .clusters
+                                                                .iter()
+                                                                .any(|c| c.id == *id && c.name.is_some())
+                                                        })
+                                                        .unwrap_or(merge_ids[0]);
+                                                    let merged = app
+                                                        .face_db
+                                                        .merge_multiple_clusters(&merge_ids, target);
+                                                    app.selected_face_groups.clear();
+                                                    if let Some(d) = &app.current_dir {
+                                                        let _ = app.face_db.save(d);
+                                                    }
+                                                    if let Some(d) = app.current_dir.clone() {
+                                                        app.spawn_all_cluster_avatars(d, window, cx);
+                                                    }
+                                                    app.status_message = format!(
+                                                        "Merged {} group(s) together",
+                                                        merged + 1
+                                                    );
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("Merge {sel_group_count} Groups")),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .id("btn-batch-grp-known")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x1f3629))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_GREEN))
+                                            .text_xs()
+                                            .text_color(rgb(0x86efac))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                let mut saved = 0usize;
+                                                for cid in &save_ids {
+                                                    if app.save_cluster_to_known_people(*cid, cx) {
+                                                        saved += 1;
+                                                    }
+                                                }
+                                                app.selected_face_groups.clear();
+                                                app.status_message = format!(
+                                                    "Saved {saved} named group(s) to Known People"
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child("Save to Known"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-batch-grp-hide")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                for cid in &hide_ids {
+                                                    app.face_db.set_ignored(*cid, true);
+                                                }
+                                                app.selected_face_groups.clear();
+                                                if let Some(d) = &app.current_dir {
+                                                    let _ = app.face_db.save(d);
+                                                }
+                                                app.status_message = format!(
+                                                    "Hidden {} face group(s)",
+                                                    hide_ids.len()
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child("Hide"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-batch-grp-del")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x3a1d24))
+                                            .border_1()
+                                            .border_color(rgb(0x7f1d1d))
+                                            .text_xs()
+                                            .text_color(rgb(0xfca5a5))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                for cid in &del_ids {
+                                                    app.face_db.delete_cluster(*cid);
+                                                    if let Some(old) = app.face_avatars.remove(cid) {
+                                                        let _ = window.drop_image(old);
+                                                    }
+                                                }
+                                                app.selected_face_groups.clear();
+                                                if let Some(d) = &app.current_dir {
+                                                    let _ = app.face_db.save(d);
+                                                }
+                                                app.status_message = format!(
+                                                    "Deleted {} face group(s)",
+                                                    del_ids.len()
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child("Delete"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-batch-grp-clear")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.selected_face_groups.clear();
+                                                cx.notify();
+                                            }))
+                                            .child("Clear"),
+                                    ),
+                            ),
+                    )
+                })
                 // Multi-column face groups grid
                 .child(if filtered_clusters.is_empty() {
                     div()
@@ -26090,6 +27411,12 @@ impl PhotoApp {
                             let avatar = self.face_avatars.get(&cid).cloned();
                             let is_renaming =
                                 self.active_input == Some(InputFieldId::RenameFaceCluster(cid));
+                            let is_selected = self.selected_face_groups.contains(&cid);
+                            let is_known = cluster
+                                .name
+                                .as_deref()
+                                .map(|n| self.known_people.contains_name(n))
+                                .unwrap_or(false);
                             let label = cluster
                                 .name
                                 .clone()
@@ -26101,12 +27428,18 @@ impl PhotoApp {
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "exp-grp-card-{cid}"
                                 ))))
-                                .w(px(166.0))
+                                .w(px(172.0))
                                 .p_2p5()
-                                .rounded_md()
-                                .bg(rgb(BG_CARD))
+                                .rounded_lg()
+                                .bg(if is_selected {
+                                    rgb(0x22324d)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
                                 .border_1()
-                                .border_color(if self.filter_face_cluster == Some(cid) {
+                                .border_color(if is_selected {
+                                    rgb(ACCENT_BLUE)
+                                } else if self.filter_face_cluster == Some(cid) {
                                     rgb(ACCENT_BLUE)
                                 } else {
                                     rgb(BORDER_SUBTLE)
@@ -26121,8 +27454,8 @@ impl PhotoApp {
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "exp-grp-av-{cid}"
                                         ))))
-                                        .size(px(108.0))
-                                        .rounded_md()
+                                        .size(px(112.0))
+                                        .rounded_lg()
                                         .overflow_hidden()
                                         .bg(rgb(0x1c1c21))
                                         .relative()
@@ -26145,11 +27478,49 @@ impl PhotoApp {
                                                 .child(format!("{count}"))
                                                 .into_any_element(),
                                         })
+                                        // Top-left multi-select checkbox pill
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-grp-sel-{cid}"
+                                                ))))
+                                                .absolute()
+                                                .top(px(5.0))
+                                                .left(px(5.0))
+                                                .size(px(18.0))
+                                                .rounded_full()
+                                                .bg(if is_selected {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgba(0x141418b8)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_selected {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(0x686878)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if !app.selected_face_groups.remove(&cid) {
+                                                        app.selected_face_groups.insert(cid);
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child(if is_selected { "✓" } else { "" }),
+                                        )
+                                        // Top-right face count pill
                                         .child(
                                             div()
                                                 .absolute()
-                                                .top(px(4.0))
-                                                .right(px(4.0))
+                                                .top(px(5.0))
+                                                .right(px(5.0))
                                                 .px_1p5()
                                                 .py(px(1.0))
                                                 .rounded_full()
@@ -26157,7 +27528,23 @@ impl PhotoApp {
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(0xffffff))
                                                 .child(format!("{count}")),
-                                        ),
+                                        )
+                                        // Bottom-right Known People badge
+                                        .when(is_known, |av_box| {
+                                            av_box.child(
+                                                div()
+                                                    .absolute()
+                                                    .bottom(px(5.0))
+                                                    .right(px(5.0))
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_full()
+                                                    .bg(rgba(0x142c1ee6))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0x86efac))
+                                                    .child("★ Known"),
+                                            )
+                                        }),
                                 )
                                 .child(if is_renaming {
                                     div()
@@ -26444,10 +27831,12 @@ impl PhotoApp {
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.close_quick_template_modal(cx);
-                                                    app.active_drawer = ActiveDrawer::Templates;
-                                                    cx.notify();
+                                                    app.open_settings_window(
+                                                        SettingsTab::Templates,
+                                                        cx,
+                                                    );
                                                 }))
-                                                .child("Manage & Assign ⌃1–9…"),
+                                                .child("Template Editor…"),
                                         )
                                         .child(
                                             div()
@@ -27145,6 +28534,18 @@ impl Render for PhotoApp {
             )
             .on_action(cx.listener(|app, _: &menu_actions::ApplyFaces, _, cx| {
                 app.apply_named_faces_to_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenSettings, _, cx| {
+                app.open_settings_window(SettingsTab::General, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenTemplateEditor, _, cx| {
+                app.open_settings_window(SettingsTab::Templates, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenStructuredImport, _, cx| {
+                app.open_settings_window(SettingsTab::StructuredImport, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {
+                app.open_settings_window(SettingsTab::Faces, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ShowShortcuts, _, cx| {
                 app.show_shortcuts_help = !app.show_shortcuts_help;

@@ -18,7 +18,7 @@ pub use model::{
     LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta,
 };
 
-use crate::decoder::is_raw_path;
+use crate::decoder::{is_raw_path, is_view_only_path};
 use crate::edits::EditSettings;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Local};
@@ -212,6 +212,15 @@ fn write_metadata_unlocked(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
+    // Hard safety boundary: view-only PSD/PSB files are never written or mutated
+    if is_view_only_path(path) {
+        return Err(anyhow!(
+            "Read-only format ({}): metadata writes are disabled for PSD/PSB files",
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+        ));
+    }
     // Hard safety boundary: proprietary RAW files are NEVER rewritten directly
     if is_raw_path(path) {
         return write_sidecar_verified(path, meta, edits);

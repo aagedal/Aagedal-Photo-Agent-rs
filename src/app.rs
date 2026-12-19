@@ -1,6 +1,7 @@
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
-    eject_volume, ensure_demo_folder, list_subdirectories, list_system_locations, scan_directory,
+    eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
+    list_system_locations, scan_directory,
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
@@ -36,7 +37,8 @@ use crate::rename::{
 };
 use crate::settings_window::{SettingsTab, SettingsWindow};
 use crate::shortcuts::{
-    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, resolve_shortcut,
+    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
+    load_shortcut_profile, resolve_shortcut_with_profile,
 };
 use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
@@ -1098,7 +1100,7 @@ impl Default for MetadataForm {
             person_shown: Vec::new(),
             copyright: TextFieldBuffer::single_line(""),
             creator: TextFieldBuffer::single_line(""),
-            rights_usage_terms: TextFieldBuffer::single_line(""),
+            rights_usage_terms: TextFieldBuffer::multi_line(""),
             web_statement: TextFieldBuffer::single_line(""),
             credit: TextFieldBuffer::single_line(""),
             source: TextFieldBuffer::single_line(""),
@@ -1789,8 +1791,11 @@ pub struct PhotoApp {
     star_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
     star_filter_drag: Option<StarFilterDrag>,
 
-    // Folder & photo state
+    // Folder & photo state (with multi-tab persistent browser session)
     current_dir: Option<PathBuf>,
+    browser_tabs: Vec<PathBuf>,
+    active_tab_index: usize,
+    pub(crate) shortcut_profile: ShortcutProfile,
     pub(crate) photos: Vec<PhotoEntry>,
     pub(crate) selected_indices: BTreeSet<usize>,
     primary_index: Option<usize>,
@@ -1831,6 +1836,10 @@ pub struct PhotoApp {
     expand_contact: bool,
     expand_loc_created: bool,
     expand_loc_shown: bool,
+    pub(crate) show_inspector_editorial_extra: bool,
+    pub(crate) show_inspector_contact: bool,
+    pub(crate) show_inspector_loc_created: bool,
+    pub(crate) show_inspector_loc_shown: bool,
 
     // Variables, Default Stamp & Templates
     pub(crate) custom_vars: BTreeMap<String, String>,
@@ -2056,13 +2065,26 @@ impl PhotoApp {
         let team_store = load_team_store();
         let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
         let ws = load_workspace_settings();
+        let restored_tabs: Vec<PathBuf> = ws
+            .open_tabs
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect();
+        let restored_tab_idx = ws
+            .active_tab_index
+            .min(restored_tabs.len().saturating_sub(1));
         let startup_dir = initial_dir.or_else(|| {
             if ws.reopen_last_folder {
-                ws.last_dir.clone().filter(|p| p.is_dir())
+                restored_tabs
+                    .get(restored_tab_idx)
+                    .cloned()
+                    .or_else(|| ws.last_dir.clone().filter(|p| p.is_dir()))
             } else {
                 None
             }
         });
+        let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
         let known_people = KnownPeopleDatabase::load();
@@ -2128,6 +2150,9 @@ impl PhotoApp {
             star_filter_bounds: Rc::new(Cell::new(Bounds::default())),
             star_filter_drag: None,
             current_dir: None,
+            browser_tabs: restored_tabs,
+            active_tab_index: restored_tab_idx,
+            shortcut_profile,
             photos: Vec::new(),
             selected_indices: BTreeSet::new(),
             primary_index: None,
@@ -2162,6 +2187,10 @@ impl PhotoApp {
             expand_contact: false,
             expand_loc_created: false,
             expand_loc_shown: false,
+            show_inspector_editorial_extra: ws.show_inspector_editorial_extra,
+            show_inspector_contact: ws.show_inspector_contact,
+            show_inspector_loc_created: ws.show_inspector_loc_created,
+            show_inspector_loc_shown: ws.show_inspector_loc_shown,
             custom_vars: load_custom_variables(),
             default_creator: ws.default_creator.clone(),
             default_copyright: ws.default_copyright.clone(),
@@ -2396,6 +2425,12 @@ impl PhotoApp {
             default_rights_usage_terms: self.default_rights_usage_terms.clone(),
             default_caption_writer: self.default_caption_writer.clone(),
             default_digital_source_type: self.default_digital_source_type,
+            open_tabs: self.browser_tabs.clone(),
+            active_tab_index: self.active_tab_index,
+            show_inspector_editorial_extra: self.show_inspector_editorial_extra,
+            show_inspector_contact: self.show_inspector_contact,
+            show_inspector_loc_created: self.show_inspector_loc_created,
+            show_inspector_loc_shown: self.show_inspector_loc_shown,
         }
     }
 
@@ -2977,6 +3012,14 @@ impl PhotoApp {
                     dir.display()
                 );
                 self.current_dir = Some(dir.clone());
+                if self.browser_tabs.is_empty() {
+                    self.browser_tabs.push(dir.clone());
+                    self.active_tab_index = 0;
+                } else {
+                    let idx = self.active_tab_index.min(self.browser_tabs.len() - 1);
+                    self.browser_tabs[idx] = dir.clone();
+                    self.active_tab_index = idx;
+                }
                 self.save_workspace_settings();
                 self.photos = entries;
                 self.sync_form_from_selection();
@@ -2995,15 +3038,96 @@ impl PhotoApp {
         }
     }
 
+    /// Open a new browser tab pointing at the current folder (or Home) and activate it.
+    fn open_new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self
+            .current_dir
+            .clone()
+            .or_else(dirs::picture_dir)
+            .or_else(dirs::home_dir);
+        let Some(target) = dir else {
+            return;
+        };
+        self.browser_tabs.push(target.clone());
+        self.active_tab_index = self.browser_tabs.len() - 1;
+        self.save_workspace_settings();
+        self.status_message = format!(
+            "Opened tab {} ({})",
+            self.browser_tabs.len(),
+            target.display()
+        );
+        if self.current_dir.as_ref() != Some(&target) {
+            self.load_directory(target, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Switch to an existing browser tab (deferring folder scan until activated).
+    fn switch_browser_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.browser_tabs.len() {
+            return;
+        }
+        self.active_tab_index = idx;
+        let dir = self.browser_tabs[idx].clone();
+        self.save_workspace_settings();
+        if self.current_dir.as_ref() != Some(&dir) && dir.is_dir() {
+            self.load_directory(dir, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Close a browser tab (or warn if background work is running when closing the last tab).
+    fn close_browser_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browser_tabs.len() <= 1 {
+            if let Some(jobs) = self.active_background_jobs_summary() {
+                self.status_message = format!(
+                    "Background work running ({jobs}) — keep window open or press Cmd/Ctrl+Q twice to quit"
+                );
+                cx.notify();
+            }
+            return;
+        }
+        if idx < self.browser_tabs.len() {
+            self.browser_tabs.remove(idx);
+            let next_idx = self.active_tab_index.min(self.browser_tabs.len() - 1);
+            self.active_tab_index = next_idx;
+            let next_dir = self.browser_tabs[next_idx].clone();
+            self.save_workspace_settings();
+            if self.current_dir.as_ref() != Some(&next_dir) && next_dir.is_dir() {
+                self.load_directory(next_dir, window, cx);
+            } else {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Two-tier thumbnail + metadata loader: prioritizes currently visible/selected viewport photos
+    /// first ahead of off-screen prefetch, and isolates view-only PSD/PSB files from XMP edits.
     fn spawn_thumbnail_and_metadata_loader(
         &self,
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paths: Vec<PathBuf> = self.photos.iter().map(|p| p.path.clone()).collect();
-        if paths.is_empty() {
+        if self.photos.is_empty() {
             return;
+        }
+        let anchor = self.primary_index.unwrap_or(0).min(self.photos.len() - 1);
+        let visible_start = anchor.saturating_sub(8);
+        let visible_end = (anchor + 24).min(self.photos.len());
+
+        // Tier 1: visible viewport window around active photo; Tier 2: remaining off-screen prefetch
+        let mut paths: Vec<PathBuf> = Vec::with_capacity(self.photos.len());
+        for i in visible_start..visible_end {
+            paths.push(self.photos[i].path.clone());
+        }
+        for i in 0..visible_start {
+            paths.push(self.photos[i].path.clone());
+        }
+        for i in visible_end..self.photos.len() {
+            paths.push(self.photos[i].path.clone());
         }
         let decoder = self.decoder.clone();
 
@@ -3018,7 +3142,11 @@ impl PhotoApp {
                         chunk_paths
                             .into_par_iter()
                             .map(|path| {
-                                let bundle = read_metadata(&path);
+                                let mut bundle = read_metadata(&path);
+                                // View-only PSD/PSB files never inherit same-stem XMP Develop edits
+                                if is_view_only_path(&path) {
+                                    bundle.edits = None;
+                                }
                                 let thumb = dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok();
                                 (path, bundle, thumb)
                             })
@@ -5447,6 +5575,14 @@ impl PhotoApp {
         let Some(entry) = self.photos.get(index).cloned() else {
             return;
         };
+        if is_view_only_path(&entry.path) {
+            self.status_message = format!(
+                "{} is view-only (PSD/PSB) — open in Loupe (Space) to inspect",
+                entry.file_name
+            );
+            cx.notify();
+            return;
+        }
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
@@ -9084,8 +9220,13 @@ impl PhotoApp {
             return;
         }
 
-        let Some(action) = resolve_shortcut(key, key_char, mods, self.mode.shortcut_context())
-        else {
+        let Some(action) = resolve_shortcut_with_profile(
+            key,
+            key_char,
+            mods,
+            self.mode.shortcut_context(),
+            &self.shortcut_profile,
+        ) else {
             return;
         };
 
@@ -9649,6 +9790,13 @@ impl PhotoApp {
             }
             ShortcutAction::SortBySimilarity => {
                 self.activate_similarity_sort(window, cx);
+            }
+            ShortcutAction::NewTab => {
+                self.open_new_browser_tab(window, cx);
+            }
+            ShortcutAction::CloseTab => {
+                let idx = self.active_tab_index;
+                self.close_browser_tab(idx, window, cx);
             }
             ShortcutAction::ToggleSortDirection => {
                 self.sort_ascending = !self.sort_ascending;
@@ -11511,6 +11659,9 @@ impl PhotoApp {
                                     .unwrap_or("")
                                     .to_string();
                                 let sub_clone = sub.clone();
+                                let sub_fav = sub.clone();
+                                let sub_fav_rclick = sub.clone();
+                                let already_fav = self.favorites.contains(&sub);
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "fav-sub-{i}-{si}"
@@ -11529,6 +11680,23 @@ impl PhotoApp {
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |app, _, _, cx| {
+                                            if !app.favorites.contains(&sub_fav_rclick) {
+                                                app.favorites.push(sub_fav_rclick.clone());
+                                                save_favorites(&app.favorites);
+                                                app.status_message = format!(
+                                                    "Added '{}' to Favorites",
+                                                    sub_fav_rclick
+                                                        .file_name()
+                                                        .and_then(|s| s.to_str())
+                                                        .unwrap_or("folder")
+                                                );
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
                                     .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
                                     .child(
                                         div()
@@ -11537,6 +11705,37 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(sname),
                                     )
+                                    .when(!already_fav, |row| {
+                                        row.child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "fav-sub-pin-{i}-{si}"
+                                                ))))
+                                                .px(px(3.0))
+                                                .rounded_sm()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(ACCENT_STAR)))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if !app.favorites.contains(&sub_fav) {
+                                                        app.favorites.push(sub_fav.clone());
+                                                        save_favorites(&app.favorites);
+                                                        app.status_message = format!(
+                                                            "Added '{}' to Favorites",
+                                                            sub_fav
+                                                                .file_name()
+                                                                .and_then(|s| s.to_str())
+                                                                .unwrap_or("folder")
+                                                        );
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("☆"),
+                                        )
+                                    })
                             }))
                     }))
                     // Subfolders for non-favorited active folder
@@ -14502,7 +14701,7 @@ impl PhotoApp {
                 false,
                 cx,
             ))
-            // Rights Usage Terms
+            // Rights Usage Terms (multi-line)
             .child(field_header(
                 "Rights Usage Terms",
                 Some(InputFieldId::RightsUsageTerms),
@@ -14512,30 +14711,34 @@ impl PhotoApp {
                 InputFieldId::RightsUsageTerms,
                 &self.form.rights_usage_terms,
                 "Enter permitted uses or restrictions",
-                false,
+                true,
                 cx,
             ))
-            // Collapsible: Editorial Details (Event, Instructions, Job ID, Caption Writer, Creator Job Title)
-            .child(
-                div()
-                    .id("toggle-editorial-extra")
-                    .mt_1()
-                    .py_1()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.expand_editorial_extra = !app.expand_editorial_extra;
-                        cx.notify();
-                    }))
-                    .child(if self.expand_editorial_extra {
-                        "▾ Editorial & Wire Details"
-                    } else {
-                        "▸ Editorial & Wire Details"
-                    }),
-            )
-            .when(self.expand_editorial_extra, |col| {
+            // Collapsible: Editorial Details (hideable from Settings → Metadata)
+            .when(self.show_inspector_editorial_extra, |col| {
+                col.child(
+                    div()
+                        .id("toggle-editorial-extra")
+                        .mt_1()
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_editorial_extra = !app.expand_editorial_extra;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_editorial_extra {
+                            "▾ Editorial & Wire Details"
+                        } else {
+                            "▸ Editorial & Wire Details"
+                        }),
+                )
+            })
+            .when(
+                self.show_inspector_editorial_extra && self.expand_editorial_extra,
+                |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -14635,27 +14838,29 @@ impl PhotoApp {
                         )),
                 )
             })
-            // Collapsible: Creator Contact Information
-            .child(
-                div()
-                    .id("toggle-contact")
-                    .mt_1()
-                    .py_1()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.expand_contact = !app.expand_contact;
-                        cx.notify();
-                    }))
-                    .child(if self.expand_contact {
-                        "▾ Creator Contact Information"
-                    } else {
-                        "▸ Creator Contact Information"
-                    }),
-            )
-            .when(self.expand_contact, |col| {
+            // Collapsible: Creator Contact Information (hideable from Settings → Metadata)
+            .when(self.show_inspector_contact, |col| {
+                col.child(
+                    div()
+                        .id("toggle-contact")
+                        .mt_1()
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_contact = !app.expand_contact;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_contact {
+                            "▾ Creator Contact Information"
+                        } else {
+                            "▸ Creator Contact Information"
+                        }),
+                )
+            })
+            .when(self.show_inspector_contact && self.expand_contact, |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -14713,26 +14918,30 @@ impl PhotoApp {
                         )),
                 )
             })
-            // Collapsible: Location Created
-            .child(
-                div()
-                    .id("toggle-loc-created")
-                    .py_1()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.expand_loc_created = !app.expand_loc_created;
-                        cx.notify();
-                    }))
-                    .child(if self.expand_loc_created {
-                        "▾ Location Created"
-                    } else {
-                        "▸ Location Created"
-                    }),
-            )
-            .when(self.expand_loc_created, |col| {
+            // Collapsible: Location Created (hideable from Settings → Metadata)
+            .when(self.show_inspector_loc_created, |col| {
+                col.child(
+                    div()
+                        .id("toggle-loc-created")
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_loc_created = !app.expand_loc_created;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_loc_created {
+                            "▾ Location Created"
+                        } else {
+                            "▸ Location Created"
+                        }),
+                )
+            })
+            .when(
+                self.show_inspector_loc_created && self.expand_loc_created,
+                |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -14776,26 +14985,28 @@ impl PhotoApp {
                         )),
                 )
             })
-            // Collapsible: Location Shown
-            .child(
-                div()
-                    .id("toggle-loc-shown")
-                    .py_1()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.expand_loc_shown = !app.expand_loc_shown;
-                        cx.notify();
-                    }))
-                    .child(if self.expand_loc_shown {
-                        "▾ Location Shown"
-                    } else {
-                        "▸ Location Shown"
-                    }),
-            )
-            .when(self.expand_loc_shown, |col| {
+            // Collapsible: Location Shown (hideable from Settings → Metadata)
+            .when(self.show_inspector_loc_shown, |col| {
+                col.child(
+                    div()
+                        .id("toggle-loc-shown")
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_loc_shown = !app.expand_loc_shown;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_loc_shown {
+                            "▾ Location Shown"
+                        } else {
+                            "▸ Location Shown"
+                        }),
+                )
+            })
+            .when(self.show_inspector_loc_shown && self.expand_loc_shown, |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -29697,7 +29908,111 @@ impl Render for PhotoApp {
                         row.child(self.render_left_sidebar(cx))
                     })
                     .child(match self.mode {
-                        ViewMode::Browser => self.render_browser_center(cx).into_any_element(),
+                        ViewMode::Browser => div()
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .when(self.browser_tabs.len() > 1, |col| {
+                                col.child(
+                                    div()
+                                        .h(px(28.0))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .px_2()
+                                        .bg(rgb(0x1a1a1e))
+                                        .border_b_1()
+                                        .border_color(rgb(0x2a2a30))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .children(self.browser_tabs.iter().enumerate().map(
+                                            |(ti, tab_dir)| {
+                                                let active = ti == self.active_tab_index;
+                                                let label = tab_dir
+                                                    .file_name()
+                                                    .and_then(|s| s.to_str())
+                                                    .unwrap_or("Folder")
+                                                    .to_string();
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("browser-tab-{ti}"),
+                                                    )))
+                                                    .px_2()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(if active {
+                                                        rgb(0x283a56)
+                                                    } else {
+                                                        rgb(0x222227)
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if active {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(BORDER_SUBTLE)
+                                                    })
+                                                    .text_xs()
+                                                    .text_color(if active {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.switch_browser_tab(ti, window, cx);
+                                                        },
+                                                    ))
+                                                    .child(label)
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                SharedString::from(format!(
+                                                                    "browser-tab-close-{ti}"
+                                                                )),
+                                                            ))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                |_, _, cx| cx.stop_propagation(),
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.close_browser_tab(
+                                                                        ti, window, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("×"),
+                                                    )
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("browser-tab-new")
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.open_new_browser_tab(window, cx);
+                                                }))
+                                                .child("+"),
+                                        ),
+                                )
+                            })
+                            .child(self.render_browser_center(cx))
+                            .into_any_element(),
                         ViewMode::Loupe => self.render_loupe_center(cx).into_any_element(),
                         ViewMode::Caption => self.render_caption_center(cx).into_any_element(),
                         ViewMode::Compare => self.render_compare_center(cx).into_any_element(),

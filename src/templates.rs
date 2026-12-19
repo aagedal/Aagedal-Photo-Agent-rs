@@ -1314,6 +1314,14 @@ pub struct WorkspaceSettings {
     pub default_rights_usage_terms: String,
     pub default_caption_writer: String,
     pub default_digital_source_type: DigitalSourceType,
+    // Persistent browser tab session
+    pub open_tabs: Vec<PathBuf>,
+    pub active_tab_index: usize,
+    // Configurable visible Metadata Inspector groups
+    pub show_inspector_editorial_extra: bool,
+    pub show_inspector_contact: bool,
+    pub show_inspector_loc_created: bool,
+    pub show_inspector_loc_shown: bool,
 }
 
 impl Default for WorkspaceSettings {
@@ -1346,6 +1354,12 @@ impl Default for WorkspaceSettings {
             default_rights_usage_terms: String::new(),
             default_caption_writer: String::new(),
             default_digital_source_type: DigitalSourceType::DigitalCapture,
+            open_tabs: Vec::new(),
+            active_tab_index: 0,
+            show_inspector_editorial_extra: true,
+            show_inspector_contact: true,
+            show_inspector_loc_created: true,
+            show_inspector_loc_shown: true,
         }
     }
 }

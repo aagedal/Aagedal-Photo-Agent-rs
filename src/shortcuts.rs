@@ -1,4 +1,9 @@
 use crate::metadata::ColorLabel;
+use crate::templates::app_config_dir;
+use anyhow::{Result, anyhow};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 /// Active UI view mode used to disambiguate context-sensitive keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,12 +116,377 @@ pub enum ShortcutAction {
     CycleSortField,
     ToggleSortDirection,
     SortBySimilarity,
+    NewTab,
+    CloseTab,
     OpenFolder,
     RefreshFolder,
     OpenSettings,
     OpenTemplateEditor,
     ToggleShortcutsHelp,
     Quit,
+}
+
+/// Serializable keyboard chord used by customizable primary & alternate shortcuts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct KeyChord {
+    pub key: String,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub alt: bool,
+}
+
+impl KeyChord {
+    pub fn new(key: &str, primary: bool, control: bool, shift: bool, alt: bool) -> Self {
+        Self {
+            key: key.trim().to_ascii_lowercase(),
+            primary,
+            control,
+            shift,
+            alt,
+        }
+    }
+
+    pub fn normalized(&self) -> Self {
+        Self {
+            key: self.key.trim().to_ascii_lowercase(),
+            primary: self.primary,
+            control: self.control,
+            shift: self.shift,
+            alt: self.alt,
+        }
+    }
+
+    pub fn matches(&self, key: &str, mods: ShortcutModifiers) -> bool {
+        self.key.eq_ignore_ascii_case(key)
+            && self.primary == mods.primary
+            && self.control == mods.control
+            && self.shift == mods.shift
+            && self.alt == mods.alt
+    }
+
+    #[allow(dead_code)]
+    pub fn display_label(&self) -> String {
+        let mut s = String::new();
+        if self.control {
+            s.push('⌃');
+        }
+        if self.alt {
+            s.push('⌥');
+        }
+        if self.shift {
+            s.push('⇧');
+        }
+        if self.primary {
+            #[cfg(target_os = "macos")]
+            s.push('⌘');
+            #[cfg(not(target_os = "macos"))]
+            s.push_str("Ctrl+");
+        }
+        s.push_str(&self.key.to_ascii_uppercase());
+        s
+    }
+}
+
+/// Primary + optional Alternate shortcut pair for a single command ID.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandBinding {
+    pub primary: Option<KeyChord>,
+    pub alternate: Option<KeyChord>,
+}
+
+/// Built-in read-only shortcut presets (plus user Custom profile).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShortcutPresetKind {
+    #[default]
+    PhotoAgent,
+    PhotoMechanic,
+    AdobeBridge,
+    Custom,
+}
+
+impl ShortcutPresetKind {
+    pub const BUILTINS: [ShortcutPresetKind; 3] = [
+        Self::PhotoAgent,
+        Self::PhotoMechanic,
+        Self::AdobeBridge,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PhotoAgent => "Photo Agent (Default)",
+            Self::PhotoMechanic => "Photo Mechanic-like",
+            Self::AdobeBridge => "Adobe Bridge-like",
+            Self::Custom => "Custom",
+        }
+    }
+}
+
+/// Customizable shortcut profile supporting primary + alternate chords per command and `.apkeys`
+/// import/export with conflict & reserved-chord validation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutProfile {
+    pub version: u32,
+    pub preset: ShortcutPresetKind,
+    pub name: String,
+    pub bindings: BTreeMap<String, CommandBinding>,
+}
+
+impl Default for ShortcutProfile {
+    fn default() -> Self {
+        Self::from_preset(ShortcutPresetKind::PhotoAgent)
+    }
+}
+
+/// Guard against macOS/system-reserved chords (e.g. `Cmd+Q`, `Ctrl+F1..F8`, bare `F11`).
+pub fn is_reserved_chord(chord: &KeyChord) -> bool {
+    let k = chord.key.trim().to_ascii_lowercase();
+    if k.is_empty() {
+        return true;
+    }
+    if chord.primary && !chord.alt && !chord.shift && k == "q" {
+        return true;
+    }
+    if !chord.primary && !chord.alt && !chord.shift && !chord.control && k == "f11" {
+        return true;
+    }
+    if chord.control && matches!(k.as_str(), "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8") {
+        return true;
+    }
+    if chord.primary && k == "f5" {
+        return true;
+    }
+    false
+}
+
+impl ShortcutProfile {
+    pub fn from_preset(preset: ShortcutPresetKind) -> Self {
+        let mut bindings = BTreeMap::new();
+        match preset {
+            ShortcutPresetKind::PhotoAgent | ShortcutPresetKind::Custom => {
+                bindings.insert(
+                    "auto_draft".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("a", true, false, true, false)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "new_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("t", true, false, false, true)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "close_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("w", true, false, false, false)),
+                        alternate: None,
+                    },
+                );
+            }
+            ShortcutPresetKind::PhotoMechanic => {
+                // Photo Mechanic-familiar alternate chords alongside defaults
+                bindings.insert(
+                    "open_caption".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("i", true, false, false, false)),
+                        alternate: Some(KeyChord::new("m", true, false, true, false)),
+                    },
+                );
+                bindings.insert(
+                    "toggle_ingest".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("g", true, false, false, false)),
+                        alternate: Some(KeyChord::new("i", true, false, true, false)),
+                    },
+                );
+                bindings.insert(
+                    "auto_draft".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("a", true, false, true, false)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "new_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("t", true, false, false, true)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "close_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("w", true, false, false, false)),
+                        alternate: None,
+                    },
+                );
+            }
+            ShortcutPresetKind::AdobeBridge => {
+                bindings.insert(
+                    "toggle_loupe".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("space", false, false, false, false)),
+                        alternate: Some(KeyChord::new("return", false, false, false, false)),
+                    },
+                );
+                bindings.insert(
+                    "toggle_rename".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("r", true, false, true, false)),
+                        alternate: Some(KeyChord::new("f2", false, false, false, false)),
+                    },
+                );
+                bindings.insert(
+                    "auto_draft".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("a", true, false, true, false)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "new_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("t", true, false, false, true)),
+                        alternate: None,
+                    },
+                );
+                bindings.insert(
+                    "close_tab".to_string(),
+                    CommandBinding {
+                        primary: Some(KeyChord::new("w", true, false, false, false)),
+                        alternate: None,
+                    },
+                );
+            }
+        }
+        Self {
+            version: 1,
+            preset,
+            name: preset.label().to_string(),
+            bindings,
+        }
+    }
+
+    /// Normalize chords and drop reserved or duplicate bindings, returning the count dropped.
+    pub fn sanitize(&mut self) -> usize {
+        let mut seen: HashSet<KeyChord> = HashSet::new();
+        let mut dropped = 0usize;
+        for binding in self.bindings.values_mut() {
+            for slot in [&mut binding.primary, &mut binding.alternate] {
+                if let Some(ch) = slot.take() {
+                    let norm = ch.normalized();
+                    if is_reserved_chord(&norm) || !seen.insert(norm.clone()) {
+                        dropped += 1;
+                    } else {
+                        *slot = Some(norm);
+                    }
+                }
+            }
+        }
+        dropped
+    }
+
+    /// Look up a command ID matching `(key, mods)` across primary and alternate bindings.
+    pub fn match_action(&self, key: &str, mods: ShortcutModifiers) -> Option<ShortcutAction> {
+        for (cmd_id, binding) in &self.bindings {
+            let hit = binding
+                .primary
+                .as_ref()
+                .map(|c| c.matches(key, mods))
+                .unwrap_or(false)
+                || binding
+                    .alternate
+                    .as_ref()
+                    .map(|c| c.matches(key, mods))
+                    .unwrap_or(false);
+            if hit && let Some(act) = command_id_to_action(cmd_id) {
+                return Some(act);
+            }
+        }
+        None
+    }
+}
+
+fn command_id_to_action(id: &str) -> Option<ShortcutAction> {
+    match id {
+        "auto_draft" => Some(ShortcutAction::AutoDraftBatch),
+        "open_caption" => Some(ShortcutAction::OpenCaption),
+        "toggle_ingest" => Some(ShortcutAction::ToggleIngestDrawer),
+        "toggle_upload" => Some(ShortcutAction::ToggleUploadDrawer),
+        "toggle_rename" => Some(ShortcutAction::ToggleRenameDrawer),
+        "toggle_export" => Some(ShortcutAction::ToggleExportDrawer),
+        "toggle_loupe" => Some(ShortcutAction::ToggleLoupe),
+        "new_tab" => Some(ShortcutAction::NewTab),
+        "close_tab" => Some(ShortcutAction::CloseTab),
+        _ => None,
+    }
+}
+
+pub fn load_shortcut_profile() -> ShortcutProfile {
+    let path = app_config_dir().join("shortcuts.json");
+    if let Ok(raw) = std::fs::read_to_string(&path)
+        && let Ok(mut prof) = serde_json::from_str::<ShortcutProfile>(&raw)
+    {
+        prof.sanitize();
+        return prof;
+    }
+    ShortcutProfile::default()
+}
+
+pub fn save_shortcut_profile(profile: &ShortcutProfile) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(profile) {
+        let _ = crate::metadata::jpeg::atomic_write(&dir.join("shortcuts.json"), json.as_bytes());
+    }
+}
+
+/// Export a shortcut profile to an `.apkeys` JSON file.
+pub fn export_shortcut_profile_to_path(profile: &ShortcutProfile, path: &Path) -> Result<()> {
+    let json = serde_json::to_string_pretty(profile)?;
+    crate::metadata::jpeg::atomic_write(path, json.as_bytes())
+}
+
+/// Import and validate an `.apkeys` shortcut file (size-capped at 256 KB, rejects newer schema
+/// versions, strips reserved/duplicate chords and returns `(profile, dropped_count)`).
+pub fn import_shortcut_profile_from_path(path: &Path) -> Result<(ShortcutProfile, usize)> {
+    let meta = std::fs::metadata(path)?;
+    if meta.len() > 256 * 1024 {
+        return Err(anyhow!("Shortcut preset file exceeds 256 KB limit"));
+    }
+    let raw = std::fs::read_to_string(path)?;
+    let mut profile: ShortcutProfile = serde_json::from_str(&raw)?;
+    if profile.version == 0 || profile.version > 1 {
+        return Err(anyhow!(
+            "Unsupported shortcut preset version: {}",
+            profile.version
+        ));
+    }
+    let dropped = profile.sanitize();
+    Ok((profile, dropped))
+}
+
+/// Resolve a keystroke honoring the active `ShortcutProfile` (primary + alternate bindings) before
+/// falling back to the built-in context-aware shortcut table.
+pub fn resolve_shortcut_with_profile(
+    key: &str,
+    key_char: Option<&str>,
+    mods: ShortcutModifiers,
+    ctx: ShortcutContext,
+    profile: &ShortcutProfile,
+) -> Option<ShortcutAction> {
+    if let Some(act) = profile.match_action(key, mods) {
+        return Some(act);
+    }
+    resolve_shortcut(key, key_char, mods, ctx)
 }
 
 /// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.
@@ -142,9 +512,12 @@ pub fn resolve_shortcut(
         return Some(ShortcutAction::ToggleShortcutsHelp);
     }
 
-    // Primary + Alt shortcuts (macOS Finder standard: Cmd+Option+C = Copy Pathname)
+    // Primary + Alt shortcuts (macOS Finder standard: Cmd+Option+C = Copy Pathname, Alt+Cmd+T = New Tab)
     if mods.primary && mods.alt && !mods.shift && k == "c" {
         return Some(ShortcutAction::CopyImagePaths);
+    }
+    if mods.primary && mods.alt && !mods.shift && k == "t" {
+        return Some(ShortcutAction::NewTab);
     }
 
     // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
@@ -178,6 +551,7 @@ pub fn resolve_shortcut(
             ("f", false) => Some(ShortcutAction::FocusSearch),
             ("h", true) => Some(ShortcutAction::ToggleMetadataToolsDrawer),
             ("o", false) => Some(ShortcutAction::OpenFolder),
+            ("w", false) => Some(ShortcutAction::CloseTab),
             ("q", false) => Some(ShortcutAction::Quit),
             ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
             ("e", true) => Some(ShortcutAction::ExportSelection),
@@ -819,5 +1193,61 @@ mod tests {
             ),
             Some(ShortcutAction::ApplyTemplateShortcut(3))
         );
+    }
+
+    #[test]
+    fn shortcut_profile_presets_alternates_and_apkeys_import_hardening() {
+        let pm = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoMechanic);
+        let primary = ShortcutModifiers {
+            primary: true,
+            ..Default::default()
+        };
+        // Photo Mechanic preset binds Cmd+G to Ingest (primary) and Cmd+Shift+I (alternate)
+        assert_eq!(
+            resolve_shortcut_with_profile("g", None, primary, ShortcutContext::Browser, &pm),
+            Some(ShortcutAction::ToggleIngestDrawer)
+        );
+        assert_eq!(
+            resolve_shortcut_with_profile(
+                "i",
+                None,
+                ShortcutModifiers {
+                    primary: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser,
+                &pm
+            ),
+            Some(ShortcutAction::ToggleIngestDrawer)
+        );
+
+        // Sanitize drops reserved Cmd+Q and duplicate chords
+        let mut custom = ShortcutProfile::from_preset(ShortcutPresetKind::Custom);
+        custom.bindings.insert(
+            "toggle_export".to_string(),
+            CommandBinding {
+                primary: Some(KeyChord::new("q", true, false, false, false)), // reserved!
+                alternate: Some(KeyChord::new("a", true, false, true, false)), // duplicates auto_draft!
+            },
+        );
+        let dropped = custom.sanitize();
+        assert_eq!(dropped, 2);
+        assert!(custom.bindings["toggle_export"].primary.is_none());
+        assert!(custom.bindings["toggle_export"].alternate.is_none());
+
+        // .apkeys roundtrip + version rejection
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_shortcuts_{}.apkeys",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        export_shortcut_profile_to_path(&pm, &tmp).unwrap();
+        let (reloaded, d) = import_shortcut_profile_from_path(&tmp).unwrap();
+        assert_eq!(d, 0);
+        assert_eq!(reloaded.preset, ShortcutPresetKind::PhotoMechanic);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

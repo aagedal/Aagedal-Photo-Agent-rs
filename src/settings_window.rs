@@ -1,7 +1,10 @@
 use crate::app::{PhotoApp, SortField};
 use crate::metadata::{ColorLabel, DigitalSourceType};
 use crate::rename::path_file_name;
-use crate::shortcuts::SHORTCUT_GROUPS;
+use crate::shortcuts::{
+    SHORTCUT_GROUPS, ShortcutPresetKind, ShortcutProfile, export_shortcut_profile_to_path,
+    import_shortcut_profile_from_path, save_shortcut_profile,
+};
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
     StructuredKeywordNode, StructuredMetadataBatch, build_import_preview, export_app_backup,
@@ -1582,6 +1585,10 @@ impl SettingsWindow {
         let app_ref = self.app.read(cx);
         let default_dst = app_ref.default_digital_source_type;
         let sel_count = app_ref.selected_indices.len();
+        let show_ed_extra = app_ref.show_inspector_editorial_extra;
+        let show_contact = app_ref.show_inspector_contact;
+        let show_loc_created = app_ref.show_inspector_loc_created;
+        let show_loc_shown = app_ref.show_inspector_loc_shown;
         let custom_vars: Vec<(String, String)> = app_ref
             .custom_vars
             .iter()
@@ -1609,6 +1616,58 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
+            .child(
+                self.render_group_card("Visible Metadata Inspector Groups")
+                    .child(
+                        Self::card_body().child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .py_1()
+                                .children([
+                                    ("vis-ed-extra", "Editorial & Wire Details", show_ed_extra, 0u8),
+                                    ("vis-contact", "Creator Contact Info", show_contact, 1u8),
+                                    ("vis-loc-created", "Location Created", show_loc_created, 2u8),
+                                    ("vis-loc-shown", "Location Shown", show_loc_shown, 3u8),
+                                ].into_iter().map(|(id, label, on, which)| {
+                                    div()
+                                        .id(id)
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(if on { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_CARD) })
+                                        .border_1()
+                                        .border_color(if on {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_HAIRLINE)
+                                        })
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.app.update(cx, |a, cx| {
+                                                match which {
+                                                    0 => a.show_inspector_editorial_extra = !a.show_inspector_editorial_extra,
+                                                    1 => a.show_inspector_contact = !a.show_inspector_contact,
+                                                    2 => a.show_inspector_loc_created = !a.show_inspector_loc_created,
+                                                    _ => a.show_inspector_loc_shown = !a.show_inspector_loc_shown,
+                                                }
+                                                a.save_workspace_settings();
+                                                cx.notify();
+                                            });
+                                            cx.notify();
+                                        }))
+                                        .child(if on {
+                                            format!("✓ {label}")
+                                        } else {
+                                            label.to_string()
+                                        })
+                                })),
+                        ),
+                    ),
+            )
             .child(
                 self.render_group_card("Default Editorial Stamp").child(
                     Self::card_body()
@@ -4356,7 +4415,11 @@ impl SettingsWindow {
 
     fn render_shortcuts_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let q = self.shortcut_search_buf.value.trim().to_ascii_lowercase();
-        let assigned_templates: Vec<(u8, String)> = {
+        let (active_preset, active_profile_name, assigned_templates): (
+            ShortcutPresetKind,
+            String,
+            Vec<(u8, String)>,
+        ) = {
             let a = self.app.read(cx);
             let mut v: Vec<(u8, String)> = a
                 .templates
@@ -4364,13 +4427,202 @@ impl SettingsWindow {
                 .filter_map(|t| t.shortcut_slot.map(|s| (s, t.name.clone())))
                 .collect();
             v.sort_by_key(|(s, _)| *s);
-            v
+            (
+                a.shortcut_profile.preset,
+                a.shortcut_profile.name.clone(),
+                v,
+            )
         };
 
         div()
             .flex()
             .flex_col()
             .gap_3p5()
+            .child(
+                self.render_group_card("Shortcut Preset & .apkeys Profile")
+                    .child(
+                        Self::card_body()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .py_1()
+                                    .children(ShortcutPresetKind::BUILTINS.into_iter().map(
+                                        |preset| {
+                                            let is_active = active_preset == preset;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "sc-preset-{preset:?}"
+                                                ))))
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(if is_active {
+                                                    rgb(ACCENT_BLUE_DIM)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_HAIRLINE)
+                                                })
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let prof = ShortcutProfile::from_preset(preset);
+                                                    save_shortcut_profile(&prof);
+                                                    this.app.update(cx, |a, cx| {
+                                                        a.shortcut_profile = prof;
+                                                        cx.notify();
+                                                    });
+                                                    this.banner_message = Some((
+                                                        false,
+                                                        format!(
+                                                            "Switched shortcuts to {}",
+                                                            preset.label()
+                                                        ),
+                                                    ));
+                                                    cx.notify();
+                                                }))
+                                                .child(preset.label())
+                                        },
+                                    )),
+                            )
+                            .child(Self::hairline())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .py_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!("Active profile: {active_profile_name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("sc-export-apkeys")
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        let out = app_config_dir()
+                                                            .join("exported_shortcuts.apkeys");
+                                                        let prof = this
+                                                            .app
+                                                            .read(cx)
+                                                            .shortcut_profile
+                                                            .clone();
+                                                        match export_shortcut_profile_to_path(
+                                                            &prof, &out,
+                                                        ) {
+                                                            Ok(()) => {
+                                                                this.banner_message = Some((
+                                                                    false,
+                                                                    format!(
+                                                                        "Exported .apkeys to {}",
+                                                                        out.display()
+                                                                    ),
+                                                                ));
+                                                            }
+                                                            Err(e) => {
+                                                                this.banner_message = Some((
+                                                                    true,
+                                                                    format!("Export failed: {e}"),
+                                                                ));
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Export .apkeys"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("sc-import-apkeys")
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        |_this, _, window, cx| {
+                                                            let rx = cx.prompt_for_paths(
+                                                                PathPromptOptions {
+                                                                    files: true,
+                                                                    directories: false,
+                                                                    multiple: false,
+                                                                    prompt: Some(
+                                                                        "Import .apkeys Shortcut Profile"
+                                                                            .into(),
+                                                                    ),
+                                                                },
+                                                            );
+                                                            cx.spawn_in(window, async move |this, cx| {
+                                                                if let Ok(Ok(Some(paths))) = rx.await
+                                                                    && let Some(p) =
+                                                                        paths.into_iter().next()
+                                                                {
+                                                                    let _ = this.update_in(
+                                                                        cx,
+                                                                        |win, _, cx| {
+                                                                            match import_shortcut_profile_from_path(&p) {
+                                                                                Ok((prof, dropped)) => {
+                                                                                    save_shortcut_profile(&prof);
+                                                                                    let name = prof.name.clone();
+                                                                                    win.app.update(cx, |a, cx| {
+                                                                                        a.shortcut_profile = prof;
+                                                                                        cx.notify();
+                                                                                    });
+                                                                                    win.banner_message = Some((
+                                                                                        false,
+                                                                                        if dropped > 0 {
+                                                                                            format!("Imported '{name}' ({dropped} reserved/duplicate chord(s) skipped)")
+                                                                                        } else {
+                                                                                            format!("Imported shortcut profile '{name}'")
+                                                                                        },
+                                                                                    ));
+                                                                                }
+                                                                                Err(e) => {
+                                                                                    win.banner_message = Some((
+                                                                                        true,
+                                                                                        format!("Import failed: {e}"),
+                                                                                    ));
+                                                                                }
+                                                                            }
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                }
+                                                            })
+                                                            .detach();
+                                                        },
+                                                    ))
+                                                    .child("Import .apkeys…"),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
             .child(self.render_input(
                 SettingsInputId::ShortcutSearch,
                 &self.shortcut_search_buf,

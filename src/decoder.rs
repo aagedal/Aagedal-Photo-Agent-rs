@@ -180,12 +180,29 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(DynamicImage::ImageRgb8(buf));
         }
 
+        if is_view_only_path(path) {
+            let img = decode_psd_composite(path)?;
+            return Ok(resize_dynamic_max_edge(&img, max_edge));
+        }
+
         let img = open_oriented_raster(path)?;
         Ok(resize_dynamic_max_edge(&img, max_edge))
     }
 
     fn load_thumbnail(&self, path: &Path, max_edge: u32) -> Result<DecodedThumbnail> {
         let start = Instant::now();
+        if is_view_only_path(path) {
+            let img = decode_psd_composite(path)?;
+            let resized = resize_dynamic_max_edge(&img, max_edge);
+            let (w, h, bgra) = dynamic_to_bgra8(&resized);
+            return Ok(DecodedThumbnail {
+                width: w,
+                height: h,
+                bgra,
+                elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
+                source_kind: "psd-composite",
+            });
+        }
         if is_raw_path(path) {
             // Fast-path CR3 ISOBMFF box reader (works for ALL Canon CR3 cameras including EOS R1,
             // and skips reading the 30MB+ sensor payload).
@@ -743,8 +760,17 @@ pub fn is_raw_path(path: &Path) -> bool {
     supported_extensions().iter().any(|&s| s == upper)
 }
 
+/// Returns true for view-only formats (PSD / PSB) that can be browsed & previewed but are
+/// strictly excluded from Develop editing, metadata writes, and same-stem XMP edit inheritance.
+pub fn is_view_only_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "psd" | "psb"))
+        .unwrap_or(false)
+}
+
 pub fn is_supported_photo(path: &Path) -> bool {
-    if is_raw_path(path) {
+    if is_raw_path(path) || is_view_only_path(path) {
         return true;
     }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -761,6 +787,216 @@ pub fn is_supported_photo(path: &Path) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "bmp" | "jxl"
     )
+}
+
+/// Pure-Rust read-only flattened composite decoder for Photoshop PSD (v1) and PSB (v2) files.
+/// Supports Raw (compression=0) and PackBits RLE (compression=1) in 8-bit/16-bit Grayscale/RGB/CMYK.
+pub fn decode_psd_composite(path: &Path) -> Result<DynamicImage> {
+    let data = std::fs::read(path).map_err(|e| anyhow!("read PSD {}: {e}", path.display()))?;
+    decode_psd_composite_bytes(&data)
+}
+
+pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
+    if data.len() < 26 || &data[0..4] != b"8BPS" {
+        return Err(anyhow!("Invalid PSD/PSB header"));
+    }
+    let version = u16::from_be_bytes([data[4], data[5]]);
+    if version != 1 && version != 2 {
+        return Err(anyhow!("Unsupported PSD/PSB version: {version}"));
+    }
+    let channels = u16::from_be_bytes([data[12], data[13]]) as usize;
+    let height = u32::from_be_bytes([data[14], data[15], data[16], data[17]]) as usize;
+    let width = u32::from_be_bytes([data[18], data[19], data[20], data[21]]) as usize;
+    let depth = u16::from_be_bytes([data[22], data[23]]);
+    let color_mode = u16::from_be_bytes([data[24], data[25]]);
+
+    if width == 0 || height == 0 || width > 30_000 || height > 30_000 || channels == 0 {
+        return Err(anyhow!("Unsupported PSD dimensions {width}x{height} ch={channels}"));
+    }
+    if depth != 8 && depth != 16 {
+        return Err(anyhow!("Unsupported PSD bit depth: {depth}"));
+    }
+
+    let mut pos = 26usize;
+    let read_u32 = |buf: &[u8], p: &mut usize| -> Result<usize> {
+        if *p + 4 > buf.len() {
+            return Err(anyhow!("Truncated PSD section length"));
+        }
+        let v = u32::from_be_bytes([buf[*p], buf[*p + 1], buf[*p + 2], buf[*p + 3]]) as usize;
+        *p += 4;
+        Ok(v)
+    };
+    let read_u64 = |buf: &[u8], p: &mut usize| -> Result<usize> {
+        if *p + 8 > buf.len() {
+            return Err(anyhow!("Truncated PSB section length"));
+        }
+        let v = u64::from_be_bytes([
+            buf[*p],
+            buf[*p + 1],
+            buf[*p + 2],
+            buf[*p + 3],
+            buf[*p + 4],
+            buf[*p + 5],
+            buf[*p + 6],
+            buf[*p + 7],
+        ]) as usize;
+        *p += 8;
+        Ok(v)
+    };
+
+    // 1. Color Mode Data
+    let color_len = read_u32(data, &mut pos)?;
+    pos = pos
+        .checked_add(color_len)
+        .ok_or_else(|| anyhow!("PSD color mode overflow"))?;
+    // 2. Image Resources
+    let res_len = read_u32(data, &mut pos)?;
+    pos = pos
+        .checked_add(res_len)
+        .ok_or_else(|| anyhow!("PSD resource overflow"))?;
+    // 3. Layer and Mask Information (u32 for PSD, u64 for PSB)
+    let layer_len = if version == 2 {
+        read_u64(data, &mut pos)?
+    } else {
+        read_u32(data, &mut pos)?
+    };
+    pos = pos
+        .checked_add(layer_len)
+        .ok_or_else(|| anyhow!("PSD layer section overflow"))?;
+
+    if pos + 2 > data.len() {
+        return Err(anyhow!("Missing PSD Image Data section"));
+    }
+    let compression = u16::from_be_bytes([data[pos], data[pos + 1]]);
+    pos += 2;
+
+    let bytes_per_sample = (depth / 8) as usize;
+    let row_bytes = width * bytes_per_sample;
+    let plane_bytes = row_bytes * height;
+    let needed_channels = match color_mode {
+        1 => 1usize,        // Grayscale
+        3 => 3usize,        // RGB
+        4 => 4usize,        // CMYK
+        _ => channels.min(3),
+    };
+    if channels < needed_channels {
+        return Err(anyhow!("PSD has {channels} channels, expected >= {needed_channels}"));
+    }
+
+    let mut planes: Vec<Vec<u8>> = Vec::with_capacity(needed_channels);
+    match compression {
+        0 => {
+            // Raw planar channel data
+            for _ in 0..needed_channels {
+                if pos + plane_bytes > data.len() {
+                    return Err(anyhow!("Truncated raw PSD image data"));
+                }
+                planes.push(data[pos..pos + plane_bytes].to_vec());
+                pos += plane_bytes;
+            }
+        }
+        1 => {
+            // PackBits RLE: row byte-count table first (u16 per scanline in PSD, u32 in PSB)
+            let total_rows = channels * height;
+            let count_size = if version == 2 { 4usize } else { 2usize };
+            if pos + total_rows * count_size > data.len() {
+                return Err(anyhow!("Truncated PSD RLE row count table"));
+            }
+            let mut row_counts = Vec::with_capacity(total_rows);
+            for _ in 0..total_rows {
+                let c = if version == 2 {
+                    read_u32(data, &mut pos)?
+                } else {
+                    let v = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
+                    pos += 2;
+                    v
+                };
+                row_counts.push(c);
+            }
+            for ch in 0..needed_channels {
+                let mut plane = Vec::with_capacity(plane_bytes);
+                for y in 0..height {
+                    let packed_len = row_counts[ch * height + y];
+                    if pos + packed_len > data.len() {
+                        return Err(anyhow!("Truncated PSD RLE scanline"));
+                    }
+                    decode_packbits_row(&data[pos..pos + packed_len], row_bytes, &mut plane);
+                    pos += packed_len;
+                }
+                planes.push(plane);
+            }
+        }
+        other => {
+            return Err(anyhow!("Unsupported PSD compression method: {other}"));
+        }
+    }
+
+    let sample8 = |ch: usize, px_idx: usize| -> u8 {
+        if bytes_per_sample == 1 {
+            planes[ch][px_idx]
+        } else {
+            planes[ch][px_idx * 2] // MSB of big-endian 16-bit sample
+        }
+    };
+
+    let mut rgb = vec![0u8; width * height * 3];
+    for i in 0..(width * height) {
+        let o = i * 3;
+        match color_mode {
+            1 => {
+                let v = sample8(0, i);
+                rgb[o] = v;
+                rgb[o + 1] = v;
+                rgb[o + 2] = v;
+            }
+            4 if needed_channels >= 4 => {
+                // PSD CMYK stores inverted ink values (255 = 0% ink, 0 = 100% ink)
+                let c = sample8(0, i) as f32 / 255.0;
+                let m = sample8(1, i) as f32 / 255.0;
+                let y = sample8(2, i) as f32 / 255.0;
+                let k = sample8(3, i) as f32 / 255.0;
+                rgb[o] = (c * k * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgb[o + 1] = (m * k * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgb[o + 2] = (y * k * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            _ => {
+                rgb[o] = sample8(0, i);
+                rgb[o + 1] = sample8(1.min(needed_channels - 1), i);
+                rgb[o + 2] = sample8(2.min(needed_channels - 1), i);
+            }
+        }
+    }
+
+    let img = RgbImage::from_raw(width as u32, height as u32, rgb)
+        .ok_or_else(|| anyhow!("build PSD RGB image"))?;
+    Ok(DynamicImage::ImageRgb8(img))
+}
+
+fn decode_packbits_row(src: &[u8], expected_len: usize, out: &mut Vec<u8>) {
+    let start_len = out.len();
+    let mut i = 0usize;
+    while i < src.len() && out.len() - start_len < expected_len {
+        let n = src[i] as i8;
+        i += 1;
+        if n >= 0 {
+            let count = (n as usize) + 1;
+            let end = (i + count).min(src.len());
+            out.extend_from_slice(&src[i..end]);
+            i = end;
+        } else if n != -128 {
+            let count = (1 - (n as i32)) as usize;
+            if i < src.len() {
+                let val = src[i];
+                i += 1;
+                let take = count.min(expected_len - (out.len() - start_len));
+                out.resize(out.len() + take, val);
+            }
+        }
+    }
+    while out.len() - start_len < expected_len {
+        out.push(0);
+    }
+    out.truncate(start_len + expected_len);
 }
 
 #[cfg(target_os = "macos")]
@@ -1732,4 +1968,39 @@ fn scene_architecture(u: f32, v: f32) -> [f32; 3] {
     let light = (0.25 + 0.75 * (1.0 - u * 0.6 - v * 0.4)).max(0.08);
     let val = grid * light;
     [val, val * 1.01, val * 1.03]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_psd_composite_reads_uncompressed_rgb_and_flags_view_only() {
+        assert!(is_view_only_path(Path::new("/tmp/retouch.psd")));
+        assert!(is_view_only_path(Path::new("/tmp/banner.PSB")));
+        assert!(is_supported_photo(Path::new("/tmp/retouch.psd")));
+        assert!(!is_view_only_path(Path::new("/tmp/photo.cr3")));
+
+        // Build a minimal valid 2x2 8-bit RGB uncompressed PSD (version 1)
+        let mut psd = Vec::new();
+        psd.extend_from_slice(b"8BPS");
+        psd.extend_from_slice(&1u16.to_be_bytes()); // version 1
+        psd.extend_from_slice(&[0u8; 6]); // reserved
+        psd.extend_from_slice(&3u16.to_be_bytes()); // 3 channels (RGB)
+        psd.extend_from_slice(&2u32.to_be_bytes()); // height = 2
+        psd.extend_from_slice(&2u32.to_be_bytes()); // width = 2
+        psd.extend_from_slice(&8u16.to_be_bytes()); // depth = 8
+        psd.extend_from_slice(&3u16.to_be_bytes()); // color mode = RGB
+        psd.extend_from_slice(&0u32.to_be_bytes()); // color mode data len
+        psd.extend_from_slice(&0u32.to_be_bytes()); // image resources len
+        psd.extend_from_slice(&0u32.to_be_bytes()); // layer & mask info len
+        psd.extend_from_slice(&0u16.to_be_bytes()); // compression = 0 (Raw)
+        psd.extend_from_slice(&[200, 200, 200, 200]); // R plane
+        psd.extend_from_slice(&[100, 100, 100, 100]); // G plane
+        psd.extend_from_slice(&[50, 50, 50, 50]); // B plane
+
+        let img = decode_psd_composite_bytes(&psd).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (2, 2));
+        assert_eq!(img.get_pixel(0, 0).0, [200, 100, 50]);
+    }
 }

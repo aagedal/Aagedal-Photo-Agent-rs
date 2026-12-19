@@ -169,6 +169,45 @@ impl RedactStyle {
     }
 }
 
+/// Cell geometry for Mosaic redaction anonymization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MosaicShape {
+    #[default]
+    Square,
+    Hexagon,
+    Triangle,
+}
+
+impl MosaicShape {
+    #[allow(dead_code)]
+    pub const ALL: [MosaicShape; 3] = [Self::Square, Self::Hexagon, Self::Triangle];
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => "Square",
+            Self::Hexagon => "Hexagon",
+            Self::Triangle => "Triangle",
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Square => "square",
+            Self::Hexagon => "hex",
+            Self::Triangle => "tri",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hex" | "hexagon" => Self::Hexagon,
+            "tri" | "triangle" => Self::Triangle,
+            _ => Self::Square,
+        }
+    }
+}
+
 /// Normalized non-destructive privacy redaction box (`0.0..=1.0`) in post-rotation image space.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -178,6 +217,18 @@ pub struct RedactRegion {
     pub w: f32,
     pub h: f32,
     pub style: RedactStyle,
+    /// Anonymization strength (`0.15..=1.0`, enforcing a safe minimum-strength floor).
+    pub strength: f32,
+    /// Mosaic cell geometry (`Square`, `Hexagon`, `Triangle`).
+    pub mosaic_shape: MosaicShape,
+    /// Optional post-mosaic softening blur pass.
+    pub blur_after_mosaic: bool,
+    /// Optional desaturation inside the anonymized region.
+    pub desaturate: bool,
+    /// Deterministic cell/color jitter (`0.0..=1.0`) using `seed`.
+    pub color_noise: f32,
+    /// Deterministic RNG seed for cell/color noise.
+    pub seed: u32,
 }
 
 impl Default for RedactRegion {
@@ -188,6 +239,12 @@ impl Default for RedactRegion {
             w: 0.2,
             h: 0.2,
             style: RedactStyle::Mosaic,
+            strength: 0.75,
+            mosaic_shape: MosaicShape::Square,
+            blur_after_mosaic: false,
+            desaturate: false,
+            color_noise: 0.0,
+            seed: 1,
         }
     }
 }
@@ -198,12 +255,28 @@ impl RedactRegion {
         let y = self.y.clamp(0.0, 0.98);
         let w = self.w.clamp(0.02, 1.0 - x);
         let h = self.h.clamp(0.02, 1.0 - y);
+        let strength = if self.strength.is_finite() {
+            self.strength.clamp(0.15, 1.0)
+        } else {
+            0.75
+        };
+        let color_noise = if self.color_noise.is_finite() {
+            self.color_noise.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Self {
             x,
             y,
             w,
             h,
             style: self.style,
+            strength,
+            mosaic_shape: self.mosaic_shape,
+            blur_after_mosaic: self.blur_after_mosaic,
+            desaturate: self.desaturate,
+            color_noise,
+            seed: self.seed,
         }
     }
 
@@ -222,7 +295,7 @@ impl RedactRegion {
             y: y0,
             w: x1 - x0,
             h: y1 - y0,
-            style: self.style,
+            ..self.sanitized()
         })
     }
 
@@ -230,14 +303,38 @@ impl RedactRegion {
         list.iter()
             .map(|r| {
                 let s = r.sanitized();
-                format!(
+                let mut base = format!(
                     "{}:{:.4},{:.4},{:.4},{:.4}",
                     s.style.code(),
                     s.x,
                     s.y,
                     s.w,
                     s.h
-                )
+                );
+                let mut extras: Vec<String> = Vec::new();
+                if (s.strength - 0.75).abs() > 0.01 {
+                    extras.push(format!("str={:.2}", s.strength));
+                }
+                if s.mosaic_shape != MosaicShape::Square {
+                    extras.push(format!("shape={}", s.mosaic_shape.code()));
+                }
+                if s.blur_after_mosaic {
+                    extras.push("bam=1".to_string());
+                }
+                if s.desaturate {
+                    extras.push("desat=1".to_string());
+                }
+                if s.color_noise > 0.01 {
+                    extras.push(format!("noise={:.2}", s.color_noise));
+                }
+                if s.seed != 1 {
+                    extras.push(format!("seed={}", s.seed));
+                }
+                if !extras.is_empty() {
+                    base.push('|');
+                    base.push_str(&extras.join(","));
+                }
+                base
             })
             .collect::<Vec<_>>()
             .join(";")
@@ -250,24 +347,54 @@ impl RedactRegion {
             if trimmed.is_empty() {
                 continue;
             }
-            let Some((style_str, coords_str)) = trimmed.split_once(':') else {
+            let Some((style_str, rest)) = trimmed.split_once(':') else {
                 continue;
+            };
+            let (coords_str, extras_opt) = match rest.split_once('|') {
+                Some((c, e)) => (c, Some(e)),
+                None => (rest, None),
             };
             let nums: Vec<f32> = coords_str
                 .split(',')
                 .filter_map(|p| p.trim().parse::<f32>().ok())
                 .collect();
             if nums.len() == 4 {
-                out.push(
-                    Self {
-                        x: nums[0],
-                        y: nums[1],
-                        w: nums[2],
-                        h: nums[3],
-                        style: RedactStyle::from_code(style_str),
+                let mut region = Self {
+                    x: nums[0],
+                    y: nums[1],
+                    w: nums[2],
+                    h: nums[3],
+                    style: RedactStyle::from_code(style_str),
+                    ..Self::default()
+                };
+                if let Some(extras) = extras_opt {
+                    for kv in extras.split(',') {
+                        if let Some((k, v)) = kv.split_once('=') {
+                            match k.trim() {
+                                "str" => {
+                                    if let Ok(val) = v.trim().parse::<f32>() {
+                                        region.strength = val;
+                                    }
+                                }
+                                "shape" => region.mosaic_shape = MosaicShape::from_code(v),
+                                "bam" => region.blur_after_mosaic = v.trim() == "1" || v.trim() == "true",
+                                "desat" => region.desaturate = v.trim() == "1" || v.trim() == "true",
+                                "noise" => {
+                                    if let Ok(val) = v.trim().parse::<f32>() {
+                                        region.color_noise = val;
+                                    }
+                                }
+                                "seed" => {
+                                    if let Ok(val) = v.trim().parse::<u32>() {
+                                        region.seed = val;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
                     }
-                    .sanitized(),
-                );
+                }
+                out.push(region.sanitized());
             }
         }
         out
@@ -2114,78 +2241,347 @@ impl LinearImage {
         }
         Self::new(cw as u32, ch as u32, out)
     }
+}
 
-    /// Analyze linear-light luminance percentiles to compute balanced Auto Tone adjustments
-    /// while preserving existing geometry (rotation & crop) and white balance.
+/// Output of algorithmic face-aware Auto Draft analysis.
+#[derive(Debug, Clone)]
+pub struct AutoDraftResult {
+    pub settings: EditSettings,
+    /// True when extreme exposure/highlight clipping or ambiguous cast suggests manual review.
+    pub is_unsure: bool,
+    /// Primary detected face bounding-box coverage as fraction of image area (`0.0..=1.0`).
+    pub primary_face_area_fraction: f32,
+    /// Short diagnostic summary for status/activity log.
+    pub summary: String,
+}
+
+impl LinearImage {
+    /// Analyze linear-light luminance percentiles (wrapper around `compute_auto_draft` without face hints).
     pub fn compute_auto_tone(&self, base: EditSettings) -> EditSettings {
+        self.compute_auto_draft(base, &[]).settings
+    }
+
+    /// Algorithmic, face-aware Auto Draft (mirroring upstream SwiftUI `AutoDevelopDraftService`):
+    /// - Prioritizes prominent portrait faces (`>= 6%` frame area, ramping to full close-up priority
+    ///   at `>= 10%`) over bright background lights while strictly enforcing face highlight protection.
+    /// - Refines White Balance Tint using BT.709 vectorscope skin-tone alignment (`123°` skin corridor)
+    ///   with neutral-surface guards so arena/LED green casts correct cleanly without swinging neutral walls.
+    /// - Uses expanded `Blacks` budget (`±15`), black-floor guarded shadow lift, and post-tone Contrast recovery.
+    /// - Respects privacy: skips face-skin WB sampling whenever active redactions exist on the photo.
+    pub fn compute_auto_draft(
+        &self,
+        base: EditSettings,
+        face_boxes: &[(f32, f32, f32, f32)],
+    ) -> AutoDraftResult {
         let total = (self.width as usize) * (self.height as usize);
         if total == 0 {
-            return base;
+            return AutoDraftResult {
+                settings: base,
+                is_unsure: false,
+                primary_face_area_fraction: 0.0,
+                summary: "Auto Draft: empty image".to_string(),
+            };
         }
-        let step = (total / 8192).max(1);
+
+        let has_active_redaction = !base.redactions.is_empty()
+            || base.layers.iter().any(|l| l.anonymizer_enabled);
+
+        // 1. Sample global luminance & neutral-surface chromaticity
+        let step = (total / 12_288).max(1);
         let mut lumas = Vec::with_capacity(total / step + 1);
+        let mut neutral_r = 0.0f64;
+        let mut neutral_g = 0.0f64;
+        let mut neutral_b = 0.0f64;
+        let mut neutral_cnt = 0usize;
+
         for i in (0..total).step_by(step) {
             let o = i * 3;
-            let l = (0.2126 * self.pixels[o]
-                + 0.7152 * self.pixels[o + 1]
-                + 0.0722 * self.pixels[o + 2])
-                .max(0.0);
+            let r = self.pixels[o].max(0.0);
+            let g = self.pixels[o + 1].max(0.0);
+            let b = self.pixels[o + 2].max(0.0);
+            let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             lumas.push(l);
+
+            // Near-neutral midtone/highlight samples (exclude clipped highlights & crushed shadows)
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            if l > 0.08 && max_c < 0.88 && max_c > 1e-4 {
+                let sat = (max_c - min_c) / max_c;
+                if sat < 0.18 {
+                    neutral_r += r as f64;
+                    neutral_g += g as f64;
+                    neutral_b += b as f64;
+                    neutral_cnt += 1;
+                }
+            }
         }
         lumas.sort_by(|a, b| a.total_cmp(b));
-        let pct = |p: f32| -> f32 {
-            let idx = ((lumas.len() - 1) as f32 * p).round() as usize;
-            lumas[idx.min(lumas.len() - 1)]
+        let pct_of = |vals: &[f32], p: f32| -> f32 {
+            if vals.is_empty() {
+                return 0.0;
+            }
+            let idx = ((vals.len() - 1) as f32 * p).round() as usize;
+            vals[idx.min(vals.len() - 1)]
         };
 
-        let p02 = pct(0.02);
-        let p50 = pct(0.50).max(1e-4);
-        let p98 = pct(0.98).max(1e-4);
+        let p02 = pct_of(&lumas, 0.02);
+        let p50 = pct_of(&lumas, 0.50).max(1e-4);
+        let p98 = pct_of(&lumas, 0.98).max(1e-4);
+        let p99 = pct_of(&lumas, 0.99).max(1e-4);
 
-        // Target middle-gray median around ~0.18 linear without blowing p98 past ~0.92
-        let desired_exp = (0.18 / p50).log2().clamp(-1.8, 1.8);
-        let max_safe_exp = (0.92 / p98).log2().clamp(-2.0, 2.0);
-        let exposure = ((desired_exp.min(max_safe_exp + 0.35)) * 100.0).round() / 100.0;
+        // 2. Sample primary & secondary face regions (inner 60% skin core of each face box)
+        let mut primary_face_area = 0.0f32;
+        let mut face_lumas = Vec::new();
+        let mut skin_r_sum = 0.0f64;
+        let mut skin_g_sum = 0.0f64;
+        let mut skin_b_sum = 0.0f64;
+        let mut skin_cnt = 0usize;
+
+        if !has_active_redaction {
+            let w_usize = self.width as usize;
+            let h_usize = self.height as usize;
+            for &(fx, fy, fw, fh) in face_boxes {
+                let area = (fw.clamp(0.0, 1.0) * fh.clamp(0.0, 1.0)).max(0.0);
+                if area < 0.002 {
+                    continue;
+                }
+                if area > primary_face_area {
+                    primary_face_area = area;
+                }
+                // Inner 60% avoids hair/background edges
+                let ix0 = (((fx + fw * 0.2) * self.width as f32).floor() as usize).min(w_usize.saturating_sub(1));
+                let iy0 = (((fy + fh * 0.2) * self.height as f32).floor() as usize).min(h_usize.saturating_sub(1));
+                let ix1 = (((fx + fw * 0.8) * self.width as f32).ceil() as usize).clamp(ix0 + 1, w_usize);
+                let iy1 = (((fy + fh * 0.8) * self.height as f32).ceil() as usize).clamp(iy0 + 1, h_usize);
+                let f_stride = (((ix1 - ix0) * (iy1 - iy0)) / 1024).max(1);
+                let mut idx_in_box = 0usize;
+                for y in iy0..iy1 {
+                    let row = y * w_usize;
+                    for x in ix0..ix1 {
+                        if idx_in_box % f_stride == 0 {
+                            let o = (row + x) * 3;
+                            let r = self.pixels[o].max(0.0);
+                            let g = self.pixels[o + 1].max(0.0);
+                            let b = self.pixels[o + 2].max(0.0);
+                            let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                            face_lumas.push(l);
+                            if l > 0.03 && r.max(g).max(b) < 0.90 {
+                                skin_r_sum += r as f64;
+                                skin_g_sum += g as f64;
+                                skin_b_sum += b as f64;
+                                skin_cnt += 1;
+                            }
+                        }
+                        idx_in_box += 1;
+                    }
+                }
+            }
+        }
+        face_lumas.sort_by(|a, b| a.total_cmp(b));
+
+        // 3. Solve Exposure: blend global median with prominent-face exposure priority
+        let global_desired_exp = (0.18 / p50).log2().clamp(-1.8, 1.8);
+        let global_safe_exp = (0.92 / p98).log2().clamp(-2.0, 2.0);
+        let mut exposure = global_desired_exp.min(global_safe_exp + 0.35);
+
+        let mut face_p50_opt = None;
+        let mut face_p95_opt = None;
+        if face_lumas.len() >= 16 {
+            let fp50 = pct_of(&face_lumas, 0.50).max(1e-4);
+            let fp95 = pct_of(&face_lumas, 0.95).max(1e-4);
+            face_p50_opt = Some(fp50);
+            face_p95_opt = Some(fp95);
+
+            // Target mid-bright skin linear luma ~0.24 while strictly protecting face highlights (<= 0.82)
+            let face_desired_exp = (0.24 / fp50).log2().clamp(-1.8, 2.0);
+            let face_highlight_cap = (0.82 / fp95).log2().clamp(-2.0, 2.0);
+            let face_target_exp = face_desired_exp.min(face_highlight_cap);
+
+            // Prominent portrait faces (>=6% frame area, ramping to full priority at >=10%) or
+            // faces in dark rooms with isolated bright lights get strong priority over global p98
+            let close_up_weight = ((primary_face_area - 0.06) / 0.04).clamp(0.0, 1.0);
+            let dark_room_backlit = p50 < 0.08 && p98 > 0.70;
+            let face_weight = if dark_room_backlit {
+                0.78_f32.max(close_up_weight)
+            } else {
+                0.35 + 0.55 * close_up_weight
+            };
+
+            let blended = exposure * (1.0 - face_weight) + face_target_exp * face_weight;
+            // Enforce face highlight safety and mild global safety when not close-up
+            let bg_headroom_slack = 0.35 + 0.75 * close_up_weight;
+            exposure = blended
+                .min(face_highlight_cap)
+                .min(global_safe_exp + bg_headroom_slack);
+        }
+        exposure = (exposure.clamp(-1.8, 1.8) * 100.0).round() / 100.0;
 
         let exp_mult = 2.0f32.powf(exposure);
         let adj_p02 = p02 * exp_mult;
+        let adj_p50 = p50 * exp_mult;
         let adj_p98 = p98 * exp_mult;
+        let adj_p99 = p99 * exp_mult;
 
-        let highlights = if adj_p98 > 0.86 {
-            (-((adj_p98 - 0.82) * 110.0)).clamp(-60.0, 0.0).round()
+        // 4. Highlights, Shadows (with black-floor guard), Whites, Blacks (±15), Contrast recovery
+        let highlights = if adj_p98 > 0.85 || adj_p99 > 0.96 {
+            let excess = (adj_p98 - 0.82).max((adj_p99 - 0.92) * 0.75);
+            (-(excess * 95.0)).clamp(-40.0, 0.0).round()
         } else {
             0.0
         };
-        let shadows = if adj_p02 < 0.025 && (p50 * exp_mult) < 0.16 {
-            20.0
-        } else {
-            10.0
-        };
-        let whites = if adj_p98 < 0.72 {
-            ((0.82 - adj_p98) * 75.0).clamp(0.0, 35.0).round()
-        } else {
-            0.0
-        };
-        let blacks = if adj_p02 > 0.04 {
-            (-((adj_p02 - 0.02) * 280.0)).clamp(-40.0, 0.0).round()
-        } else {
-            0.0
-        };
-        let contrast = if (adj_p98 - adj_p02) < 0.55 { 14.0 } else { 8.0 };
 
-        EditSettings {
-            exposure,
-            contrast,
-            highlights,
-            shadows,
-            whites,
-            blacks,
-            vibrance: if base.vibrance.abs() < 0.5 {
-                10.0
+        let mut shadows = if let Some(fp50) = face_p50_opt {
+            let adj_face = fp50 * exp_mult;
+            if adj_face < 0.19 {
+                ((0.20 - adj_face) * 210.0).clamp(6.0, 38.0).round()
+            } else if adj_p02 < 0.025 && adj_p50 < 0.16 {
+                16.0
             } else {
-                base.vibrance
+                4.0
+            }
+        } else if adj_p02 < 0.025 && adj_p50 < 0.16 {
+            22.0
+        } else if adj_p02 < 0.04 {
+            10.0
+        } else {
+            0.0
+        };
+        // Black-floor guard: avoid lifting shadows into milky gray when p02 is already elevated
+        if adj_p02 > 0.055 {
+            shadows = shadows.min(8.0);
+        }
+
+        let whites = if adj_p98 < 0.74 {
+            ((0.82 - adj_p98) * 55.0).clamp(0.0, 15.0).round()
+        } else {
+            0.0
+        };
+
+        // Expanded Blacks budget (±15)
+        let blacks = if adj_p02 > 0.032 {
+            (-((adj_p02 - 0.018) * 240.0)).clamp(-15.0, 0.0).round()
+        } else if adj_p02 < 0.004 && adj_p50 < 0.12 {
+            ((0.008 - adj_p02) * 900.0).clamp(0.0, 10.0).round()
+        } else {
+            0.0
+        };
+
+        // Post-Highlights/Shadows Contrast recovery
+        let dynamic_span = adj_p98 - adj_p02;
+        let tone_flattening = (highlights.abs() + shadows.abs()) * 0.14;
+        let contrast = if dynamic_span < 0.55 {
+            (10.0 + tone_flattening).clamp(6.0, 20.0).round()
+        } else {
+            (4.0 + tone_flattening * 0.6).clamp(0.0, 14.0).round()
+        };
+
+        // 5. Damped White Balance + Face-Guided BT.709 Vectorscope Skin-Tone Tint (123° corridor)
+        let mut temperature = base.temperature;
+        let mut tint = base.tint;
+        let mut neutral_tint_guard = 0.0f32;
+
+        if neutral_cnt >= 24 {
+            let nr = (neutral_r / neutral_cnt as f64) as f32;
+            let ng = (neutral_g / neutral_cnt as f64) as f32;
+            let nb = (neutral_b / neutral_cnt as f64) as f32;
+            let (wb_temp, wb_tint) = compute_wb_from_neutral_rgb(nr, ng, nb);
+            neutral_tint_guard = wb_tint;
+            // Damped neutral WB prior so cool/magenta casts correct cleanly without over-shooting
+            let prior_weight = if skin_cnt >= 24 { 0.35 } else { 0.55 };
+            temperature = (base.temperature + wb_temp * prior_weight).clamp(-35.0, 35.0).round();
+            tint = (base.tint + wb_tint * prior_weight).clamp(-25.0, 25.0).round();
+        }
+
+        if skin_cnt >= 24 {
+            // Evaluate mean skin pixel in sRGB -> BT.709 Cb/Cr vectorscope angle
+            let sr = (skin_r_sum / skin_cnt as f64) as f32 * exp_mult;
+            let sg = (skin_g_sum / skin_cnt as f64) as f32 * exp_mult;
+            let sb = (skin_b_sum / skin_cnt as f64) as f32 * exp_mult;
+            let to_srgb = |c: f32| c.clamp(0.0, 1.0).powf(1.0 / 2.2);
+            let (rs, gs, bs) = (to_srgb(sr), to_srgb(sg), to_srgb(sb));
+            // BT.709 Cb (U) and Cr (V)
+            let cb = -0.1146 * rs - 0.3854 * gs + 0.5000 * bs;
+            let cr = 0.5000 * rs - 0.4542 * gs - 0.0458 * bs;
+            let chroma = (cb * cb + cr * cr).sqrt();
+            if chroma > 0.03 {
+                // Vectorscope angle: 0° = +Cb (Blue), 90° = +Cr (Red), skin-tone line ≈ 123°
+                let mut angle_deg = cr.atan2(cb).to_degrees();
+                if angle_deg < 0.0 {
+                    angle_deg += 360.0;
+                }
+                let delta_deg = angle_deg - 123.0;
+                // Refine if skin hue sits plausibly near the skin corridor (58°..188°, covering
+                // strong green stadium/LED casts as well as warm/magenta casts)
+                if delta_deg.abs() < 65.0 {
+                    // Angle > 123° leans yellow-green -> positive magenta tint; < 123° leans magenta -> negative green tint
+                    let mut skin_tint_delta = (delta_deg * 0.55).clamp(-18.0, 18.0);
+                    // Neutral-surface guard: don't push strongly opposite to verified neutral surfaces
+                    if neutral_cnt >= 40
+                        && neutral_tint_guard.abs() > 3.0
+                        && skin_tint_delta.signum() != neutral_tint_guard.signum()
+                    {
+                        skin_tint_delta *= 0.35;
+                    }
+                    tint = (tint + skin_tint_delta).clamp(-25.0, 25.0).round();
+                }
+            }
+        }
+
+        // Standard Develop controls only (no Vibrance inflation; subtle bounded Saturation ±10)
+        let saturation = if base.saturation.abs() < 0.5 {
+            if dynamic_span < 0.48 { 6.0 } else { 3.0 }
+        } else {
+            base.saturation
+        };
+
+        // Flag unsure images for photographer review (extreme exposure shift, heavy clipping, or
+        // large face highlight conflict)
+        let face_hot = face_p95_opt
+            .map(|fp95| fp95 * exp_mult > 0.88)
+            .unwrap_or(false);
+        let is_unsure = exposure.abs() >= 1.55 || adj_p99 > 1.35 || p50 < 0.015 || face_hot;
+
+        let summary = if primary_face_area > 0.0 {
+            format!(
+                "Auto Draft (face {:.0}%): Exp {:+.2}, WB {:+.0}/{:+.0}, C {:+.0}, H {:+.0}, S {:+.0}{}",
+                primary_face_area * 100.0,
+                exposure,
+                temperature,
+                tint,
+                contrast,
+                highlights,
+                shadows,
+                if is_unsure { " [review]" } else { "" }
+            )
+        } else {
+            format!(
+                "Auto Draft: Exp {:+.2}, WB {:+.0}/{:+.0}, C {:+.0}, H {:+.0}, S {:+.0}{}",
+                exposure,
+                temperature,
+                tint,
+                contrast,
+                highlights,
+                shadows,
+                if is_unsure { " [review]" } else { "" }
+            )
+        };
+
+        AutoDraftResult {
+            settings: EditSettings {
+                exposure,
+                contrast,
+                highlights,
+                shadows,
+                whites,
+                blacks,
+                temperature,
+                tint,
+                saturation,
+                ..base
             },
-            ..base
+            is_unsure,
+            primary_face_area_fraction: primary_face_area,
+            summary,
         }
     }
 
@@ -3278,8 +3674,20 @@ fn apply_mask_layers_bgra_impl(
     }
 }
 
-/// Apply non-destructive privacy redactions (Mosaic pixelation, multi-pass Blur, or Blackout)
-/// directly onto the rendered BGRA8 image buffer.
+/// Deterministic fast hash for seeded Redact Anonymizer cell/color noise.
+fn redact_cell_hash(cx: i32, cy: i32, seed: u32, channel: u32) -> f32 {
+    let mut h = (cx as u32).wrapping_mul(374_761_393)
+        ^ (cy as u32).wrapping_mul(668_265_263)
+        ^ seed.wrapping_mul(2_246_822_519)
+        ^ channel.wrapping_mul(3_266_489_917);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    // Map to -1.0..=1.0
+    ((h as f32) / (u32::MAX as f32)) * 2.0 - 1.0
+}
+
+/// Apply non-destructive privacy redactions (Square/Hexagon/Triangle Mosaic with optional noise,
+/// desaturation & post-mosaic blur; resolution-scaled multi-pass Blur; or Blackout) onto BGRA8.
 fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[RedactRegion]) {
     if w < 2 || h < 2 {
         return;
@@ -3314,49 +3722,106 @@ fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[Reda
                 }
             }
             RedactStyle::Mosaic => {
-                let block = (min_dim / 9).clamp(4, 40);
-                let mut by = y0;
-                while by < y1 {
-                    let by_end = (by + block).min(y1);
-                    let mut bx = x0;
-                    while bx < x1 {
-                        let bx_end = (bx + block).min(x1);
-                        let mut sum_b = 0u64;
-                        let mut sum_g = 0u64;
-                        let mut sum_r = 0u64;
-                        let mut cnt = 0u64;
-                        for y in by..by_end {
-                            let row = y * stride;
-                            for x in bx..bx_end {
-                                let o = row + x * 4;
-                                sum_b += bgra[o] as u64;
-                                sum_g += bgra[o + 1] as u64;
-                                sum_r += bgra[o + 2] as u64;
-                                cnt += 1;
-                            }
+                // Strength-scaled cell size (proportionally scales to full-res exports without small cap)
+                let base_cell = (min_dim as f32 * (0.04 + 0.14 * reg.strength)).round() as usize;
+                let cell = base_cell.max(4);
+                let mut cell_sums: std::collections::HashMap<(i32, i32), (u64, u64, u64, u64)> =
+                    std::collections::HashMap::new();
+
+                let cell_id = |px_x: usize, px_y: usize| -> (i32, i32) {
+                    let lx = (px_x - x0) as f32;
+                    let ly = (px_y - y0) as f32;
+                    let s = cell as f32;
+                    match reg.mosaic_shape {
+                        MosaicShape::Square => ((lx / s).floor() as i32, (ly / s).floor() as i32),
+                        MosaicShape::Hexagon => {
+                            let row_h = (s * 0.866).max(2.0);
+                            let ry = (ly / row_h).floor() as i32;
+                            let offset = if ry & 1 != 0 { s * 0.5 } else { 0.0 };
+                            let rx = ((lx + offset) / s).floor() as i32;
+                            (rx, ry)
                         }
-                        if cnt > 0 {
-                            let ab = (sum_b / cnt) as u8;
-                            let ag = (sum_g / cnt) as u8;
-                            let ar = (sum_r / cnt) as u8;
-                            for y in by..by_end {
-                                let row = y * stride;
-                                for x in bx..bx_end {
-                                    let o = row + x * 4;
-                                    bgra[o] = ab;
-                                    bgra[o + 1] = ag;
-                                    bgra[o + 2] = ar;
-                                }
-                            }
+                        MosaicShape::Triangle => {
+                            let cx = (lx / s).floor() as i32;
+                            let cy = (ly / s).floor() as i32;
+                            let fx = (lx / s) - cx as f32;
+                            let fy = (ly / s) - cy as f32;
+                            let upper = if (cx + cy) & 1 == 0 { fx + fy > 1.0 } else { fx > fy };
+                            (cx * 2 + if upper { 1 } else { 0 }, cy)
                         }
-                        bx = bx_end;
                     }
-                    by = by_end;
+                };
+
+                for y in y0..y1 {
+                    let row = y * stride;
+                    for x in x0..x1 {
+                        let cid = cell_id(x, y);
+                        let o = row + x * 4;
+                        let entry = cell_sums.entry(cid).or_insert((0, 0, 0, 0));
+                        entry.0 += bgra[o] as u64;
+                        entry.1 += bgra[o + 1] as u64;
+                        entry.2 += bgra[o + 2] as u64;
+                        entry.3 += 1;
+                    }
+                }
+
+                let mut cell_colors: std::collections::HashMap<(i32, i32), (u8, u8, u8)> =
+                    std::collections::HashMap::with_capacity(cell_sums.len());
+                for (cid, (sb, sg, sr, cnt)) in cell_sums {
+                    let mut fb = (sb / cnt.max(1)) as f32;
+                    let mut fg = (sg / cnt.max(1)) as f32;
+                    let mut fr = (sr / cnt.max(1)) as f32;
+                    if reg.desaturate {
+                        let luma = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
+                        fr = luma;
+                        fg = luma;
+                        fb = luma;
+                    }
+                    if reg.color_noise > 0.01 {
+                        let amp = reg.color_noise * 55.0;
+                        fr = (fr + redact_cell_hash(cid.0, cid.1, reg.seed, 1) * amp).clamp(0.0, 255.0);
+                        fg = (fg + redact_cell_hash(cid.0, cid.1, reg.seed, 2) * amp).clamp(0.0, 255.0);
+                        fb = (fb + redact_cell_hash(cid.0, cid.1, reg.seed, 3) * amp).clamp(0.0, 255.0);
+                    }
+                    cell_colors.insert(cid, (fb.round() as u8, fg.round() as u8, fr.round() as u8));
+                }
+
+                for y in y0..y1 {
+                    let row = y * stride;
+                    for x in x0..x1 {
+                        if let Some(&(ab, ag, ar)) = cell_colors.get(&cell_id(x, y)) {
+                            let o = row + x * 4;
+                            bgra[o] = ab;
+                            bgra[o + 1] = ag;
+                            bgra[o + 2] = ar;
+                        }
+                    }
+                }
+
+                if reg.blur_after_mosaic {
+                    let radius = (cell / 3).max(2);
+                    let mut patch = vec![0u8; rw * rh * 4];
+                    for y in 0..rh {
+                        let src_off = (y0 + y) * stride + x0 * 4;
+                        let dst_off = y * rw * 4;
+                        patch[dst_off..dst_off + rw * 4]
+                            .copy_from_slice(&bgra[src_off..src_off + rw * 4]);
+                    }
+                    fast_box_blur_bgra(&mut patch, rw, rh, radius, 2);
+                    for y in 0..rh {
+                        let dst_off = (y0 + y) * stride + x0 * 4;
+                        let src_off = y * rw * 4;
+                        bgra[dst_off..dst_off + rw * 4]
+                            .copy_from_slice(&patch[src_off..src_off + rw * 4]);
+                    }
                 }
             }
             RedactStyle::Blur => {
-                // Fast O(1)-per-pixel 3-pass separable Rayon box blur
-                let radius = (min_dim / 12).clamp(3, 36);
+                // Fast O(1)-per-pixel 3-pass separable box blur, scaled proportionally to region
+                // size and strength without an artificial 36px/512px export cap.
+                let radius = ((min_dim as f32 * (0.04 + 0.10 * reg.strength)).round() as usize)
+                    .max(3)
+                    .min(rw.max(rh));
                 let mut patch = vec![0u8; rw * rh * 4];
                 for y in 0..rh {
                     let src_off = (y0 + y) * stride + x0 * 4;
@@ -3365,6 +3830,17 @@ fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[Reda
                         .copy_from_slice(&bgra[src_off..src_off + rw * 4]);
                 }
                 fast_box_blur_bgra(&mut patch, rw, rh, radius, 3);
+                if reg.desaturate {
+                    for px in patch.chunks_exact_mut(4) {
+                        let luma = (0.2126 * px[2] as f32
+                            + 0.7152 * px[1] as f32
+                            + 0.0722 * px[0] as f32)
+                            .round() as u8;
+                        px[0] = luma;
+                        px[1] = luma;
+                        px[2] = luma;
+                    }
+                }
                 for y in 0..rh {
                     let dst_off = (y0 + y) * stride + x0 * 4;
                     let src_off = y * rw * 4;
@@ -4093,6 +4569,7 @@ mod tests {
                 w: 0.5,
                 h: 0.5,
                 style: RedactStyle::Blackout,
+                ..RedactRegion::default()
             },
             RedactRegion {
                 x: 0.5,
@@ -4100,6 +4577,7 @@ mod tests {
                 w: 0.5,
                 h: 0.5,
                 style: RedactStyle::Mosaic,
+                ..RedactRegion::default()
             },
         ];
         let serialized = RedactRegion::serialize_list(&regions);
@@ -4365,6 +4843,7 @@ mod tests {
             w: 0.15,
             h: 0.15,
             style: RedactStyle::Blur,
+            ..RedactRegion::default()
         };
         let mut target = EditSettings {
             redactions: vec![existing_redaction],
@@ -4389,5 +4868,98 @@ mod tests {
             "pasting edits without redactions must never remove existing privacy redactions"
         );
         assert_eq!(target.redactions[0], existing_redaction);
+    }
+
+    #[test]
+    fn face_aware_auto_draft_prioritizes_prominent_face_and_respects_redactions() {
+        // Dark portrait frame with a bright overhead stage light (top strip) and a prominent
+        // underexposed portrait face in the center (12% of image area)
+        let w = 64usize;
+        let h = 64usize;
+        let mut pixels = vec![0.03f32; w * h * 3];
+        // Bright background spotlight strip (top 4 rows -> ~6% of pixels > 0.95)
+        for y in 0..4 {
+            for x in 0..w {
+                let o = (y * w + x) * 3;
+                pixels[o] = 0.98;
+                pixels[o + 1] = 0.98;
+                pixels[o + 2] = 0.98;
+            }
+        }
+        // Prominent face box: x=0.30..0.65, y=0.30..0.65 (~12.25% area), slightly green-cast dark skin
+        for y in 19..42 {
+            for x in 19..42 {
+                let o = (y * w + x) * 3;
+                pixels[o] = 0.085;
+                pixels[o + 1] = 0.088; // greenish arena cast
+                pixels[o + 2] = 0.052;
+            }
+        }
+        let lin = LinearImage::new(w as u32, h as u32, pixels);
+
+        let no_face = lin.compute_auto_draft(EditSettings::default(), &[]);
+        let with_face = lin.compute_auto_draft(
+            EditSettings::default(),
+            &[(0.30, 0.30, 0.35, 0.35)],
+        );
+        assert!(with_face.primary_face_area_fraction > 0.10);
+        assert!(
+            with_face.settings.exposure > no_face.settings.exposure + 0.15,
+            "prominent face should lift exposure past background spotlight: face={} vs global={}",
+            with_face.settings.exposure,
+            no_face.settings.exposure
+        );
+        assert!(
+            with_face.settings.tint > 0.0,
+            "greenish skin cast should nudge Tint positive (magenta), got {}",
+            with_face.settings.tint
+        );
+
+        // Privacy check: when active redaction exists, face sampling must be skipped
+        let redacted_base = EditSettings {
+            redactions: vec![RedactRegion {
+                x: 0.30,
+                y: 0.30,
+                w: 0.35,
+                h: 0.35,
+                style: RedactStyle::Mosaic,
+                ..RedactRegion::default()
+            }],
+            ..EditSettings::default()
+        };
+        let redacted_draft = lin.compute_auto_draft(redacted_base, &[(0.30, 0.30, 0.35, 0.35)]);
+        assert_eq!(redacted_draft.primary_face_area_fraction, 0.0);
+    }
+
+    #[test]
+    fn anonymizer_extended_params_roundtrip_and_render() {
+        let reg = RedactRegion {
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.5,
+            style: RedactStyle::Mosaic,
+            strength: 0.01, // below floor -> clamped to 0.15
+            mosaic_shape: MosaicShape::Hexagon,
+            blur_after_mosaic: true,
+            desaturate: true,
+            color_noise: 0.4,
+            seed: 77,
+        };
+        let s = RedactRegion::serialize_list(&[reg]);
+        let parsed = RedactRegion::parse_list(&s);
+        assert_eq!(parsed.len(), 1);
+        assert!((parsed[0].strength - 0.15).abs() < 1e-3);
+        assert_eq!(parsed[0].mosaic_shape, MosaicShape::Hexagon);
+        assert!(parsed[0].blur_after_mosaic);
+        assert!(parsed[0].desaturate);
+        assert!((parsed[0].color_noise - 0.4).abs() < 1e-2);
+        assert_eq!(parsed[0].seed, 77);
+
+        // Legacy 4-float XMP format still parses cleanly with defaults
+        let legacy = RedactRegion::parse_list("mosaic:0.2000,0.2000,0.3000,0.3000");
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].mosaic_shape, MosaicShape::Square);
+        assert!((legacy[0].strength - 0.75).abs() < 1e-3);
     }
 }

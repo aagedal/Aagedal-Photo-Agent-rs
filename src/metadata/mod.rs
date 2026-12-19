@@ -789,6 +789,7 @@ mod tests {
                 w: 0.18,
                 h: 0.22,
                 style: crate::edits::RedactStyle::Blur,
+                ..crate::edits::RedactRegion::default()
             }],
             layers: vec![crate::edits::MaskLayer {
                 id: 1,

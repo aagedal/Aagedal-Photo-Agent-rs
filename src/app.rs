@@ -10,9 +10,9 @@ use crate::edits::{
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
-    WatermarkPosition, check_required_fields, export_html_contact_sheet, export_metadata_csv,
-    export_single_photo, load_export_presets, resize_label, resolve_export_filename,
-    save_export_presets,
+    WatermarkPosition, check_required_fields, export_all_named_versions,
+    export_html_contact_sheet, export_metadata_csv, export_single_photo, load_export_presets,
+    resize_label, resolve_export_filename, save_export_presets,
 };
 use crate::faces::{FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image};
 use crate::ingest::{
@@ -1979,6 +1979,13 @@ pub struct PhotoApp {
     edit_base_cache: Option<EditBaseCache>,
     is_developing_raw: bool,
     rendered_preview: Option<Arc<RenderImage>>,
+    // Appendable background Auto Draft queue + unsure-frame review flags
+    auto_draft_queue: Arc<Mutex<VecDeque<PathBuf>>>,
+    is_running_auto_draft: bool,
+    auto_draft_cancel: Arc<AtomicBool>,
+    auto_draft_done: usize,
+    auto_draft_total: usize,
+    auto_draft_unsure: HashSet<PathBuf>,
     last_edit_ms: f32,
     show_before: bool,
     show_before_split: bool,
@@ -2287,6 +2294,12 @@ impl PhotoApp {
             edit_base_cache: None,
             is_developing_raw: false,
             rendered_preview: None,
+            auto_draft_queue: Arc::new(Mutex::new(VecDeque::new())),
+            is_running_auto_draft: false,
+            auto_draft_cancel: Arc::new(AtomicBool::new(false)),
+            auto_draft_done: 0,
+            auto_draft_total: 0,
+            auto_draft_unsure: HashSet::new(),
             last_edit_ms: 0.0,
             show_before: false,
             show_before_split: false,
@@ -2781,6 +2794,9 @@ impl PhotoApp {
         }
         if self.is_scanning_faces {
             active.push("Face Scan");
+        }
+        if self.is_running_auto_draft {
+            active.push("Auto Draft");
         }
         if self.is_analyzing_similarity {
             active.push("Similarity Analysis");
@@ -5707,13 +5723,297 @@ impl PhotoApp {
         let Some(working) = &self.working else {
             return;
         };
-        let auto = working.linear.compute_auto_tone(self.current_edits());
-        let msg = format!(
-            "Auto Tone applied (Exp {:+.2}, Contrast {:+.0}, Highlights {:+.0}, Shadows {:+.0})",
-            auto.exposure, auto.contrast, auto.highlights, auto.shadows
-        );
-        self.update_current_edits(|s| *s = auto, true, window, cx);
+        let face_boxes: Vec<(f32, f32, f32, f32)> = self
+            .editing_path
+            .as_ref()
+            .and_then(|p| p.file_name().and_then(|s| s.to_str()))
+            .map(|fname| {
+                self.face_db
+                    .detections
+                    .iter()
+                    .filter(|d| d.photo_name == fname)
+                    .map(|d| (d.bbox.x, d.bbox.y, d.bbox.w, d.bbox.h))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let draft = working
+            .linear
+            .compute_auto_draft(self.current_edits(), &face_boxes);
+        if let Some(path) = self.editing_path.clone() {
+            if draft.is_unsure {
+                self.auto_draft_unsure.insert(path);
+            } else {
+                self.auto_draft_unsure.remove(&path);
+            }
+        }
+        let msg = draft.summary;
+        self.update_current_edits(|s| *s = draft.settings, true, window, cx);
         self.status_message = msg;
+    }
+
+    /// Queue selected photos (or explicit paths, e.g. post-import) into the appendable background
+    /// face-aware Auto Draft batch worker. Calling while already running appends new photos live.
+    fn enqueue_auto_draft_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        chain_face_scan_after: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        if let Ok(mut q) = self.auto_draft_queue.lock() {
+            for p in paths {
+                if !q.contains(&p) {
+                    q.push_back(p);
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 {
+            return;
+        }
+        self.auto_draft_total += added;
+
+        if self.is_running_auto_draft {
+            self.status_message = format!("Appended {added} photo(s) to running Auto Draft queue");
+            self.log_activity(self.status_message.clone(), false);
+            cx.notify();
+            return;
+        }
+
+        self.is_running_auto_draft = true;
+        self.auto_draft_cancel.store(false, Ordering::Relaxed);
+        self.auto_draft_done = 0;
+        self.auto_draft_total = added;
+        self.activity_text = format!("Auto Draft: 0/{added} photos...");
+        self.status_message = format!("Running Auto Draft across {added} photo(s)...");
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+
+        let queue = Arc::clone(&self.auto_draft_queue);
+        let cancel = Arc::clone(&self.auto_draft_cancel);
+        let decoder = self.decoder.clone();
+        let xmp_baselines = Arc::clone(&self.xmp_baselines);
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut processed = 0usize;
+            let mut unsure_count = 0usize;
+            let mut failed = 0usize;
+            let mut cancelled = false;
+
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    if let Ok(mut q) = queue.lock() {
+                        q.clear();
+                    }
+                    break;
+                }
+                let next_path = queue.lock().ok().and_then(|mut q| q.pop_front());
+                let Some(path) = next_path else {
+                    break;
+                };
+
+                // Pull cached edits, metadata, and face detections if loaded in UI
+                let mut snapshot: Option<(EditSettings, PhotoMetadata, Vec<(f32, f32, f32, f32)>)> =
+                    None;
+                let _ = this.update_in(cx, |app, _window, _cx| {
+                    let base_ed = app.edits.get(&path).cloned().unwrap_or_default();
+                    let meta = app.metadata_map.get(&path).cloned().unwrap_or_default();
+                    let faces = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|fname| {
+                            app.face_db
+                                .detections
+                                .iter()
+                                .filter(|d| d.photo_name == fname)
+                                .map(|d| (d.bbox.x, d.bbox.y, d.bbox.w, d.bbox.h))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    snapshot = Some((base_ed, meta, faces));
+                });
+
+                let (base_ed, meta_snap, cached_faces) =
+                    snapshot.unwrap_or_else(|| (EditSettings::default(), PhotoMetadata::default(), Vec::new()));
+                let dec = decoder.clone();
+                let path_bg = path.clone();
+                let xmp_bg = Arc::clone(&xmp_baselines);
+
+                let item_res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let working = dec.load_linear_working(&path_bg, 1280)?;
+                        let face_boxes = if !cached_faces.is_empty() {
+                            cached_faces
+                        } else if let Ok(dyn_img) = dec.load_preview_dynamic(&path_bg, 1280) {
+                            detect_faces_in_image(&dyn_img)
+                                .into_iter()
+                                .map(|(b, _, _)| (b.x, b.y, b.w, b.h))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let draft = working.linear.compute_auto_draft(base_ed, &face_boxes);
+                        let meta_to_write = if meta_snap.has_descriptive_content()
+                            || meta_snap.rating > 0
+                            || meta_snap.color_label != ColorLabel::None
+                        {
+                            meta_snap
+                        } else {
+                            read_metadata(&path_bg).metadata
+                        };
+                        write_metadata(&path_bg, &meta_to_write, Some(&draft.settings))?;
+                        if let Ok(mut map) = xmp_bg.lock() {
+                            map.insert(path_bg.clone(), sidecar_xmp_revision(&path_bg));
+                        }
+                        Ok::<_, anyhow::Error>(draft)
+                    })
+                    .await;
+
+                processed += 1;
+                match item_res {
+                    Ok(draft) => {
+                        if draft.is_unsure {
+                            unsure_count += 1;
+                        }
+                        let _ = this.update_in(cx, |app, window, cx| {
+                            app.auto_draft_done = processed;
+                            app.activity_text =
+                                format!("Auto Draft: {processed}/{} photos...", app.auto_draft_total);
+                            app.edits.insert(path.clone(), draft.settings.clone());
+                            if draft.is_unsure {
+                                app.auto_draft_unsure.insert(path.clone());
+                            } else {
+                                app.auto_draft_unsure.remove(&path);
+                            }
+                            app.invalidate_preview_cache(&path, window);
+                            if app.editing_path.as_ref() == Some(&path) && app.mode == ViewMode::Edit
+                            {
+                                app.reprocess_preview(window, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    Err(_) => {
+                        failed += 1;
+                        let _ = this.update_in(cx, |app, _window, cx| {
+                            app.auto_draft_done = processed;
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.is_running_auto_draft = false;
+                app.activity_text = "Idle".to_string();
+                let msg = if cancelled {
+                    format!("Auto Draft cancelled after {processed} photo(s) ({unsure_count} flagged, {failed} failed)")
+                } else if unsure_count > 0 || failed > 0 {
+                    format!(
+                        "Auto Draft complete: {processed} photo(s) ({unsure_count} flagged for review, {failed} failed)"
+                    )
+                } else {
+                    format!("Auto Draft complete: {processed} photo(s)")
+                };
+                app.status_message = msg.clone();
+                app.log_activity(msg, failed > 0);
+                if !cancelled && chain_face_scan_after {
+                    app.scan_faces_in_folder(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_all_versions_for_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_export_preset_from_inputs();
+        let indices: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices.iter().copied().collect()
+        };
+        if indices.is_empty() {
+            self.status_message = "Select at least one photo to export versions".to_string();
+            cx.notify();
+            return;
+        }
+        let default_dir = self
+            .current_dir
+            .clone()
+            .unwrap_or_else(|| dirs::picture_dir().unwrap_or_else(|| PathBuf::from(".")))
+            .join("Exports");
+        let jobs: Vec<_> = indices
+            .into_iter()
+            .filter_map(|i| self.photos.get(i))
+            .map(|e| {
+                (
+                    e.path.clone(),
+                    self.edits.get(&e.path).cloned().unwrap_or_default(),
+                    self.metadata_map.get(&e.path).cloned().unwrap_or_default(),
+                    self.technical_map.get(&e.path).cloned().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let decoder = self.decoder.clone();
+        let preset = self.export_preset.clone();
+        let custom_vars = self.custom_vars.clone();
+
+        self.activity_text = format!("Exporting all named versions ({} photo(s))...", jobs.len());
+        self.status_message = self.activity_text.clone();
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut total_files = 0usize;
+                    let mut failed = 0usize;
+                    for (idx, (path, edits, meta, tech)) in jobs.into_iter().enumerate() {
+                        match export_all_named_versions(
+                            &*decoder,
+                            &path,
+                            &default_dir,
+                            &edits,
+                            &meta,
+                            &tech,
+                            &custom_vars,
+                            idx + 1,
+                            &preset,
+                        ) {
+                            Ok(files) => total_files += files.len(),
+                            Err(_) => failed += 1,
+                        }
+                    }
+                    (default_dir, total_files, failed)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, _window, cx| {
+                let (out_dir, total_files, failed) = res;
+                app.activity_text = "Idle".to_string();
+                app.status_message = if failed == 0 {
+                    format!(
+                        "Exported {total_files} version file(s) to {}",
+                        out_dir.display()
+                    )
+                } else {
+                    format!(
+                        "Exported {total_files} version file(s) ({failed} photo(s) failed)"
+                    )
+                };
+                app.log_activity(app.status_message.clone(), failed > 0);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn apply_crop_preset(&mut self, preset: CropPreset, window: &mut Window, cx: &mut Context<Self>) {
@@ -7236,6 +7536,7 @@ impl PhotoApp {
         self.ingest_cancel.store(false, Ordering::Relaxed);
         let cancel = Arc::clone(&self.ingest_cancel);
         let scan_faces_after = cfg.scan_faces_after_import;
+        let auto_draft_after = cfg.auto_draft_after_import;
         self.activity_text = format!("Ingesting {} photo(s)...", sources.len());
         self.status_message = self.activity_text.clone();
         self.log_activity(self.activity_text.clone(), false);
@@ -7271,9 +7572,20 @@ impl PhotoApp {
                         app.log_activity(app.status_message.clone(), summary.failed > 0);
                         app.active_drawer = ActiveDrawer::None;
                         if dest_dir.is_dir() && (summary.ingested > 0 || summary.skipped > 0) {
+                            let ingested_paths = summary.ingested_paths.clone();
                             app.load_directory(dest_dir, window, cx);
-                            if !summary.cancelled && summary.ingested > 0 && scan_faces_after {
-                                app.scan_faces_in_folder(window, cx);
+                            if !summary.cancelled && summary.ingested > 0 {
+                                if auto_draft_after {
+                                    // Chain Face Scan after Auto Draft finishes if both are enabled
+                                    app.enqueue_auto_draft_paths(
+                                        ingested_paths,
+                                        scan_faces_after,
+                                        window,
+                                        cx,
+                                    );
+                                } else if scan_faces_after {
+                                    app.scan_faces_in_folder(window, cx);
+                                }
                             }
                         } else {
                             cx.notify();
@@ -9213,6 +9525,25 @@ impl PhotoApp {
             ShortcutAction::AutoTone => {
                 if self.mode == ViewMode::Edit {
                     self.apply_auto_tone(window, cx);
+                }
+            }
+            ShortcutAction::AutoDraftBatch => {
+                if self.mode == ViewMode::Edit {
+                    self.apply_auto_tone(window, cx);
+                } else {
+                    let paths: Vec<PathBuf> = if self.selected_indices.is_empty() {
+                        self.primary_index
+                            .and_then(|i| self.photos.get(i))
+                            .map(|e| vec![e.path.clone()])
+                            .unwrap_or_default()
+                    } else {
+                        self.selected_indices
+                            .iter()
+                            .filter_map(|&i| self.photos.get(i))
+                            .map(|e| e.path.clone())
+                            .collect()
+                    };
+                    self.enqueue_auto_draft_paths(paths, false, window, cx);
                 }
             }
             ShortcutAction::ResetEdits => {
@@ -11698,6 +12029,17 @@ impl PhotoApp {
                         Some("upload"),
                     ));
                 }
+                if self.is_running_auto_draft {
+                    let frac = (self.auto_draft_done as f32
+                        / self.auto_draft_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Auto Draft".to_string(),
+                        format!("{}/{}", self.auto_draft_done, self.auto_draft_total),
+                        Some(frac),
+                        Some("autodraft"),
+                    ));
+                }
                 if self.is_analyzing_similarity {
                     let frac = (self.similarity_done as f32
                         / self.similarity_total.max(1) as f32)
@@ -11853,6 +12195,12 @@ impl PhotoApp {
                                                                                         ),
                                                                                     "upload" => app
                                                                                         .upload_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "autodraft" => app
+                                                                                        .auto_draft_cancel
                                                                                         .store(
                                                                                             true,
                                                                                             Ordering::Relaxed,
@@ -12802,6 +13150,7 @@ impl PhotoApp {
                             .get(&entry.path)
                             .map(|e| !e.is_identity())
                             .unwrap_or(false);
+                        let is_auto_draft_unsure = self.auto_draft_unsure.contains(&entry.path);
                         let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
                         let sim_badge = if self.sort_field == SortField::Similarity {
                             if self.similarity_ref.as_ref() == Some(&entry.path) {
@@ -13000,6 +13349,21 @@ impl PhotoApp {
                                                             11.0,
                                                             0xffffff,
                                                         )),
+                                                )
+                                            })
+                                            .when(is_auto_draft_unsure, |col| {
+                                                col.child(
+                                                    div()
+                                                        .size(px(18.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0xd97706))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .child("!"),
                                                 )
                                             }),
                                     )
@@ -22190,6 +22554,25 @@ impl PhotoApp {
                             } else {
                                 format!("Export {} Photo...", self.export_preset.format.label())
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("btn-exec-export-all-versions")
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .flex()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.export_all_versions_for_selection(window, cx);
+                            }))
+                            .child("Export All Named Versions..."),
                     )
                     // Metadata CSV & HTML Contact Sheet reports
                     .child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))

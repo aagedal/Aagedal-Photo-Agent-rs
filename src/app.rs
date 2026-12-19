@@ -15,7 +15,14 @@ use crate::export::{
     export_html_contact_sheet, export_metadata_csv, export_single_photo, load_export_presets,
     resize_label, resolve_export_filename, save_export_presets,
 };
-use crate::faces::{FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image};
+use crate::face_models::{
+    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
+    remove_installed_model,
+};
+use crate::faces::{
+    FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
+    detect_faces_in_image_with_options,
+};
 use crate::ingest::{
     IngestConfig, IngestMode, find_matching_date_folders, resolve_ingest_dest_dir_with_sample,
     resolve_ingest_filename, run_ingest_batch_cancellable, scan_ingest_sources,
@@ -1936,6 +1943,10 @@ pub struct PhotoApp {
     pub(crate) known_people: KnownPeopleDatabase,
     pub(crate) face_similarity_threshold: f32,
     pub(crate) auto_match_known_people: bool,
+    pub(crate) face_tiled_detection: bool,
+    pub(crate) is_downloading_face_models: bool,
+    pub(crate) face_model_download_status: Option<String>,
+    face_model_download_cancel: Arc<AtomicBool>,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
@@ -2275,8 +2286,12 @@ impl PhotoApp {
             similarity_gen: 0,
             face_db: FaceDatabase::new(),
             known_people,
-            face_similarity_threshold: ws.face_similarity_threshold.clamp(0.55, 0.96),
+            face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
             auto_match_known_people: ws.auto_match_known_people,
+            face_tiled_detection: ws.face_tiled_detection,
+            is_downloading_face_models: false,
+            face_model_download_status: None,
+            face_model_download_cancel: Arc::new(AtomicBool::new(false)),
             face_avatars: HashMap::new(),
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
@@ -2418,6 +2433,7 @@ impl PhotoApp {
             face_similarity_threshold: self.face_similarity_threshold,
             auto_match_known_people: self.auto_match_known_people,
             show_face_boxes_in_loupe: self.show_face_boxes,
+            face_tiled_detection: self.face_tiled_detection,
             default_creator: self.default_creator.clone(),
             default_copyright: self.default_copyright.clone(),
             default_credit: self.default_credit.clone(),
@@ -2675,8 +2691,9 @@ impl PhotoApp {
         self.default_digital_source_type = ws.default_digital_source_type;
         self.include_parent_keyword = ws.include_parent_keywords;
         self.include_keyword_synonyms = ws.include_keyword_synonyms;
-        self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.55, 0.96);
+        self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.18, 0.96);
         self.auto_match_known_people = ws.auto_match_known_people;
+        self.face_tiled_detection = ws.face_tiled_detection;
         self.save_workspace_settings();
         self.status_message = "Restored complete Aagedal Photo Agent backup".to_string();
         self.log_activity(self.status_message.clone(), false);
@@ -2832,6 +2849,9 @@ impl PhotoApp {
         }
         if self.is_running_auto_draft {
             active.push("Auto Draft");
+        }
+        if self.is_downloading_face_models {
+            active.push("Face Model Download");
         }
         if self.is_analyzing_similarity {
             active.push("Similarity Analysis");
@@ -4968,6 +4988,9 @@ impl PhotoApp {
             incremental
         };
         let total = entries.len();
+        let tiled = self.face_tiled_detection;
+        let decode_max_dim = if tiled { 4096 } else { 2048 };
+        let neural_status = NeuralFaceStatus::probe();
 
         self.is_scanning_faces = true;
         self.face_scan_dir = Some(dir.clone());
@@ -4976,7 +4999,19 @@ impl PhotoApp {
         self.face_scan_total = total;
         self.face_scan_failed = 0;
         self.activity_text = format!("Face scan: 0/{total} photos...");
-        self.status_message = format!("Scanning faces across {total} photo(s) (live editing enabled)...");
+        self.status_message = if neural_status.scrfd_installed && neural_status.auraface_installed {
+            format!(
+                "Scanning faces ({}px{}, SCRFD-10G + AuraFace-v1) across {total} photo(s)...",
+                decode_max_dim,
+                if tiled { " tiled" } else { "" }
+            )
+        } else {
+            format!(
+                "Scanning faces ({}px{}) across {total} photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Faces & People)",
+                decode_max_dim,
+                if tiled { " tiled" } else { "" }
+            )
+        };
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
 
@@ -5005,8 +5040,8 @@ impl PhotoApp {
                         use rayon::prelude::*;
                         chunk_entries
                             .into_par_iter()
-                            .map(|(path, name)| match dec.load_preview_dynamic(&path, 1280) {
-                                Ok(img) => (name, Ok(detect_faces_in_image(&img))),
+                            .map(|(path, name)| match dec.load_preview_dynamic(&path, decode_max_dim) {
+                                Ok(img) => (name, Ok(detect_faces_in_image_with_options(&img, tiled))),
                                 Err(_) => (name, Err(())),
                             })
                             .collect::<Vec<_>>()
@@ -5035,7 +5070,7 @@ impl PhotoApp {
                         for (name, res) in batch_results {
                             match res {
                                 Ok(cands) => {
-                                    added_now += app.face_db.merge_photo_detections(
+                                    added_now += app.face_db.merge_photo_candidates(
                                         &name,
                                         cands,
                                         sim_threshold,
@@ -5068,7 +5103,7 @@ impl PhotoApp {
                             for (name, res) in bg_results {
                                 match res {
                                     Ok(cands) => {
-                                        added_now += disk_db.merge_photo_detections(
+                                        added_now += disk_db.merge_photo_candidates(
                                             &name,
                                             cands,
                                             sim_threshold,
@@ -5090,6 +5125,16 @@ impl PhotoApp {
                 app.is_scanning_faces = false;
                 app.face_scan_dir = None;
                 app.activity_text = "Idle".to_string();
+                // Run deterministic two-pass quality-gated agglomerative clustering across unnamed
+                // faces on scan completion (preserves all live-named and hidden clusters).
+                if !cancelled && app.current_dir.as_ref() == Some(&dir) && total_added > 0 {
+                    app.face_db.recluster_unnamed(sim_threshold);
+                    if auto_match_kp {
+                        app.face_db
+                            .match_against_known_people(&app.known_people, sim_threshold);
+                    }
+                    let _ = app.face_db.save(&dir);
+                }
                 let folder_label = dir
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -5124,6 +5169,115 @@ impl PhotoApp {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn download_face_models(
+        &mut self,
+        which: Option<FaceModelKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_downloading_face_models {
+            return;
+        }
+        let specs: Vec<_> = match which {
+            Some(FaceModelKind::Scrfd10gDetector) => vec![SCRFD_10G_SPEC],
+            Some(FaceModelKind::AuraFaceRecognizer) => vec![AURAFACE_SPEC],
+            None => vec![SCRFD_10G_SPEC, AURAFACE_SPEC],
+        };
+        self.is_downloading_face_models = true;
+        self.face_model_download_cancel.store(false, Ordering::Relaxed);
+        let cancel = Arc::clone(&self.face_model_download_cancel);
+        let label = if specs.len() == 2 {
+            "Downloading SCRFD-10G + AuraFace-v1 ONNX models (SHA-256 verified)...".to_string()
+        } else {
+            format!("Downloading {} (~{} MB)...", specs[0].display_name, specs[0].approx_mb)
+        };
+        self.face_model_download_status = Some(label.clone());
+        self.activity_text = label.clone();
+        self.status_message = label.clone();
+        self.log_activity(label, false);
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut results: Vec<Result<String, String>> = Vec::new();
+            for spec in specs {
+                if cancel.load(Ordering::Relaxed) {
+                    results.push(Err("Download cancelled".to_string()));
+                    break;
+                }
+                let _ = this.update_in(cx, |app, _, cx| {
+                    app.face_model_download_status = Some(format!(
+                        "Downloading & verifying {} (~{} MB)...",
+                        spec.filename, spec.approx_mb
+                    ));
+                    cx.notify();
+                });
+                let cancel_bg = Arc::clone(&cancel);
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { download_and_verify_model(&spec, &cancel_bg) })
+                    .await;
+                match res {
+                    Ok(_) => results.push(Ok(spec.filename.to_string())),
+                    Err(e) => {
+                        results.push(Err(format!("{}: {e}", spec.filename)));
+                        break;
+                    }
+                }
+            }
+
+            let _ = this.update_in(cx, |app, _, cx| {
+                app.is_downloading_face_models = false;
+                app.activity_text = "Idle".to_string();
+                let first_err = results.iter().find_map(|r| r.as_ref().err().cloned());
+                if let Some(err) = first_err {
+                    app.face_model_download_status = Some(format!("Failed: {err}"));
+                    app.status_message = format!("Face model download failed: {err}");
+                    app.log_activity(app.status_message.clone(), true);
+                } else {
+                    let installed: Vec<String> = results
+                        .into_iter()
+                        .filter_map(|r| r.ok())
+                        .collect();
+                    let msg = format!(
+                        "Installed & SHA-256 verified: {} (ready for neural face scans)",
+                        installed.join(", ")
+                    );
+                    app.face_model_download_status = Some(msg.clone());
+                    app.status_message = msg.clone();
+                    app.log_activity(msg, false);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn cancel_face_model_download(&mut self, cx: &mut Context<Self>) {
+        self.face_model_download_cancel.store(true, Ordering::Relaxed);
+        self.face_model_download_status = Some("Cancelling model download...".to_string());
+        cx.notify();
+    }
+
+    pub(crate) fn remove_face_model(&mut self, kind: FaceModelKind, cx: &mut Context<Self>) {
+        let spec = match kind {
+            FaceModelKind::Scrfd10gDetector => &SCRFD_10G_SPEC,
+            FaceModelKind::AuraFaceRecognizer => &AURAFACE_SPEC,
+        };
+        match remove_installed_model(spec) {
+            Ok(()) => {
+                let msg = format!("Removed {}", spec.filename);
+                self.face_model_download_status = Some(msg.clone());
+                self.status_message = msg;
+            }
+            Err(err) => {
+                let msg = format!("Failed to remove {}: {err}", spec.filename);
+                self.face_model_download_status = Some(msg.clone());
+                self.status_message = msg;
+            }
+        }
+        cx.notify();
     }
 
     fn spawn_face_avatar_loader(&self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -12239,6 +12393,14 @@ impl PhotoApp {
                         Some("autodraft"),
                     ));
                 }
+                if self.is_downloading_face_models {
+                    active_tasks.push((
+                        "Face Models".to_string(),
+                        "Downloading…".to_string(),
+                        None,
+                        Some("models"),
+                    ));
+                }
                 if self.is_analyzing_similarity {
                     let frac = (self.similarity_done as f32
                         / self.similarity_total.max(1) as f32)
@@ -12400,6 +12562,12 @@ impl PhotoApp {
                                                                                         ),
                                                                                     "autodraft" => app
                                                                                         .auto_draft_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "models" => app
+                                                                                        .face_model_download_cancel
                                                                                         .store(
                                                                                             true,
                                                                                             Ordering::Relaxed,

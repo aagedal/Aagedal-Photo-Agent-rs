@@ -1931,6 +1931,11 @@ pub struct PhotoApp {
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
     is_scanning_faces: bool,
+    face_scan_dir: Option<PathBuf>,
+    face_scan_cancel: Arc<AtomicBool>,
+    face_scan_done: usize,
+    face_scan_total: usize,
+    face_scan_failed: usize,
     manual_face_draw_mode: bool,
     manual_face_drag_start: Option<(f32, f32)>,
     manual_face_drag_curr: Option<(f32, f32)>,
@@ -2240,6 +2245,11 @@ impl PhotoApp {
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
             is_scanning_faces: false,
+            face_scan_dir: None,
+            face_scan_cancel: Arc::new(AtomicBool::new(false)),
+            face_scan_done: 0,
+            face_scan_total: 0,
+            face_scan_failed: 0,
             manual_face_draw_mode: false,
             manual_face_drag_start: None,
             manual_face_drag_curr: None,
@@ -4800,71 +4810,171 @@ impl PhotoApp {
             return;
         }
 
-        self.is_scanning_faces = true;
-        self.activity_text = format!("Scanning faces across {} photos...", self.photos.len());
-        self.status_message = self.activity_text.clone();
-        self.log_activity(self.activity_text.clone(), false);
-        cx.notify();
-
-        let entries: Vec<(PathBuf, String)> = self
+        let all_entries: Vec<(PathBuf, String)> = self
             .photos
             .iter()
             .map(|p| (p.path.clone(), p.file_name.clone()))
             .collect();
+        // Prefer incremental scan (unscanned + previously failed photos); if all were already
+        // scanned, perform a full rescan while still preserving existing named/edited detections.
+        let incremental = self.face_db.photos_needing_scan(&all_entries, false);
+        let entries = if incremental.is_empty() {
+            all_entries
+        } else {
+            incremental
+        };
+        let total = entries.len();
+
+        self.is_scanning_faces = true;
+        self.face_scan_dir = Some(dir.clone());
+        self.face_scan_cancel.store(false, Ordering::Relaxed);
+        self.face_scan_done = 0;
+        self.face_scan_total = total;
+        self.face_scan_failed = 0;
+        self.activity_text = format!("Face scan: 0/{total} photos...");
+        self.status_message = format!("Scanning faces across {total} photo(s) (live editing enabled)...");
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+
         let decoder = self.decoder.clone();
-        let prev_db = self.face_db.clone();
         let sim_threshold = self.face_similarity_threshold;
         let auto_match_kp = self.auto_match_known_people;
         let known_snapshot = self.known_people.clone();
+        let cancel = Arc::clone(&self.face_scan_cancel);
 
         cx.spawn_in(window, async move |this, cx| {
-            let (db, auto_named) = cx
-                .background_executor()
-                .spawn(async move {
-                    use rayon::prelude::*;
-                    let candidates: Vec<_> = entries
-                        .into_par_iter()
-                        .flat_map(|(path, name)| {
-                            let Ok(img) = decoder.load_preview_dynamic(&path, 1280) else {
-                                return Vec::new();
-                            };
-                            detect_faces_in_image(&img)
-                                .into_iter()
-                                .map(|(bbox, conf, emb)| (name.clone(), bbox, conf, emb))
-                                .collect::<Vec<_>>()
-                        })
-                        .collect();
+            let mut processed = 0usize;
+            let mut failed = 0usize;
+            let mut total_added = 0usize;
+            let mut cancelled = false;
 
-                    let mut db =
-                        FaceDatabase::build_from_candidates(candidates, sim_threshold, Some(&prev_db));
-                    let auto_named = if auto_match_kp {
-                        db.match_against_known_people(&known_snapshot, sim_threshold)
+            for chunk in entries.chunks(4) {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break;
+                }
+                let chunk_entries = chunk.to_vec();
+                let dec = decoder.clone();
+                let batch_results = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use rayon::prelude::*;
+                        chunk_entries
+                            .into_par_iter()
+                            .map(|(path, name)| match dec.load_preview_dynamic(&path, 1280) {
+                                Ok(img) => (name, Ok(detect_faces_in_image(&img))),
+                                Err(_) => (name, Err(())),
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .await;
+
+                processed += batch_results.len();
+                let chunk_failed = batch_results.iter().filter(|(_, r)| r.is_err()).count();
+                failed += chunk_failed;
+
+                let scan_dir_for_bg = dir.clone();
+                let kp_opt = if auto_match_kp {
+                    Some(known_snapshot.clone())
+                } else {
+                    None
+                };
+
+                // Check whether the user is still viewing `dir` or navigated to another folder
+                let mut detached_results = None;
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.face_scan_done = processed;
+                    app.face_scan_failed = failed;
+                    app.activity_text = format!("Face scan: {processed}/{total} photos...");
+                    if app.current_dir.as_ref() == Some(&dir) {
+                        let mut added_now = 0usize;
+                        for (name, res) in batch_results {
+                            match res {
+                                Ok(cands) => {
+                                    added_now += app.face_db.merge_photo_detections(
+                                        &name,
+                                        cands,
+                                        sim_threshold,
+                                        kp_opt.as_ref(),
+                                    );
+                                }
+                                Err(()) => app.face_db.record_scan_failure(&name),
+                            }
+                        }
+                        total_added += added_now;
+                        let _ = app.face_db.save(&dir);
+                        if added_now > 0 {
+                            app.spawn_face_avatar_loader(dir.clone(), window, cx);
+                        }
                     } else {
-                        0
-                    };
-                    let _ = db.save(&dir);
-                    (db, auto_named)
-                })
-                .await;
+                        // User switched folders: persist into scanned folder's DB without touching active UI
+                        detached_results = Some(batch_results);
+                    }
+                    cx.notify();
+                });
+
+                if let Some(bg_results) = detached_results {
+                    let kp_bg = kp_opt;
+                    let added_bg = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let mut disk_db =
+                                FaceDatabase::load(&scan_dir_for_bg).unwrap_or_else(FaceDatabase::new);
+                            let mut added_now = 0usize;
+                            for (name, res) in bg_results {
+                                match res {
+                                    Ok(cands) => {
+                                        added_now += disk_db.merge_photo_detections(
+                                            &name,
+                                            cands,
+                                            sim_threshold,
+                                            kp_bg.as_ref(),
+                                        );
+                                    }
+                                    Err(()) => disk_db.record_scan_failure(&name),
+                                }
+                            }
+                            let _ = disk_db.save(&scan_dir_for_bg);
+                            added_now
+                        })
+                        .await;
+                    total_added += added_bg;
+                }
+            }
 
             let _ = this.update_in(cx, |app, window, cx| {
                 app.is_scanning_faces = false;
+                app.face_scan_dir = None;
                 app.activity_text = "Idle".to_string();
-                let face_count = db.detections.len();
-                let cluster_count = db.clusters.len();
-                app.face_db = db;
-                app.status_message = if auto_named > 0 {
+                let folder_label = dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("folder");
+                let summary = if cancelled {
                     format!(
-                        "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({auto_named} matched from Known People)"
+                        "Face scan cancelled ({folder_label}): {processed}/{total} processed, {failed} failed, +{total_added} face(s)"
                     )
+                } else if app.current_dir.as_ref() == Some(&dir) {
+                    let face_count = app.face_db.detections.len();
+                    let cluster_count = app.face_db.clusters.len();
+                    if failed > 0 {
+                        format!(
+                            "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({processed} scanned, {failed} failed)"
+                        )
+                    } else {
+                        format!(
+                            "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({processed} scanned)"
+                        )
+                    }
                 } else {
                     format!(
-                        "Face scan complete: {face_count} face(s) grouped into {cluster_count} cluster(s)"
+                        "Background face scan complete ({folder_label}): {processed} scanned, {failed} failed, +{total_added} face(s)"
                     )
                 };
-                app.log_activity(app.status_message.clone(), false);
-                if let Some(d) = app.current_dir.clone() {
-                    app.spawn_face_avatar_loader(d, window, cx);
+                app.status_message = summary.clone();
+                app.log_activity(summary, failed > 0);
+                if app.current_dir.as_ref() == Some(&dir) {
+                    app.spawn_face_avatar_loader(dir, window, cx);
                 }
                 cx.notify();
             });
@@ -11542,7 +11652,8 @@ impl PhotoApp {
                     .lock()
                     .ok()
                     .and_then(|g| g.clone());
-                let mut active_tasks: Vec<(String, String, Option<f32>)> = Vec::new();
+                let mut active_tasks: Vec<(String, String, Option<f32>, Option<&'static str>)> =
+                    Vec::new();
                 if thumbs_loading {
                     let frac = (self.thumb_loaded_count as f32 / total_photos.max(1) as f32)
                         .clamp(0.0, 1.0);
@@ -11550,13 +11661,41 @@ impl PhotoApp {
                         "Thumbnails".to_string(),
                         format!("{}/{}", self.thumb_loaded_count, total_photos),
                         Some(frac),
+                        None,
                     ));
                 }
                 if self.is_scanning_faces {
+                    let frac = (self.face_scan_done as f32 / self.face_scan_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    let detail = if self.face_scan_failed > 0 {
+                        format!(
+                            "{}/{} ({} failed)",
+                            self.face_scan_done, self.face_scan_total, self.face_scan_failed
+                        )
+                    } else {
+                        format!("{}/{}", self.face_scan_done, self.face_scan_total)
+                    };
                     active_tasks.push((
-                        "Face Detection".to_string(),
-                        format!("{} photos", total_photos),
+                        "Face Scan".to_string(),
+                        detail,
+                        Some(frac),
+                        Some("faces"),
+                    ));
+                }
+                if self.is_ingesting {
+                    active_tasks.push((
+                        "Ingest".to_string(),
+                        "Copying…".to_string(),
                         None,
+                        Some("ingest"),
+                    ));
+                }
+                if self.is_uploading {
+                    active_tasks.push((
+                        "Upload".to_string(),
+                        "Delivering…".to_string(),
+                        None,
+                        Some("upload"),
                     ));
                 }
                 if self.is_analyzing_similarity {
@@ -11567,15 +11706,22 @@ impl PhotoApp {
                         "Visual Similarity".to_string(),
                         format!("{}/{}", self.similarity_done, self.similarity_total),
                         Some(frac),
+                        None,
                     ));
                 }
                 if self.is_developing_raw {
-                    active_tasks.push(("RAW Develop".to_string(), "Processing…".to_string(), None));
+                    active_tasks.push((
+                        "RAW Develop".to_string(),
+                        "Processing…".to_string(),
+                        None,
+                        None,
+                    ));
                 }
                 if active_tasks.is_empty() && self.activity_text != "Idle" {
                     active_tasks.push((
                         "Task".to_string(),
                         self.activity_text.clone(),
+                        None,
                         None,
                     ));
                 }
@@ -11635,53 +11781,113 @@ impl PhotoApp {
                                 .flex()
                                 .flex_col()
                                 .gap_1p5()
-                                .children(active_tasks.into_iter().map(|(label, detail, pct)| {
-                                    div()
-                                        .px_2()
-                                        .py_1p5()
-                                        .rounded_sm()
-                                        .bg(rgb(0x232632))
-                                        .border_1()
-                                        .border_color(rgb(0x364463))
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .text_xs()
-                                                .child(
-                                                    div()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(rgb(0xfbbf24))
-                                                        .child(label),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(10.0))
-                                                        .text_color(rgb(TEXT_SECONDARY))
-                                                        .child(detail),
-                                                ),
-                                        )
-                                        .when_some(pct, |c, frac| {
-                                            c.child(
+                                .children(active_tasks.into_iter().map(
+                                    |(label, detail, pct, cancel_kind)| {
+                                        div()
+                                            .px_2()
+                                            .py_1p5()
+                                            .rounded_sm()
+                                            .bg(rgb(0x232632))
+                                            .border_1()
+                                            .border_color(rgb(0x364463))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
                                                 div()
-                                                    .w_full()
-                                                    .h(px(4.0))
-                                                    .rounded_full()
-                                                    .bg(rgb(0x16161a))
-                                                    .overflow_hidden()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1()
+                                                    .text_xs()
                                                     .child(
                                                         div()
-                                                            .h_full()
-                                                            .w(relative(frac))
-                                                            .bg(rgb(ACCENT_BLUE)),
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(0xfbbf24))
+                                                            .child(label),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                                    .child(detail),
+                                                            )
+                                                            .when_some(cancel_kind, |r, kind| {
+                                                                r.child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "act-cancel-{kind}"
+                                                                                ),
+                                                                            ),
+                                                                        ))
+                                                                        .px(px(4.0))
+                                                                        .rounded_sm()
+                                                                        .bg(rgb(0x3a2328))
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(0x522a32))
+                                                                        })
+                                                                        .text_size(px(9.5))
+                                                                        .text_color(rgb(0xfca5a5))
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                match kind {
+                                                                                    "faces" => app
+                                                                                        .face_scan_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "ingest" => app
+                                                                                        .ingest_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "upload" => app
+                                                                                        .upload_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    _ => {}
+                                                                                }
+                                                                                app.status_message = format!(
+                                                                                    "Cancelling {kind}..."
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        ))
+                                                                        .child("✕"),
+                                                                )
+                                                            }),
                                                     ),
                                             )
-                                        })
-                                }))
+                                            .when_some(pct, |c, frac| {
+                                                c.child(
+                                                    div()
+                                                        .w_full()
+                                                        .h(px(4.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x16161a))
+                                                        .overflow_hidden()
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(relative(frac))
+                                                                .bg(rgb(ACCENT_BLUE)),
+                                                        ),
+                                                )
+                                            })
+                                    },
+                                ))
                                 .into_any_element()
                         })
                         // Metadata writer error banner if any

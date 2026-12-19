@@ -4,7 +4,28 @@ use image::{DynamicImage, GenericImageView};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Per-folder face-database I/O lock so background face-scan persistence and live face-group
+/// edits / metadata-apply saves never race on `<folder>/.face_data/faces.json`.
+fn folder_face_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn with_folder_face_lock<T>(folder: &Path, f: impl FnOnce() -> T) -> T {
+    let key = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    let lock = {
+        let mut map = folder_face_locks().lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 /// Normalized bounding box (`0.0..=1.0`) in image space.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -45,11 +66,17 @@ pub struct FaceCluster {
 
 /// Folder-local face database persisted in `<folder>/.face_data/faces.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FaceDatabase {
     pub version: u32,
     pub next_id: u64,
     pub detections: Vec<FaceDetection>,
     pub clusters: Vec<FaceCluster>,
+    /// Filenames that completed face detection successfully (failed decodes are excluded so
+    /// incremental rescans retry them automatically).
+    pub scanned_photos: HashSet<String>,
+    /// Filenames whose last face-detection attempt failed to decode.
+    pub failed_photos: HashSet<String>,
 }
 
 impl FaceDatabase {
@@ -59,6 +86,8 @@ impl FaceDatabase {
             next_id: 1,
             detections: Vec::new(),
             clusters: Vec::new(),
+            scanned_photos: HashSet::new(),
+            failed_photos: HashSet::new(),
         }
     }
 
@@ -67,17 +96,171 @@ impl FaceDatabase {
     }
 
     pub fn load(folder: &Path) -> Option<Self> {
-        let path = Self::db_path(folder);
-        let text = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str(&text).ok()
+        with_folder_face_lock(folder, || {
+            let path = Self::db_path(folder);
+            let text = std::fs::read_to_string(path).ok()?;
+            serde_json::from_str(&text).ok()
+        })
     }
 
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        let dir = folder.join(".face_data");
-        std::fs::create_dir_all(&dir)?;
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-        std::fs::write(dir.join("faces.json"), json)
+        with_folder_face_lock(folder, || {
+            let dir = folder.join(".face_data");
+            std::fs::create_dir_all(&dir)?;
+            let json = serde_json::to_string_pretty(self)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            crate::metadata::jpeg::atomic_write(&dir.join("faces.json"), json.as_bytes())
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+        })
+    }
+
+    /// Return the subset of `entries` not yet successfully scanned (always retrying previously
+    /// failed photos unless `force_full` is set, in which case all photos are returned).
+    pub fn photos_needing_scan(
+        &self,
+        entries: &[(PathBuf, String)],
+        force_full: bool,
+    ) -> Vec<(PathBuf, String)> {
+        if force_full || self.scanned_photos.is_empty() {
+            return entries.to_vec();
+        }
+        entries
+            .iter()
+            .filter(|(_, name)| !self.scanned_photos.contains(name))
+            .cloned()
+            .collect()
+    }
+
+    /// Record a decode/detection failure for `photo_name`, keeping it eligible for future
+    /// incremental scans instead of falsely marking it complete.
+    pub fn record_scan_failure(&mut self, photo_name: &str) {
+        self.scanned_photos.remove(photo_name);
+        self.failed_photos.insert(photo_name.to_string());
+    }
+
+    /// Incrementally merge newly detected faces for a single photo into `self` while preserving
+    /// all live user edits (renames, merges, splits, manual boxes, ignored flags).
+    /// Returns the number of newly added face detections.
+    pub fn merge_photo_detections(
+        &mut self,
+        photo_name: &str,
+        candidates: Vec<(FaceBox, f32, Vec<f32>)>,
+        similarity_threshold: f32,
+        known_people: Option<&KnownPeopleDatabase>,
+    ) -> usize {
+        if self.version == 0 {
+            self.version = 1;
+        }
+        if self.next_id == 0 {
+            self.next_id = self
+                .detections
+                .iter()
+                .map(|d| d.id)
+                .chain(self.clusters.iter().map(|c| c.id))
+                .max()
+                .unwrap_or(0)
+                + 1;
+        }
+        self.failed_photos.remove(photo_name);
+        self.scanned_photos.insert(photo_name.to_string());
+
+        let mut added = 0usize;
+        for (bbox, confidence, embedding) in candidates {
+            // Skip if an existing detection on this photo already covers the same face region
+            let overlaps_existing = self
+                .detections
+                .iter()
+                .any(|d| d.photo_name == photo_name && face_box_iou(d.bbox, bbox) >= 0.45);
+            if overlaps_existing {
+                continue;
+            }
+
+            // Find best matching existing cluster centroid
+            let mut best_cid: Option<(u64, f32)> = None;
+            if !embedding.is_empty() {
+                for cluster in &self.clusters {
+                    if let Some(centroid) = self.cluster_centroid(cluster.id) {
+                        let sim = cosine_similarity(&embedding, &centroid);
+                        if sim >= similarity_threshold
+                            && best_cid.map(|(_, b)| sim > b).unwrap_or(true)
+                        {
+                            best_cid = Some((cluster.id, sim));
+                        }
+                    }
+                }
+            }
+
+            let face_id = self.next_id;
+            self.next_id += 1;
+
+            let cluster_id = if let Some((cid, _)) = best_cid {
+                if let Some(c) = self.clusters.iter_mut().find(|c| c.id == cid) {
+                    c.face_ids.push(face_id);
+                }
+                cid
+            } else {
+                // Check Known People library for an automatic identity match
+                let known_name = known_people.and_then(|kp| {
+                    if embedding.is_empty() {
+                        None
+                    } else {
+                        kp.find_best_match(&embedding, similarity_threshold)
+                            .map(|(p, _)| p.name.clone())
+                    }
+                });
+
+                // If Known People matched a name that already has a live cluster, attach to it
+                if let Some(ref matched_name) = known_name
+                    && let Some(existing_cid) = self
+                        .clusters
+                        .iter()
+                        .find(|c| {
+                            !c.ignored
+                                && c.name
+                                    .as_deref()
+                                    .map(|n| n.eq_ignore_ascii_case(matched_name))
+                                    .unwrap_or(false)
+                        })
+                        .map(|c| c.id)
+                {
+                    if let Some(c) = self.clusters.iter_mut().find(|c| c.id == existing_cid) {
+                        c.face_ids.push(face_id);
+                    }
+                    existing_cid
+                } else {
+                    let cid = self.next_id;
+                    self.next_id += 1;
+                    self.clusters.push(FaceCluster {
+                        id: cid,
+                        name: known_name,
+                        face_ids: vec![face_id],
+                        ignored: false,
+                        representative_face_id: None,
+                    });
+                    cid
+                }
+            };
+
+            self.detections.push(FaceDetection {
+                id: face_id,
+                photo_name: photo_name.to_string(),
+                bbox,
+                confidence,
+                embedding,
+                cluster_id,
+            });
+            added += 1;
+        }
+
+        if added > 0 {
+            self.clusters.sort_by(|a, b| {
+                b.name
+                    .is_some()
+                    .cmp(&a.name.is_some())
+                    .then_with(|| b.face_ids.len().cmp(&a.face_ids.len()))
+            });
+        }
+        added
     }
 
     /// Rename a cluster; if another non-ignored cluster already has that exact name,
@@ -1535,6 +1718,22 @@ fn extract_face_embedding(img: &image::RgbImage, bbox: FaceBox) -> Vec<f32> {
     feat
 }
 
+fn face_box_iou(a: FaceBox, b: FaceBox) -> f32 {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    let inter_w = (x1 - x0).max(0.0);
+    let inter_h = (y1 - y0).max(0.0);
+    let inter = inter_w * inter_h;
+    let union = (a.w * a.h) + (b.w * b.h) - inter;
+    if union <= 1e-6 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
@@ -1794,5 +1993,69 @@ mod tests {
         let created = db.recluster_unnamed(0.75);
         assert_eq!(created, 1);
         assert_eq!(db.clusters.len(), 2);
+    }
+
+    #[test]
+    fn incremental_merge_preserves_live_edits_and_retries_failed_photos() {
+        let b1 = FaceBox {
+            x: 0.1,
+            y: 0.1,
+            w: 0.2,
+            h: 0.2,
+        };
+        let b2 = FaceBox {
+            x: 0.5,
+            y: 0.1,
+            w: 0.2,
+            h: 0.2,
+        };
+        let mut db = FaceDatabase::new();
+
+        // Batch 1 detects photo 1 and fails photo 2
+        let added1 = db.merge_photo_detections(
+            "p1.jpg",
+            vec![(b1, 0.92, vec![1.0, 0.0, 0.0, 0.0])],
+            0.85,
+            None,
+        );
+        assert_eq!(added1, 1);
+        db.record_scan_failure("p2.jpg");
+
+        // User renames cluster live while scan is still running
+        let cid = db.clusters[0].id;
+        db.rename_cluster(cid, "Martin Ødegaard");
+        assert_eq!(db.clusters[0].name.as_deref(), Some("Martin Ødegaard"));
+
+        // Batch 2 detects matching face in photo 3 -> merges directly into the live-named cluster!
+        let added3 = db.merge_photo_detections(
+            "p3.jpg",
+            vec![(b2, 0.90, vec![0.98, 0.19, 0.0, 0.0])],
+            0.85,
+            None,
+        );
+        assert_eq!(added3, 1);
+        assert_eq!(db.clusters.len(), 1);
+        assert_eq!(db.clusters[0].name.as_deref(), Some("Martin Ødegaard"));
+        assert_eq!(db.clusters[0].face_ids.len(), 2);
+
+        // Re-merging p1.jpg with overlapping box does NOT duplicate detection
+        let dup = db.merge_photo_detections(
+            "p1.jpg",
+            vec![(b1, 0.91, vec![1.0, 0.0, 0.0, 0.0])],
+            0.85,
+            None,
+        );
+        assert_eq!(dup, 0);
+
+        // Incremental scan eligibility includes failed p2.jpg and new p4.jpg, skips p1/p3
+        let all = vec![
+            (PathBuf::from("/tmp/p1.jpg"), "p1.jpg".to_string()),
+            (PathBuf::from("/tmp/p2.jpg"), "p2.jpg".to_string()),
+            (PathBuf::from("/tmp/p3.jpg"), "p3.jpg".to_string()),
+            (PathBuf::from("/tmp/p4.jpg"), "p4.jpg".to_string()),
+        ];
+        let todo = db.photos_needing_scan(&all, false);
+        let todo_names: Vec<&str> = todo.iter().map(|(_, n)| n.as_str()).collect();
+        assert_eq!(todo_names, vec!["p2.jpg", "p4.jpg"]);
     }
 }

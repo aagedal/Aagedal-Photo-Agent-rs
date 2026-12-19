@@ -1064,7 +1064,20 @@ impl EditSettings {
         }
         if mask.layers {
             self.layers = source.layers.clone();
-            self.redactions = source.redactions.clone();
+            // Never weaken or erase existing privacy redactions on the target photo during paste;
+            // merge any non-duplicate source redactions on top of existing ones.
+            for src_r in &source.redactions {
+                let already = self.redactions.iter().any(|dst_r| {
+                    (dst_r.x - src_r.x).abs() < 1e-3
+                        && (dst_r.y - src_r.y).abs() < 1e-3
+                        && (dst_r.w - src_r.w).abs() < 1e-3
+                        && (dst_r.h - src_r.h).abs() < 1e-3
+                        && dst_r.style == src_r.style
+                });
+                if !already {
+                    self.redactions.push(*src_r);
+                }
+            }
         }
     }
 
@@ -4342,5 +4355,39 @@ mod tests {
             wf[hdr_sample_o + 1] > 120 || wf[hdr_sample_o + 2] > 120,
             "expected luminous HDR trace in upper +Stops zone"
         );
+    }
+
+    #[test]
+    fn selective_paste_preserves_existing_redactions() {
+        let existing_redaction = RedactRegion {
+            x: 0.2,
+            y: 0.2,
+            w: 0.15,
+            h: 0.15,
+            style: RedactStyle::Blur,
+        };
+        let mut target = EditSettings {
+            redactions: vec![existing_redaction],
+            ..EditSettings::default()
+        };
+        let source = EditSettings {
+            exposure: 0.5,
+            redactions: Vec::new(),
+            ..EditSettings::default()
+        };
+        let mask = SelectiveEditMask {
+            tone: true,
+            layers: true,
+            ..SelectiveEditMask::default()
+        };
+
+        target.apply_selective(&source, mask);
+        assert!((target.exposure - 0.5).abs() < 1e-4);
+        assert_eq!(
+            target.redactions.len(),
+            1,
+            "pasting edits without redactions must never remove existing privacy redactions"
+        );
+        assert_eq!(target.redactions[0], existing_redaction);
     }
 }

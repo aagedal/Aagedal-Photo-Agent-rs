@@ -22,8 +22,8 @@ use crate::ingest::{
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
 use crate::metadata::{
-    ColorLabel, DigitalSourceType, MetadataBundle, PhotoMetadata, TechnicalMeta, read_metadata,
-    write_metadata,
+    ColorLabel, DigitalSourceType, FileRevision, MetadataBundle, PhotoMetadata, TechnicalMeta,
+    read_metadata, should_skip_empty_new_sidecar, sidecar_xmp_revision, write_metadata,
 };
 use crate::metadata_tools::{
     CompiledFindPattern, DateTimeOffset, FindReplaceFields, FindReplaceOptions,
@@ -95,10 +95,16 @@ struct MetadataWriteJob {
     edits: Option<EditSettings>,
 }
 
+enum MetadataWriterMsg {
+    Write(MetadataWriteJob),
+    Flush(Sender<()>),
+}
+
 fn spawn_metadata_writer_thread(
     last_error: Arc<Mutex<Option<String>>>,
-) -> Sender<MetadataWriteJob> {
-    let (tx, rx) = mpsc::channel::<MetadataWriteJob>();
+    xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>>,
+) -> Sender<MetadataWriterMsg> {
+    let (tx, rx) = mpsc::channel::<MetadataWriterMsg>();
     std::thread::Builder::new()
         .name("apa-meta-writer".to_string())
         .spawn(move || {
@@ -106,28 +112,57 @@ fn spawn_metadata_writer_thread(
                 // Coalesce rapid back-to-back writes to the same path (e.g. fast slider/rating bursts)
                 let mut latest_by_path: HashMap<PathBuf, MetadataWriteJob> = HashMap::new();
                 let mut order: Vec<PathBuf> = Vec::new();
-                order.push(first.path.clone());
-                latest_by_path.insert(first.path.clone(), first);
-                while let Ok(next) = rx.try_recv() {
-                    if !latest_by_path.contains_key(&next.path) {
-                        order.push(next.path.clone());
+                let mut flush_waiters: Vec<Sender<()>> = Vec::new();
+
+                let mut push_msg = |msg: MetadataWriterMsg| match msg {
+                    MetadataWriterMsg::Write(job) => {
+                        if !latest_by_path.contains_key(&job.path) {
+                            order.push(job.path.clone());
+                        }
+                        latest_by_path.insert(job.path.clone(), job);
                     }
-                    latest_by_path.insert(next.path.clone(), next);
+                    MetadataWriterMsg::Flush(ack) => flush_waiters.push(ack),
+                };
+
+                push_msg(first);
+                while let Ok(next) = rx.try_recv() {
+                    push_msg(next);
                 }
+
                 let mut batch_err: Option<String> = None;
                 for path in order {
                     if let Some(job) = latest_by_path.remove(&path) {
-                        if let Err(err) =
-                            write_metadata(&job.path, &job.metadata, job.edits.as_ref())
-                        {
-                            let fname = job
-                                .path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("photo");
-                            let msg = format!("Metadata write failed ({fname}): {err}");
-                            eprintln!("[apa-meta-writer] {msg}");
-                            batch_err = Some(msg);
+                        // Detect external XMP sidecar modification since we loaded/wrote it
+                        let current_rev = sidecar_xmp_revision(&job.path);
+                        let baseline_mismatch = xmp_baselines
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(&job.path).copied())
+                            .map(|expected| expected != current_rev)
+                            .unwrap_or(false);
+                        if baseline_mismatch {
+                            eprintln!(
+                                "[apa-meta-writer] External XMP sidecar changed on disk for {}; preserving unknown XMP tags during merge",
+                                job.path.display()
+                            );
+                        }
+                        match write_metadata(&job.path, &job.metadata, job.edits.as_ref()) {
+                            Ok(_) => {
+                                let updated_rev = sidecar_xmp_revision(&job.path);
+                                if let Ok(mut map) = xmp_baselines.lock() {
+                                    map.insert(job.path.clone(), updated_rev);
+                                }
+                            }
+                            Err(err) => {
+                                let fname = job
+                                    .path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("photo");
+                                let msg = format!("Metadata write failed ({fname}): {err}");
+                                eprintln!("[apa-meta-writer] {msg}");
+                                batch_err = Some(msg);
+                            }
                         }
                     }
                 }
@@ -135,6 +170,9 @@ fn spawn_metadata_writer_thread(
                     && let Ok(mut guard) = last_error.lock()
                 {
                     *guard = Some(msg);
+                }
+                for ack in flush_waiters {
+                    let _ = ack.send(());
                 }
             }
         })
@@ -1694,8 +1732,10 @@ fn tone_curve_y_from_pointer(bounds: Bounds<Pixels>, mouse_y: Pixels) -> f32 {
 pub struct PhotoApp {
     focus_handle: FocusHandle,
     decoder: Arc<dyn PhotoDecoder>,
-    meta_writer_tx: Sender<MetadataWriteJob>,
+    meta_writer_tx: Sender<MetadataWriterMsg>,
     meta_write_error: Arc<Mutex<Option<String>>>,
+    xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>>,
+    confirm_quit_while_busy: bool,
 
     // Layout & navigation
     mode: ViewMode,
@@ -2013,11 +2053,18 @@ impl PhotoApp {
         let known_people = KnownPeopleDatabase::load();
 
         let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
-            meta_writer_tx: spawn_metadata_writer_thread(Arc::clone(&meta_write_error)),
+            meta_writer_tx: spawn_metadata_writer_thread(
+                Arc::clone(&meta_write_error),
+                Arc::clone(&xmp_baselines),
+            ),
             meta_write_error,
+            xmp_baselines,
+            confirm_quit_while_busy: false,
             mode: ViewMode::Browser,
             settings_window: None,
             show_sidebar: ws.show_sidebar,
@@ -2693,11 +2740,64 @@ impl PhotoApp {
     /// Queue an asynchronous metadata/XMP write onto the dedicated coalescing background thread
     /// so rating (`0–5`), labeling (`6–9`), and metadata saves have ZERO UI-thread disk latency.
     fn enqueue_metadata_write(&self, path: PathBuf, metadata: PhotoMetadata, edits: Option<EditSettings>) {
-        let _ = self.meta_writer_tx.send(MetadataWriteJob {
+        let _ = self.meta_writer_tx.send(MetadataWriterMsg::Write(MetadataWriteJob {
             path,
             metadata,
             edits,
-        });
+        }));
+    }
+
+    /// Synchronously wait (up to 3 seconds) for queued background metadata writes to complete.
+    fn drain_metadata_writer(&self) {
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if self.meta_writer_tx.send(MetadataWriterMsg::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(3));
+        }
+    }
+
+    /// Returns a human-readable list of active background jobs that would be interrupted by quitting.
+    fn active_background_jobs_summary(&self) -> Option<String> {
+        let mut active = Vec::new();
+        if self.is_ingesting {
+            active.push("Ingest");
+        }
+        if self.is_uploading {
+            active.push("Upload");
+        }
+        if self.is_scanning_faces {
+            active.push("Face Scan");
+        }
+        if self.is_analyzing_similarity {
+            active.push("Similarity Analysis");
+        }
+        if active.is_empty() {
+            None
+        } else {
+            Some(active.join(", "))
+        }
+    }
+
+    /// Guarded Quit handler: warns once if background work is in flight, flushes dirty edits and
+    /// metadata, drains queued writes, and exits cleanly.
+    fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(jobs) = self.active_background_jobs_summary()
+            && !self.confirm_quit_while_busy
+        {
+            self.confirm_quit_while_busy = true;
+            self.status_message = format!(
+                "Background work running ({jobs}). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel."
+            );
+            cx.notify();
+            return;
+        }
+        self.confirm_quit_while_busy = false;
+        if self.mode == ViewMode::Edit {
+            self.flush_current_edits_sync();
+        } else if self.form.dirty {
+            self.apply_form_to_selection(false, cx);
+        }
+        self.drain_metadata_writer();
+        cx.quit();
     }
 
     // -------------------------------------------------------------------------
@@ -2909,6 +3009,10 @@ impl PhotoApp {
                         for (path, bundle, thumb_opt) in batch {
                             if primary_path.as_ref() == Some(&path) {
                                 primary_updated = true;
+                            }
+                            if let Ok(mut map) = app.xmp_baselines.lock() {
+                                map.entry(path.clone())
+                                    .or_insert_with(|| sidecar_xmp_revision(&path));
                             }
                             app.metadata_map.insert(path.clone(), bundle.metadata);
                             app.technical_map.insert(path.clone(), bundle.technical);
@@ -5580,7 +5684,26 @@ impl PhotoApp {
         };
         let settings = self.edits.get(&path).cloned().unwrap_or_default();
         let meta_clone = self.metadata_map.entry(path.clone()).or_default().clone();
+        if should_skip_empty_new_sidecar(&path, &meta_clone, Some(&settings)) {
+            return;
+        }
         self.enqueue_metadata_write(path, meta_clone, Some(settings));
+    }
+
+    fn reset_current_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit
+            && let Some(path) = self.editing_path.clone()
+        {
+            self.selected_layer_id = None;
+            self.brush_painting = false;
+            self.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
+            // Clean up any legacy .edits.json sidecar if present
+            let legacy = EditSettings::sidecar_path(&path);
+            if legacy.is_file() {
+                let _ = std::fs::remove_file(&legacy);
+            }
+            self.status_message = "Reset edits to default".to_string();
+        }
     }
 
     /// Flush edits synchronously (called on Quit so the last edit is guaranteed written before exit).
@@ -5588,8 +5711,13 @@ impl PhotoApp {
         if let Some(path) = &self.editing_path {
             let settings = self.edits.get(path).cloned().unwrap_or_default();
             let meta = self.metadata_map.get(path).cloned().unwrap_or_default();
+            if should_skip_empty_new_sidecar(path, &meta, Some(&settings)) {
+                return;
+            }
             if let Err(err) = write_metadata(path, &meta, Some(&settings)) {
                 eprintln!("[apa-meta-writer] Flush on quit failed ({}): {err}", path.display());
+            } else if let Ok(mut map) = self.xmp_baselines.lock() {
+                map.insert(path.clone(), sidecar_xmp_revision(path));
             }
         }
     }
@@ -8570,7 +8698,11 @@ impl PhotoApp {
             }
             ShortcutAction::SwapCompareCandidate => self.swap_compare_candidate(cx),
             ShortcutAction::Escape => {
-                if self.toolbar_popover != ToolbarPopover::None {
+                if self.confirm_quit_while_busy {
+                    self.confirm_quit_while_busy = false;
+                    self.status_message = "Quit cancelled — background work continues".to_string();
+                    cx.notify();
+                } else if self.toolbar_popover != ToolbarPopover::None {
                     self.toolbar_popover = ToolbarPopover::None;
                     cx.notify();
                 } else if self.context_menu.take().is_some() {
@@ -8909,12 +9041,7 @@ impl PhotoApp {
                 }
             }
             ShortcutAction::ResetEdits => {
-                if self.mode == ViewMode::Edit && self.editing_path.is_some() {
-                    self.selected_layer_id = None;
-                    self.brush_painting = false;
-                    self.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
-                    self.status_message = "Reset edits to default".to_string();
-                }
+                self.reset_current_edits(window, cx);
             }
             ShortcutAction::ToggleBrushErase => {
                 self.brush_erase = !self.brush_erase;
@@ -9048,12 +9175,7 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::Quit => {
-                if self.mode == ViewMode::Edit {
-                    self.flush_current_edits_sync();
-                } else if self.form.dirty {
-                    self.apply_form_to_selection(false, cx);
-                }
-                cx.quit();
+                self.request_quit(cx);
             }
         }
     }
@@ -28193,9 +28315,7 @@ impl Render for PhotoApp {
             .text_color(rgb(TEXT_PRIMARY))
             // Native macOS / Cross-Platform Application Menu Bar Actions
             .on_action(cx.listener(|app, _: &menu_actions::Quit, _, cx| {
-                app.flush_current_edits_sync();
-                app.maybe_auto_save_dirty_form(cx);
-                cx.quit();
+                app.request_quit(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
                 app.open_folder_picker(window, cx);
@@ -28306,12 +28426,7 @@ impl Render for PhotoApp {
                 }
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ResetEdits, window, cx| {
-                if app.mode == ViewMode::Edit && app.editing_path.is_some() {
-                    app.selected_layer_id = None;
-                    app.brush_painting = false;
-                    app.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
-                    app.status_message = "Reset edits to default".to_string();
-                }
+                app.reset_current_edits(window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleBeforeAfter, window, cx| {
                 if app.mode == ViewMode::Edit {

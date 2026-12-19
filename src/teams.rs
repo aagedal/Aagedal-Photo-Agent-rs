@@ -418,8 +418,9 @@ pub fn sort_roster(members: &mut [TeamMember]) {
 /// - `#9 - Erling Braut Haaland (Forward)` or `9 Erling Braut Haaland`
 pub fn parse_roster_lines(raw: &str) -> Vec<TeamMember> {
     let mut out = Vec::new();
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     for line in raw.lines() {
-        let trimmed = line.trim();
+        let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
@@ -707,5 +708,16 @@ Ståle Solbakken (Head Coach)
         assert!(store.delete_team(&tid));
         assert!(store.teams.is_empty());
         assert!(store.active_team_ids.is_empty());
+    }
+
+    #[test]
+    fn parse_roster_lines_strips_utf8_bom() {
+        let raw = "\u{feff}9\tErling Braut Haaland\tForward\n10\tMartin Ødegaard\tMidfielder\n";
+        let members = parse_roster_lines(raw);
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].number, "9");
+        assert_eq!(members[0].name, "Erling Braut Haaland");
+        assert_eq!(members[0].role, "Forward");
+        assert_eq!(members[1].number, "10");
     }
 }

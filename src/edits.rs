@@ -2250,6 +2250,7 @@ pub struct AutoDraftResult {
     /// True when extreme exposure/highlight clipping or ambiguous cast suggests manual review.
     pub is_unsure: bool,
     /// Primary detected face bounding-box coverage as fraction of image area (`0.0..=1.0`).
+    #[allow(dead_code)]
     pub primary_face_area_fraction: f32,
     /// Short diagnostic summary for status/activity log.
     pub summary: String,
@@ -2257,6 +2258,7 @@ pub struct AutoDraftResult {
 
 impl LinearImage {
     /// Analyze linear-light luminance percentiles (wrapper around `compute_auto_draft` without face hints).
+    #[allow(dead_code)]
     pub fn compute_auto_tone(&self, base: EditSettings) -> EditSettings {
         self.compute_auto_draft(base, &[]).settings
     }

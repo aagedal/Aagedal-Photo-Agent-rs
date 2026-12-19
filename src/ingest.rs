@@ -272,6 +272,7 @@ pub fn resolve_ingest_filename(
 }
 
 /// Execute ingest of a batch of photos from `config.source_dir` into the resolved destination folder.
+#[allow(dead_code)]
 pub fn run_ingest_batch(
     config: &IngestConfig,
     sources: &[PathBuf],

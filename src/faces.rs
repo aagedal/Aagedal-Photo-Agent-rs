@@ -609,6 +609,7 @@ impl FaceDatabase {
 
     /// Build a fresh clustered database from raw per-photo face candidates while preserving
     /// existing cluster names if a previous database exists.
+    #[allow(dead_code)]
     pub fn build_from_candidates(
         candidates: Vec<(String, FaceBox, f32, Vec<f32>)>,
         similarity_threshold: f32,

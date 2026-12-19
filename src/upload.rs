@@ -428,6 +428,7 @@ pub fn test_upload_destination(dest: &UploadDestination) -> Result<String> {
 }
 
 /// Upload a prepared local file to the configured destination.
+#[allow(dead_code)]
 pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) -> Result<String> {
     let never = AtomicBool::new(false);
     upload_file_to_destination_cancellable(file_path, dest, &never)

@@ -1,10 +1,56 @@
 use crate::decoder::bgra8_to_render_image;
+use crate::face_models::{
+    EMBEDDING_VERSION_AURAFACE_V1, EMBEDDING_VERSION_LEGACY, FaceLandmarks, RawFaceDetection,
+    align_face_112, detect_faces_scrfd, embed_face_auraface, estimate_face_quality,
+    nms_raw_detections,
+};
 use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Default ArcFace cosine similarity threshold (`1.0 - 0.70 = 0.30`, matching upstream SwiftUI
+/// `FaceRecognitionDefaults.clusteringThreshold = 0.70` cosine distance).
+#[allow(dead_code)]
+pub const AURAFACE_DEFAULT_SIMILARITY_THRESHOLD: f32 = 0.30;
+
+/// Minimum similarity gap between the best and second-best Known People match to prevent
+/// ambiguous auto-naming (matching SwiftUI `FaceRecognitionDefaults.knownPeopleMinConfidenceGap`).
+pub const KNOWN_PEOPLE_MIN_SIMILARITY_GAP: f32 = 0.04;
+
+/// Map a user's stored similarity threshold into the active embedding space:
+/// - In AuraFace-v1 512-d ArcFace space, similarity `0.24..0.38` (distance `0.62..0.76`) cleanly
+///   separates identities; legacy `0.72..0.88` presets map smoothly onto `0.24..0.38`.
+/// - In legacy 64-d appearance space, uses `0.60..0.95` directly.
+pub fn effective_similarity_threshold(user_threshold: f32, is_auraface: bool) -> f32 {
+    if is_auraface {
+        if user_threshold <= 0.55 {
+            user_threshold.clamp(0.18, 0.55)
+        } else {
+            // Map legacy [0.72, 0.88] -> ArcFace [0.24, 0.38] (with 0.80 -> 0.31)
+            let t = ((user_threshold - 0.72) / (0.88 - 0.72)).clamp(0.0, 1.0);
+            0.24 + t * (0.38 - 0.24)
+        }
+    } else if user_threshold <= 0.55 {
+        let t = ((user_threshold - 0.24) / (0.38 - 0.24)).clamp(0.0, 1.0);
+        0.72 + t * (0.88 - 0.72)
+    } else {
+        user_threshold.clamp(0.60, 0.95)
+    }
+}
+
+/// Enriched per-face detection candidate produced by `detect_faces_in_image_with_options`.
+#[derive(Debug, Clone)]
+pub struct DetectedFaceCandidate {
+    pub bbox: FaceBox,
+    pub confidence: f32,
+    pub quality_score: f32,
+    pub landmarks: Option<FaceLandmarks>,
+    pub embedding: Vec<f32>,
+    pub embedding_version: u32,
+}
 
 /// Per-folder face-database I/O lock so background face-scan persistence and live face-group
 /// edits / metadata-apply saves never race on `<folder>/.face_data/faces.json`.
@@ -44,13 +90,36 @@ impl FaceBox {
 
 /// A single detected face inside a photo.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FaceDetection {
     pub id: u64,
     pub photo_name: String,
     pub bbox: FaceBox,
     pub confidence: f32,
+    pub quality_score: f32,
+    pub landmarks: Option<FaceLandmarks>,
     pub embedding: Vec<f32>,
     pub cluster_id: u64,
+}
+
+impl Default for FaceDetection {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            photo_name: String::new(),
+            bbox: FaceBox {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            confidence: 0.0,
+            quality_score: 0.0,
+            landmarks: None,
+            embedding: Vec::new(),
+            cluster_id: 0,
+        }
+    }
 }
 
 /// A cluster of visually similar faces representing one person across a folder.
@@ -69,6 +138,8 @@ pub struct FaceCluster {
 #[serde(default)]
 pub struct FaceDatabase {
     pub version: u32,
+    /// Embedding space version (`1` = legacy 64-d, `3` = AuraFace-v1 512-d ArcFace).
+    pub embedding_version: u32,
     pub next_id: u64,
     pub detections: Vec<FaceDetection>,
     pub clusters: Vec<FaceCluster>,
@@ -83,12 +154,18 @@ impl FaceDatabase {
     pub fn new() -> Self {
         Self {
             version: 1,
+            embedding_version: EMBEDDING_VERSION_LEGACY,
             next_id: 1,
             detections: Vec::new(),
             clusters: Vec::new(),
             scanned_photos: HashSet::new(),
             failed_photos: HashSet::new(),
         }
+    }
+
+    pub fn is_auraface_space(&self) -> bool {
+        self.embedding_version >= EMBEDDING_VERSION_AURAFACE_V1
+            || self.detections.iter().any(|d| d.embedding.len() >= 256)
     }
 
     pub fn db_path(folder: &Path) -> PathBuf {
@@ -141,10 +218,40 @@ impl FaceDatabase {
     /// Incrementally merge newly detected faces for a single photo into `self` while preserving
     /// all live user edits (renames, merges, splits, manual boxes, ignored flags).
     /// Returns the number of newly added face detections.
+    #[allow(dead_code)]
     pub fn merge_photo_detections(
         &mut self,
         photo_name: &str,
         candidates: Vec<(FaceBox, f32, Vec<f32>)>,
+        similarity_threshold: f32,
+        known_people: Option<&KnownPeopleDatabase>,
+    ) -> usize {
+        let enriched = candidates
+            .into_iter()
+            .map(|(bbox, confidence, embedding)| {
+                let embedding_version = if embedding.len() >= 256 {
+                    EMBEDDING_VERSION_AURAFACE_V1
+                } else {
+                    EMBEDDING_VERSION_LEGACY
+                };
+                DetectedFaceCandidate {
+                    bbox,
+                    confidence,
+                    quality_score: confidence,
+                    landmarks: None,
+                    embedding,
+                    embedding_version,
+                }
+            })
+            .collect();
+        self.merge_photo_candidates(photo_name, enriched, similarity_threshold, known_people)
+    }
+
+    /// Incrementally merge enriched face candidates (with quality scores & 5-pt landmarks) into `self`.
+    pub fn merge_photo_candidates(
+        &mut self,
+        photo_name: &str,
+        candidates: Vec<DetectedFaceCandidate>,
         similarity_threshold: f32,
         known_people: Option<&KnownPeopleDatabase>,
     ) -> usize {
@@ -165,23 +272,40 @@ impl FaceDatabase {
         self.scanned_photos.insert(photo_name.to_string());
 
         let mut added = 0usize;
-        for (bbox, confidence, embedding) in candidates {
+        for cand in candidates {
+            let is_neural = cand.embedding_version >= EMBEDDING_VERSION_AURAFACE_V1
+                || cand.embedding.len() >= 256;
+            if is_neural {
+                self.embedding_version = EMBEDDING_VERSION_AURAFACE_V1;
+            }
+            let eff_threshold = effective_similarity_threshold(similarity_threshold, is_neural);
+
             // Skip if an existing detection on this photo already covers the same face region
-            let overlaps_existing = self
+            // (unless upgrading a legacy 64-d embedding to a 512-d AuraFace embedding in-place!)
+            if let Some(existing) = self
                 .detections
-                .iter()
-                .any(|d| d.photo_name == photo_name && face_box_iou(d.bbox, bbox) >= 0.45);
-            if overlaps_existing {
+                .iter_mut()
+                .find(|d| d.photo_name == photo_name && face_box_iou(d.bbox, cand.bbox) >= 0.45)
+            {
+                if is_neural && existing.embedding.len() < 256 {
+                    existing.embedding = cand.embedding;
+                    existing.quality_score = cand.quality_score;
+                    existing.landmarks = cand.landmarks;
+                    existing.confidence = cand.confidence;
+                }
                 continue;
             }
 
-            // Find best matching existing cluster centroid
+            // Find best matching existing cluster centroid (only compares matching embedding dims)
             let mut best_cid: Option<(u64, f32)> = None;
-            if !embedding.is_empty() {
+            if !cand.embedding.is_empty() {
                 for cluster in &self.clusters {
                     if let Some(centroid) = self.cluster_centroid(cluster.id) {
-                        let sim = cosine_similarity(&embedding, &centroid);
-                        if sim >= similarity_threshold
+                        if centroid.len() != cand.embedding.len() {
+                            continue;
+                        }
+                        let sim = cosine_similarity(&cand.embedding, &centroid);
+                        if sim >= eff_threshold
                             && best_cid.map(|(_, b)| sim > b).unwrap_or(true)
                         {
                             best_cid = Some((cluster.id, sim));
@@ -199,17 +323,21 @@ impl FaceDatabase {
                 }
                 cid
             } else {
-                // Check Known People library for an automatic identity match
+                // Check Known People library with ambiguity-gap guard
                 let known_name = known_people.and_then(|kp| {
-                    if embedding.is_empty() {
+                    if cand.embedding.is_empty() {
                         None
                     } else {
-                        kp.find_best_match(&embedding, similarity_threshold)
+                        let kp_thr = if is_neural {
+                            eff_threshold.max(0.32)
+                        } else {
+                            eff_threshold
+                        };
+                        kp.find_best_match(&cand.embedding, kp_thr)
                             .map(|(p, _)| p.name.clone())
                     }
                 });
 
-                // If Known People matched a name that already has a live cluster, attach to it
                 if let Some(ref matched_name) = known_name
                     && let Some(existing_cid) = self
                         .clusters
@@ -244,9 +372,11 @@ impl FaceDatabase {
             self.detections.push(FaceDetection {
                 id: face_id,
                 photo_name: photo_name.to_string(),
-                bbox,
-                confidence,
-                embedding,
+                bbox: cand.bbox,
+                confidence: cand.confidence,
+                quality_score: cand.quality_score,
+                landmarks: cand.landmarks,
+                embedding: cand.embedding,
                 cluster_id,
             });
             added += 1;
@@ -335,6 +465,8 @@ impl FaceDatabase {
             photo_name,
             bbox,
             confidence: 1.0,
+            quality_score: 0.8,
+            landmarks: None,
             cluster_id,
             embedding: Vec::new(),
         });
@@ -601,8 +733,18 @@ impl FaceDatabase {
             .iter()
             .filter(|d| d.cluster_id == cluster_id)
             .max_by(|a, b| {
-                let score_a = a.confidence * (a.bbox.w * a.bbox.h).sqrt();
-                let score_b = b.confidence * (b.bbox.w * b.bbox.h).sqrt();
+                let qa = if a.quality_score > 0.01 {
+                    a.quality_score
+                } else {
+                    a.confidence
+                };
+                let qb = if b.quality_score > 0.01 {
+                    b.quality_score
+                } else {
+                    b.confidence
+                };
+                let score_a = qa * (a.bbox.w * a.bbox.h).sqrt();
+                let score_b = qb * (b.bbox.w * b.bbox.h).sqrt();
                 score_a.total_cmp(&score_b)
             })
     }
@@ -694,6 +836,8 @@ impl FaceDatabase {
                 photo_name,
                 bbox,
                 confidence,
+                quality_score: confidence,
+                landmarks: None,
                 embedding,
                 cluster_id,
             });
@@ -765,8 +909,15 @@ impl FaceDatabase {
         scored
     }
 
-    /// Re-cluster all non-ignored UNNAMED faces using a new cosine similarity threshold,
+    /// Re-cluster all non-ignored UNNAMED faces using a deterministic two-pass quality-gated
+    /// average-linkage agglomerative algorithm (mirroring upstream SwiftUI `FaceDetectionService`),
     /// leaving all named and hidden/ignored clusters untouched!
+    ///
+    /// - **Pass 1**: Cluster high-quality faces (`quality_score >= 0.45`, or all faces when legacy
+    ///   quality scores are absent) via average-linkage agglomerative clustering, picking the
+    ///   highest-quality face as representative.
+    /// - **Pass 2**: Assign lower-quality faces to their nearest high-quality cluster (without
+    ///   overriding the high-quality representative), or create singletons.
     pub fn recluster_unnamed(&mut self, similarity_threshold: f32) -> usize {
         let unnamed_cids: HashSet<u64> = self
             .clusters
@@ -781,50 +932,171 @@ impl FaceDatabase {
         // Remove old unnamed clusters
         self.clusters.retain(|c| !unnamed_cids.contains(&c.id));
 
-        let mut next_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-        let mut centroids: Vec<(u64, Vec<f32>, usize)> = Vec::new(); // (cid, centroid, count)
-        let mut new_clusters: Vec<FaceCluster> = Vec::new();
+        let eff_thresh =
+            effective_similarity_threshold(similarity_threshold, self.is_auraface_space());
+        let det_indices: Vec<usize> = self
+            .detections
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| unnamed_cids.contains(&d.cluster_id))
+            .map(|(i, _)| i)
+            .collect();
+        if det_indices.is_empty() {
+            return 0;
+        }
 
-        for det in &mut self.detections {
-            if !unnamed_cids.contains(&det.cluster_id) {
-                continue;
-            }
-            let best = if det.embedding.is_empty() {
-                None
-            } else {
-                centroids
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, cent, _))| !cent.is_empty())
-                    .map(|(idx, (_, cent, _))| (idx, cosine_similarity(&det.embedding, cent)))
-                    .filter(|(_, sim)| *sim >= similarity_threshold)
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-            };
+        let has_quality = det_indices
+            .iter()
+            .any(|&i| self.detections[i].quality_score > 0.01);
+        const QUALITY_GATE: f32 = 0.45;
 
-            if let Some((c_idx, _)) = best {
-                let cid = centroids[c_idx].0;
-                let n = centroids[c_idx].2 as f32;
-                for (c, &e) in centroids[c_idx].1.iter_mut().zip(det.embedding.iter()) {
-                    *c = (*c * n + e) / (n + 1.0);
-                }
-                normalize_vec(&mut centroids[c_idx].1);
-                centroids[c_idx].2 += 1;
-                det.cluster_id = cid;
-                new_clusters[c_idx].face_ids.push(det.id);
+        let mut high_q: Vec<usize> = Vec::new();
+        let mut low_q: Vec<usize> = Vec::new();
+        for &i in &det_indices {
+            if !has_quality || self.detections[i].quality_score >= QUALITY_GATE {
+                high_q.push(i);
             } else {
-                let cid = next_cid;
-                next_cid += 1;
-                det.cluster_id = cid;
-                new_clusters.push(FaceCluster {
-                    id: cid,
-                    name: None,
-                    face_ids: vec![det.id],
-                    ignored: false,
-                    representative_face_id: None,
-                });
-                centroids.push((cid, det.embedding.clone(), 1));
+                low_q.push(i);
             }
         }
+        if high_q.is_empty() {
+            std::mem::swap(&mut high_q, &mut low_q);
+        }
+
+        // Pass 1: Deterministic average-linkage agglomerative clustering on high-quality faces
+        let mut groups: Vec<Vec<usize>> = high_q.iter().map(|&i| vec![i]).collect();
+        // Precompute pairwise similarity matrix for O(N^2) average-linkage merges
+        let m = high_q.len();
+        let mut sim_mat = vec![0.0f32; m * m];
+        for a in 0..m {
+            let ea = &self.detections[high_q[a]].embedding;
+            for b in (a + 1)..m {
+                let eb = &self.detections[high_q[b]].embedding;
+                let s = if !ea.is_empty() && ea.len() == eb.len() {
+                    cosine_similarity(ea, eb)
+                } else {
+                    0.0
+                };
+                sim_mat[a * m + b] = s;
+                sim_mat[b * m + a] = s;
+            }
+        }
+        // Track membership using indices into `high_q` (0..m)
+        let mut hq_groups: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
+        loop {
+            let mut best_pair: Option<(usize, usize, f32)> = None;
+            let ng = hq_groups.len();
+            for ga in 0..ng {
+                for gb in (ga + 1)..ng {
+                    let mut sum = 0.0f32;
+                    let cnt = (hq_groups[ga].len() * hq_groups[gb].len()) as f32;
+                    for &ia in &hq_groups[ga] {
+                        let row = ia * m;
+                        for &ib in &hq_groups[gb] {
+                            sum += sim_mat[row + ib];
+                        }
+                    }
+                    let avg = sum / cnt.max(1.0);
+                    if avg >= eff_thresh
+                        && best_pair.map(|(_, _, b)| avg > b).unwrap_or(true)
+                    {
+                        best_pair = Some((ga, gb, avg));
+                    }
+                }
+            }
+            if let Some((ga, gb, _)) = best_pair {
+                let merged = hq_groups.remove(gb);
+                hq_groups[ga].extend(merged);
+            } else {
+                break;
+            }
+        }
+
+        groups.clear();
+        for g in hq_groups {
+            groups.push(g.into_iter().map(|local_i| high_q[local_i]).collect());
+        }
+
+        // Compute normalized centroid & pick highest-quality representative for each Pass-1 group
+        let mut group_centroids: Vec<Vec<f32>> = groups
+            .iter()
+            .map(|members| {
+                let embs: Vec<&[f32]> = members
+                    .iter()
+                    .filter(|&&i| !self.detections[i].embedding.is_empty())
+                    .map(|&i| self.detections[i].embedding.as_slice())
+                    .collect();
+                if embs.is_empty() {
+                    Vec::new()
+                } else {
+                    average_embedding(&embs)
+                }
+            })
+            .collect();
+        let mut group_reps: Vec<Option<u64>> = groups
+            .iter()
+            .map(|members| {
+                members
+                    .iter()
+                    .max_by(|&&a, &&b| {
+                        self.detections[a]
+                            .quality_score
+                            .total_cmp(&self.detections[b].quality_score)
+                    })
+                    .map(|&i| self.detections[i].id)
+            })
+            .collect();
+
+        // Pass 2: Assign lower-quality faces to nearest Pass-1 group or singleton
+        let pass2_thresh = eff_thresh * 0.94;
+        for idx in low_q {
+            let emb = &self.detections[idx].embedding;
+            let best_g = if emb.is_empty() {
+                None
+            } else {
+                group_centroids
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| !c.is_empty() && c.len() == emb.len())
+                    .map(|(gi, c)| (gi, cosine_similarity(emb, c)))
+                    .filter(|(_, s)| *s >= pass2_thresh)
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+            };
+            if let Some((gi, _)) = best_g {
+                groups[gi].push(idx);
+            } else {
+                groups.push(vec![idx]);
+                group_centroids.push(emb.clone());
+                group_reps.push(Some(self.detections[idx].id));
+            }
+        }
+
+        let mut next_cid = self
+            .clusters
+            .iter()
+            .map(|c| c.id)
+            .chain(self.detections.iter().map(|d| d.id))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut new_clusters = Vec::with_capacity(groups.len());
+        for (gi, members) in groups.into_iter().enumerate() {
+            let cid = next_cid;
+            next_cid += 1;
+            let mut face_ids = Vec::with_capacity(members.len());
+            for idx in members {
+                self.detections[idx].cluster_id = cid;
+                face_ids.push(self.detections[idx].id);
+            }
+            new_clusters.push(FaceCluster {
+                id: cid,
+                name: None,
+                face_ids,
+                ignored: false,
+                representative_face_id: group_reps[gi],
+            });
+        }
+        self.next_id = self.next_id.max(next_cid);
 
         let created = new_clusters.len();
         self.clusters.extend(new_clusters);
@@ -989,12 +1261,28 @@ impl KnownPeopleDatabase {
         if embedding.is_empty() {
             return None;
         }
-        self.people
+        let is_neural = embedding.len() >= 256;
+        let eff_thresh = effective_similarity_threshold(threshold, is_neural);
+
+        let mut scored: Vec<(&KnownPerson, f32)> = self
+            .people
             .iter()
             .filter(|p| !p.embedding.is_empty() && p.embedding.len() == embedding.len())
             .map(|p| (p, cosine_similarity(embedding, &p.embedding)))
-            .filter(|(_, sim)| *sim >= threshold)
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        let (best_person, best_sim) = *scored.first()?;
+        if best_sim < eff_thresh {
+            return None;
+        }
+        // Ambiguity-gap guard (matching SwiftUI FaceRecognitionDefaults.knownPeopleMinConfidenceGap = 0.04)
+        if let Some((_, second_sim)) = scored.get(1)
+            && (best_sim - *second_sim) < KNOWN_PEOPLE_MIN_SIMILARITY_GAP
+        {
+            return None;
+        }
+        Some((best_person, best_sim))
     }
 
     /// Search known people by name or alias for inline face-rename autocomplete.
@@ -1014,16 +1302,25 @@ impl KnownPeopleDatabase {
     }
 }
 
-/// Cross-platform face detector + visual descriptor extractor.
+/// Cross-platform neural face detector + identity embedder.
 ///
-/// - On **macOS**, uses Apple's native Neural Engine **Vision** framework
-///   (`VNDetectFaceRectanglesRequest`) for high-precision face detection with
-///   near-zero false positives on walls, wood, hands, or backgrounds.
-/// - On **Linux / other platforms** (or if Vision is unavailable), falls back to
-///   a hardened pure-Rust structural face detector.
-pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)> {
-    let work = if img.width().max(img.height()) > 1280 {
-        img.thumbnail(1280, 1280)
+/// Detection precedence:
+/// 1. **SCRFD-10G (`scrfd_10g_bnkps.onnx`)** via ONNX Runtime — high-recall CNN detector with
+///    5-point landmarks and optional 3×2 overlapping tiled pass for group shots (Linux & macOS).
+/// 2. **Apple Vision** (`VNDetectFaceLandmarksRequest` / `VNDetectFaceRectanglesRequest`) on macOS.
+/// 3. **Hardened pure-Rust structural heuristic** fallback when no neural detector is installed.
+///
+/// Identity embedding precedence:
+/// 1. **AuraFace-v1 (`glintr100.onnx`)** 512-dim L2-normalized ArcFace embedding on canonical
+///    112×112 eye-aligned crops (identical embedding space to upstream SwiftUI 3.0).
+/// 2. **Legacy 64-dim spatial appearance descriptor** when AuraFace-v1 is not installed.
+pub fn detect_faces_in_image_with_options(
+    img: &DynamicImage,
+    tiled: bool,
+) -> Vec<DetectedFaceCandidate> {
+    let max_dim = if tiled { 4096 } else { 2048 };
+    let work = if img.width().max(img.height()) > max_dim {
+        img.thumbnail(max_dim, max_dim)
     } else {
         img.clone()
     };
@@ -1032,38 +1329,99 @@ pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)
         return Vec::new();
     }
 
-    let raw_boxes: Vec<(FaceBox, f32)> = {
-        #[cfg(target_os = "macos")]
-        {
-            match apple_vision::detect_faces_vision(&work) {
-                Some(boxes) => boxes,
-                None => detect_faces_heuristic(&work),
+    let raw_dets: Vec<RawFaceDetection> =
+        if let Some(scrfd) = detect_faces_scrfd(&work, 0.50, tiled) {
+            scrfd
+        } else {
+            #[cfg(target_os = "macos")]
+            {
+                match apple_vision::detect_faces_vision(&work, tiled) {
+                    Some(dets) => dets,
+                    None => detect_faces_heuristic(&work)
+                        .into_iter()
+                        .map(|(b, c)| RawFaceDetection {
+                            x: b.x,
+                            y: b.y,
+                            w: b.w,
+                            h: b.h,
+                            confidence: c,
+                            landmarks: None,
+                        })
+                        .collect(),
+                }
             }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            detect_faces_heuristic(&work)
-        }
-    };
+            #[cfg(not(target_os = "macos"))]
+            {
+                detect_faces_heuristic(&work)
+                    .into_iter()
+                    .map(|(b, c)| RawFaceDetection {
+                        x: b.x,
+                        y: b.y,
+                        w: b.w,
+                        h: b.h,
+                        confidence: c,
+                        landmarks: None,
+                    })
+                    .collect()
+            }
+        };
 
-    if raw_boxes.is_empty() {
+    if raw_dets.is_empty() {
         return Vec::new();
     }
 
-    let filtered = nms_face_boxes(raw_boxes, 0.45);
+    let filtered = nms_raw_detections(raw_dets, 0.45);
     let rgb = work.to_rgb8();
-    let mut results: Vec<(FaceBox, f32, Vec<f32>)> = filtered
+    let max_faces = if tiled { 48 } else { 32 };
+
+    let mut results: Vec<DetectedFaceCandidate> = filtered
         .into_iter()
-        .take(24)
-        .map(|(bbox, conf)| {
-            let emb = extract_face_embedding(&rgb, bbox);
-            (bbox, conf, emb)
+        .take(max_faces)
+        .map(|raw| {
+            let bbox = FaceBox {
+                x: raw.x,
+                y: raw.y,
+                w: raw.w,
+                h: raw.h,
+            };
+            let aligned = align_face_112(&rgb, (raw.x, raw.y, raw.w, raw.h), raw.landmarks);
+            let face_px = (raw.w * w as f32).min(raw.h * h as f32);
+            let quality_score = estimate_face_quality(&aligned, raw.confidence, face_px);
+
+            let (embedding, embedding_version) =
+                if let Some(arc_emb) = embed_face_auraface(&aligned) {
+                    (arc_emb, EMBEDDING_VERSION_AURAFACE_V1)
+                } else {
+                    (
+                        extract_face_embedding(&rgb, bbox),
+                        EMBEDDING_VERSION_LEGACY,
+                    )
+                };
+
+            DetectedFaceCandidate {
+                bbox,
+                confidence: raw.confidence,
+                quality_score,
+                landmarks: raw.landmarks,
+                embedding,
+                embedding_version,
+            }
         })
         .collect();
-    results.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    results.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     results
 }
 
+/// Backwards-compatible wrapper returning `(FaceBox, confidence, embedding)` tuples.
+pub fn detect_faces_in_image(img: &DynamicImage) -> Vec<(FaceBox, f32, Vec<f32>)> {
+    detect_faces_in_image_with_options(img, false)
+        .into_iter()
+        .map(|c| (c.bbox, c.confidence, c.embedding))
+        .collect()
+}
+
+#[allow(dead_code)]
 fn box_iou(a: FaceBox, b: FaceBox) -> f32 {
     let x0 = a.x.max(b.x);
     let y0 = a.y.max(b.y);
@@ -1077,6 +1435,7 @@ fn box_iou(a: FaceBox, b: FaceBox) -> f32 {
     inter / union
 }
 
+#[allow(dead_code)]
 fn nms_face_boxes(mut boxes: Vec<(FaceBox, f32)>, iou_thresh: f32) -> Vec<(FaceBox, f32)> {
     boxes.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut kept: Vec<(FaceBox, f32)> = Vec::with_capacity(boxes.len());
@@ -1090,7 +1449,7 @@ fn nms_face_boxes(mut boxes: Vec<(FaceBox, f32)>, iou_thresh: f32) -> Vec<(FaceB
 
 #[cfg(target_os = "macos")]
 mod apple_vision {
-    use super::FaceBox;
+    use crate::face_models::{RawFaceDetection, nms_raw_detections, raw_iou, tile_regions_3x2};
     use image::DynamicImage;
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr;
@@ -1220,10 +1579,45 @@ mod apple_vision {
         }
     }
 
-    /// Detect human faces using Apple Vision (`VNDetectFaceRectanglesRequest`).
-    /// Returns `Some(faces)` on success (including `Some(vec![])` when no faces exist),
-    /// or `None` only if Vision failed to initialize or execute.
-    pub fn detect_faces_vision(img: &DynamicImage) -> Option<Vec<(FaceBox, f32)>> {
+    /// Detect human faces using Apple Vision (`VNDetectFaceRectanglesRequest`), optionally with
+    /// an overlapping 3×2 tile pass for dense group shots.
+    pub fn detect_faces_vision(img: &DynamicImage, tiled: bool) -> Option<Vec<RawFaceDetection>> {
+        let mut merged = detect_faces_vision_single(img)?;
+        if tiled && img.width().max(img.height()) >= 1000 {
+            let rgb = img.to_rgb8();
+            let (iw, ih) = rgb.dimensions();
+            for (tx0, ty0, tw, th) in tile_regions_3x2() {
+                let px0 = (tx0 * iw as f32).floor() as u32;
+                let py0 = (ty0 * ih as f32).floor() as u32;
+                let pw = ((tw * iw as f32).ceil() as u32).clamp(32, iw - px0);
+                let ph = ((th * ih as f32).ceil() as u32).clamp(32, ih - py0);
+                let tile_img =
+                    DynamicImage::ImageRgb8(image::imageops::crop_imm(&rgb, px0, py0, pw, ph).to_image());
+                if let Some(tile_dets) = detect_faces_vision_single(&tile_img) {
+                    for d in tile_dets {
+                        let fx = (px0 as f32 + d.x * pw as f32) / iw as f32;
+                        let fy = (py0 as f32 + d.y * ph as f32) / ih as f32;
+                        let fw = (d.w * pw as f32) / iw as f32;
+                        let fh = (d.h * ph as f32) / ih as f32;
+                        let mapped = RawFaceDetection {
+                            x: fx.clamp(0.0, 0.98),
+                            y: fy.clamp(0.0, 0.98),
+                            w: fw.clamp(0.01, 1.0 - fx.clamp(0.0, 0.98)),
+                            h: fh.clamp(0.01, 1.0 - fy.clamp(0.0, 0.98)),
+                            confidence: d.confidence,
+                            landmarks: None,
+                        };
+                        if !merged.iter().any(|existing| raw_iou(*existing, mapped) >= 0.45) {
+                            merged.push(mapped);
+                        }
+                    }
+                }
+            }
+        }
+        Some(nms_raw_detections(merged, 0.42))
+    }
+
+    fn detect_faces_vision_single(img: &DynamicImage) -> Option<Vec<RawFaceDetection>> {
         let rgba = img.to_rgba8();
         let (w, h) = rgba.dimensions();
         if w < 16 || h < 16 {
@@ -1233,7 +1627,7 @@ mod apple_vision {
 
         unsafe {
             let pool = objc_autoreleasePoolPush();
-            let result = (|| -> Option<Vec<(FaceBox, f32)>> {
+            let result = (|| -> Option<Vec<RawFaceDetection>> {
                 let req_cls = objc_getClass(c"VNDetectFaceRectanglesRequest".as_ptr());
                 let handler_cls = objc_getClass(c"VNImageRequestHandler".as_ptr());
                 let array_cls = objc_getClass(c"NSArray".as_ptr());
@@ -1360,15 +1754,14 @@ mod apple_vision {
                             let x1 = (rx + rw + pad_x).clamp(x0 + 0.02, 1.0);
                             let y1 = (ry + rh + pad_bot).clamp(y0 + 0.02, 1.0);
 
-                            out.push((
-                                FaceBox {
-                                    x: x0,
-                                    y: y0,
-                                    w: x1 - x0,
-                                    h: y1 - y0,
-                                },
-                                conf.clamp(0.1, 0.99),
-                            ));
+                            out.push(RawFaceDetection {
+                                x: x0,
+                                y: y0,
+                                w: x1 - x0,
+                                h: y1 - y0,
+                                confidence: conf.clamp(0.1, 0.99),
+                                landmarks: None,
+                            });
                         }
                     }
                 }
@@ -2058,5 +2451,92 @@ mod tests {
         let todo = db.photos_needing_scan(&all, false);
         let todo_names: Vec<&str> = todo.iter().map(|(_, n)| n.as_str()).collect();
         assert_eq!(todo_names, vec!["p2.jpg", "p4.jpg"]);
+    }
+
+    #[test]
+    fn quality_gated_agglomerative_clustering_and_known_people_ambiguity_gap_work() {
+        // Construct 512-dim ArcFace-like unit vectors for two distinct people
+        let mut p1_a = vec![0.0f32; 512];
+        p1_a[0] = 0.90;
+        p1_a[1] = 0.43589;
+        let mut p1_b = vec![0.0f32; 512];
+        p1_b[0] = 0.85;
+        p1_b[1] = 0.52678;
+        let mut p1_blur = vec![0.0f32; 512];
+        p1_blur[0] = 0.80;
+        p1_blur[1] = 0.60;
+        let mut p2 = vec![0.0f32; 512];
+        p2[10] = 1.0;
+
+        let b = FaceBox {
+            x: 0.2,
+            y: 0.2,
+            w: 0.2,
+            h: 0.2,
+        };
+        let mut db = FaceDatabase::new();
+        db.embedding_version = EMBEDDING_VERSION_AURAFACE_V1;
+        // Start each as its own singleton unnamed cluster with differing quality scores
+        for (i, (emb, q)) in [
+            (p1_a.clone(), 0.90f32),
+            (p1_b.clone(), 0.75),
+            (p1_blur.clone(), 0.20), // low-quality face -> Pass 2
+            (p2.clone(), 0.88),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = (i + 1) as u64;
+            let cid = (i + 10) as u64;
+            db.detections.push(FaceDetection {
+                id,
+                photo_name: format!("p{id}.jpg"),
+                bbox: b,
+                confidence: 0.95,
+                quality_score: q,
+                landmarks: None,
+                embedding: emb,
+                cluster_id: cid,
+            });
+            db.clusters.push(FaceCluster {
+                id: cid,
+                name: None,
+                face_ids: vec![id],
+                ignored: false,
+                representative_face_id: None,
+            });
+        }
+        db.next_id = 100;
+
+        // Recluster using AuraFace default similarity (0.30 -> cosine distance 0.70)
+        let created = db.recluster_unnamed(AURAFACE_DEFAULT_SIMILARITY_THRESHOLD);
+        assert_eq!(created, 2, "p1_a + p1_b + p1_blur should form 1 cluster, p2 another");
+        let big = db.clusters.iter().find(|c| c.face_ids.len() == 3).unwrap();
+        // High-quality face #1 (quality 0.90) must be chosen as representative, NOT blurry face #3
+        assert_eq!(big.representative_face_id, Some(1));
+
+        // Known People ambiguity-gap guard: two nearly tied candidates (gap < 0.04) must NOT auto-assign
+        let mut kp = KnownPeopleDatabase::default();
+        let mut twin_a = vec![0.0f32; 512];
+        twin_a[0] = 0.80;
+        twin_a[1] = 0.60;
+        let mut twin_b = vec![0.0f32; 512];
+        twin_b[0] = 0.78;
+        twin_b[1] = 0.62578;
+        kp.upsert_from_cluster("Twin A", twin_a, 1);
+        kp.upsert_from_cluster("Twin B", twin_b, 1);
+        let mut query = vec![0.0f32; 512];
+        query[0] = 0.79;
+        query[1] = 0.61311;
+        assert!(
+            kp.find_best_match(&query, 0.30).is_none(),
+            "ambiguous match with gap < 0.04 must be rejected"
+        );
+
+        // Clear winner (distinct person p2) matches cleanly
+        kp.upsert_from_cluster("Distinct Person", p2.clone(), 1);
+        let (matched, sim) = kp.find_best_match(&p2, 0.30).expect("clear match accepted");
+        assert_eq!(matched.name, "Distinct Person");
+        assert!(sim > 0.99);
     }
 }

@@ -1138,6 +1138,56 @@ pub struct SystemLocation {
     pub label: String,
     pub path: PathBuf,
     pub is_home: bool,
+    pub is_removable: bool,
+}
+
+/// Safely eject/unmount a removable volume or memory card (macOS `diskutil eject`, Linux `udisksctl`/`umount`).
+pub fn eject_volume(path: &Path) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("diskutil")
+            .arg("eject")
+            .arg(path)
+            .output()
+            .map_err(|e| anyhow!("failed to run diskutil eject: {e}"))?;
+        if out.status.success() {
+            let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if msg.is_empty() {
+                format!("Ejected {}", path.display())
+            } else {
+                msg
+            });
+        }
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(anyhow!(
+            "Eject failed: {}",
+            if err.is_empty() {
+                format!("exit {}", out.status)
+            } else {
+                err
+            }
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Try `umount` (works cleanly on user-mounted FUSE/udisks2 paths without root on modern Linux)
+        let out = std::process::Command::new("umount")
+            .arg(path)
+            .output()
+            .map_err(|e| anyhow!("failed to run umount: {e}"))?;
+        if out.status.success() {
+            return Ok(format!("Ejected {}", path.display()));
+        }
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(anyhow!(
+            "Eject failed: {}",
+            if err.is_empty() {
+                format!("exit {}", out.status)
+            } else {
+                err
+            }
+        ))
+    }
 }
 
 /// Discover user Home directory and mounted drives/volumes (including camera SD cards).
@@ -1153,6 +1203,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
             label,
             path: home,
             is_home: true,
+            is_removable: false,
         });
     }
 
@@ -1182,10 +1233,12 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                     .and_then(|s| s.to_str())
                     .unwrap_or("Volume")
                     .to_string();
+                let is_root_vol = v.canonicalize().ok().as_deref() == Some(Path::new("/"));
                 locs.push(SystemLocation {
                     label,
                     path: v,
                     is_home: false,
+                    is_removable: !is_root_vol,
                 });
             }
         }
@@ -1194,6 +1247,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                 label: "Macintosh HD".to_string(),
                 path: PathBuf::from("/"),
                 is_home: false,
+                is_removable: false,
             });
         }
     }
@@ -1204,6 +1258,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
             label: "Root (/)".to_string(),
             path: PathBuf::from("/"),
             is_home: false,
+            is_removable: false,
         });
         for mount_root in ["/media", "/mnt", "/run/media"] {
             if let Ok(rd) = std::fs::read_dir(mount_root) {
@@ -1239,6 +1294,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                                 label,
                                 path: sp,
                                 is_home: false,
+                                is_removable: true,
                             });
                         }
                     } else {
@@ -1251,6 +1307,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                             label,
                             path: p,
                             is_home: false,
+                            is_removable: true,
                         });
                     }
                 }

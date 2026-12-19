@@ -1,6 +1,6 @@
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
-    ensure_demo_folder, list_subdirectories, list_system_locations, scan_directory,
+    eject_volume, ensure_demo_folder, list_subdirectories, list_system_locations, scan_directory,
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
@@ -16,8 +16,8 @@ use crate::export::{
 };
 use crate::faces::{FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image};
 use crate::ingest::{
-    IngestConfig, IngestMode, resolve_ingest_dest_dir_with_sample, resolve_ingest_filename,
-    run_ingest_batch, scan_ingest_sources,
+    IngestConfig, IngestMode, find_matching_date_folders, resolve_ingest_dest_dir_with_sample,
+    resolve_ingest_filename, run_ingest_batch_cancellable, scan_ingest_sources,
 };
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
@@ -63,7 +63,7 @@ use crate::ui::icons;
 use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
 use crate::upload::{
     UploadDestination, UploadProtocol, UploadedTracker, load_upload_destinations,
-    save_upload_destinations, test_upload_destination, upload_file_to_destination,
+    save_upload_destinations, test_upload_destination, upload_file_to_destination_cancellable,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -78,8 +78,9 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(Debug, Clone)]
@@ -1882,6 +1883,7 @@ pub struct PhotoApp {
     ingest_rename_buf: TextFieldBuffer,
     ingest_start_seq_buf: TextFieldBuffer,
     is_ingesting: bool,
+    ingest_cancel: Arc<AtomicBool>,
 
     // Upload / Delivery state
     upload_destinations: Vec<UploadDestination>,
@@ -1895,6 +1897,7 @@ pub struct PhotoApp {
     upload_test_result: Option<(bool, String)>,
     uploaded_tracker: UploadedTracker,
     is_uploading: bool,
+    upload_cancel: Arc<AtomicBool>,
 
     // Batch Metadata Tools (Find & Replace + Date/Time Shift)
     meta_tools_tab: u8,
@@ -2197,6 +2200,7 @@ impl PhotoApp {
             ingest_config,
             ingest_sources: Vec::new(),
             is_ingesting: false,
+            ingest_cancel: Arc::new(AtomicBool::new(false)),
             upload_dest_name_buf: TextFieldBuffer::single_line(active_upload.name.clone()),
             upload_target_buf: TextFieldBuffer::single_line(active_upload.target.clone()),
             upload_username_buf: TextFieldBuffer::single_line(active_upload.username.clone()),
@@ -2208,6 +2212,7 @@ impl PhotoApp {
             upload_dest_index: 0,
             uploaded_tracker: UploadedTracker::default(),
             is_uploading: false,
+            upload_cancel: Arc::new(AtomicBool::new(false)),
             meta_tools_tab: 0,
             meta_find_buf: TextFieldBuffer::single_line(""),
             meta_replace_buf: TextFieldBuffer::single_line(""),
@@ -7118,6 +7123,9 @@ impl PhotoApp {
         let custom_vars = self.custom_vars.clone();
 
         self.is_ingesting = true;
+        self.ingest_cancel.store(false, Ordering::Relaxed);
+        let cancel = Arc::clone(&self.ingest_cancel);
+        let scan_faces_after = cfg.scan_faces_after_import;
         self.activity_text = format!("Ingesting {} photo(s)...", sources.len());
         self.status_message = self.activity_text.clone();
         self.log_activity(self.activity_text.clone(), false);
@@ -7127,7 +7135,7 @@ impl PhotoApp {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    run_ingest_batch(&cfg, &sources, template.as_ref(), &custom_vars)
+                    run_ingest_batch_cancellable(&cfg, &sources, template.as_ref(), &custom_vars, &cancel)
                 })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -7136,17 +7144,27 @@ impl PhotoApp {
                 match res {
                     Ok(summary) => {
                         let dest_dir = summary.dest_dir.clone();
-                        app.status_message = format!(
-                            "Ingested {} photo(s) ({} skipped, {} failed) into {}",
-                            summary.ingested,
-                            summary.skipped,
-                            summary.failed,
-                            dest_dir.display()
-                        );
+                        app.status_message = if summary.cancelled {
+                            format!(
+                                "Ingest cancelled after {} photo(s) ({} skipped, {} failed)",
+                                summary.ingested, summary.skipped, summary.failed
+                            )
+                        } else {
+                            format!(
+                                "Ingested {} photo(s) ({} skipped, {} failed) into {}",
+                                summary.ingested,
+                                summary.skipped,
+                                summary.failed,
+                                dest_dir.display()
+                            )
+                        };
                         app.log_activity(app.status_message.clone(), summary.failed > 0);
                         app.active_drawer = ActiveDrawer::None;
                         if dest_dir.is_dir() && (summary.ingested > 0 || summary.skipped > 0) {
                             app.load_directory(dest_dir, window, cx);
+                            if !summary.cancelled && summary.ingested > 0 && scan_faces_after {
+                                app.scan_faces_in_folder(window, cx);
+                            }
                         } else {
                             cx.notify();
                         }
@@ -7157,6 +7175,32 @@ impl PhotoApp {
                         cx.notify();
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn eject_location_volume(&mut self, path: PathBuf, label: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.status_message = format!("Ejecting {label}...");
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { eject_volume(&path) })
+                .await;
+            let _ = this.update_in(cx, |app, _window, cx| {
+                match res {
+                    Ok(msg) => {
+                        app.status_message = msg;
+                        app.log_activity(app.status_message.clone(), false);
+                        app.locations = list_system_locations();
+                    }
+                    Err(err) => {
+                        app.status_message = format!("{err}");
+                        app.log_activity(app.status_message.clone(), true);
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -7267,6 +7311,8 @@ impl PhotoApp {
         let current_dir = self.current_dir.clone();
 
         self.is_uploading = true;
+        self.upload_cancel.store(false, Ordering::Relaxed);
+        let cancel = Arc::clone(&self.upload_cancel);
         self.activity_text = format!("Uploading {total} photo(s) to {}...", dest.name);
         self.status_message = self.activity_text.clone();
         cx.notify();
@@ -7288,11 +7334,16 @@ impl PhotoApp {
 
                     let mut uploaded_records: Vec<(String, String)> = Vec::new();
                     let mut failed = 0usize;
+                    let mut cancelled = false;
                     let mut first_err: Option<String> = None;
 
                     for (idx, (src_path, orig_name, edits, meta, tech)) in
                         jobs.into_iter().enumerate()
                     {
+                        if cancel.load(Ordering::Relaxed) {
+                            cancelled = true;
+                            break;
+                        }
                         let file_to_send = if dest.export_before_upload {
                             let out_name = resolve_export_filename(
                                 &export_preset,
@@ -7333,12 +7384,22 @@ impl PhotoApp {
                             .unwrap_or(&orig_name)
                             .to_string();
 
-                        match upload_file_to_destination(&file_to_send, &dest) {
+                        match upload_file_to_destination_cancellable(&file_to_send, &dest, &cancel)
+                        {
                             Ok(_) => uploaded_records.push((orig_name, sent_name)),
                             Err(e) => {
+                                if cancel.load(Ordering::Relaxed) {
+                                    cancelled = true;
+                                    break;
+                                }
                                 failed += 1;
                                 if first_err.is_none() {
                                     first_err = Some(format!("{orig_name}: {e}"));
+                                }
+                                // Stop batch cleanly on remote transfer failure instead of silently
+                                // continuing with a broken connection/auth session.
+                                if dest.protocol != UploadProtocol::LocalFolder {
+                                    break;
                                 }
                             }
                         }
@@ -7348,12 +7409,12 @@ impl PhotoApp {
                         let _ = std::fs::remove_dir_all(&staging_dir);
                     }
 
-                    (dest.name, uploaded_records, failed, first_err)
+                    (dest.name, uploaded_records, failed, cancelled, first_err)
                 })
                 .await;
 
             let _ = this.update_in(cx, |app, _window, cx| {
-                let (dest_name, uploaded_records, failed, first_err) = outcome;
+                let (dest_name, uploaded_records, failed, cancelled, first_err) = outcome;
                 app.is_uploading = false;
                 app.activity_text = "Idle".to_string();
                 let ok_count = uploaded_records.len();
@@ -7364,7 +7425,11 @@ impl PhotoApp {
                 if let Some(ref dir) = current_dir {
                     let _ = app.uploaded_tracker.save(dir);
                 }
-                if failed == 0 {
+                if cancelled {
+                    app.status_message =
+                        format!("Upload cancelled after {ok_count} photo(s) to '{dest_name}'");
+                    app.log_activity(app.status_message.clone(), false);
+                } else if failed == 0 {
                     app.status_message =
                         format!("Uploaded {ok_count} photo(s) to '{dest_name}'");
                     app.log_activity(app.status_message.clone(), false);
@@ -11135,6 +11200,34 @@ impl PhotoApp {
                                     .whitespace_nowrap()
                                     .child(loc.label.clone()),
                             )
+                            .when(loc.is_removable, |row| {
+                                let eject_path = loc.path.clone();
+                                let eject_label = loc.label.clone();
+                                row.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "loc-eject-{i}"
+                                        ))))
+                                        .px(px(4.0))
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .hover(|s| s.bg(rgb(0x3a3a44)).text_color(rgb(0xffffff)))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.eject_location_volume(
+                                                eject_path.clone(),
+                                                eject_label.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("⏏"),
+                                )
+                            })
                     }))
                     // Folder Trash quick entry (persistent across sessions)
                     .when(self.current_dir.is_some(), |col| {
@@ -22478,7 +22571,129 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child("SHA-256 Verify"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-ingest-post-faces")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.scan_faces_after_import {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.scan_faces_after_import {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.scan_faces_after_import =
+                                            !app.ingest_config.scan_faces_after_import;
+                                        cx.notify();
+                                    }))
+                                    .child("Post-Import: Scan Faces"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-ingest-post-autodraft")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.auto_draft_after_import {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.auto_draft_after_import {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.auto_draft_after_import =
+                                            !app.ingest_config.auto_draft_after_import;
+                                        cx.notify();
+                                    }))
+                                    .child("Post-Import: Auto Draft"),
                             ),
+                    )
+                    // Reuse existing same-date destination folders (matches today's YYYY-MM-DD prefix)
+                    .when_some(
+                        {
+                            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                            let matches =
+                                find_matching_date_folders(&self.ingest_config.dest_root, &today);
+                            if matches.is_empty() {
+                                None
+                            } else {
+                                Some(matches)
+                            }
+                        },
+                        |panel, matches| {
+                            panel.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child("Reuse Existing Same-Date Folder"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .children(matches.into_iter().take(6).enumerate().map(
+                                                |(i, dir)| {
+                                                    let name = dir
+                                                        .file_name()
+                                                        .and_then(|s| s.to_str())
+                                                        .unwrap_or("")
+                                                        .to_string();
+                                                    let name_click = name.clone();
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("ing-reuse-dir-{i}"),
+                                                        )))
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.ingest_subfolder_buf
+                                                                    .set_value(name_click.clone());
+                                                                app.ingest_config
+                                                                    .subfolder_pattern =
+                                                                    name_click.clone();
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(name)
+                                                },
+                                            )),
+                                    ),
+                            )
+                        },
                     )
                     // Metadata template to stamp on ingest
                     .child(

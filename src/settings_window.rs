@@ -1,7 +1,14 @@
 use crate::app::{PhotoApp, SortField};
+use crate::face_models::{
+    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, models_dir,
+};
+use crate::faces::effective_similarity_threshold;
 use crate::metadata::{ColorLabel, DigitalSourceType};
 use crate::rename::path_file_name;
-use crate::shortcuts::SHORTCUT_GROUPS;
+use crate::shortcuts::{
+    SHORTCUT_GROUPS, ShortcutPresetKind, ShortcutProfile, export_shortcut_profile_to_path,
+    import_shortcut_profile_from_path, save_shortcut_profile,
+};
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
     StructuredKeywordNode, StructuredMetadataBatch, build_import_preview, export_app_backup,
@@ -1582,6 +1589,10 @@ impl SettingsWindow {
         let app_ref = self.app.read(cx);
         let default_dst = app_ref.default_digital_source_type;
         let sel_count = app_ref.selected_indices.len();
+        let show_ed_extra = app_ref.show_inspector_editorial_extra;
+        let show_contact = app_ref.show_inspector_contact;
+        let show_loc_created = app_ref.show_inspector_loc_created;
+        let show_loc_shown = app_ref.show_inspector_loc_shown;
         let custom_vars: Vec<(String, String)> = app_ref
             .custom_vars
             .iter()
@@ -1609,6 +1620,58 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
+            .child(
+                self.render_group_card("Visible Metadata Inspector Groups")
+                    .child(
+                        Self::card_body().child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .py_1()
+                                .children([
+                                    ("vis-ed-extra", "Editorial & Wire Details", show_ed_extra, 0u8),
+                                    ("vis-contact", "Creator Contact Info", show_contact, 1u8),
+                                    ("vis-loc-created", "Location Created", show_loc_created, 2u8),
+                                    ("vis-loc-shown", "Location Shown", show_loc_shown, 3u8),
+                                ].into_iter().map(|(id, label, on, which)| {
+                                    div()
+                                        .id(id)
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(if on { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_CARD) })
+                                        .border_1()
+                                        .border_color(if on {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_HAIRLINE)
+                                        })
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.app.update(cx, |a, cx| {
+                                                match which {
+                                                    0 => a.show_inspector_editorial_extra = !a.show_inspector_editorial_extra,
+                                                    1 => a.show_inspector_contact = !a.show_inspector_contact,
+                                                    2 => a.show_inspector_loc_created = !a.show_inspector_loc_created,
+                                                    _ => a.show_inspector_loc_shown = !a.show_inspector_loc_shown,
+                                                }
+                                                a.save_workspace_settings();
+                                                cx.notify();
+                                            });
+                                            cx.notify();
+                                        }))
+                                        .child(if on {
+                                            format!("✓ {label}")
+                                        } else {
+                                            label.to_string()
+                                        })
+                                })),
+                        ),
+                    ),
+            )
             .child(
                 self.render_group_card("Default Editorial Stamp").child(
                     Self::card_body()
@@ -3650,7 +3713,16 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
 
     fn render_faces_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (threshold, auto_match, show_boxes, people, named_in_folder) = {
+        let (
+            threshold,
+            auto_match,
+            show_boxes,
+            tiled_detection,
+            downloading_models,
+            dl_status,
+            people,
+            named_in_folder,
+        ) = {
             let a = self.app.read(cx);
             let named_cnt = a
                 .face_db
@@ -3662,10 +3734,15 @@ impl SettingsWindow {
                 a.face_similarity_threshold,
                 a.auto_match_known_people,
                 a.show_face_boxes,
+                a.face_tiled_detection,
+                a.is_downloading_face_models,
+                a.face_model_download_status.clone(),
                 a.known_people.people.clone(),
                 named_cnt,
             )
         };
+        let neural_status = NeuralFaceStatus::probe();
+        let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_installed);
 
         let q = self.known_search_buf.value.trim().to_ascii_lowercase();
         let filtered_people: Vec<_> = people
@@ -3673,10 +3750,247 @@ impl SettingsWindow {
             .filter(|p| q.is_empty() || p.name.to_ascii_lowercase().contains(&q))
             .collect();
 
+        let model_row = |id_prefix: &'static str,
+                         title: &'static str,
+                         subtitle: String,
+                         installed: bool,
+                         kind: FaceModelKind,
+                         cx: &mut Context<Self>| {
+            div()
+                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(if installed {
+                                            rgb(0x163826)
+                                        } else {
+                                            rgb(0x3a2a16)
+                                        })
+                                        .text_size(px(10.0))
+                                        .text_color(if installed {
+                                            rgb(0x86efac)
+                                        } else {
+                                            rgb(0xfcd34d)
+                                        })
+                                        .child(if installed {
+                                            "Installed ✓"
+                                        } else {
+                                            "Not Installed"
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(subtitle),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .when(!installed, |row| {
+                            row.child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "{id_prefix}-dl"
+                                    ))))
+                                    .px_2p5()
+                                    .py(px(4.0))
+                                    .rounded_sm()
+                                    .bg(if downloading_models {
+                                        rgb(BG_CARD)
+                                    } else {
+                                        rgb(ACCENT_BLUE)
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, window, cx| {
+                                        win.app.update(cx, |a, cx| {
+                                            a.download_face_models(Some(kind), window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child("Download"),
+                            )
+                        })
+                        .when(installed, |row| {
+                            row.child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "{id_prefix}-rm"
+                                    ))))
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(0x452227)))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.app.update(cx, |a, cx| {
+                                            a.remove_face_model(kind, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child("Remove"),
+                            )
+                        }),
+                )
+        };
+
         div()
             .flex()
             .flex_col()
             .gap_4()
+            .child(
+                self.render_group_card("Neural Face Recognition Models (ONNX Runtime)")
+                    .child(
+                        Self::card_body()
+                            .child(
+                                div()
+                                    .py_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!(
+                                                        "Detector: {}  •  Recognizer: {}",
+                                                        neural_status.detector_label(),
+                                                        neural_status.recognizer_label()
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!(
+                                                        "Models folder: {} (Apache-2.0, SHA-256 verified, runs 100% offline)",
+                                                        models_dir().display()
+                                                    )),
+                                            ),
+                                    )
+                                    .child(if downloading_models {
+                                        div()
+                                            .id("face-models-cancel")
+                                            .px_2p5()
+                                            .py(px(4.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x4a2026))
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(0xfca5a5))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.cancel_face_model_download(cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child("Cancel")
+                                            .into_any_element()
+                                    } else if !(neural_status.scrfd_installed
+                                        && neural_status.auraface_installed)
+                                    {
+                                        div()
+                                            .id("face-models-download-all")
+                                            .px_2p5()
+                                            .py(px(4.0))
+                                            .rounded_sm()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, window, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.download_face_models(None, window, cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child("Download Both (~278 MB)")
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x86efac))
+                                            .child("All Neural Models Ready ✓")
+                                            .into_any_element()
+                                    }),
+                            )
+                            .when_some(dl_status, |body, msg| {
+                                body.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_INPUT))
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(msg),
+                                )
+                            })
+                            .child(Self::hairline())
+                            .child(model_row(
+                                "scrfd",
+                                SCRFD_10G_SPEC.display_name,
+                                format!(
+                                    "~{} MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks",
+                                    SCRFD_10G_SPEC.approx_mb
+                                ),
+                                neural_status.scrfd_installed,
+                                FaceModelKind::Scrfd10gDetector,
+                                cx,
+                            ))
+                            .child(Self::hairline())
+                            .child(model_row(
+                                "auraface",
+                                AURAFACE_SPEC.display_name,
+                                format!(
+                                    "~{} MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
+                                    AURAFACE_SPEC.approx_mb
+                                ),
+                                neural_status.auraface_installed,
+                                FaceModelKind::AuraFaceRecognizer,
+                                cx,
+                            )),
+                    ),
+            )
             .child(
                 self.render_group_card("Face Detection & Clustering").child(
                     Self::card_body()
@@ -3698,8 +4012,13 @@ impl SettingsWindow {
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
                                                 .child(format!(
-                                                    "Grouping Similarity Threshold ({:.0}%)",
-                                                    threshold * 100.0
+                                                    "Grouping Similarity Threshold ({:.0}%{})",
+                                                    eff_thr * 100.0,
+                                                    if neural_status.auraface_installed {
+                                                        " ArcFace"
+                                                    } else {
+                                                        ""
+                                                    }
                                                 )),
                                         )
                                         .child(
@@ -3715,14 +4034,22 @@ impl SettingsWindow {
                                         .items_center()
                                         .gap_1()
                                         .children(
-                                            [
-                                                ("Loose 72%", 0.72f32),
-                                                ("Balanced 80%", 0.80),
-                                                ("Strict 88%", 0.88),
-                                            ]
+                                            (if neural_status.auraface_installed {
+                                                [
+                                                    ("Loose 24%", 0.24f32),
+                                                    ("Balanced 30%", 0.30),
+                                                    ("Strict 38%", 0.38),
+                                                ]
+                                            } else {
+                                                [
+                                                    ("Loose 72%", 0.72f32),
+                                                    ("Balanced 80%", 0.80),
+                                                    ("Strict 88%", 0.88),
+                                                ]
+                                            })
                                             .into_iter()
                                             .map(|(lbl, val)| {
-                                                let active = (threshold - val).abs() < 0.02;
+                                                let active = (eff_thr - val).abs() < 0.025;
                                                 div()
                                                     .id(ElementId::Name(SharedString::from(format!(
                                                         "face-thr-{lbl}"
@@ -3772,6 +4099,21 @@ impl SettingsWindow {
                                         ),
                                 ),
                         )
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-face-tiled",
+                            "Thorough Tiled Detection (Group Shots — 4096 px)",
+                            "Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces",
+                            tiled_detection,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.face_tiled_detection = !a.face_tiled_detection;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-auto-match-kp",
@@ -4356,7 +4698,11 @@ impl SettingsWindow {
 
     fn render_shortcuts_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let q = self.shortcut_search_buf.value.trim().to_ascii_lowercase();
-        let assigned_templates: Vec<(u8, String)> = {
+        let (active_preset, active_profile_name, assigned_templates): (
+            ShortcutPresetKind,
+            String,
+            Vec<(u8, String)>,
+        ) = {
             let a = self.app.read(cx);
             let mut v: Vec<(u8, String)> = a
                 .templates
@@ -4364,13 +4710,202 @@ impl SettingsWindow {
                 .filter_map(|t| t.shortcut_slot.map(|s| (s, t.name.clone())))
                 .collect();
             v.sort_by_key(|(s, _)| *s);
-            v
+            (
+                a.shortcut_profile.preset,
+                a.shortcut_profile.name.clone(),
+                v,
+            )
         };
 
         div()
             .flex()
             .flex_col()
             .gap_3p5()
+            .child(
+                self.render_group_card("Shortcut Preset & .apkeys Profile")
+                    .child(
+                        Self::card_body()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .py_1()
+                                    .children(ShortcutPresetKind::BUILTINS.into_iter().map(
+                                        |preset| {
+                                            let is_active = active_preset == preset;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "sc-preset-{preset:?}"
+                                                ))))
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(if is_active {
+                                                    rgb(ACCENT_BLUE_DIM)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_HAIRLINE)
+                                                })
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let prof = ShortcutProfile::from_preset(preset);
+                                                    save_shortcut_profile(&prof);
+                                                    this.app.update(cx, |a, cx| {
+                                                        a.shortcut_profile = prof;
+                                                        cx.notify();
+                                                    });
+                                                    this.banner_message = Some((
+                                                        false,
+                                                        format!(
+                                                            "Switched shortcuts to {}",
+                                                            preset.label()
+                                                        ),
+                                                    ));
+                                                    cx.notify();
+                                                }))
+                                                .child(preset.label())
+                                        },
+                                    )),
+                            )
+                            .child(Self::hairline())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .py_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!("Active profile: {active_profile_name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("sc-export-apkeys")
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        let out = app_config_dir()
+                                                            .join("exported_shortcuts.apkeys");
+                                                        let prof = this
+                                                            .app
+                                                            .read(cx)
+                                                            .shortcut_profile
+                                                            .clone();
+                                                        match export_shortcut_profile_to_path(
+                                                            &prof, &out,
+                                                        ) {
+                                                            Ok(()) => {
+                                                                this.banner_message = Some((
+                                                                    false,
+                                                                    format!(
+                                                                        "Exported .apkeys to {}",
+                                                                        out.display()
+                                                                    ),
+                                                                ));
+                                                            }
+                                                            Err(e) => {
+                                                                this.banner_message = Some((
+                                                                    true,
+                                                                    format!("Export failed: {e}"),
+                                                                ));
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Export .apkeys"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("sc-import-apkeys")
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        |_this, _, window, cx| {
+                                                            let rx = cx.prompt_for_paths(
+                                                                PathPromptOptions {
+                                                                    files: true,
+                                                                    directories: false,
+                                                                    multiple: false,
+                                                                    prompt: Some(
+                                                                        "Import .apkeys Shortcut Profile"
+                                                                            .into(),
+                                                                    ),
+                                                                },
+                                                            );
+                                                            cx.spawn_in(window, async move |this, cx| {
+                                                                if let Ok(Ok(Some(paths))) = rx.await
+                                                                    && let Some(p) =
+                                                                        paths.into_iter().next()
+                                                                {
+                                                                    let _ = this.update_in(
+                                                                        cx,
+                                                                        |win, _, cx| {
+                                                                            match import_shortcut_profile_from_path(&p) {
+                                                                                Ok((prof, dropped)) => {
+                                                                                    save_shortcut_profile(&prof);
+                                                                                    let name = prof.name.clone();
+                                                                                    win.app.update(cx, |a, cx| {
+                                                                                        a.shortcut_profile = prof;
+                                                                                        cx.notify();
+                                                                                    });
+                                                                                    win.banner_message = Some((
+                                                                                        false,
+                                                                                        if dropped > 0 {
+                                                                                            format!("Imported '{name}' ({dropped} reserved/duplicate chord(s) skipped)")
+                                                                                        } else {
+                                                                                            format!("Imported shortcut profile '{name}'")
+                                                                                        },
+                                                                                    ));
+                                                                                }
+                                                                                Err(e) => {
+                                                                                    win.banner_message = Some((
+                                                                                        true,
+                                                                                        format!("Import failed: {e}"),
+                                                                                    ));
+                                                                                }
+                                                                            }
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                }
+                                                            })
+                                                            .detach();
+                                                        },
+                                                    ))
+                                                    .child("Import .apkeys…"),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
             .child(self.render_input(
                 SettingsInputId::ShortcutSearch,
                 &self.shortcut_search_buf,

@@ -2,6 +2,7 @@ mod app;
 mod decoder;
 mod edits;
 mod export;
+mod face_models;
 mod faces;
 mod ingest;
 mod macos_edr;

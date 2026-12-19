@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum UploadProtocol {
@@ -239,24 +240,125 @@ fn build_curl_auth_config(dest: &UploadDestination) -> Option<String> {
     Some(format!("user = \"{escaped}\"\n"))
 }
 
-fn run_curl_command(mut cmd: Command, stdin_config: Option<String>) -> Result<std::process::Output> {
-    if let Some(cfg) = stdin_config {
-        use std::io::Write;
-        use std::process::Stdio;
-        cmd.arg("--config").arg("-");
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| "failed to invoke `curl`")?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(cfg.as_bytes());
-        }
-        child.wait_with_output().with_context(|| "wait for `curl`")
-    } else {
-        cmd.output().with_context(|| "failed to invoke `curl`")
+fn run_curl_command_cancellable(
+    mut cmd: Command,
+    stdin_config: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("Upload cancelled"));
     }
+    if stdin_config.is_some() {
+        cmd.arg("--config").arg("-");
+    }
+    let mut child = cmd
+        .stdin(if stdin_config.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| "failed to invoke `curl`")?;
+    if let Some(cfg) = stdin_config
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(cfg.as_bytes());
+    }
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("Upload cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child.wait_with_output().with_context(|| "wait for `curl`");
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(err) => return Err(err).with_context(|| "poll `curl`"),
+        }
+    }
+}
+
+fn run_curl_command(cmd: Command, stdin_config: Option<String>) -> Result<std::process::Output> {
+    let never = AtomicBool::new(false);
+    run_curl_command_cancellable(cmd, stdin_config, &never)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteUploadPlan {
+    pub upload_url: String,
+    pub final_url: String,
+    pub post_quotes: Vec<String>,
+}
+
+/// Build an atomic remote upload plan: uploads to a hidden `.apa_tmp_*` filename first and then
+/// issues a post-transfer atomic rename (`RNFR`/`RNTO` on FTP/FTPS, `rename` on SFTP) so wire
+/// agency hotfolders never ingest half-uploaded files.
+pub fn build_remote_upload_plan(
+    file_name: &str,
+    dest: &UploadDestination,
+    tmp_token: u32,
+) -> Result<RemoteUploadPlan> {
+    let target = dest.target.trim();
+    if target.is_empty() {
+        return Err(anyhow!("Upload destination target is empty"));
+    }
+    let explicit_ftps = dest.protocol == UploadProtocol::Ftps
+        && !target.to_ascii_lowercase().starts_with("ftps://");
+    let clean_target = target
+        .trim_start_matches("ftp://")
+        .trim_start_matches("ftps://")
+        .trim_start_matches("sftp://")
+        .trim_end_matches('/');
+    let scheme = if explicit_ftps {
+        "ftp"
+    } else {
+        dest.protocol.scheme()
+    };
+
+    let tmp_name = format!(".apa_tmp_{tmp_token}_{file_name}");
+    let encoded_tmp = percent_encode_path_segment(&tmp_name);
+    let encoded_final = percent_encode_path_segment(file_name);
+    let upload_url = format!("{scheme}://{clean_target}/{encoded_tmp}");
+    let final_url = format!("{scheme}://{clean_target}/{encoded_final}");
+
+    // Extract remote directory path after host[:port] for SFTP `rename` commands
+    let remote_dir = clean_target
+        .split_once('/')
+        .map(|(_, path)| format!("/{}", path.trim_matches('/')))
+        .unwrap_or_default();
+
+    let post_quotes = match dest.protocol {
+        UploadProtocol::Ftp | UploadProtocol::Ftps => vec![
+            format!("-RNFR {tmp_name}"),
+            format!("-RNTO {file_name}"),
+        ],
+        UploadProtocol::Sftp => {
+            let src_remote = if remote_dir.is_empty() {
+                tmp_name.clone()
+            } else {
+                format!("{remote_dir}/{tmp_name}")
+            };
+            let dst_remote = if remote_dir.is_empty() {
+                file_name.to_string()
+            } else {
+                format!("{remote_dir}/{file_name}")
+            };
+            vec![format!("-rename \"{src_remote}\" \"{dst_remote}\"")]
+        }
+        UploadProtocol::LocalFolder => Vec::new(),
+    };
+
+    Ok(RemoteUploadPlan {
+        upload_url,
+        final_url,
+        post_quotes,
+    })
 }
 
 /// Verify that an upload destination is reachable and writable without transferring a real photo.
@@ -326,7 +428,22 @@ pub fn test_upload_destination(dest: &UploadDestination) -> Result<String> {
 }
 
 /// Upload a prepared local file to the configured destination.
+#[allow(dead_code)]
 pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) -> Result<String> {
+    let never = AtomicBool::new(false);
+    upload_file_to_destination_cancellable(file_path, dest, &never)
+}
+
+/// Upload a prepared local file with cooperative cancellation, transfer timeout, and atomic
+/// temp-name + rename delivery on both Local and FTP/FTPS/SFTP destinations.
+pub fn upload_file_to_destination_cancellable(
+    file_path: &Path,
+    dest: &UploadDestination,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("Upload cancelled"));
+    }
     if !file_path.is_file() {
         return Err(anyhow!("Source file does not exist: {}", file_path.display()));
     }
@@ -351,31 +468,23 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
                 ".{file_name}.apa_upload_{}",
                 std::process::id()
             ));
-            std::fs::copy(file_path, &tmp_path).with_context(|| {
-                format!("copy {} -> {}", file_path.display(), tmp_path.display())
-            })?;
+            if let Err(err) = std::fs::copy(file_path, &tmp_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err).with_context(|| {
+                    format!("copy {} -> {}", file_path.display(), tmp_path.display())
+                });
+            }
+            if cancel.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(anyhow!("Upload cancelled"));
+            }
             std::fs::rename(&tmp_path, &out_path).with_context(|| {
                 format!("finalize {} -> {}", tmp_path.display(), out_path.display())
             })?;
             Ok(out_path.display().to_string())
         }
         UploadProtocol::Ftp | UploadProtocol::Ftps | UploadProtocol::Sftp => {
-            let explicit_ftps = dest.protocol == UploadProtocol::Ftps
-                && !target.to_ascii_lowercase().starts_with("ftps://");
-            let clean_target = target
-                .trim_start_matches("ftp://")
-                .trim_start_matches("ftps://")
-                .trim_start_matches("sftp://")
-                .trim_end_matches('/');
-            // Standard wire-agency FTPS uses explicit TLS (`ftp://` + `--ssl-reqd` on port 21),
-            // while `ftps://` prefix forces implicit TLS (port 990).
-            let scheme = if explicit_ftps {
-                "ftp"
-            } else {
-                dest.protocol.scheme()
-            };
-            let encoded_name = percent_encode_path_segment(file_name);
-            let url = format!("{scheme}://{clean_target}/{encoded_name}");
+            let plan = build_remote_upload_plan(file_name, dest, std::process::id())?;
 
             let mut cmd = Command::new("curl");
             cmd.arg("--silent")
@@ -383,6 +492,8 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
                 .arg("--fail")
                 .arg("--connect-timeout")
                 .arg("20")
+                .arg("--max-time")
+                .arg("300")
                 .arg("--ftp-create-dirs")
                 .arg("-T")
                 .arg(file_path);
@@ -390,12 +501,15 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
             if dest.protocol == UploadProtocol::Ftps {
                 cmd.arg("--ssl-reqd");
             }
+            for q in &plan.post_quotes {
+                cmd.arg("-Q").arg(q);
+            }
 
             // Pass credentials via stdin `--config -` instead of `-u user:pass` argv so passwords never leak in `ps`
             let stdin_config = build_curl_auth_config(dest);
-            cmd.arg(&url);
+            cmd.arg(&plan.upload_url);
 
-            let output = run_curl_command(cmd, stdin_config)?;
+            let output = run_curl_command_cancellable(cmd, stdin_config, cancel)?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 return Err(anyhow!(
@@ -408,7 +522,7 @@ pub fn upload_file_to_destination(file_path: &Path, dest: &UploadDestination) ->
                     }
                 ));
             }
-            Ok(url)
+            Ok(plan.final_url)
         }
     }
 }
@@ -486,6 +600,79 @@ mod tests {
             Some("Agency Hotfolder")
         );
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remote_upload_plan_uses_atomic_temp_name_and_post_rename() {
+        let ftps = UploadDestination {
+            name: "Wire FTPS".to_string(),
+            protocol: UploadProtocol::Ftps,
+            target: "ftp.agency.example/incoming/sports/".to_string(),
+            username: "photog".to_string(),
+            password: "secret".to_string(),
+            export_before_upload: true,
+        };
+        let plan = build_remote_upload_plan("TRA001.jpg", &ftps, 4242).unwrap();
+        assert_eq!(
+            plan.upload_url,
+            "ftp://ftp.agency.example/incoming/sports/.apa_tmp_4242_TRA001.jpg"
+        );
+        assert_eq!(
+            plan.final_url,
+            "ftp://ftp.agency.example/incoming/sports/TRA001.jpg"
+        );
+        assert_eq!(
+            plan.post_quotes,
+            vec![
+                "-RNFR .apa_tmp_4242_TRA001.jpg".to_string(),
+                "-RNTO TRA001.jpg".to_string()
+            ]
+        );
+
+        let sftp = UploadDestination {
+            name: "Desk SFTP".to_string(),
+            protocol: UploadProtocol::Sftp,
+            target: "sftp://desk.example/uploads".to_string(),
+            username: "photog".to_string(),
+            password: String::new(),
+            export_before_upload: false,
+        };
+        let splan = build_remote_upload_plan("TRA001.jpg", &sftp, 99).unwrap();
+        assert_eq!(
+            splan.upload_url,
+            "sftp://desk.example/uploads/.apa_tmp_99_TRA001.jpg"
+        );
+        assert_eq!(
+            splan.post_quotes,
+            vec!["-rename \"/uploads/.apa_tmp_99_TRA001.jpg\" \"/uploads/TRA001.jpg\"".to_string()]
+        );
+    }
+
+    #[test]
+    fn local_upload_respects_cancellation() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_upload_cancel_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("a.jpg");
+        std::fs::write(&src, b"bytes").unwrap();
+        let dest = UploadDestination {
+            name: "Local".to_string(),
+            protocol: UploadProtocol::LocalFolder,
+            target: base.join("out").to_string_lossy().to_string(),
+            username: String::new(),
+            password: String::new(),
+            export_before_upload: false,
+        };
+        let cancel = AtomicBool::new(true);
+        let res = upload_file_to_destination_cancellable(&src, &dest, &cancel);
+        assert!(res.is_err());
+        assert!(!base.join("out").join("a.jpg").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

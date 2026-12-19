@@ -10,7 +10,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ExportFormat {
@@ -222,6 +222,70 @@ pub fn resolve_export_filename(
     };
     let stem = sanitize_filename_stem(&raw_stem);
     format!("{stem}.{}", preset.format.extension())
+}
+
+/// Export every named `EditVersion` snapshot on `settings` (or the current state if `versions` is
+/// empty) into `out_dir`, naming each file `{base_stem}_{version_slug}.{ext}`.
+pub fn export_all_named_versions(
+    decoder: &dyn PhotoDecoder,
+    src_path: &Path,
+    out_dir: &Path,
+    settings: &EditSettings,
+    meta: &PhotoMetadata,
+    tech: &TechnicalMeta,
+    custom_vars: &BTreeMap<String, String>,
+    sequence_index: usize,
+    preset: &ExportPreset,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(out_dir)?;
+    let base_name = resolve_export_filename(preset, src_path, meta, tech, custom_vars, sequence_index);
+    let base_stem = Path::new(&base_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("photo");
+    let ext = preset.format.extension();
+
+    if settings.versions.is_empty() {
+        let out_path = out_dir.join(&base_name);
+        export_single_photo(
+            decoder,
+            src_path,
+            &out_path,
+            settings,
+            meta,
+            tech,
+            custom_vars,
+            sequence_index,
+            preset,
+        )?;
+        return Ok(vec![out_path]);
+    }
+
+    let mut exported = Vec::with_capacity(settings.versions.len());
+    for (idx, ver) in settings.versions.iter().enumerate() {
+        let ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
+            .unwrap_or_else(|_| settings.clone());
+        let slug = sanitize_filename_stem(ver.name.trim());
+        let suffix = if slug.is_empty() {
+            format!("v{}", idx + 1)
+        } else {
+            slug
+        };
+        let out_path = out_dir.join(format!("{base_stem}_{suffix}.{ext}"));
+        export_single_photo(
+            decoder,
+            src_path,
+            &out_path,
+            &ver_settings,
+            meta,
+            tech,
+            custom_vars,
+            sequence_index,
+            preset,
+        )?;
+        exported.push(out_path);
+    }
+    Ok(exported)
 }
 
 /// Render, resize, watermark, encode, and embed IPTC/XMP metadata for a single photo export job.
@@ -1205,6 +1269,67 @@ mod tests {
         assert!(html_text.contains("data:image/jpeg;base64,"));
         assert!(html_text.contains("&lt;verified&gt;"));
         assert!(html_text.contains("★★★★"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn export_all_named_versions_writes_one_file_per_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_export_versions_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("portrait.png");
+        RgbImage::from_pixel(32, 32, image::Rgb([110, 120, 130]))
+            .save(&src)
+            .unwrap();
+
+        let mut edits = EditSettings::default();
+        edits.exposure = 0.25;
+        edits.save_named_version("Color Print".to_string());
+        edits.black_and_white = true;
+        edits.save_named_version("BW Wire".to_string());
+
+        let out_dir = tmp.join("out");
+        let decoder = RawlerDecoder::new();
+        let preset = ExportPreset {
+            format: ExportFormat::Jpeg,
+            filename_pattern: "{filenameNoExt}".to_string(),
+            ..ExportPreset::default()
+        };
+        let files = export_all_named_versions(
+            &decoder,
+            &src,
+            &out_dir,
+            &edits,
+            &PhotoMetadata::default(),
+            &TechnicalMeta::default(),
+            &BTreeMap::new(),
+            1,
+            &preset,
+        )
+        .unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files[0].is_file());
+        assert!(files[1].is_file());
+        assert!(
+            files[0]
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("Color_Print")
+        );
+        assert!(
+            files[1]
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("BW_Wire")
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

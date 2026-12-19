@@ -5,7 +5,9 @@ use crate::templates::{MetadataTemplate, VariableContext, resolve_variables};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum IngestMode {
@@ -41,6 +43,10 @@ pub struct IngestConfig {
     pub verify_checksum: bool,
     pub mode: IngestMode,
     pub template_name: Option<String>,
+    /// Automatically run face detection on the destination folder after a non-cancelled ingest.
+    pub scan_faces_after_import: bool,
+    /// Automatically queue newly ingested photos into background Auto Draft after import.
+    pub auto_draft_after_import: bool,
 }
 
 impl Default for IngestConfig {
@@ -60,6 +66,8 @@ impl Default for IngestConfig {
             verify_checksum: true,
             mode: IngestMode::Copy,
             template_name: None,
+            scan_faces_after_import: false,
+            auto_draft_after_import: false,
         }
     }
 }
@@ -75,8 +83,35 @@ pub struct IngestSummary {
     pub ingested: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub cancelled: bool,
     pub dest_dir: PathBuf,
+    pub ingested_paths: Vec<PathBuf>,
     pub errors: Vec<String>,
+}
+
+/// Discover existing subdirectories under `dest_root` matching a date prefix (e.g. `2026-12-19`)
+/// so photographers can reuse an existing same-day assignment folder during ingest.
+pub fn find_matching_date_folders(dest_root: &Path, date_prefix: &str) -> Vec<PathBuf> {
+    let prefix = date_prefix.trim();
+    if prefix.is_empty() || !dest_root.is_dir() {
+        return Vec::new();
+    }
+    let Ok(rd) = std::fs::read_dir(dest_root) else {
+        return Vec::new();
+    };
+    let mut matches: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|name| name.starts_with(prefix))
+                    .unwrap_or(false)
+        })
+        .collect();
+    matches.sort();
+    matches
 }
 
 /// Recursively (or flatly) scan a source folder / memory card (e.g. `DCIM/100CANON`) for supported photos.
@@ -237,11 +272,24 @@ pub fn resolve_ingest_filename(
 }
 
 /// Execute ingest of a batch of photos from `config.source_dir` into the resolved destination folder.
+#[allow(dead_code)]
 pub fn run_ingest_batch(
     config: &IngestConfig,
     sources: &[PathBuf],
     template: Option<&MetadataTemplate>,
     custom_vars: &BTreeMap<String, String>,
+) -> Result<IngestSummary> {
+    let never_cancel = AtomicBool::new(false);
+    run_ingest_batch_cancellable(config, sources, template, custom_vars, &never_cancel)
+}
+
+/// Execute ingest with cooperative cancellation between files.
+pub fn run_ingest_batch_cancellable(
+    config: &IngestConfig,
+    sources: &[PathBuf],
+    template: Option<&MetadataTemplate>,
+    custom_vars: &BTreeMap<String, String>,
+    cancel: &AtomicBool,
 ) -> Result<IngestSummary> {
     if config.dest_root.as_os_str().is_empty() {
         return Err(anyhow!("Destination folder is empty"));
@@ -260,6 +308,10 @@ pub fn run_ingest_batch(
     let mut first_real_dest: Option<PathBuf> = None;
 
     for src in sources {
+        if cancel.load(Ordering::Relaxed) {
+            summary.cancelled = true;
+            break;
+        }
         let key = (
             src.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
             src.file_stem()
@@ -279,6 +331,7 @@ pub fn run_ingest_batch(
                 {
                     first_real_dest = Some(parent.to_path_buf());
                 }
+                summary.ingested_paths.push(p);
                 summary.ingested += 1;
             }
             Ok(IngestFileOutcome::SkippedDuplicate(_)) => summary.skipped += 1,
@@ -340,13 +393,22 @@ fn ingest_single_file(
 
     let mut target_path = dest_dir.join(&target_name);
     if target_path.exists() {
-        if config.skip_duplicates {
+        // Only skip as duplicate when either:
+        // 1. On-disk file size + quick content checksum match directly, OR
+        // 2. The destination folder's ingest fingerprint matches the source's pre-template
+        //    size + quick content checksum (covers JPEG/PNG/TIFF/WebP whose embedded XMP grew
+        //    when a Metadata Template was stamped during a prior ingest).
+        // Never skip a different photo that merely shares a camera filename!
+        if config.skip_duplicates
+            && (files_match_quick_content(src, &target_path)
+                || matches_ingested_source_fingerprint(&dest_dir, &target_name, src))
+        {
             return Ok(IngestFileOutcome::SkippedDuplicate(target_path));
         }
         target_path = uniquify_path(&target_path);
     }
 
-    // Copy or move primary file with optional SHA-256 verification before releasing source
+    // Copy or move primary file via sibling staging + atomic rename, with optional SHA-256 verification
     let src_hash = if config.verify_checksum {
         Some(sha256_file(src).with_context(|| format!("checksum source {}", src.display()))?)
     } else {
@@ -355,43 +417,17 @@ fn ingest_single_file(
 
     match config.mode {
         IngestMode::Copy => {
-            std::fs::copy(src, &target_path).with_context(|| {
-                format!("copy {} -> {}", src.display(), target_path.display())
-            })?;
-            if let Some(expected) = src_hash {
-                let actual = sha256_file(&target_path)
-                    .with_context(|| format!("checksum copy {}", target_path.display()))?;
-                if actual != expected {
-                    let _ = std::fs::remove_file(&target_path);
-                    return Err(anyhow!(
-                        "SHA-256 verification failed for {}",
-                        target_path.display()
-                    ));
-                }
-            }
+            staged_copy_and_verify(src, &target_path, src_hash)?;
         }
         IngestMode::Move => {
             if std::fs::rename(src, &target_path).is_err() {
-                std::fs::copy(src, &target_path).with_context(|| {
-                    format!("cross-device copy {} -> {}", src.display(), target_path.display())
-                })?;
-                if let Some(expected) = src_hash {
-                    let actual = sha256_file(&target_path)
-                        .with_context(|| format!("checksum moved copy {}", target_path.display()))?;
-                    if actual != expected {
-                        let _ = std::fs::remove_file(&target_path);
-                        return Err(anyhow!(
-                            "SHA-256 verification failed for {}; source preserved",
-                            target_path.display()
-                        ));
-                    }
-                }
+                staged_copy_and_verify(src, &target_path, src_hash)?;
                 let _ = std::fs::remove_file(src);
             }
         }
     }
 
-    // Optional dual-destination verified backup copy
+    // Optional dual-destination verified backup copy (also staged + atomically promoted)
     if let Some(ref backup_root) = config.backup_root
         && !backup_root.as_os_str().is_empty()
     {
@@ -401,25 +437,16 @@ fn ingest_single_file(
         let backup_dir = backup_root.join(rel_sub);
         std::fs::create_dir_all(&backup_dir)
             .with_context(|| format!("create backup folder {}", backup_dir.display()))?;
-        let backup_file = backup_dir.join(
+        let mut backup_file = backup_dir.join(
             target_path
                 .file_name()
                 .unwrap_or_else(|| std::ffi::OsStr::new(&target_name)),
         );
-        std::fs::copy(&target_path, &backup_file).with_context(|| {
-            format!("backup copy {} -> {}", target_path.display(), backup_file.display())
-        })?;
-        if let Some(expected) = src_hash {
-            let b_hash = sha256_file(&backup_file)
-                .with_context(|| format!("checksum backup {}", backup_file.display()))?;
-            if b_hash != expected {
-                let _ = std::fs::remove_file(&backup_file);
-                return Err(anyhow!(
-                    "SHA-256 verification failed for backup {}",
-                    backup_file.display()
-                ));
-            }
+        if backup_file.exists() && !files_match_quick_content(&target_path, &backup_file) {
+            backup_file = uniquify_path(&backup_file);
         }
+        staged_copy_and_verify(&target_path, &backup_file, src_hash)
+            .with_context(|| format!("backup copy -> {}", backup_file.display()))?;
     }
 
     // Sync matching .xmp, .ext.xmp, and .edits.json sidecars if present next to source
@@ -467,9 +494,150 @@ fn ingest_single_file(
         b.metadata.has_saved_metadata = true;
         write_metadata(&target_path, &b.metadata, b.edits.as_ref())
             .with_context(|| format!("apply template to {}", target_path.display()))?;
+        // Record pre-template source fingerprint so re-ingesting the same card skips duplicates
+        // even though the embedded XMP changed the destination file's byte length.
+        if let Some(final_name) = target_path.file_name().and_then(|s| s.to_str()) {
+            record_ingested_source_fingerprint(&dest_dir, final_name, src);
+        }
     }
 
     Ok(IngestFileOutcome::Ingested(target_path))
+}
+
+/// Stage a copy beside `target`, optionally verify SHA-256 on the staged bytes, then atomically
+/// promote via `rename` so cancellation or checksum mismatch never leaves partial files or
+/// clobbers an existing destination.
+fn staged_copy_and_verify(
+    src: &Path,
+    target: &Path,
+    expected_hash: Option<[u8; 32]>,
+) -> Result<()> {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let fname = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("photo");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staged = parent.join(format!(".{fname}.apa_ingest_{}_{nanos}.tmp", std::process::id()));
+
+    if let Err(err) = std::fs::copy(src, &staged) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(err).with_context(|| format!("stage copy {} -> {}", src.display(), staged.display()));
+    }
+    if let Some(expected) = expected_hash {
+        let actual = match sha256_file(&staged) {
+            Ok(h) => h,
+            Err(err) => {
+                let _ = std::fs::remove_file(&staged);
+                return Err(err).with_context(|| format!("checksum staged {}", staged.display()));
+            }
+        };
+        if actual != expected {
+            let _ = std::fs::remove_file(&staged);
+            return Err(anyhow!(
+                "SHA-256 verification failed for {}",
+                target.display()
+            ));
+        }
+    }
+    if let Err(err) = std::fs::rename(&staged, target) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(err).with_context(|| format!("promote {} -> {}", staged.display(), target.display()));
+    }
+    Ok(())
+}
+
+/// Fast content-aware duplicate check: requires matching file size AND matching quick content
+/// fingerprint (first 64 KiB + last 64 KiB for large files, or full bytes for <=128 KiB files).
+pub fn files_match_quick_content(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return false;
+    }
+    let len = ma.len();
+    match (quick_content_fingerprint(a, len), quick_content_fingerprint(b, len)) {
+        (Ok(fa), Ok(fb)) => fa == fb,
+        _ => false,
+    }
+}
+
+fn quick_content_fingerprint(path: &Path, len: u64) -> Result<[u8; 32]> {
+    const WINDOW: usize = 64 * 1024;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    h.update(&len.to_le_bytes());
+    if len <= (WINDOW * 2) as u64 {
+        let mut buf = Vec::with_capacity(len as usize);
+        f.read_to_end(&mut buf)?;
+        h.update(&buf);
+    } else {
+        let mut buf = vec![0u8; WINDOW];
+        f.read_exact(&mut buf)?;
+        h.update(&buf);
+        f.seek(SeekFrom::End(-(WINDOW as i64)))?;
+        f.read_exact(&mut buf)?;
+        h.update(&buf);
+    }
+    Ok(h.finalize())
+}
+
+const INGEST_FINGERPRINTS_FILE: &str = ".apa_ingest_fingerprints.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct SourceFingerprint {
+    len: u64,
+    quick_hash_hex: String,
+}
+
+fn compute_source_fingerprint(path: &Path) -> Option<SourceFingerprint> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = meta.len();
+    let digest = quick_content_fingerprint(path, len).ok()?;
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    Some(SourceFingerprint {
+        len,
+        quick_hash_hex: hex,
+    })
+}
+
+fn matches_ingested_source_fingerprint(dest_dir: &Path, target_name: &str, src: &Path) -> bool {
+    let manifest_path = dest_dir.join(INGEST_FINGERPRINTS_FILE);
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    let Ok(map) = serde_json::from_str::<BTreeMap<String, SourceFingerprint>>(&raw) else {
+        return false;
+    };
+    let Some(expected) = map.get(target_name) else {
+        return false;
+    };
+    compute_source_fingerprint(src).as_ref() == Some(expected)
+}
+
+fn record_ingested_source_fingerprint(dest_dir: &Path, target_name: &str, src: &Path) {
+    let Some(fp) = compute_source_fingerprint(src) else {
+        return;
+    };
+    let manifest_path = dest_dir.join(INGEST_FINGERPRINTS_FILE);
+    let mut map: BTreeMap<String, SourceFingerprint> = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    map.insert(target_name.to_string(), fp);
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let _ = crate::metadata::jpeg::atomic_write(&manifest_path, json.as_bytes());
+    }
 }
 
 fn uniquify_path(path: &Path) -> PathBuf {
@@ -675,6 +843,7 @@ mod tests {
             verify_checksum: true,
             mode: IngestMode::Copy,
             template_name: Some("Press / News Desk".to_string()),
+            ..IngestConfig::default()
         };
 
         let tpl = default_templates().into_iter().next().unwrap();
@@ -736,6 +905,7 @@ mod tests {
             verify_checksum: true,
             mode: IngestMode::Copy,
             template_name: None,
+            ..IngestConfig::default()
         };
         let summary = run_ingest_batch(&cfg, &[src_file.clone()], None, &BTreeMap::new()).unwrap();
         assert_eq!(summary.ingested, 1);
@@ -752,6 +922,63 @@ mod tests {
             sha256_file(&src_file).unwrap(),
             sha256_file(&backup_out).unwrap()
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ingest_duplicate_check_never_skips_different_photo_with_same_filename() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_ingest_collision_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let card_a = base.join("CardA");
+        let card_b = base.join("CardB");
+        let dest = base.join("Dest");
+        std::fs::create_dir_all(&card_a).unwrap();
+        std::fs::create_dir_all(&card_b).unwrap();
+
+        let img_a = image::RgbImage::from_pixel(12, 12, image::Rgb([220, 40, 40]));
+        let img_b = image::RgbImage::from_pixel(12, 12, image::Rgb([40, 40, 220]));
+        let file_a = card_a.join("IMG_0001.png");
+        let file_b = card_b.join("IMG_0001.png");
+        img_a.save(&file_a).unwrap();
+        img_b.save(&file_b).unwrap();
+
+        let cfg = IngestConfig {
+            source_dir: card_a.clone(),
+            dest_root: dest.clone(),
+            subfolder_pattern: "2026-12-19_Match".to_string(),
+            rename_pattern: String::new(),
+            skip_duplicates: true,
+            verify_checksum: true,
+            ..IngestConfig::default()
+        };
+
+        // 1. Ingest Card A
+        let s1 = run_ingest_batch(&cfg, &[file_a.clone()], None, &BTreeMap::new()).unwrap();
+        assert_eq!(s1.ingested, 1);
+        assert_eq!(s1.skipped, 0);
+
+        // 2. Re-ingest identical Card A file -> must skip as true duplicate
+        let s2 = run_ingest_batch(&cfg, &[file_a.clone()], None, &BTreeMap::new()).unwrap();
+        assert_eq!(s2.ingested, 0);
+        assert_eq!(s2.skipped, 1);
+
+        // 3. Ingest Card B file with SAME filename but DIFFERENT pixels -> must uniquify, NOT skip!
+        let s3 = run_ingest_batch(&cfg, &[file_b.clone()], None, &BTreeMap::new()).unwrap();
+        assert_eq!(s3.ingested, 1);
+        assert_eq!(s3.skipped, 0);
+        assert!(dest.join("2026-12-19_Match").join("IMG_0001.png").is_file());
+        assert!(dest.join("2026-12-19_Match").join("IMG_0001_2.png").is_file());
+
+        // 4. Same-date folder discovery finds the folder
+        let found = find_matching_date_folders(&dest, "2026-12-19");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0], dest.join("2026-12-19_Match"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

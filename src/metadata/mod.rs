@@ -18,7 +18,7 @@ pub use model::{
     LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta,
 };
 
-use crate::decoder::is_raw_path;
+use crate::decoder::{is_raw_path, is_view_only_path};
 use crate::edits::EditSettings;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Local};
@@ -212,6 +212,15 @@ fn write_metadata_unlocked(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
+    // Hard safety boundary: view-only PSD/PSB files are never written or mutated
+    if is_view_only_path(path) {
+        return Err(anyhow!(
+            "Read-only format ({}): metadata writes are disabled for PSD/PSB files",
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+        ));
+    }
     // Hard safety boundary: proprietary RAW files are NEVER rewritten directly
     if is_raw_path(path) {
         return write_sidecar_verified(path, meta, edits);
@@ -252,6 +261,88 @@ fn write_metadata_unlocked(
     }
 }
 
+/// Lightweight on-disk revision fingerprint for detecting external sidecar/source edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileRevision {
+    pub len: u64,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+/// Capture the current on-disk revision for a file, or `None` if it does not exist.
+pub fn file_revision(path: &Path) -> Option<FileRevision> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileRevision {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+/// Return whichever XMP sidecar file currently exists on disk for `photo_path`, if any.
+pub fn existing_sidecar_xmp_path(photo_path: &Path) -> Option<PathBuf> {
+    let standard = sidecar_xmp_path(photo_path);
+    if standard.is_file() {
+        return Some(standard);
+    }
+    let alt = alt_sidecar_xmp_path(photo_path);
+    if alt.is_file() {
+        return Some(alt);
+    }
+    None
+}
+
+/// Capture the on-disk revision of the active XMP sidecar for `photo_path`, if one exists.
+pub fn sidecar_xmp_revision(photo_path: &Path) -> Option<FileRevision> {
+    existing_sidecar_xmp_path(photo_path).and_then(|p| file_revision(&p))
+}
+
+/// Returns true if writing an empty/identity edit reset to `photo_path` would needlessly
+/// create a brand-new empty `.xmp` sidecar on disk.
+pub fn should_skip_empty_new_sidecar(
+    photo_path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> bool {
+    let uses_sidecar_only = is_raw_path(photo_path)
+        || !matches!(
+            photo_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp"
+        );
+    if !uses_sidecar_only {
+        return false;
+    }
+    if existing_sidecar_xmp_path(photo_path).is_some() {
+        return false;
+    }
+    let edits_empty = edits.map(|e| e.is_identity()).unwrap_or(true);
+    let meta_empty = !meta.has_descriptive_content()
+        && meta.rating == 0
+        && meta.color_label == ColorLabel::None
+        && !meta.rejected
+        && meta.gps_latitude.is_none()
+        && meta.gps_longitude.is_none()
+        && meta.gps_altitude.is_none();
+    edits_empty && meta_empty
+}
+
+/// Read an existing XMP sidecar strictly: returns `Ok(None)` only when the file does not exist,
+/// and returns `Err` (failing closed) if the file exists but cannot be read as UTF-8, so we never
+/// silently overwrite external Lightroom/ACR XMP data on transient I/O or permission errors.
+fn read_existing_sidecar_strict(sidecar: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(sidecar) {
+        Ok(content) => Ok(Some(content)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(anyhow!(
+            "refusing to overwrite unreadable existing XMP sidecar {}: {err}",
+            sidecar.display()
+        )),
+    }
+}
+
 fn sync_existing_sidecars(
     path: &Path,
     meta: &PhotoMetadata,
@@ -259,7 +350,7 @@ fn sync_existing_sidecars(
 ) -> Result<()> {
     for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
         if sc.exists() {
-            let existing = std::fs::read_to_string(&sc).ok();
+            let existing = read_existing_sidecar_strict(&sc)?;
             let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
             let parsed = xmp::parse_xmp(&xml);
             verify_written_metadata(meta, &parsed.metadata)
@@ -282,7 +373,7 @@ fn write_sidecar_verified(
     } else {
         standard
     };
-    let existing = std::fs::read_to_string(&sidecar).ok();
+    let existing = read_existing_sidecar_strict(&sidecar)?;
     let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
     let parsed = xmp::parse_xmp(&xml);
     verify_written_metadata(meta, &parsed.metadata)
@@ -707,6 +798,7 @@ mod tests {
                 w: 0.18,
                 h: 0.22,
                 style: crate::edits::RedactStyle::Blur,
+                ..crate::edits::RedactRegion::default()
             }],
             layers: vec![crate::edits::MaskLayer {
                 id: 1,
@@ -1359,6 +1451,72 @@ mod tests {
         assert!(xmp_sidecar.is_file());
         let bundle = read_metadata(&raw_path);
         verify_written_metadata(&meta, &bundle.metadata).expect("verify RAW sidecar read-back");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn fail_closed_on_unreadable_existing_xmp_sidecar() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_xmp_fail_closed_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let raw_path = tmp.join("IMG_0001.CR3");
+        std::fs::write(&raw_path, b"RAW-DUMMY").unwrap();
+
+        // Corrupt/non-UTF-8 existing XMP sidecar must fail closed instead of silently overwriting
+        let sidecar = tmp.join("IMG_0001.xmp");
+        let corrupt = vec![0xFFu8, 0xFE, 0x00, 0x80, b'X', b'M', b'P'];
+        std::fs::write(&sidecar, &corrupt).unwrap();
+
+        let meta = sample_journalist_meta();
+        let res = write_metadata(&raw_path, &meta, None);
+        assert!(
+            res.is_err(),
+            "write_metadata must fail closed on unreadable existing .xmp sidecar"
+        );
+        assert_eq!(
+            std::fs::read(&sidecar).unwrap(),
+            corrupt,
+            "existing unreadable .xmp sidecar must remain untouched"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn should_skip_empty_new_sidecar_only_when_no_sidecar_and_identity() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_empty_sc_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let raw_path = tmp.join("IMG_0002.NEF");
+        std::fs::write(&raw_path, b"RAW-DUMMY").unwrap();
+
+        let empty_meta = PhotoMetadata::default();
+        let id_edits = EditSettings::default();
+        assert!(should_skip_empty_new_sidecar(
+            &raw_path,
+            &empty_meta,
+            Some(&id_edits)
+        ));
+
+        // Once a sidecar already exists, reset should still update it
+        let sidecar = tmp.join("IMG_0002.xmp");
+        std::fs::write(&sidecar, "<x:xmpmeta/>").unwrap();
+        assert!(!should_skip_empty_new_sidecar(
+            &raw_path,
+            &empty_meta,
+            Some(&id_edits)
+        ));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

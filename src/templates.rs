@@ -1307,6 +1307,7 @@ pub struct WorkspaceSettings {
     pub face_similarity_threshold: f32,
     pub auto_match_known_people: bool,
     pub show_face_boxes_in_loupe: bool,
+    pub face_tiled_detection: bool,
     pub default_creator: String,
     pub default_copyright: String,
     pub default_credit: String,
@@ -1314,6 +1315,14 @@ pub struct WorkspaceSettings {
     pub default_rights_usage_terms: String,
     pub default_caption_writer: String,
     pub default_digital_source_type: DigitalSourceType,
+    // Persistent browser tab session
+    pub open_tabs: Vec<PathBuf>,
+    pub active_tab_index: usize,
+    // Configurable visible Metadata Inspector groups
+    pub show_inspector_editorial_extra: bool,
+    pub show_inspector_contact: bool,
+    pub show_inspector_loc_created: bool,
+    pub show_inspector_loc_shown: bool,
 }
 
 impl Default for WorkspaceSettings {
@@ -1339,6 +1348,7 @@ impl Default for WorkspaceSettings {
             face_similarity_threshold: 0.80,
             auto_match_known_people: true,
             show_face_boxes_in_loupe: false,
+            face_tiled_detection: false,
             default_creator: String::new(),
             default_copyright: String::new(),
             default_credit: String::new(),
@@ -1346,6 +1356,12 @@ impl Default for WorkspaceSettings {
             default_rights_usage_terms: String::new(),
             default_caption_writer: String::new(),
             default_digital_source_type: DigitalSourceType::DigitalCapture,
+            open_tabs: Vec::new(),
+            active_tab_index: 0,
+            show_inspector_editorial_extra: true,
+            show_inspector_contact: true,
+            show_inspector_loc_created: true,
+            show_inspector_loc_shown: true,
         }
     }
 }

@@ -906,6 +906,40 @@ impl Default for SelectiveEditMask {
     }
 }
 
+/// Display tone-mapping curve used when rendering SDR linear light into `[0, 1]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ToneMappingMode {
+    /// Clean shoulder soft-clip (exact identity when no tonal edits are active).
+    #[default]
+    Standard,
+    /// Filmic AgX display transform with smooth chromatic highlight desaturation.
+    AgX,
+}
+
+impl ToneMappingMode {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::AgX => "agx",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "agx" | "filmic" => Self::AgX,
+            _ => Self::Standard,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::AgX => "AgX",
+        }
+    }
+}
+
 /// Non-destructive editing parameters for a photo (no gen-AI).
 /// Persisted in the photo's XMP (`apa:` + Adobe Camera Raw `crs:` namespaces).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -918,6 +952,10 @@ pub struct EditSettings {
     pub shadows: f32,
     pub whites: f32,
     pub blacks: f32,
+    /// Color-preserving highlight reconstruction (`0.0..=100.0`).
+    pub highlight_recovery: f32,
+    /// SDR display tone-mapping operator (`Standard` or `AgX`).
+    pub tone_mapping: ToneMappingMode,
 
     // Color
     pub temperature: f32,
@@ -937,10 +975,14 @@ pub struct EditSettings {
     pub split_highlight_sat: f32,
     pub split_balance: f32,
 
-    // Detail
+    // Detail & Classic Noise Reduction
     pub sharpness: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    /// Edge-preserving luminance noise reduction (`0.0..=100.0`).
+    pub luma_noise_reduction: f32,
+    /// YCbCr chroma-only color noise reduction (`0.0..=100.0`).
+    pub chroma_noise_reduction: f32,
 
     // Film Emulation & Optical Effects
     pub vignette_amount: f32,
@@ -988,6 +1030,8 @@ impl Default for EditSettings {
             shadows: 0.0,
             whites: 0.0,
             blacks: 0.0,
+            highlight_recovery: 0.0,
+            tone_mapping: ToneMappingMode::Standard,
             temperature: 0.0,
             tint: 0.0,
             saturation: 0.0,
@@ -1003,6 +1047,8 @@ impl Default for EditSettings {
             sharpness: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
+            luma_noise_reduction: 0.0,
+            chroma_noise_reduction: 0.0,
             vignette_amount: 0.0,
             vignette_midpoint: 50.0,
             vignette_feather: 50.0,
@@ -1048,6 +1094,8 @@ impl EditSettings {
             || self.shadows.abs() > 1e-4
             || self.whites.abs() > 1e-4
             || self.blacks.abs() > 1e-4
+            || self.highlight_recovery.abs() > 1e-4
+            || self.tone_mapping != ToneMappingMode::Standard
             || self.temperature.abs() > 1e-4
             || self.tint.abs() > 1e-4
             || self.saturation.abs() > 1e-4
@@ -1143,6 +1191,8 @@ impl EditSettings {
             self.shadows = source.shadows;
             self.whites = source.whites;
             self.blacks = source.blacks;
+            self.highlight_recovery = source.highlight_recovery;
+            self.tone_mapping = source.tone_mapping;
             self.hdr_enabled = source.hdr_enabled;
             self.hdr_headroom_stops = source.hdr_headroom_stops;
         }
@@ -1172,6 +1222,8 @@ impl EditSettings {
             self.sharpness = source.sharpness;
             self.clarity = source.clarity;
             self.dehaze = source.dehaze;
+            self.luma_noise_reduction = source.luma_noise_reduction;
+            self.chroma_noise_reduction = source.chroma_noise_reduction;
         }
         if mask.film {
             self.vignette_amount = source.vignette_amount;
@@ -2959,6 +3011,22 @@ impl LinearImage {
         let params = PrecomputedParams::from_settings(settings);
         let w = self.width as usize;
         let h = self.height as usize;
+
+        let mut bgra = crate::gpu_edits::render_base_bgra8_gpu(self, settings, &params)
+            .unwrap_or_else(|| self.render_base_bgra8_cpu(settings, &params));
+
+        apply_post_srgb_effects_bgra(&mut bgra, w, h, settings);
+
+        bgra
+    }
+
+    pub(crate) fn render_base_bgra8_cpu(
+        &self,
+        settings: &EditSettings,
+        params: &PrecomputedParams,
+    ) -> Vec<u8> {
+        let w = self.width as usize;
+        let h = self.height as usize;
         let pixel_count = w * h;
         let mut bgra = vec![0u8; pixel_count * 4];
         let has_vignette = settings.vignette_amount.abs() > 0.25;
@@ -2978,7 +3046,7 @@ impl LinearImage {
                     let s = x * 3;
                     let d = x * 4;
                     let (mut r, mut g, mut b) =
-                        process_pixel(src_row[s], src_row[s + 1], src_row[s + 2], &params);
+                        process_pixel(src_row[s], src_row[s + 1], src_row[s + 2], params);
                     if has_vignette {
                         let nx = x as f32 * inv_w * 2.0 - 1.0;
                         let dist = (nx * nx + ny2).sqrt() / std::f32::consts::SQRT_2;
@@ -3010,8 +3078,6 @@ impl LinearImage {
                     dst_row[d + 3] = 255;
                 }
             });
-
-        apply_post_srgb_effects_bgra(&mut bgra, w, h, settings);
 
         bgra
     }
@@ -3068,7 +3134,12 @@ fn finish_linear_to_bgra(
                 let s = x * 3;
                 let d = x * 4;
                 let (mut r, mut g, mut b) = (src_row[s], src_row[s + 1], src_row[s + 2]);
-                if r > 0.96 || g > 0.96 || b > 0.96 {
+                if params.tone_mapping == ToneMappingMode::AgX {
+                    let (ar, ag, ab) = agx_tonemap_linear(r, g, b);
+                    r = ar;
+                    g = ag;
+                    b = ab;
+                } else if r > 0.96 || g > 0.96 || b > 0.96 {
                     r = soft_clip(r);
                     g = soft_clip(g);
                     b = soft_clip(b);
@@ -3122,8 +3193,14 @@ fn eval_vignette(dist: f32, amount: f32, midpoint: f32, feather: f32) -> f32 {
     }
 }
 
-/// Apply multi-scale Clarity, 3×3 Sharpness, Halation, Bloom, and Film Grain on sRGB BGRA8.
+/// Apply classic Chroma/Luma NR, multi-scale Clarity, 3×3 Sharpness, Halation, Bloom, and Film Grain on sRGB BGRA8.
 fn apply_post_srgb_effects_bgra(bgra: &mut [u8], w: usize, h: usize, settings: &EditSettings) {
+    if settings.chroma_noise_reduction > 0.5 {
+        apply_chroma_noise_reduction_bgra(bgra, w, h, settings.chroma_noise_reduction);
+    }
+    if settings.luma_noise_reduction > 0.5 {
+        apply_luma_noise_reduction_bgra(bgra, w, h, settings.luma_noise_reduction);
+    }
     if settings.clarity.abs() > 0.5 {
         apply_multiscale_clarity_bgra(bgra, w, h, settings.clarity);
     }
@@ -3135,6 +3212,195 @@ fn apply_post_srgb_effects_bgra(bgra: &mut [u8], w: usize, h: usize, settings: &
     }
     if settings.grain_amount > 0.5 {
         apply_film_grain_bgra(bgra, w, h, settings.grain_amount, settings.grain_size);
+    }
+}
+
+/// Classic Chroma Noise Reduction: converts BGRA -> BT.709 YCbCr, runs a multi-pass separable
+/// blur exclusively on Cb/Cr chroma planes (leaving Y luminance sharpness 100% intact), then
+/// converts back to BGRA.
+fn apply_chroma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, strength: f32) {
+    if w < 3 || h < 3 || strength <= 0.5 {
+        return;
+    }
+    let s = (strength / 100.0).clamp(0.0, 1.0);
+    let n = w * h;
+    let mut y_plane = vec![0.0f32; n];
+    let mut cb_plane = vec![0.0f32; n];
+    let mut cr_plane = vec![0.0f32; n];
+
+    y_plane
+        .par_chunks_mut(w)
+        .zip(cb_plane.par_chunks_mut(w))
+        .zip(cr_plane.par_chunks_mut(w))
+        .zip(bgra.par_chunks(w * 4))
+        .for_each(|(((yr, cbr), crr), src)| {
+            for x in 0..w {
+                let o = x * 4;
+                let b = src[o] as f32;
+                let g = src[o + 1] as f32;
+                let r = src[o + 2] as f32;
+                let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                yr[x] = y;
+                cbr[x] = (b - y) * 0.5389;
+                crr[x] = (r - y) * 0.6350;
+            }
+        });
+
+    let res_scale = (w.min(h) as f32 / 1200.0).clamp(0.6, 2.5);
+    let radius = ((1.5 + s * 6.5) * res_scale).round() as usize;
+    let radius = radius.clamp(1, 14);
+    let mut cb_blur = cb_plane.clone();
+    let mut cr_blur = cr_plane.clone();
+    fast_box_blur_f32(&mut cb_blur, w, h, radius, 2);
+    fast_box_blur_f32(&mut cr_blur, w, h, radius, 2);
+
+    bgra.par_chunks_mut(w * 4)
+        .enumerate()
+        .for_each(|(row_y, dst)| {
+            let row_off = row_y * w;
+            for x in 0..w {
+                let idx = row_off + x;
+                let y = y_plane[idx];
+                let cb = cb_plane[idx] * (1.0 - s) + cb_blur[idx] * s;
+                let cr = cr_plane[idx] * (1.0 - s) + cr_blur[idx] * s;
+                let r = y + cr * 1.5748;
+                let g = y - cb * 0.1873 - cr * 0.4681;
+                let b = y + cb * 1.8556;
+                let o = x * 4;
+                dst[o] = b.round().clamp(0.0, 255.0) as u8;
+                dst[o + 1] = g.round().clamp(0.0, 255.0) as u8;
+                dst[o + 2] = r.round().clamp(0.0, 255.0) as u8;
+            }
+        });
+}
+
+/// Classic Edge-Preserving Luminance Noise Reduction: 5×5 bilateral filter on BT.709 Y luminance
+/// that smooths flat shadow/midtone grain while keeping crisp structural edges sharp.
+fn apply_luma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, strength: f32) {
+    if w < 5 || h < 5 || strength <= 0.5 {
+        return;
+    }
+    let s = (strength / 100.0).clamp(0.0, 1.0);
+    let n = w * h;
+    let mut y_plane = vec![0.0f32; n];
+    y_plane
+        .par_chunks_mut(w)
+        .zip(bgra.par_chunks(w * 4))
+        .for_each(|(yr, src)| {
+            for x in 0..w {
+                let o = x * 4;
+                yr[x] = 0.2126 * src[o + 2] as f32
+                    + 0.7152 * src[o + 1] as f32
+                    + 0.0722 * src[o] as f32;
+            }
+        });
+
+    // Range sigma scales from ~7 to ~32 gray levels so real edges (>40 delta) stay untouched
+    let sigma_r = 7.0 + s * 25.0;
+    let inv_2_sigma_r2 = 1.0 / (2.0 * sigma_r * sigma_r);
+    const SPATIAL: [[f32; 5]; 5] = [
+        [0.0625, 0.25, 0.375, 0.25, 0.0625],
+        [0.25, 0.6065, 0.7788, 0.6065, 0.25],
+        [0.375, 0.7788, 1.0, 0.7788, 0.375],
+        [0.25, 0.6065, 0.7788, 0.6065, 0.25],
+        [0.0625, 0.25, 0.375, 0.25, 0.0625],
+    ];
+
+    let mut y_clean = vec![0.0f32; n];
+    y_clean
+        .par_chunks_mut(w)
+        .enumerate()
+        .for_each(|(py, dst_row)| {
+            for px in 0..w {
+                let center = y_plane[py * w + px];
+                let mut sum = 0.0f32;
+                let mut wsum = 0.0f32;
+                for (ky, spatial_row) in SPATIAL.iter().enumerate() {
+                    let sy = (py as isize + ky as isize - 2).clamp(0, h as isize - 1) as usize;
+                    let row_off = sy * w;
+                    for (kx, &sw) in spatial_row.iter().enumerate() {
+                        let sx = (px as isize + kx as isize - 2).clamp(0, w as isize - 1) as usize;
+                        let v = y_plane[row_off + sx];
+                        let d = v - center;
+                        let rw = (-d * d * inv_2_sigma_r2).exp();
+                        let wt = sw * rw;
+                        sum += v * wt;
+                        wsum += wt;
+                    }
+                }
+                let filtered = if wsum > 1e-5 { sum / wsum } else { center };
+                dst_row[px] = center * (1.0 - s) + filtered * s;
+            }
+        });
+
+    bgra.par_chunks_mut(w * 4)
+        .enumerate()
+        .for_each(|(row_y, dst)| {
+            let row_off = row_y * w;
+            for x in 0..w {
+                let idx = row_off + x;
+                let delta = y_clean[idx] - y_plane[idx];
+                if delta.abs() < 1e-4 {
+                    continue;
+                }
+                let o = x * 4;
+                dst[o] = (dst[o] as f32 + delta).round().clamp(0.0, 255.0) as u8;
+                dst[o + 1] = (dst[o + 1] as f32 + delta).round().clamp(0.0, 255.0) as u8;
+                dst[o + 2] = (dst[o + 2] as f32 + delta).round().clamp(0.0, 255.0) as u8;
+            }
+        });
+}
+
+fn box_blur_horizontal_f32(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
+    if w == 0 || h == 0 || radius == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let r = radius.min(w.saturating_sub(1));
+    dst.par_chunks_mut(w)
+        .zip(src.par_chunks(w))
+        .for_each(|(d_row, s_row)| {
+            let mut sum = 0.0f32;
+            let init_end = (r + 1).min(w);
+            for &v in &s_row[..init_end] {
+                sum += v;
+            }
+            let mut cnt = init_end as f32;
+            for x in 0..w {
+                d_row[x] = sum / cnt;
+                let add_x = x + r + 1;
+                if add_x < w {
+                    sum += s_row[add_x];
+                    cnt += 1.0;
+                }
+                if x >= r {
+                    sum -= s_row[x - r];
+                    cnt -= 1.0;
+                }
+            }
+        });
+}
+
+fn fast_box_blur_f32(buf: &mut [f32], w: usize, h: usize, radius: usize, passes: usize) {
+    if w < 2 || h < 2 || radius == 0 {
+        return;
+    }
+    let mut tmp = vec![0.0f32; w * h];
+    let mut trans_a = vec![0.0f32; w * h];
+    let mut trans_b = vec![0.0f32; w * h];
+    for _ in 0..passes {
+        box_blur_horizontal_f32(buf, &mut tmp, w, h, radius);
+        trans_a.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
+            for y in 0..h {
+                col[y] = tmp[y * w + x];
+            }
+        });
+        box_blur_horizontal_f32(&trans_a, &mut trans_b, h, w, radius);
+        buf.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for x in 0..w {
+                row[x] = trans_b[x * h + y];
+            }
+        });
     }
 }
 
@@ -3288,6 +3554,11 @@ fn encode_linear_to_display_bgra(
                         g *= inv;
                         b *= inv;
                     }
+                } else if params.tone_mapping == ToneMappingMode::AgX {
+                    let (ar, ag, ab) = agx_tonemap_linear(r, g, b);
+                    r = ar;
+                    g = ag;
+                    b = ab;
                 } else if soft_sdr && (r > 0.96 || g > 0.96 || b > 0.96) {
                     r = soft_clip(r);
                     g = soft_clip(g);
@@ -4008,53 +4279,293 @@ fn apply_film_grain_bgra(bgra: &mut [u8], w: usize, h: usize, amount: f32, size:
         });
 }
 
+/// Reference neutral daylight Kelvin corresponding to `temperature == 0.0`.
+pub const DEFAULT_REFERENCE_KELVIN: f32 = 5500.0;
+const MIRED_PER_TEMP_UNIT: f32 = 1.5;
+
+/// Robertson (1968) CIE 1960 UCS Planckian locus isotherm table: `[mired, u, v, slope]`.
+const ROBERTSON_ISOTHERMS: [[f64; 4]; 31] = [
+    [0.0, 0.18006, 0.26352, -0.24341],
+    [10.0, 0.18066, 0.26589, -0.25479],
+    [20.0, 0.18133, 0.26846, -0.26876],
+    [30.0, 0.18208, 0.27119, -0.28539],
+    [40.0, 0.18293, 0.27407, -0.30470],
+    [50.0, 0.18388, 0.27709, -0.32675],
+    [60.0, 0.18494, 0.28021, -0.35156],
+    [70.0, 0.18611, 0.28342, -0.37915],
+    [80.0, 0.18740, 0.28668, -0.40955],
+    [90.0, 0.18880, 0.28997, -0.44278],
+    [100.0, 0.19032, 0.29326, -0.47888],
+    [125.0, 0.19462, 0.30141, -0.58204],
+    [150.0, 0.19962, 0.30921, -0.70471],
+    [175.0, 0.20525, 0.31647, -0.84901],
+    [200.0, 0.21142, 0.32312, -1.0182],
+    [225.0, 0.21807, 0.32909, -1.2168],
+    [250.0, 0.22511, 0.33439, -1.4512],
+    [275.0, 0.23247, 0.33904, -1.7298],
+    [300.0, 0.24010, 0.34308, -2.0637],
+    [325.0, 0.24792, 0.34655, -2.4681],
+    [350.0, 0.25591, 0.34951, -2.9641],
+    [375.0, 0.26400, 0.35200, -3.5814],
+    [400.0, 0.27218, 0.35407, -4.3633],
+    [425.0, 0.28039, 0.35577, -5.3762],
+    [450.0, 0.28863, 0.35714, -6.7262],
+    [475.0, 0.29685, 0.35823, -8.5955],
+    [500.0, 0.30505, 0.35907, -11.324],
+    [525.0, 0.31320, 0.35968, -15.628],
+    [550.0, 0.32129, 0.36011, -23.325],
+    [575.0, 0.32931, 0.36038, -40.770],
+    [600.0, 0.33724, 0.36051, -116.45],
+];
+
+/// Convert our relative temperature slider (`-100..=100`) to physical Kelvin (`2000..=50000`)
+/// using mired spacing around `DEFAULT_REFERENCE_KELVIN` (5500K).
+pub fn temperature_slider_to_kelvin(slider: f32) -> f32 {
+    let ref_mired = 1_000_000.0 / DEFAULT_REFERENCE_KELVIN;
+    let target_mired = (ref_mired - slider * MIRED_PER_TEMP_UNIT).clamp(20.0, 500.0);
+    (1_000_000.0 / target_mired).clamp(2000.0, 50000.0)
+}
+
+fn kelvin_tint_to_xy(kelvin: f64, tint: f64) -> (f64, f64) {
+    let mired = (1_000_000.0 / kelvin.clamp(2000.0, 50000.0)).clamp(1.0, 600.0);
+    let idx = ROBERTSON_ISOTHERMS
+        .iter()
+        .skip(1)
+        .position(|row| mired < row[0])
+        .map_or(ROBERTSON_ISOTHERMS.len() - 1, |p| p + 1);
+
+    let [m0, u0, v0, s0] = ROBERTSON_ISOTHERMS[idx - 1];
+    let [m1, u1, v1, s1] = ROBERTSON_ISOTHERMS[idx];
+    let f = (m1 - mired) / (m1 - m0).max(1e-9);
+
+    let norm_dir = |slope: f64| -> (f64, f64) {
+        let len = (1.0 + slope * slope).sqrt();
+        (1.0 / len, slope / len)
+    };
+    let d0 = norm_dir(s0);
+    let d1 = norm_dir(s1);
+    let du = d0.0 * f + d1.0 * (1.0 - f);
+    let dv = d0.1 * f + d1.1 * (1.0 - f);
+    let dlen = (du * du + dv * dv).sqrt().max(1e-9);
+
+    // Positive tint shifts toward magenta (negative Duv along isotherm)
+    let duv = tint / -3000.0;
+    let u = u0 * f + u1 * (1.0 - f) + (du / dlen) * duv;
+    let v = v0 * f + v1 * (1.0 - f) + (dv / dlen) * duv;
+    let denom = (u - 4.0 * v + 2.0).max(1e-9);
+    (1.5 * u / denom, v / denom)
+}
+
+fn xy_to_bradford_lms(x: f64, y: f64) -> [f64; 3] {
+    let xyz = [x / y, 1.0, (1.0 - x - y) / y];
+    [
+        0.8951 * xyz[0] + 0.2664 * xyz[1] - 0.1614 * xyz[2],
+        -0.7502 * xyz[0] + 1.7135 * xyz[1] + 0.0367 * xyz[2],
+        0.0389 * xyz[0] - 0.0685 * xyz[1] + 1.0296 * xyz[2],
+    ]
+}
+
+/// Compute physically-grounded Bradford chromatic adaptation RGB gains in linear sRGB
+/// for a target `(temperature_slider, tint_slider)` relative to `DEFAULT_REFERENCE_KELVIN`.
+pub fn kelvin_tint_to_wb_gains(temp_slider: f32, tint_slider: f32) -> (f32, f32, f32) {
+    if temp_slider.abs() < 1e-4 && tint_slider.abs() < 1e-4 {
+        return (1.0, 1.0, 1.0);
+    }
+    let ref_k = DEFAULT_REFERENCE_KELVIN as f64;
+    let adj_k = temperature_slider_to_kelvin(temp_slider) as f64;
+    let adj_tint = (tint_slider as f64) * 1.5;
+
+    let (rx, ry) = kelvin_tint_to_xy(ref_k, 0.0);
+    let (tx, ty) = kelvin_tint_to_xy(adj_k, adj_tint);
+    let lms_ref = xy_to_bradford_lms(rx, ry);
+    let lms_tgt = xy_to_bradford_lms(tx, ty);
+
+    // Chromatic adaptation ratio: when target K > ref K (warmer scene illuminant),
+    // dividing by cooler source cone response boosts red and reduces blue naturally.
+    let s0 = (lms_ref[0] / lms_tgt[0].max(1e-6)).clamp(0.2, 5.0);
+    let s1 = (lms_ref[1] / lms_tgt[1].max(1e-6)).clamp(0.2, 5.0);
+    let s2 = (lms_ref[2] / lms_tgt[2].max(1e-6)).clamp(0.2, 5.0);
+
+    // Project Bradford diagonal adaptation onto sRGB primaries via XYZ -> sRGB white point
+    // (diagonal approximation in linear sRGB keeps pipeline fast & invertible while matching locus)
+    const SRGB_TO_XYZ: [[f64; 3]; 3] = [
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
+    ];
+    const XYZ_TO_SRGB: [[f64; 3]; 3] = [
+        [3.2404542, -1.5371385, -0.4985314],
+        [-0.9692660, 1.8760108, 0.0415560],
+        [0.0556434, -0.2040259, 1.0572252],
+    ];
+    const BRADFORD: [[f64; 3]; 3] = [
+        [0.8951, 0.2664, -0.1614],
+        [-0.7502, 1.7135, 0.0367],
+        [0.0389, -0.0685, 1.0296],
+    ];
+    const BRADFORD_INV: [[f64; 3]; 3] = [
+        [0.9869929, -0.1470543, 0.1599627],
+        [0.4323053, 0.5183603, 0.0492912],
+        [-0.0085287, 0.0400428, 0.9684867],
+    ];
+    let mul_mv = |m: &[[f64; 3]; 3], v: [f64; 3]| -> [f64; 3] {
+        [
+            m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+        ]
+    };
+    let white_xyz = mul_mv(&SRGB_TO_XYZ, [1.0, 1.0, 1.0]);
+    let white_lms = mul_mv(&BRADFORD, white_xyz);
+    let adapted_lms = [white_lms[0] * s0, white_lms[1] * s1, white_lms[2] * s2];
+    let adapted_xyz = mul_mv(&BRADFORD_INV, adapted_lms);
+    let adapted_rgb = mul_mv(&XYZ_TO_SRGB, adapted_xyz);
+
+    let wr = adapted_rgb[0].clamp(0.2, 4.0) as f32;
+    let wg = adapted_rgb[1].clamp(0.2, 4.0) as f32;
+    let wb = adapted_rgb[2].clamp(0.2, 4.0) as f32;
+    let luma = (0.2126 * wr + 0.7152 * wg + 0.0722 * wb).max(1e-4);
+    (wr / luma, wg / luma, wb / luma)
+}
+
+#[inline(always)]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Color-preserving highlight reconstruction: fixes magenta clipped highlights (`min(R, B) > G`)
+/// and smoothly desaturates extreme clipped sensor channels toward luminance-consistent white.
+#[inline(always)]
+pub fn recover_highlights_linear(r: f32, g: f32, b: f32, strength: f32) -> (f32, f32, f32) {
+    let max_c = r.max(g).max(b);
+    if strength <= 1e-4 || max_c <= 0.55 {
+        return (r, g, b);
+    }
+    let mut cr = r;
+    let mut cg = g;
+    let mut cb = b;
+    let blend = smoothstep(0.55, 1.35, max_c) * strength;
+
+    // 1. Repair clipped magenta cast where red & blue exceed green above sensor clip knee
+    let rb_min = cr.min(cb);
+    let magenta = (rb_min - cg).max(0.0);
+    if magenta > 0.0 {
+        let target_g = rb_min * 0.80 + ((cr + cb) * 0.5) * 0.20;
+        let fix = (target_g - cg).max(0.0);
+        let mag_w = smoothstep(0.0, 0.25, magenta / max_c);
+        cg += fix * blend * mag_w;
+    }
+
+    // 2. Smooth highlight desaturation rolloff for partially clipped speculars
+    let new_max = cr.max(cg).max(cb);
+    let min_c = cr.min(cg).min(cb);
+    let knee = smoothstep(0.70, 1.85, new_max) * strength;
+    if knee > 0.0 {
+        let neutrality = (min_c / new_max.max(1e-5)).clamp(0.0, 1.0);
+        let core_burn = smoothstep(0.90, 2.8, new_max);
+        let desat = (knee * (neutrality * 0.70 + core_burn * 0.30)).clamp(0.0, 1.0);
+        let luma = (0.2126 * cr + 0.7152 * cg + 0.0722 * cb).max(min_c);
+        let target = luma.max(new_max * 0.85);
+        cr = cr * (1.0 - desat) + target * desat;
+        cg = cg * (1.0 - desat) + target * desat;
+        cb = cb * (1.0 - desat) + target * desat;
+    }
+
+    (cr, cg, cb)
+}
+
+/// Filmic AgX display transform (Troy Sobotka's AgX inset -> log2 -> 6th-order sigmoid -> outset),
+/// returning linear light in `[0.0, 1.0]` ready for display sRGB encoding.
+#[inline(always)]
+pub fn agx_tonemap_linear(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let r = r.max(0.0);
+    let g = g.max(0.0);
+    let b = b.max(0.0);
+
+    // AgX inset matrix (sRGB linear -> rotated AgX working primaries)
+    let ir = 0.842479062253094 * r + 0.0784335999999992 * g + 0.0792237451477643 * b;
+    let ig = 0.0423282422610123 * r + 0.878468636469772 * g + 0.0791661274605434 * b;
+    let ib = 0.0423756549057051 * r + 0.0784336 * g + 0.879142973793104 * b;
+
+    const MIN_EV: f32 = -12.47393;
+    const MAX_EV: f32 = 4.026069;
+    const INV_RANGE: f32 = 1.0 / (MAX_EV - MIN_EV);
+
+    let log_norm = |v: f32| -> f32 {
+        let ev = v.max(1e-10).log2().clamp(MIN_EV, MAX_EV);
+        (ev - MIN_EV) * INV_RANGE
+    };
+
+    // Default AgX 6th-order contrast curve approximation
+    let contrast = |x: f32| -> f32 {
+        let x2 = x * x;
+        let x4 = x2 * x2;
+        (15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2
+            + 0.1191 * x
+            - 0.00232)
+            .clamp(0.0, 1.0)
+    };
+
+    let cr = contrast(log_norm(ir));
+    let cg = contrast(log_norm(ig));
+    let cb = contrast(log_norm(ib));
+
+    // AgX outset matrix (returns display-referred ~gamma-2.2 sRGB space)
+    let or = (1.19687900512017 * cr - 0.0980208811401368 * cg - 0.0990297440797205 * cb)
+        .clamp(0.0, 1.0);
+    let og = (-0.0528968517574562 * cr + 1.15190312990417 * cg - 0.0989611768448433 * cb)
+        .clamp(0.0, 1.0);
+    let ob = (-0.0529716355144438 * cr - 0.0980434501171241 * cg + 1.15107367264116 * cb)
+        .clamp(0.0, 1.0);
+
+    // Convert back to linear light so downstream vignette / sRGB LUT / curve passes stay consistent
+    (or.powf(2.2), og.powf(2.2), ob.powf(2.2))
+}
+
 #[derive(Clone, Copy)]
-struct PrecomputedParams {
-    exposure_mult: f32,
-    wb_r: f32,
-    wb_g: f32,
-    wb_b: f32,
-    contrast_factor: f32,
-    highlights: f32,
-    shadows: f32,
-    whites: f32,
-    blacks: f32,
-    dehaze: f32,
-    sat_factor: f32,
-    vibrance: f32,
-    density: f32,
-    black_and_white: bool,
-    has_hsl: bool,
-    hsl: [HslAdjustment; 8],
-    has_split_toning: bool,
-    split_sh_rgb: (f32, f32, f32),
-    split_sh_sat: f32,
-    split_hi_rgb: (f32, f32, f32),
-    split_hi_sat: f32,
-    split_balance: f32,
-    apply_tone: bool,
-    apply_color: bool,
-    apply_soft_clip: bool,
-    has_rgb_curve: bool,
-    has_r_curve: bool,
-    has_g_curve: bool,
-    has_b_curve: bool,
-    curve_lut: [u8; 256],
-    curve_r_lut: [u8; 256],
-    curve_g_lut: [u8; 256],
-    curve_b_lut: [u8; 256],
+pub(crate) struct PrecomputedParams {
+    pub(crate) exposure_mult: f32,
+    pub(crate) wb_r: f32,
+    pub(crate) wb_g: f32,
+    pub(crate) wb_b: f32,
+    pub(crate) highlight_recovery: f32,
+    pub(crate) tone_mapping: ToneMappingMode,
+    pub(crate) contrast_factor: f32,
+    pub(crate) highlights: f32,
+    pub(crate) shadows: f32,
+    pub(crate) whites: f32,
+    pub(crate) blacks: f32,
+    pub(crate) dehaze: f32,
+    pub(crate) sat_factor: f32,
+    pub(crate) vibrance: f32,
+    pub(crate) density: f32,
+    pub(crate) black_and_white: bool,
+    pub(crate) has_hsl: bool,
+    pub(crate) hsl: [HslAdjustment; 8],
+    pub(crate) has_split_toning: bool,
+    pub(crate) split_sh_rgb: (f32, f32, f32),
+    pub(crate) split_sh_sat: f32,
+    pub(crate) split_hi_rgb: (f32, f32, f32),
+    pub(crate) split_hi_sat: f32,
+    pub(crate) split_balance: f32,
+    pub(crate) apply_tone: bool,
+    pub(crate) apply_color: bool,
+    pub(crate) apply_soft_clip: bool,
+    pub(crate) has_rgb_curve: bool,
+    pub(crate) has_r_curve: bool,
+    pub(crate) has_g_curve: bool,
+    pub(crate) has_b_curve: bool,
+    pub(crate) curve_lut: [u8; 256],
+    pub(crate) curve_r_lut: [u8; 256],
+    pub(crate) curve_g_lut: [u8; 256],
+    pub(crate) curve_b_lut: [u8; 256],
 }
 
 impl PrecomputedParams {
-    fn from_settings(s: &EditSettings) -> Self {
+    pub(crate) fn from_settings(s: &EditSettings) -> Self {
         let exposure_mult = 2.0f32.powf(s.exposure);
-
-        let temp = s.temperature / 100.0;
-        let tint = s.tint / 100.0;
-        let wb_r = (1.0 + temp * 0.35 + tint * 0.15).max(0.2);
-        let wb_g = (1.0 - tint * 0.25).max(0.2);
-        let wb_b = (1.0 - temp * 0.35 + tint * 0.15).max(0.2);
-        let wb_luma = 0.2126 * wb_r + 0.7152 * wb_g + 0.0722 * wb_b;
+        let (wb_r, wb_g, wb_b) = kelvin_tint_to_wb_gains(s.temperature, s.tint);
 
         let dehaze = s.dehaze / 100.0;
         let contrast_factor = 1.0 + (s.contrast / 100.0) * 0.85 + dehaze * 0.28;
@@ -4062,6 +4573,7 @@ impl PrecomputedParams {
         let shadows = s.shadows / 100.0;
         let whites = s.whites / 100.0;
         let blacks = s.blacks / 100.0;
+        let highlight_recovery = (s.highlight_recovery / 100.0).clamp(0.0, 1.0);
         let sat_factor = 1.0 + (s.saturation / 100.0) + dehaze * 0.18;
         let vibrance = s.vibrance / 100.0;
         let density = s.density / 100.0;
@@ -4076,9 +4588,11 @@ impl PrecomputedParams {
 
         Self {
             exposure_mult,
-            wb_r: wb_r / wb_luma,
-            wb_g: wb_g / wb_luma,
-            wb_b: wb_b / wb_luma,
+            wb_r,
+            wb_g,
+            wb_b,
+            highlight_recovery,
+            tone_mapping: s.tone_mapping,
             contrast_factor,
             highlights,
             shadows,
@@ -4275,6 +4789,14 @@ fn process_pixel_unclipped(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f3
     let mut g = (g * p.exposure_mult * p.wb_g).max(0.0);
     let mut b = (b * p.exposure_mult * p.wb_b).max(0.0);
 
+    // 1b. Color-preserving highlight reconstruction (magenta clip fix + smooth desaturation)
+    if p.highlight_recovery > 1e-4 {
+        let (hr, hg, hb) = recover_highlights_linear(r, g, b, p.highlight_recovery);
+        r = hr;
+        g = hg;
+        b = hb;
+    }
+
     // 2. Tone shaping (Blacks / Shadows / Highlights / Whites / Dehaze / Contrast)
     if p.apply_tone {
         if p.dehaze != 0.0 {
@@ -4397,6 +4919,10 @@ fn process_pixel_unclipped(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f3
 #[inline(always)]
 fn process_pixel(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f32, f32, f32) {
     let (mut r, mut g, mut b) = process_pixel_unclipped(r, g, b, p);
+    if p.tone_mapping == ToneMappingMode::AgX {
+        let (ar, ag, ab) = agx_tonemap_linear(r, g, b);
+        return (ar.clamp(0.0, 1.0), ag.clamp(0.0, 1.0), ab.clamp(0.0, 1.0));
+    }
     if p.apply_soft_clip && (r > 0.96 || g > 0.96 || b > 0.96) {
         r = soft_clip(r);
         g = soft_clip(g);
@@ -4963,5 +5489,88 @@ mod tests {
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy[0].mosaic_shape, MosaicShape::Square);
         assert!((legacy[0].strength - 0.75).abs() < 1e-3);
+    }
+
+    #[test]
+    fn kelvin_wb_highlight_recovery_agx_and_classic_nr_work() {
+        // 1. Real Kelvin WB: identity at 0, warmer >5500K boosts red/reduces blue, cooler <5500K boosts blue
+        assert!((temperature_slider_to_kelvin(0.0) - 5500.0).abs() < 1.0);
+        assert!(temperature_slider_to_kelvin(40.0) > 7500.0);
+        assert!(temperature_slider_to_kelvin(-40.0) < 4200.0);
+        assert_eq!(kelvin_tint_to_wb_gains(0.0, 0.0), (1.0, 1.0, 1.0));
+        let (wr, _wg, wb) = kelvin_tint_to_wb_gains(40.0, 0.0);
+        assert!(wr > wb, "warm shift should boost red over blue: {wr} vs {wb}");
+        let (cr, _cg, cb) = kelvin_tint_to_wb_gains(-40.0, 0.0);
+        assert!(cb > cr, "cool shift should boost blue over red: {cb} vs {cr}");
+
+        // 2. Highlight recovery repairs magenta clipped channel (R=1.4, G=0.7, B=1.35)
+        let (rr, rg, rb) = recover_highlights_linear(1.4, 0.7, 1.35, 1.0);
+        assert!(
+            rg > 1.0 && (rr.min(rb) - rg) < 0.2,
+            "magenta clip should lift green toward neutral: ({rr}, {rg}, {rb})"
+        );
+
+        // 3. AgX compresses super-white linear values smoothly into [0, 1] while desaturating extremes
+        let (ar, ag, ab) = agx_tonemap_linear(6.0, 1.2, 0.3);
+        assert!((0.0..=1.0).contains(&ar) && (0.0..=1.0).contains(&ag) && (0.0..=1.0).contains(&ab));
+        assert!(ag > 0.3 && ab > 0.1, "AgX should smoothly desaturate extreme red highlights");
+
+        // 4. Classic Luma + Chroma NR smooths checkerboard noise while preserving a sharp step edge
+        let (w, h) = (32usize, 32usize);
+        let mut pixels = vec![0.0f32; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let base = if x < 16 { 0.18f32 } else { 0.65f32 };
+                let jitter = if (x + y) % 2 == 0 { 0.04 } else { -0.04 };
+                let chroma_jitter = if (x + y) % 2 == 0 { 0.06 } else { -0.06 };
+                let o = (y * w + x) * 3;
+                pixels[o] = (base + jitter + chroma_jitter).clamp(0.0, 1.0);
+                pixels[o + 1] = (base + jitter).clamp(0.0, 1.0);
+                pixels[o + 2] = (base + jitter - chroma_jitter).clamp(0.0, 1.0);
+            }
+        }
+        let img = LinearImage {
+            width: w as u32,
+            height: h as u32,
+            pixels,
+        };
+        let raw_bgra = img.render_bgra8(&EditSettings::default());
+        let nr_settings = EditSettings {
+            luma_noise_reduction: 80.0,
+            chroma_noise_reduction: 90.0,
+            ..EditSettings::default()
+        };
+        let nr_bgra = img.render_bgra8(&nr_settings);
+
+        // Measure chroma & luma variance on the left flat patch (x=4..12, y=4..28)
+        let patch_diffs = |buf: &[u8]| -> (f32, f32) {
+            let mut luma_diff = 0.0f32;
+            let mut chroma_diff = 0.0f32;
+            let mut n = 0.0f32;
+            for y in 4..28 {
+                for x in 4..11 {
+                    let a = (y * w + x) * 4;
+                    let b = (y * w + x + 1) * 4;
+                    luma_diff += (buf[a + 1] as f32 - buf[b + 1] as f32).abs();
+                    chroma_diff += ((buf[a + 2] as f32 - buf[a] as f32)
+                        - (buf[b + 2] as f32 - buf[b] as f32))
+                        .abs();
+                    n += 1.0;
+                }
+            }
+            (luma_diff / n, chroma_diff / n)
+        };
+        let (raw_l, raw_c) = patch_diffs(&raw_bgra);
+        let (nr_l, nr_c) = patch_diffs(&nr_bgra);
+        assert!(nr_l < raw_l * 0.6, "Luma NR should smooth grain: {nr_l} vs {raw_l}");
+        assert!(nr_c < raw_c * 0.35, "Chroma NR should clean color noise: {nr_c} vs {raw_c}");
+
+        // Sharp step edge at x=15 -> x=16 must remain well-defined
+        let edge_left = nr_bgra[(16 * w + 14) * 4 + 1] as i32;
+        let edge_right = nr_bgra[(16 * w + 17) * 4 + 1] as i32;
+        assert!(
+            edge_right - edge_left > 60,
+            "Luma NR should preserve sharp edge contrast: {edge_left} vs {edge_right}"
+        );
     }
 }

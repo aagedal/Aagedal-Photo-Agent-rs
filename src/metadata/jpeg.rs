@@ -81,6 +81,102 @@ pub fn inject_jpeg_exif_app1(jpeg_bytes: &[u8], exif_app1: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Inject an ICC color profile as APP2 (`ICC_PROFILE\0`) segment(s) in an encoded JPEG buffer,
+/// replacing any pre-existing APP2 ICC segments without touching image scan data.
+pub fn inject_jpeg_icc_profile(jpeg_bytes: &[u8], icc_profile: &[u8]) -> Vec<u8> {
+    if jpeg_bytes.len() < 4
+        || jpeg_bytes[0] != 0xFF
+        || jpeg_bytes[1] != 0xD8
+        || icc_profile.is_empty()
+    {
+        return jpeg_bytes.to_vec();
+    }
+    const MAX_CHUNK: usize = 65533 - 14; // 65519 bytes per APP2 chunk (max 255 chunks)
+    let chunks: Vec<&[u8]> = icc_profile.chunks(MAX_CHUNK).collect();
+    if chunks.len() > 255 {
+        return jpeg_bytes.to_vec();
+    }
+    let total_chunks = chunks.len() as u8;
+
+    let mut out = Vec::with_capacity(jpeg_bytes.len() + icc_profile.len() + chunks.len() * 18);
+    out.extend_from_slice(&[0xFF, 0xD8]);
+
+    let mut pos = 2usize;
+    let mut inserted = false;
+    while pos + 2 <= jpeg_bytes.len() {
+        let seg_start = pos;
+        if jpeg_bytes[pos] != 0xFF {
+            break;
+        }
+        while pos < jpeg_bytes.len() && jpeg_bytes[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= jpeg_bytes.len() {
+            pos = seg_start;
+            break;
+        }
+        let marker = jpeg_bytes[pos];
+        pos += 1;
+        if marker == 0xDA || marker == 0xD9 {
+            pos = seg_start;
+            break;
+        }
+        if matches!(marker, 0x01 | 0xD0..=0xD7) {
+            out.extend_from_slice(&jpeg_bytes[seg_start..pos]);
+            continue;
+        }
+        if pos + 2 > jpeg_bytes.len() {
+            pos = seg_start;
+            break;
+        }
+        let seg_len = u16::from_be_bytes([jpeg_bytes[pos], jpeg_bytes[pos + 1]]) as usize;
+        if seg_len < 2 || pos + seg_len > jpeg_bytes.len() {
+            pos = seg_start;
+            break;
+        }
+        let payload = &jpeg_bytes[pos + 2..pos + seg_len];
+        let seg_end = pos + seg_len;
+        pos = seg_end;
+
+        // Drop any old APP2 ICC segments
+        if marker == 0xE2 && payload.starts_with(ICC_PROFILE_HEADER) {
+            continue;
+        }
+        // Keep APP0 (JFIF) and APP1 (EXIF) before ICC; insert ICC right after them
+        let keep_before = marker == 0xE0
+            || (marker == 0xE1 && payload.starts_with(EXIF_APP1_HEADER));
+        if keep_before {
+            out.extend_from_slice(&jpeg_bytes[seg_start..seg_end]);
+        } else {
+            if !inserted {
+                for (i, chunk) in chunks.iter().enumerate() {
+                    let mut p = Vec::with_capacity(14 + chunk.len());
+                    p.extend_from_slice(ICC_PROFILE_HEADER);
+                    p.push((i + 1) as u8);
+                    p.push(total_chunks);
+                    p.extend_from_slice(chunk);
+                    write_jpeg_segment(&mut out, 0xE2, &p);
+                }
+                inserted = true;
+            }
+            out.extend_from_slice(&jpeg_bytes[seg_start..seg_end]);
+        }
+    }
+
+    if !inserted {
+        for (i, chunk) in chunks.iter().enumerate() {
+            let mut p = Vec::with_capacity(14 + chunk.len());
+            p.extend_from_slice(ICC_PROFILE_HEADER);
+            p.push((i + 1) as u8);
+            p.push(total_chunks);
+            p.extend_from_slice(chunk);
+            write_jpeg_segment(&mut out, 0xE2, &p);
+        }
+    }
+    out.extend_from_slice(&jpeg_bytes[pos..]);
+    out
+}
+
 /// Read EXIF, ICC, C2PA, IPTC-IIM (APP13), and XMP (standard + ExtendedXMP APP1) from a JPEG file.
 pub fn read_jpeg_metadata(path: &Path) -> Result<MetadataBundle> {
     let bytes = std::fs::read(path).with_context(|| format!("read jpeg {}", path.display()))?;

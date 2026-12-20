@@ -1,6 +1,6 @@
 use crate::edits::{
     CropRect, DEFAULT_TONE_CURVE, EditSettings, EditVersion, HSL_CHANNEL_NAMES, HslAdjustment,
-    RedactRegion,
+    RedactRegion, ToneMappingMode,
 };
 use crate::metadata::model::{
     ColorLabel, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText, LocationInfo,
@@ -107,11 +107,18 @@ struct CrsAccumulator {
     has_crs: bool,
     already_applied: bool,
     edits: EditSettings,
+    white_balance_mode: Option<String>,
+    has_incremental_temp: bool,
+    has_incremental_tint: bool,
+    abs_temperature_k: Option<f32>,
+    as_shot_temperature_k: Option<f32>,
+    abs_tint: Option<f32>,
+    as_shot_tint: Option<f32>,
     crop_top: Option<f32>,
     crop_left: Option<f32>,
     crop_bottom: Option<f32>,
     crop_right: Option<f32>,
-    has_crop: bool,
+    has_crop: Option<bool>,
     curve_rgb: Vec<(f32, f32)>,
     curve_r: Vec<(f32, f32)>,
     curve_g: Vec<(f32, f32)>,
@@ -123,12 +130,38 @@ impl CrsAccumulator {
         if !self.has_crs || self.already_applied {
             return None;
         }
-        if self.has_crop
-            || self.crop_top.is_some()
-            || self.crop_left.is_some()
-            || self.crop_bottom.is_some()
-            || self.crop_right.is_some()
+        let wb_is_as_shot = self
+            .white_balance_mode
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case("as shot"));
+        if !self.has_incremental_temp
+            && let Some(adj_k) = self.abs_temperature_k
+            && adj_k > 500.0
+            && (!wb_is_as_shot || self.as_shot_temperature_k.is_some())
         {
+            let ref_k = self.as_shot_temperature_k.unwrap_or(5500.0).max(500.0);
+            let mired_delta = (1_000_000.0 / adj_k) - (1_000_000.0 / ref_k);
+            // Negative mired delta = warmer (higher Kelvin) -> positive temperature slider
+            self.edits.temperature = (-mired_delta / 1.5).clamp(-100.0, 100.0);
+        }
+        if !self.has_incremental_tint
+            && let Some(tint_val) = self.abs_tint
+            && (!wb_is_as_shot || self.as_shot_tint.is_some())
+        {
+            let delta = tint_val - self.as_shot_tint.unwrap_or(0.0);
+            self.edits.tint = (delta / 1.5).clamp(-100.0, 100.0);
+        }
+        let apply_crop = match self.has_crop {
+            Some(false) => false,
+            Some(true) => true,
+            None => {
+                self.crop_top.is_some()
+                    || self.crop_left.is_some()
+                    || self.crop_bottom.is_some()
+                    || self.crop_right.is_some()
+            }
+        };
+        if apply_crop {
             let left = self.crop_left.unwrap_or(0.0).clamp(0.0, 0.98);
             let top = self.crop_top.unwrap_or(0.0).clamp(0.0, 0.98);
             let right = self.crop_right.unwrap_or(1.0).clamp(left + 0.02, 1.0);
@@ -140,6 +173,9 @@ impl CrsAccumulator {
                 h: bottom - top,
             }
             .sanitized();
+        } else if self.has_crop == Some(false) {
+            self.edits.crop = CropRect::default();
+            self.edits.straighten_degrees = 0.0;
         }
         if let Some(c) = sample_crs_curve_points(&self.curve_rgb) {
             self.edits.tone_curve = c;
@@ -1047,6 +1083,11 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             return;
         }
+        "ToneMapping" => {
+            edits.tone_mapping = ToneMappingMode::from_code(value);
+            *has_apa_edits = true;
+            return;
+        }
         "Redactions" => {
             let parsed = RedactRegion::parse_list(value);
             if !parsed.is_empty() {
@@ -1130,6 +1171,10 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
                 edits.blacks = v;
                 *has_apa_edits = true;
             }
+            "HighlightRecovery" => {
+                edits.highlight_recovery = v.clamp(0.0, 100.0);
+                *has_apa_edits = true;
+            }
             "Temperature" => {
                 edits.temperature = v;
                 *has_apa_edits = true;
@@ -1160,6 +1205,14 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             "Dehaze" => {
                 edits.dehaze = v;
+                *has_apa_edits = true;
+            }
+            "LumaNR" => {
+                edits.luma_noise_reduction = v.clamp(0.0, 100.0);
+                *has_apa_edits = true;
+            }
+            "ChromaNR" => {
+                edits.chroma_noise_reduction = v.clamp(0.0, 100.0);
                 *has_apa_edits = true;
             }
             "Straighten" => {
@@ -1262,9 +1315,17 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             return;
         }
         "HasCrop" => {
-            crs.has_crop = value.eq_ignore_ascii_case("true") || value == "1";
-            if crs.has_crop {
+            let flag = value.eq_ignore_ascii_case("true") || value == "1";
+            crs.has_crop = Some(flag);
+            if flag {
                 crs.has_crs = true;
+            }
+            return;
+        }
+        "WhiteBalance" => {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                crs.white_balance_mode = Some(trimmed.to_string());
             }
             return;
         }
@@ -1341,13 +1402,45 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             crs.edits.sharpness = v.clamp(0.0, 100.0);
             crs.has_crs = true;
         }
-        "IncrementalTemperature" => {
-            crs.edits.temperature = v.clamp(-100.0, 100.0);
+        "LuminanceSmoothing" => {
+            crs.edits.luma_noise_reduction = v.clamp(0.0, 100.0);
             crs.has_crs = true;
         }
-        "IncrementalTint" | "Tint" => {
-            crs.edits.tint = v.clamp(-100.0, 100.0);
+        "ColorNoiseReduction" => {
+            crs.edits.chroma_noise_reduction = v.clamp(0.0, 100.0);
             crs.has_crs = true;
+        }
+        "IncrementalTemperature" => {
+            crs.edits.temperature = v.clamp(-100.0, 100.0);
+            crs.has_incremental_temp = true;
+            crs.has_crs = true;
+        }
+        "Temperature" => {
+            if v.is_finite() && v > 500.0 {
+                crs.abs_temperature_k = Some(v);
+                crs.has_crs = true;
+            }
+        }
+        "AsShotTemperature" => {
+            if v.is_finite() && v > 500.0 {
+                crs.as_shot_temperature_k = Some(v);
+            }
+        }
+        "IncrementalTint" => {
+            crs.edits.tint = v.clamp(-100.0, 100.0);
+            crs.has_incremental_tint = true;
+            crs.has_crs = true;
+        }
+        "Tint" => {
+            if v.is_finite() {
+                crs.abs_tint = Some(v);
+                crs.has_crs = true;
+            }
+        }
+        "AsShotTint" => {
+            if v.is_finite() {
+                crs.as_shot_tint = Some(v);
+            }
         }
         "CropTop" => {
             crs.crop_top = Some(v);
@@ -2043,6 +2136,18 @@ fn serialize_xmp_internal(
             e.temperature,
             e.tint,
         ));
+        if e.luma_noise_reduction > 0.1 {
+            xml.push_str(&format!(
+                "\n    crs:LuminanceSmoothing=\"{:.0}\"",
+                e.luma_noise_reduction
+            ));
+        }
+        if e.chroma_noise_reduction > 0.1 {
+            xml.push_str(&format!(
+                "\n    crs:ColorNoiseReduction=\"{:.0}\"",
+                e.chroma_noise_reduction
+            ));
+        }
         if e.black_and_white {
             xml.push_str("\n    crs:ConvertToGrayscale=\"True\"");
         }
@@ -2142,6 +2247,30 @@ fn serialize_xmp_internal(
             }
             if e.black_and_white {
                 xml.push_str("\n    apa:BlackAndWhite=\"True\"");
+            }
+            if e.highlight_recovery > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:HighlightRecovery=\"{:.2}\"",
+                    e.highlight_recovery
+                ));
+            }
+            if e.tone_mapping != ToneMappingMode::Standard {
+                xml.push_str(&format!(
+                    "\n    apa:ToneMapping=\"{}\"",
+                    e.tone_mapping.code()
+                ));
+            }
+            if e.luma_noise_reduction > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:LumaNR=\"{:.2}\"",
+                    e.luma_noise_reduction
+                ));
+            }
+            if e.chroma_noise_reduction > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:ChromaNR=\"{:.2}\"",
+                    e.chroma_noise_reduction
+                ));
             }
             if e.hdr_enabled {
                 xml.push_str(&format!(

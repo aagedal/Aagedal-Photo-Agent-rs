@@ -1,5 +1,6 @@
 use crate::decoder::PhotoDecoder;
 use crate::edits::EditSettings;
+pub use crate::metadata::icc::ExportColorSpace;
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::rename::sanitize_filename_stem;
 use crate::templates::{
@@ -93,6 +94,10 @@ pub struct ExportPreset {
     pub jpeg_quality: u8, // 60..=100
     /// Optional maximum long-edge pixel dimension (`None` = Original resolution).
     pub max_long_edge: Option<u32>,
+    /// Target output RGB color space (`sRGB`, `Display P3`, `Adobe RGB`, `Rec. 2020`).
+    pub color_space: ExportColorSpace,
+    /// Embed the matching ICC v2 profile in exported JPEG/PNG/TIFF files.
+    pub embed_icc_profile: bool,
     pub filename_pattern: String,
     pub metadata_policy: ExportMetadataPolicy,
     pub watermark_enabled: bool,
@@ -109,6 +114,8 @@ impl Default for ExportPreset {
             format: ExportFormat::Jpeg,
             jpeg_quality: 90,
             max_long_edge: Some(3000),
+            color_space: ExportColorSpace::Srgb,
+            embed_icc_profile: true,
             filename_pattern: "{dateCaptured:YYYYMMDD}_{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
@@ -339,6 +346,12 @@ pub fn export_single_photo(
         }
     }
 
+    // Convert RGB8 pixels from working sRGB into the requested target export color space
+    crate::metadata::icc::convert_srgb8_to_export_color_space(img.as_mut(), preset.color_space);
+    let icc_profile_bytes = preset
+        .embed_icc_profile
+        .then(|| crate::metadata::icc::build_icc_profile(preset.color_space));
+
     let final_w = img.width();
     let final_h = img.height();
 
@@ -428,6 +441,9 @@ pub fn export_single_photo(
                 }
                 ExportMetadataPolicy::StripAll => {}
             }
+            if let Some(ref icc) = icc_profile_bytes {
+                jpeg_buf = crate::metadata::jpeg::inject_jpeg_icc_profile(&jpeg_buf, icc);
+            }
             crate::metadata::jpeg::atomic_write(out_path, &jpeg_buf)
                 .with_context(|| format!("write export JPEG {}", out_path.display()))?;
         }
@@ -469,6 +485,14 @@ pub fn export_single_photo(
                 }
                 ExportMetadataPolicy::StripAll => {}
             }
+            if let Some(ref icc) = icc_profile_bytes {
+                png_buf = crate::metadata::png::inject_png_icc_profile(
+                    &png_buf,
+                    preset.color_space.png_profile_name(),
+                    icc,
+                )
+                .with_context(|| format!("embed ICC profile in {}", out_path.display()))?;
+            }
             crate::metadata::jpeg::atomic_write(out_path, &png_buf)
                 .with_context(|| format!("write export PNG {}", out_path.display()))?;
         }
@@ -479,11 +503,12 @@ pub fn export_single_photo(
             let mut tiff_buf = tiff_cursor.into_inner();
             match preset.metadata_policy {
                 ExportMetadataPolicy::FullIptcXmp => {
-                    tiff_buf = crate::metadata::tiff::rewrite_export_tiff_bytes(
+                    tiff_buf = crate::metadata::tiff::rewrite_export_tiff_bytes_with_icc(
                         &tiff_buf,
                         &resolved_meta,
                         tech,
                         &export_opts,
+                        icc_profile_bytes.as_deref(),
                     )
                     .with_context(|| format!("embed export EXIF+IPTC+XMP in {}", out_path.display()))?;
                     let verified = crate::metadata::tiff::parse_tiff_bytes(&tiff_buf)
@@ -501,16 +526,24 @@ pub fn export_single_photo(
                         strip_redaction_regions: true,
                         normalize_orientation: true,
                     };
-                    tiff_buf = crate::metadata::tiff::rewrite_tiff_bytes(
+                    tiff_buf = crate::metadata::tiff::rewrite_tiff_bytes_with_icc(
                         &tiff_buf,
                         &min_m,
                         None,
                         None,
                         Some(&min_opts),
+                        icc_profile_bytes.as_deref(),
                     )
                     .with_context(|| format!("embed copyright in {}", out_path.display()))?;
                 }
-                ExportMetadataPolicy::StripAll => {}
+                ExportMetadataPolicy::StripAll => {
+                    if let Some(ref icc) = icc_profile_bytes {
+                        tiff_buf = crate::metadata::tiff::inject_tiff_icc_profile(&tiff_buf, icc)
+                            .with_context(|| {
+                                format!("embed ICC profile in {}", out_path.display())
+                            })?;
+                    }
+                }
             }
             crate::metadata::jpeg::atomic_write(out_path, &tiff_buf)
                 .with_context(|| format!("write export TIFF {}", out_path.display()))?;
@@ -679,6 +712,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             format: ExportFormat::Jpeg,
             jpeg_quality: 90,
             max_long_edge: Some(3000),
+            color_space: ExportColorSpace::Srgb,
+            embed_icc_profile: true,
             filename_pattern: "{dateCaptured:YYYYMMDD}_{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
@@ -692,6 +727,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             format: ExportFormat::Jpeg,
             jpeg_quality: 82,
             max_long_edge: Some(2048),
+            color_space: ExportColorSpace::Srgb,
+            embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}_web".to_string(),
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
             watermark_enabled: false,
@@ -705,6 +742,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             format: ExportFormat::Jpeg,
             jpeg_quality: 80,
             max_long_edge: Some(1600),
+            color_space: ExportColorSpace::Srgb,
+            embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}_proof".to_string(),
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
             watermark_enabled: true,
@@ -718,6 +757,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             format: ExportFormat::Png,
             jpeg_quality: 100,
             max_long_edge: None,
+            color_space: ExportColorSpace::DisplayP3,
+            embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
@@ -1086,6 +1127,8 @@ mod tests {
             format: ExportFormat::Jpeg,
             jpeg_quality: 88,
             max_long_edge: Some(200),
+            color_space: ExportColorSpace::Srgb,
+            embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}_out".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: true,
@@ -1176,6 +1219,8 @@ mod tests {
                 format: fmt,
                 jpeg_quality: 90,
                 max_long_edge: None,
+                color_space: ExportColorSpace::Srgb,
+                embed_icc_profile: true,
                 filename_pattern: "{filenameNoExt}".to_string(),
                 metadata_policy: ExportMetadataPolicy::FullIptcXmp,
                 watermark_enabled: false,
@@ -1330,6 +1375,138 @@ mod tests {
                 .to_string_lossy()
                 .contains("BW_Wire")
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn icc_profile_builder_and_export_embedding_roundtrip_across_formats() {
+        use crate::metadata::icc::{
+            build_icc_profile, convert_srgb8_to_export_color_space, parse_icc_description,
+        };
+        use crate::metadata::read_metadata;
+
+        // 1. Verify all 4 ICC profiles generate valid headers and round-trip descriptions
+        assert_eq!(
+            parse_icc_description(&build_icc_profile(ExportColorSpace::Srgb)).as_deref(),
+            Some("sRGB")
+        );
+        assert_eq!(
+            parse_icc_description(&build_icc_profile(ExportColorSpace::DisplayP3)).as_deref(),
+            Some("Display P3")
+        );
+        assert_eq!(
+            parse_icc_description(&build_icc_profile(ExportColorSpace::AdobeRgb)).as_deref(),
+            Some("Adobe RGB (1998)")
+        );
+        assert_eq!(
+            parse_icc_description(&build_icc_profile(ExportColorSpace::Rec2020)).as_deref(),
+            Some("Rec. 2020")
+        );
+
+        // 2. Verify wide-gamut conversion keeps neutral gray neutral and adapts pure red inward
+        for cs in [
+            ExportColorSpace::DisplayP3,
+            ExportColorSpace::AdobeRgb,
+            ExportColorSpace::Rec2020,
+        ] {
+            let mut px = [128u8, 128, 128, 255, 0, 0];
+            convert_srgb8_to_export_color_space(&mut px, cs);
+            assert!(
+                (px[0] as i32 - px[1] as i32).abs() <= 1
+                    && (px[1] as i32 - px[2] as i32).abs() <= 1,
+                "neutral gray drifted in {cs:?}: {:?}",
+                &px[0..3]
+            );
+            assert!(
+                px[3] < 255,
+                "pure sRGB red should map inside wider gamut {cs:?}: {:?}",
+                &px[3..6]
+            );
+        }
+
+        // 3. End-to-end export with embedded ICC profiles in JPEG, PNG, and TIFF
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_export_icc_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("source.png");
+        RgbImage::from_pixel(32, 32, image::Rgb([220, 60, 40]))
+            .save(&src)
+            .unwrap();
+
+        let decoder = RawlerDecoder::new();
+        let mut meta = PhotoMetadata::default();
+        meta.headline = "Color Managed Export".to_string();
+
+        let cases = [
+            (
+                "out_p3.jpg",
+                ExportFormat::Jpeg,
+                ExportColorSpace::DisplayP3,
+                ExportMetadataPolicy::FullIptcXmp,
+                "Display P3",
+            ),
+            (
+                "out_adobe.png",
+                ExportFormat::Png,
+                ExportColorSpace::AdobeRgb,
+                ExportMetadataPolicy::FullIptcXmp,
+                "Adobe RGB (1998)",
+            ),
+            (
+                "out_rec2020.tif",
+                ExportFormat::Tiff,
+                ExportColorSpace::Rec2020,
+                ExportMetadataPolicy::FullIptcXmp,
+                "Rec. 2020",
+            ),
+            (
+                "out_strip_p3.tif",
+                ExportFormat::Tiff,
+                ExportColorSpace::DisplayP3,
+                ExportMetadataPolicy::StripAll,
+                "Display P3",
+            ),
+        ];
+
+        for (name, fmt, cs, policy, expected_cs) in cases {
+            let out_path = tmp.join(name);
+            let preset = ExportPreset {
+                format: fmt,
+                color_space: cs,
+                embed_icc_profile: true,
+                metadata_policy: policy,
+                max_long_edge: None,
+                ..ExportPreset::default()
+            };
+            export_single_photo(
+                &decoder,
+                &src,
+                &out_path,
+                &EditSettings::default(),
+                &meta,
+                &TechnicalMeta::default(),
+                &BTreeMap::new(),
+                1,
+                &preset,
+            )
+            .unwrap();
+
+            let parsed = read_metadata(&out_path);
+            assert_eq!(
+                parsed.technical.color_space.as_deref(),
+                Some(expected_cs),
+                "wrong ICC color_space read back for {name}"
+            );
+            if policy == ExportMetadataPolicy::FullIptcXmp {
+                assert_eq!(parsed.metadata.headline, "Color Managed Export");
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

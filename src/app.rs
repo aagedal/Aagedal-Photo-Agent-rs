@@ -6,12 +6,13 @@ use crate::decoder::{
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
     HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer, ScopeMode,
-    ScopeScale, SelectiveEditMask, WhiteBalancePreset, apply_post_layers_bgra,
+    ScopeScale, SelectiveEditMask, ToneMappingMode, WhiteBalancePreset, apply_post_layers_bgra,
     compute_wb_from_neutral_rgb, eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
+    temperature_slider_to_kelvin,
 };
 use crate::export::{
-    ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
-    WatermarkPosition, check_required_fields, export_all_named_versions,
+    ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS,
+    ReportPhotoItem, WatermarkPosition, check_required_fields, export_all_named_versions,
     export_html_contact_sheet, export_metadata_csv, export_single_photo, load_export_presets,
     resize_label, resolve_export_filename, save_export_presets,
 };
@@ -77,8 +78,9 @@ use crate::upload::{
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyView, AppContext, Bounds, ClipboardItem, Context, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions, Pixels, Point, Render,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions,
+    Pixels, Point, Render,
     RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, StyledImage, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle,
     WindowOptions, canvas, div, img, point, px, relative, rgb, rgba, size,
@@ -208,6 +210,55 @@ const ACCENT_STAR: u32 = 0xf5b82e;
 
 const THUMB_MAX_EDGE: u32 = 380;
 const WORKING_MAX_EDGE: u32 = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CompareSubMode {
+    #[default]
+    SelectCandidate,
+    MultiFrame,
+    Versions,
+}
+
+/// Adaptive `(cols, rows)` grid layout for 1..=12 side-by-side compare frames.
+fn compare_grid_dims(count: usize) -> (usize, usize) {
+    match count {
+        0 | 1 => (1, 1),
+        2 => (2, 1),
+        3 => (3, 1),
+        4 => (2, 2),
+        5 | 6 => (3, 2),
+        7..=9 => (3, 3),
+        _ => (4, 3),
+    }
+}
+
+/// Remove `target` from a multi-frame burst elimination list (preserving at least 1 winner).
+fn eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+    target: usize,
+) -> Option<usize> {
+    if frames.len() <= 1 {
+        return frames.first().copied();
+    }
+    let pos = frames.iter().position(|&i| i == target)?;
+    frames.remove(pos);
+    undo_stack.push(target);
+    let next_pos = pos.min(frames.len().saturating_sub(1));
+    frames.get(next_pos).copied()
+}
+
+/// Restore the most recently eliminated frame in a burst elimination session.
+fn undo_eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+) -> Option<usize> {
+    let restored = undo_stack.pop()?;
+    if !frames.contains(&restored) && frames.len() < 12 {
+        frames.push(restored);
+    }
+    Some(restored)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -612,9 +663,12 @@ pub enum SliderParam {
     Shadows,
     Whites,
     Blacks,
+    HighlightRecovery,
     Sharpness,
     Clarity,
     Dehaze,
+    LumaNR,
+    ChromaNR,
     // Geometry & Film / Color Grading
     Straighten,
     VignetteAmount,
@@ -659,9 +713,12 @@ impl SliderParam {
             Self::Shadows,
             Self::Whites,
             Self::Blacks,
+            Self::HighlightRecovery,
             Self::Sharpness,
             Self::Clarity,
             Self::Dehaze,
+            Self::LumaNR,
+            Self::ChromaNR,
             Self::Straighten,
             Self::VignetteAmount,
             Self::VignetteMidpoint,
@@ -705,9 +762,12 @@ impl SliderParam {
             Self::Shadows => "Shadows",
             Self::Whites => "Whites",
             Self::Blacks => "Blacks",
+            Self::HighlightRecovery => "Highlight Recovery",
             Self::Sharpness => "Sharpness",
             Self::Clarity => "Clarity",
             Self::Dehaze => "Dehaze",
+            Self::LumaNR => "Luma NR",
+            Self::ChromaNR => "Chroma NR",
             Self::Straighten => "Straighten",
             Self::VignetteAmount => "Vignette",
             Self::VignetteMidpoint => "Midpoint",
@@ -741,7 +801,10 @@ impl SliderParam {
             Self::HdrHeadroom => (0.5, 4.0),
             Self::Straighten => (-45.0, 45.0),
             Self::SplitShadowHue | Self::SplitHighlightHue => (0.0, 360.0),
-            Self::Sharpness
+            Self::HighlightRecovery
+            | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
             | Self::VignetteMidpoint
             | Self::VignetteFeather
             | Self::GrainAmount
@@ -794,9 +857,12 @@ impl SliderParam {
             Self::Shadows => s.shadows,
             Self::Whites => s.whites,
             Self::Blacks => s.blacks,
+            Self::HighlightRecovery => s.highlight_recovery,
             Self::Sharpness => s.sharpness,
             Self::Clarity => s.clarity,
             Self::Dehaze => s.dehaze,
+            Self::LumaNR => s.luma_noise_reduction,
+            Self::ChromaNR => s.chroma_noise_reduction,
             Self::Straighten => s.straighten_degrees,
             Self::VignetteAmount => s.vignette_amount,
             Self::VignetteMidpoint => s.vignette_midpoint,
@@ -838,9 +904,12 @@ impl SliderParam {
             Self::Shadows => s.shadows = rounded,
             Self::Whites => s.whites = rounded,
             Self::Blacks => s.blacks = rounded,
+            Self::HighlightRecovery => s.highlight_recovery = rounded,
             Self::Sharpness => s.sharpness = rounded,
             Self::Clarity => s.clarity = rounded,
             Self::Dehaze => s.dehaze = rounded,
+            Self::LumaNR => s.luma_noise_reduction = rounded,
+            Self::ChromaNR => s.chroma_noise_reduction = rounded,
             Self::Straighten => s.straighten_degrees = rounded,
             Self::VignetteAmount => s.vignette_amount = rounded,
             Self::VignetteMidpoint => s.vignette_midpoint = rounded,
@@ -928,6 +997,10 @@ impl SliderParam {
 
     fn format_value(self, value: f32) -> String {
         match self {
+            Self::Temperature => {
+                let k = (temperature_slider_to_kelvin(value) / 50.0).round() as u32 * 50;
+                format!("{k} K")
+            }
             Self::Exposure => {
                 if value > 0.005 {
                     format!("+{value:.2}")
@@ -950,7 +1023,10 @@ impl SliderParam {
             | Self::BrushFlow => format!("{}%", value.round() as i32),
             Self::AnonBlurRadius
             | Self::AnonMosaicSize
+            | Self::HighlightRecovery
             | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
             | Self::VignetteMidpoint
             | Self::VignetteFeather
             | Self::GrainAmount
@@ -988,6 +1064,101 @@ impl SliderParam {
 struct ActiveSliderDrag {
     param: SliderParam,
     bounds: Bounds<Pixels>,
+}
+
+/// Core develop sliders exposed in the Speed Edit HUD (key badge, short chip label, param).
+const SPEED_EDIT_SLOTS: &[(&str, &str, SliderParam)] = &[
+    ("E", "Exp", SliderParam::Exposure),
+    ("C", "Con", SliderParam::Contrast),
+    ("H", "High", SliderParam::Highlights),
+    ("S", "Shad", SliderParam::Shadows),
+    ("W", "Wht", SliderParam::Whites),
+    ("B", "Blk", SliderParam::Blacks),
+    ("T", "Temp", SliderParam::Temperature),
+    ("Y", "Tint", SliderParam::Tint),
+    ("V", "Vib", SliderParam::Vibrance),
+    ("U", "Sat", SliderParam::Saturation),
+    ("L", "Clar", SliderParam::Clarity),
+    ("N", "NR", SliderParam::LumaNR),
+];
+
+/// Map a key-down event in Edit mode to a zero-conflict Speed Edit hold parameter.
+///
+/// Bare keys `Q` (Exposure), `Y` (WB Temp), `L` (Clarity), `N` (Luma NR) never collide with
+/// existing Edit shortcuts, and `Alt + <letter>` covers the full Speed Edit palette.
+fn speed_edit_hold_param(key: &str, mods: ShortcutModifiers) -> Option<SliderParam> {
+    if mods.primary || mods.control {
+        return None;
+    }
+    let k = key.to_ascii_lowercase();
+    if mods.alt {
+        return match k.as_str() {
+            "e" => Some(SliderParam::Exposure),
+            "c" => Some(SliderParam::Contrast),
+            "h" => Some(SliderParam::Highlights),
+            "s" => Some(SliderParam::Shadows),
+            "w" => Some(SliderParam::Whites),
+            "b" => Some(SliderParam::Blacks),
+            "t" => Some(SliderParam::Temperature),
+            "y" => Some(SliderParam::Tint),
+            "v" => Some(SliderParam::Vibrance),
+            "u" => Some(SliderParam::Saturation),
+            "l" => Some(SliderParam::Clarity),
+            "r" => Some(SliderParam::HighlightRecovery),
+            _ => None,
+        };
+    }
+    if !mods.shift {
+        return match k.as_str() {
+            "q" => Some(SliderParam::Exposure),
+            "y" => Some(SliderParam::Temperature),
+            "l" => Some(SliderParam::Clarity),
+            "n" => Some(SliderParam::LumaNR),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Map a single letter key to a Speed Edit parameter while the Pinned Speed Edit HUD is active.
+fn speed_edit_pinned_param(key: &str) -> Option<SliderParam> {
+    match key.to_ascii_lowercase().as_str() {
+        "e" => Some(SliderParam::Exposure),
+        "c" => Some(SliderParam::Contrast),
+        "h" => Some(SliderParam::Highlights),
+        "s" => Some(SliderParam::Shadows),
+        "w" => Some(SliderParam::Whites),
+        "b" => Some(SliderParam::Blacks),
+        "t" => Some(SliderParam::Temperature),
+        "y" => Some(SliderParam::Tint),
+        "v" => Some(SliderParam::Vibrance),
+        "u" => Some(SliderParam::Saturation),
+        "l" => Some(SliderParam::Clarity),
+        "n" => Some(SliderParam::LumaNR),
+        "r" => Some(SliderParam::HighlightRecovery),
+        _ => None,
+    }
+}
+
+/// Compute a new slider value from horizontal canvas drag delta (`fine = true` gives 4× precision).
+fn compute_speed_edit_value(param: SliderParam, start_val: f32, delta_px: f32, fine: bool) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 1920.0 } else { 480.0 };
+    (start_val + (delta_px / px_for_full_range) * span).clamp(min, max)
+}
+
+/// Compute a new slider value from mouse-wheel / trackpad scroll delta while Speed Edit is active.
+fn compute_speed_edit_scroll_value(
+    param: SliderParam,
+    cur_val: f32,
+    delta_px: f32,
+    fine: bool,
+) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 3200.0 } else { 800.0 };
+    (cur_val + (delta_px / px_for_full_range) * span).clamp(min, max)
 }
 
 struct SimpleTooltip {
@@ -1808,6 +1979,12 @@ pub struct PhotoApp {
     primary_index: Option<usize>,
     compare_select_index: Option<usize>,
     compare_candidate_index: Option<usize>,
+    compare_sub_mode: CompareSubMode,
+    compare_burst_indices: Vec<usize>,
+    compare_eliminated_stack: Vec<usize>,
+    compare_version_photo: Option<PathBuf>,
+    compare_version_previews: HashMap<String, Arc<RenderImage>>,
+    compare_version_gen: u64,
     trash_undo_stack: Vec<TrashBatch>,
     folder_trash_items: Vec<DiskTrashedItem>,
     confirm_empty_trash: bool,
@@ -2012,6 +2189,12 @@ pub struct PhotoApp {
     before_split_x: f32,
     show_clipping_overlay: bool,
     wb_eyedropper_active: bool,
+    // Speed Edit (keyboard hold + canvas drag / pinned HUD in Edit mode)
+    speed_edit_pinned: bool,
+    speed_edit_param: SliderParam,
+    speed_edit_held_key: Option<String>,
+    speed_edit_hold_adjusted: bool,
+    speed_edit_drag: Option<(f32, f32)>,
 
     // Develop panel sections, HSL, Curves, Versions, Interactive Crop & Selective Copy/Paste
     active_curve_channel: CurveChannel,
@@ -2169,6 +2352,12 @@ impl PhotoApp {
             primary_index: None,
             compare_select_index: None,
             compare_candidate_index: None,
+            compare_sub_mode: CompareSubMode::SelectCandidate,
+            compare_burst_indices: Vec::new(),
+            compare_eliminated_stack: Vec::new(),
+            compare_version_photo: None,
+            compare_version_previews: HashMap::new(),
+            compare_version_gen: 0,
             trash_undo_stack: Vec::new(),
             folder_trash_items: Vec::new(),
             confirm_empty_trash: false,
@@ -2350,6 +2539,11 @@ impl PhotoApp {
             before_split_x: 0.5,
             show_clipping_overlay: false,
             wb_eyedropper_active: false,
+            speed_edit_pinned: false,
+            speed_edit_param: SliderParam::Exposure,
+            speed_edit_held_key: None,
+            speed_edit_hold_adjusted: false,
+            speed_edit_drag: None,
             active_curve_channel: CurveChannel::Rgb,
             active_hsl_channel: 0,
             show_hsl_panel: false,
@@ -2597,6 +2791,88 @@ impl PhotoApp {
         self.status_message = format!("Stamped default metadata onto {stamped} photo(s)");
         cx.notify();
         stamped
+    }
+
+    pub(crate) fn current_dir_snapshot(&self) -> Option<PathBuf> {
+        self.current_dir.clone()
+    }
+
+    pub(crate) fn finalize_lightroom_import(
+        &mut self,
+        catalog: &crate::lightroom::LightroomCatalog,
+        opts: &crate::lightroom::LightroomImportOptions,
+        report: &mut crate::lightroom::LightroomApplyReport,
+        cx: &mut Context<Self>,
+    ) {
+        // 1. Import hierarchical keyword tree into Structured Keywords
+        if opts.import_keywords_tree
+            && let Some(kw_list) = crate::lightroom::build_structured_keyword_list(catalog)
+        {
+            let count = kw_list.count_nodes();
+            if let Some(existing) = self
+                .structured_keyword_lists
+                .iter_mut()
+                .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
+            {
+                *existing = kw_list;
+            } else {
+                self.structured_keyword_lists.push(kw_list);
+            }
+            save_structured_keyword_lists(&self.structured_keyword_lists);
+            report.keyword_nodes_imported = count;
+        }
+
+        // 2. Add existing catalog root folders to sidebar Favorites
+        if opts.add_roots_to_favorites {
+            let mut added = 0usize;
+            for root in &catalog.roots {
+                if !root.exists_on_disk {
+                    continue;
+                }
+                let already = self.favorites.iter().any(|f| f == &root.path);
+                if !already {
+                    self.favorites.push(root.path.clone());
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                save_favorites(&self.favorites);
+            }
+            report.favorites_added = added;
+        }
+
+        // 3. Reload metadata & edits in memory for any updated photos in the currently open folder
+        if !report.updated_paths.is_empty() {
+            let updated_set: HashSet<&PathBuf> = report.updated_paths.iter().collect();
+            let matching_in_open: Vec<PathBuf> = self
+                .photos
+                .iter()
+                .filter(|p| updated_set.contains(&p.path))
+                .map(|p| p.path.clone())
+                .collect();
+            for path in matching_in_open {
+                let bundle = read_metadata(&path);
+                self.metadata_map.insert(path.clone(), bundle.metadata);
+                if let Some(ed) = bundle.edits {
+                    self.edits.insert(path.clone(), ed);
+                }
+                let rev = sidecar_xmp_revision(&path);
+                if let Ok(mut map) = self.xmp_baselines.lock() {
+                    map.insert(path, rev);
+                }
+            }
+            self.sync_form_from_selection();
+        }
+
+        self.status_message = format!(
+            "Lightroom import ({}): {} photo(s) updated, {} keyword terms, {} favorite(s) added",
+            catalog.catalog_name,
+            report.photos_updated,
+            report.keyword_nodes_imported,
+            report.favorites_added
+        );
+        self.log_activity(self.status_message.clone(), report.photos_failed > 0);
+        cx.notify();
     }
 
     pub(crate) fn apply_structured_metadata_batch(
@@ -2983,6 +3259,10 @@ impl PhotoApp {
         self.primary_index = None;
         self.compare_select_index = None;
         self.compare_candidate_index = None;
+        self.compare_burst_indices.clear();
+        self.compare_eliminated_stack.clear();
+        self.compare_version_photo = None;
+        self.compare_version_previews.clear();
         self.filter_colors.clear();
         self.filter_min_rating = 0;
         self.star_filter_mode = StarFilterMode::AtLeast;
@@ -4124,8 +4404,8 @@ impl PhotoApp {
 
     fn open_in_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.visible_indices();
-        if visible.len() < 2 {
-            self.status_message = "Need at least 2 visible photos for Compare mode.".to_string();
+        if visible.is_empty() {
+            self.status_message = "No visible photos for Compare mode.".to_string();
             cx.notify();
             return;
         }
@@ -4137,6 +4417,16 @@ impl PhotoApp {
             .copied()
             .filter(|i| self.selected_indices.contains(i))
             .collect();
+
+        // If only 1 visible photo exists, allow comparing its Edit Versions directly
+        if visible.len() < 2 {
+            self.primary_index = Some(visible[0]);
+            self.selected_indices.clear();
+            self.selected_indices.insert(visible[0]);
+            self.open_compare_versions(window, cx);
+            return;
+        }
+
         let (sel_idx, cand_idx) = if selected_vec.len() >= 2 {
             (selected_vec[0], selected_vec[1])
         } else {
@@ -4150,6 +4440,22 @@ impl PhotoApp {
             (visible[pos], visible[next_pos])
         };
 
+        // Populate burst elimination list: either all selected frames (up to 12) or up to 6 adjacent frames
+        self.compare_eliminated_stack.clear();
+        if selected_vec.len() >= 3 {
+            self.compare_burst_indices = selected_vec.iter().copied().take(12).collect();
+            self.compare_sub_mode = CompareSubMode::MultiFrame;
+        } else {
+            let start_pos = visible.iter().position(|&v| v == sel_idx).unwrap_or(0);
+            self.compare_burst_indices = visible
+                .iter()
+                .skip(start_pos)
+                .take(6)
+                .copied()
+                .collect();
+            self.compare_sub_mode = CompareSubMode::SelectCandidate;
+        }
+
         self.compare_select_index = Some(sel_idx);
         self.compare_candidate_index = Some(cand_idx);
         self.selected_indices.clear();
@@ -4160,11 +4466,271 @@ impl PhotoApp {
         self.context_menu = None;
         self.reset_zoom_pan();
         self.sync_form_from_selection();
-        // Bump generation FIRST in ensure_loupe_and_neighbors_loaded, then load sel_idx under the SAME generation!
+        // Bump generation FIRST in ensure_loupe_and_neighbors_loaded, then load other frames!
         self.ensure_loupe_and_neighbors_loaded(cand_idx, window, cx);
         self.ensure_preview_loaded(sel_idx, false, window, cx);
-        self.status_message =
-            "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+        if self.compare_sub_mode == CompareSubMode::MultiFrame {
+            let burst_copy = self.compare_burst_indices.clone();
+            for idx in burst_copy {
+                self.ensure_preview_loaded(idx, false, window, cx);
+            }
+            self.status_message = format!(
+                "Burst Elimination Compare ({} frames): click a frame and press X / Eliminate to narrow to winner",
+                self.compare_burst_indices.len()
+            );
+        } else {
+            self.status_message =
+                "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+        }
+        cx.notify();
+    }
+
+    fn set_compare_sub_mode(
+        &mut self,
+        sub: CompareSubMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compare_sub_mode = sub;
+        self.reset_zoom_pan();
+        match sub {
+            CompareSubMode::SelectCandidate => {
+                self.status_message =
+                    "2-Up Compare: ←/→ browse Candidate, Tab swaps Select ↔ Candidate".to_string();
+                cx.notify();
+            }
+            CompareSubMode::MultiFrame => {
+                let visible = self.visible_indices();
+                if self.compare_burst_indices.is_empty() && !visible.is_empty() {
+                    let anchor = self
+                        .primary_index
+                        .or(self.compare_select_index)
+                        .unwrap_or(visible[0]);
+                    let start = visible.iter().position(|&v| v == anchor).unwrap_or(0);
+                    self.compare_burst_indices =
+                        visible.iter().skip(start).take(6).copied().collect();
+                }
+                let frames = self.compare_burst_indices.clone();
+                for idx in frames {
+                    self.ensure_preview_loaded(idx, false, window, cx);
+                }
+                self.status_message = format!(
+                    "Burst Elimination ({} frames): press X or × to eliminate weakest frame",
+                    self.compare_burst_indices.len()
+                );
+                cx.notify();
+            }
+            CompareSubMode::Versions => {
+                self.open_compare_versions(window, cx);
+            }
+        }
+    }
+
+    fn eliminate_burst_frame(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next_idx) = eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+            idx,
+        ) {
+            self.primary_index = Some(next_idx);
+            self.selected_indices.clear();
+            self.selected_indices.insert(next_idx);
+            self.sync_form_from_selection();
+            self.refresh_scope_from_selection(window);
+            let rem = self.compare_burst_indices.len();
+            self.status_message = if rem == 1 {
+                format!(
+                    "Winner selected: {} (Cmd/Ctrl+Z to undo elimination)",
+                    self.photos[next_idx].file_name
+                )
+            } else {
+                format!("Eliminated frame — {rem} remaining in burst (Cmd/Ctrl+Z to undo)")
+            };
+            cx.notify();
+        }
+    }
+
+    fn undo_eliminate_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(restored) = undo_eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+        ) {
+            self.ensure_preview_loaded(restored, false, window, cx);
+            self.primary_index = Some(restored);
+            self.selected_indices.clear();
+            self.selected_indices.insert(restored);
+            self.sync_form_from_selection();
+            self.status_message = format!(
+                "Restored frame {} ({} in burst)",
+                self.photos[restored].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    fn add_next_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare_burst_indices.len() >= 12 {
+            self.status_message = "Burst Compare supports up to 12 frames at once".to_string();
+            cx.notify();
+            return;
+        }
+        let visible = self.visible_indices();
+        let after = self
+            .compare_burst_indices
+            .last()
+            .and_then(|last| visible.iter().position(|v| v == last))
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        let next = visible
+            .iter()
+            .skip(after)
+            .chain(visible.iter())
+            .copied()
+            .find(|idx| !self.compare_burst_indices.contains(idx));
+        if let Some(idx) = next {
+            self.compare_burst_indices.push(idx);
+            self.ensure_preview_loaded(idx, false, window, cx);
+            self.status_message = format!(
+                "Added {} ({} frames in burst)",
+                self.photos[idx].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    /// Open Compare mode in Multi-Edit Version Comparison for the currently selected photo.
+    fn open_compare_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        let idx = self
+            .primary_index
+            .or(self.compare_select_index)
+            .or_else(|| self.visible_indices().first().copied());
+        let Some(idx) = idx.filter(|&i| i < self.photos.len()) else {
+            return;
+        };
+        let path = self.photos[idx].path.clone();
+        let cur_edits = self.edits.get(&path).cloned().unwrap_or_default();
+
+        self.mode = ViewMode::Compare;
+        self.compare_sub_mode = CompareSubMode::Versions;
+        self.primary_index = Some(idx);
+        self.selected_indices.clear();
+        self.selected_indices.insert(idx);
+        self.compare_version_photo = Some(path.clone());
+        self.compare_version_previews.clear();
+        self.compare_version_gen += 1;
+        let version_gen = self.compare_version_gen;
+        self.reset_zoom_pan();
+
+        // Build list of (key, EditSettings) to render: Original + Current + each named EditVersion
+        let mut jobs: Vec<(String, EditSettings)> = Vec::new();
+        jobs.push(("original".to_string(), EditSettings::default()));
+        jobs.push(("current".to_string(), cur_edits.clone()));
+        for ver in &cur_edits.versions {
+            if let Ok(parsed) = serde_json::from_str::<EditSettings>(&ver.settings_json) {
+                jobs.push((format!("ver:{}", ver.id), parsed));
+            }
+        }
+
+        let decoder = self.decoder.clone();
+        let cached_linear = if self.editing_path.as_ref() == Some(&path) {
+            self.working.as_ref().map(|w| w.linear.clone())
+        } else {
+            None
+        };
+
+        self.status_message = format!(
+            "Comparing {} edit version(s) of {}…",
+            jobs.len(),
+            self.photos[idx].file_name
+        );
+        cx.notify();
+
+        let _ = window;
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move {
+                    let linear = match cached_linear {
+                        Some(l) => l,
+                        None => match decoder.load_linear_working(&path, 1400) {
+                            Ok(w) => w.linear,
+                            Err(_) => return Vec::new(),
+                        },
+                    };
+                    jobs.into_iter()
+                        .map(|(key, ed)| {
+                            let (w, h, bgra) = linear.render_bgra8_rotated(&ed);
+                            (key, w, h, bgra)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.compare_version_gen != version_gen {
+                    return;
+                }
+                for (key, w, h, bgra) in rendered {
+                    if let Some(img) = bgra8_to_render_image(w, h, bgra) {
+                        app.compare_version_previews.insert(key, Arc::new(img));
+                    }
+                }
+                app.status_message = format!(
+                    "Compare Versions: {} variant(s) ready • click Make Active to adopt a version",
+                    app.compare_version_previews.len()
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn promote_compare_version(
+        &mut self,
+        ver_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.compare_version_photo.clone() else {
+            return;
+        };
+        let mut settings = self.edits.get(&path).cloned().unwrap_or_default();
+        let label = match ver_id {
+            None => {
+                let saved_versions = std::mem::take(&mut settings.versions);
+                settings = EditSettings::default();
+                settings.versions = saved_versions;
+                "Original (Unedited)".to_string()
+            }
+            Some(id) => {
+                let name = settings
+                    .versions
+                    .iter()
+                    .find(|v| v.id == id)
+                    .map(|v| v.name.clone())
+                    .unwrap_or_else(|| format!("Version #{id}"));
+                if !settings.apply_named_version(id) {
+                    return;
+                }
+                name
+            }
+        };
+        self.edits.insert(path.clone(), settings.clone());
+        let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+        self.enqueue_metadata_write(path.clone(), meta, Some(settings));
+        self.invalidate_preview_cache(&path, window);
+        self.open_compare_versions(window, cx);
+        self.status_message = format!("Activated '{label}' and saved to XMP");
         cx.notify();
     }
 
@@ -8759,6 +9325,99 @@ impl PhotoApp {
         }
     }
 
+    fn is_speed_edit_active(&self) -> bool {
+        self.mode == ViewMode::Edit
+            && (self.speed_edit_pinned || self.speed_edit_held_key.is_some())
+    }
+
+    fn commit_speed_edit_gesture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.drag_start_edits.take()
+            && let Some(path) = self.editing_path.clone()
+        {
+            if prev != self.current_edits() {
+                self.push_edit_undo(&path, prev);
+                self.invalidate_preview_cache(&path, window);
+                self.persist_current_edits_to_xmp();
+                self.reprocess_preview(window, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_speed_edit_scroll(
+        &mut self,
+        ev: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_speed_edit_active() {
+            return false;
+        }
+        let (dx, dy) = match ev.delta {
+            ScrollDelta::Lines(pt) => (pt.x * 28.0, pt.y * 28.0),
+            ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+        };
+        let delta = if dy.abs() >= dx.abs() { dy } else { dx };
+        if delta.abs() < 0.01 {
+            return true;
+        }
+        let param = self.speed_edit_param;
+        let cur = self.slider_current_value(param);
+        let next = compute_speed_edit_scroll_value(param, cur, delta, ev.modifiers.shift);
+        if self.speed_edit_held_key.is_some() {
+            self.speed_edit_hold_adjusted = true;
+            if self.drag_start_edits.is_none() {
+                self.drag_start_edits = Some(self.current_edits());
+            }
+            self.set_slider_value(param, next, false, window, cx);
+        } else {
+            let prev = self.current_edits();
+            self.set_slider_value(param, next, true, window, cx);
+            if let Some(path) = self.editing_path.clone()
+                && prev != self.current_edits()
+            {
+                self.push_edit_undo(&path, prev);
+                self.invalidate_preview_cache(&path, window);
+            }
+        }
+        true
+    }
+
+    fn handle_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let Some(held) = self.speed_edit_held_key.as_deref() else {
+            return;
+        };
+        if held != key && key != "alt" {
+            return;
+        }
+        let was_q = held == "q";
+        let adjusted = self.speed_edit_hold_adjusted;
+        self.speed_edit_held_key = None;
+        self.speed_edit_drag = None;
+        self.speed_edit_hold_adjusted = false;
+        if adjusted {
+            self.commit_speed_edit_gesture(window, cx);
+        } else {
+            self.drag_start_edits = None;
+            if was_q && self.mode == ViewMode::Edit {
+                self.speed_edit_pinned = !self.speed_edit_pinned;
+                self.status_message = if self.speed_edit_pinned {
+                    "Speed Edit HUD pinned — drag canvas, scroll, or tap E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fine, Esc = done)".to_string()
+                } else {
+                    "Speed Edit HUD closed".to_string()
+                };
+            }
+            cx.notify();
+        }
+    }
+
     fn apply_slider_pointer(
         &mut self,
         param: SliderParam,
@@ -9374,6 +10033,79 @@ impl PhotoApp {
             return;
         }
 
+        // Speed Edit in Edit mode: zero-conflict hold-keys (Q/Y/L/N or Alt+letter) and pinned HUD
+        if self.mode == ViewMode::Edit
+            && self.active_drawer == ActiveDrawer::None
+            && !self.show_crop_panel
+            && !self.wb_eyedropper_active
+            && self.context_menu.is_none()
+        {
+            let k_low = key.to_ascii_lowercase();
+            if self.speed_edit_pinned && !mods.primary && !mods.alt && !mods.control {
+                if k_low == "q" {
+                    self.speed_edit_pinned = false;
+                    self.speed_edit_drag = None;
+                    self.status_message = "Speed Edit HUD closed".to_string();
+                    cx.notify();
+                    return;
+                }
+                if k_low == "0" {
+                    let param = self.speed_edit_param;
+                    let def = param.default_value();
+                    let prev = self.current_edits();
+                    self.set_slider_value(param, def, true, window, cx);
+                    if let Some(path) = self.editing_path.clone()
+                        && prev != self.current_edits()
+                    {
+                        self.push_edit_undo(&path, prev);
+                        self.invalidate_preview_cache(&path, window);
+                    }
+                    self.status_message = format!("Speed Edit: reset {}", param.label());
+                    cx.notify();
+                    return;
+                }
+                if k_low == "left" || k_low == "right" {
+                    let param = self.speed_edit_param;
+                    let (min, max) = param.range();
+                    let frac = if mods.shift { 0.0025 } else { 0.01 };
+                    let step = (max - min) * frac * if k_low == "right" { 1.0 } else { -1.0 };
+                    let cur = self.slider_current_value(param);
+                    let prev = self.current_edits();
+                    self.set_slider_value(param, cur + step, true, window, cx);
+                    if let Some(path) = self.editing_path.clone()
+                        && prev != self.current_edits()
+                    {
+                        self.push_edit_undo(&path, prev);
+                        self.invalidate_preview_cache(&path, window);
+                    }
+                    return;
+                }
+                if !mods.shift
+                    && let Some(param) = speed_edit_pinned_param(&k_low)
+                {
+                    self.speed_edit_param = param;
+                    self.speed_edit_drag = None;
+                    self.status_message = format!(
+                        "Speed Edit: {} ({}) — drag canvas or scroll (Shift = fine)",
+                        param.label(),
+                        param.format_value(self.slider_current_value(param))
+                    );
+                    cx.notify();
+                    return;
+                }
+            } else if let Some(param) = speed_edit_hold_param(&k_low, mods) {
+                if self.speed_edit_held_key.as_deref() != Some(k_low.as_str()) {
+                    self.speed_edit_held_key = Some(k_low);
+                    self.speed_edit_param = param;
+                    self.speed_edit_hold_adjusted = false;
+                    self.speed_edit_drag = None;
+                    self.drag_start_edits = Some(self.current_edits());
+                    cx.notify();
+                }
+                return;
+            }
+        }
+
         let Some(action) = resolve_shortcut_with_profile(
             key,
             key_char,
@@ -9496,6 +10228,11 @@ impl PhotoApp {
                     self.wb_eyedropper_active = false;
                     self.status_message = "Cancelled WB Eyedropper".to_string();
                     cx.notify();
+                } else if self.speed_edit_pinned && self.mode == ViewMode::Edit {
+                    self.speed_edit_pinned = false;
+                    self.speed_edit_drag = None;
+                    self.status_message = "Speed Edit HUD closed".to_string();
+                    cx.notify();
                 } else if self.manual_face_draw_mode {
                     self.manual_face_draw_mode = false;
                     self.manual_face_drag_start = None;
@@ -9585,10 +10322,24 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
-            ShortcutAction::TrashSelection => self.trash_selection(window, cx),
+            ShortcutAction::TrashSelection => {
+                if self.mode == ViewMode::Compare
+                    && self.compare_sub_mode == CompareSubMode::MultiFrame
+                    && let Some(idx) = self.primary_index
+                {
+                    self.eliminate_burst_frame(idx, window, cx);
+                } else {
+                    self.trash_selection(window, cx);
+                }
+            }
             ShortcutAction::Undo => {
                 if self.mode == ViewMode::Edit {
                     self.undo_edit(window, cx);
+                } else if self.mode == ViewMode::Compare
+                    && self.compare_sub_mode == CompareSubMode::MultiFrame
+                    && !self.compare_eliminated_stack.is_empty()
+                {
+                    self.undo_eliminate_burst_frame(window, cx);
                 } else {
                     self.undo_trash(window, cx);
                 }
@@ -17473,8 +18224,45 @@ impl PhotoApp {
                 .into_any_element()
         };
 
+        let active_versions_count = self
+            .primary_index
+            .or(sel_idx)
+            .and_then(|i| self.photos.get(i))
+            .and_then(|e| self.edits.get(&e.path))
+            .map(|ed| ed.versions.len())
+            .unwrap_or(0);
+
+        let sub_pill = |id: &'static str,
+                        label: String,
+                        target: CompareSubMode,
+                        cx: &mut Context<Self>| {
+            let active = self.compare_sub_mode == target;
+            div()
+                .id(id)
+                .px_2()
+                .py(px(2.0))
+                .rounded_sm()
+                .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                .border_1()
+                .border_color(if active {
+                    rgb(ACCENT_BLUE)
+                } else {
+                    rgb(BORDER_SUBTLE)
+                })
+                .text_color(if active {
+                    rgb(0x93c5fd)
+                } else {
+                    rgb(TEXT_SECONDARY)
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.set_compare_sub_mode(target, window, cx);
+                }))
+                .child(label)
+        };
+
         let header = div()
-            .h(px(32.0))
+            .h(px(34.0))
             .w_full()
             .px_3()
             .bg(rgb(BG_SURFACE))
@@ -17483,34 +18271,119 @@ impl PhotoApp {
             .flex()
             .items_center()
             .justify_between()
+            .gap_2()
             .text_xs()
             .child(
                 div()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("Side-by-Side Compare • ←/→ browse Candidate • Z toggles synced zoom"),
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(sub_pill(
+                        "cmp-mode-2up",
+                        "2-Up".to_string(),
+                        CompareSubMode::SelectCandidate,
+                        cx,
+                    ))
+                    .child(sub_pill(
+                        "cmp-mode-burst",
+                        format!("Burst ({})", self.compare_burst_indices.len()),
+                        CompareSubMode::MultiFrame,
+                        cx,
+                    ))
+                    .child(sub_pill(
+                        "cmp-mode-versions",
+                        if active_versions_count > 0 {
+                            format!("Versions ({})", active_versions_count + 2)
+                        } else {
+                            "Versions".to_string()
+                        },
+                        CompareSubMode::Versions,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .ml_2()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(match self.compare_sub_mode {
+                                CompareSubMode::SelectCandidate => {
+                                    "←/→ Candidate • Z synced zoom"
+                                }
+                                CompareSubMode::MultiFrame => {
+                                    "Click frame • X eliminates weakest • Z synced zoom"
+                                }
+                                CompareSubMode::Versions => {
+                                    "Compare Original, Current & saved Develop Versions • Z synced zoom"
+                                }
+                            }),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("btn-compare-swap")
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.swap_compare_candidate(cx);
-                            }))
-                            .child("Swap Select ↔ Candidate (Tab)"),
-                    )
+                    .gap_1p5()
+                    .when(self.compare_sub_mode == CompareSubMode::SelectCandidate, |r| {
+                        r.child(
+                            div()
+                                .id("btn-compare-swap")
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.swap_compare_candidate(cx);
+                                }))
+                                .child("Swap (Tab)"),
+                        )
+                    })
+                    .when(self.compare_sub_mode == CompareSubMode::MultiFrame, |r| {
+                        r.when(self.compare_burst_indices.len() < 12, |r2| {
+                            r2.child(
+                                div()
+                                    .id("btn-burst-add")
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.add_next_burst_frame(window, cx);
+                                    }))
+                                    .child("+ Add Frame"),
+                            )
+                        })
+                        .when(!self.compare_eliminated_stack.is_empty(), |r2| {
+                            r2.child(
+                                div()
+                                    .id("btn-burst-undo")
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.undo_eliminate_burst_frame(window, cx);
+                                    }))
+                                    .child(format!(
+                                        "Undo Eliminate ({})",
+                                        self.compare_eliminated_stack.len()
+                                    )),
+                            )
+                        })
+                    })
                     .child(
                         div()
                             .id("btn-compare-close")
@@ -17529,28 +18402,368 @@ impl PhotoApp {
                     ),
             );
 
-        let split = div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .gap_1()
-            .p_1()
-            .bg(rgb(BG_CANVAS))
-            .overflow_hidden()
-            .child(render_pane(
-                "cmp-select",
-                "SELECT (Pinned)",
-                ACCENT_GREEN,
-                sel_idx,
-                cx,
-            ))
-            .child(render_pane(
-                "cmp-cand",
-                "CANDIDATE (←/→)",
-                ACCENT_BLUE,
-                cand_idx,
-                cx,
-            ));
+        let body: gpui::AnyElement = match self.compare_sub_mode {
+            CompareSubMode::SelectCandidate => div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .gap_1()
+                .p_1()
+                .bg(rgb(BG_CANVAS))
+                .overflow_hidden()
+                .child(render_pane(
+                    "cmp-select",
+                    "SELECT (Pinned)",
+                    ACCENT_GREEN,
+                    sel_idx,
+                    cx,
+                ))
+                .child(render_pane(
+                    "cmp-cand",
+                    "CANDIDATE (←/→)",
+                    ACCENT_BLUE,
+                    cand_idx,
+                    cx,
+                ))
+                .into_any_element(),
+            CompareSubMode::MultiFrame => {
+                let frames: Vec<usize> = self
+                    .compare_burst_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| i < self.photos.len())
+                    .collect();
+                let (cols, rows) = compare_grid_dims(frames.len());
+                let is_winner = frames.len() == 1;
+                let zoomed = self.zoom_level > 1.05;
+
+                let mut grid = div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden();
+
+                for r in 0..rows {
+                    let mut row_el = div().flex_1().w_full().flex().gap_1().overflow_hidden();
+                    for c in 0..cols {
+                        let slot = r * cols + c;
+                        let Some(&idx) = frames.get(slot) else {
+                            continue;
+                        };
+                        let entry = &self.photos[idx];
+                        let meta = self.metadata_map.get(&entry.path);
+                        let rating = meta.map(|m| m.rating).unwrap_or(0);
+                        let color = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);
+                        let img_arc = self
+                            .preview_cache
+                            .get(&entry.path)
+                            .map(|(_, _, a)| a.clone())
+                            .or_else(|| self.thumbnails.get(&entry.path).map(|t| t.image.clone()));
+                        let focused = self.primary_index == Some(idx);
+
+                        let card = div()
+                            .id(ElementId::Name(SharedString::from(format!("burst-pane-{idx}"))))
+                            .flex_1()
+                            .h_full()
+                            .bg(rgb(0x0f0f11))
+                            .border_1()
+                            .border_color(if is_winner {
+                                rgb(ACCENT_GREEN)
+                            } else if focused {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .relative()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    if ev.click_count >= 2 {
+                                        app.toggle_zoom(cx);
+                                    } else {
+                                        app.primary_index = Some(idx);
+                                        app.selected_indices.clear();
+                                        app.selected_indices.insert(idx);
+                                        app.sync_form_from_selection();
+                                        app.refresh_scope_from_selection(window);
+                                        if app.zoom_level > 1.05 {
+                                            let mx: f32 = ev.position.x.into();
+                                            let my: f32 = ev.position.y.into();
+                                            app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                        }
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                                app.handle_viewport_scroll(ev, cx);
+                            }))
+                            .child(match img_arc {
+                                Some(arc) if zoomed => div()
+                                    .w(relative(self.zoom_level))
+                                    .h(relative(self.zoom_level))
+                                    .flex_shrink_0()
+                                    .ml(px(self.pan_x))
+                                    .mt(px(self.pan_y))
+                                    .child(img(arc).size_full().object_fit(ObjectFit::Contain))
+                                    .into_any_element(),
+                                Some(arc) => img(arc)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Loading…")
+                                    .into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .px_2()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgba(0x141418e0))
+                                    .border_1()
+                                    .border_color(if is_winner {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if is_winner {
+                                        rgb(0x86efac)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .child(if is_winner {
+                                        "★ WINNER".to_string()
+                                    } else {
+                                        format!("#{}  {}", slot + 1, entry.file_name)
+                                    }),
+                            )
+                            .when(!is_winner, |d| {
+                                d.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "burst-elim-{idx}"
+                                        ))))
+                                        .absolute()
+                                        .top(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgba(0x281416e0))
+                                        .border_1()
+                                        .border_color(rgb(0x7f1d1d))
+                                        .hover(|s| s.bg(rgb(0xe5484d)))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0xfca5a5))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.eliminate_burst_frame(idx, window, cx);
+                                        }))
+                                        .child("× Eliminate"),
+                                )
+                            })
+                            .when(rating > 0 || color != ColorLabel::None, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(rgba(0x141418dc))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when(rating > 0, |r2| {
+                                            r2.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(ACCENT_STAR))
+                                                    .child(format!("{rating}★")),
+                                            )
+                                        })
+                                        .when(color != ColorLabel::None, |r2| {
+                                            r2.child(
+                                                div()
+                                                    .size(px(9.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(color.rgb_hex())),
+                                            )
+                                        }),
+                                )
+                            });
+                        row_el = row_el.child(card);
+                    }
+                    grid = grid.child(row_el);
+                }
+                grid.into_any_element()
+            }
+            CompareSubMode::Versions => {
+                let path_opt = self.compare_version_photo.clone();
+                let cur_edits = path_opt
+                    .as_ref()
+                    .and_then(|p| self.edits.get(p))
+                    .cloned()
+                    .unwrap_or_default();
+                let mut cards: Vec<(String, String, Option<u64>, bool)> = vec![
+                    ("original".to_string(), "Original (Unedited)".to_string(), None, false),
+                    ("current".to_string(), "Current Edit (Active)".to_string(), None, true),
+                ];
+                for ver in &cur_edits.versions {
+                    cards.push((
+                        format!("ver:{}", ver.id),
+                        ver.name.clone(),
+                        Some(ver.id),
+                        false,
+                    ));
+                }
+                let (cols, rows) = compare_grid_dims(cards.len());
+                let zoomed = self.zoom_level > 1.05;
+
+                let mut grid = div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden();
+
+                for r in 0..rows {
+                    let mut row_el = div().flex_1().w_full().flex().gap_1().overflow_hidden();
+                    for c in 0..cols {
+                        let slot = r * cols + c;
+                        let Some((key, title, ver_id, is_current)) = cards.get(slot).cloned() else {
+                            continue;
+                        };
+                        let img_arc = self.compare_version_previews.get(&key).cloned();
+                        let card = div()
+                            .id(ElementId::Name(SharedString::from(format!("ver-cmp-{key}"))))
+                            .flex_1()
+                            .h_full()
+                            .bg(rgb(0x0f0f11))
+                            .border_1()
+                            .border_color(if is_current {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .relative()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                    if ev.click_count >= 2 {
+                                        app.toggle_zoom(cx);
+                                    } else if app.zoom_level > 1.05 {
+                                        let mx: f32 = ev.position.x.into();
+                                        let my: f32 = ev.position.y.into();
+                                        app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                                app.handle_viewport_scroll(ev, cx);
+                            }))
+                            .child(match img_arc {
+                                Some(arc) if zoomed => div()
+                                    .w(relative(self.zoom_level))
+                                    .h(relative(self.zoom_level))
+                                    .flex_shrink_0()
+                                    .ml(px(self.pan_x))
+                                    .mt(px(self.pan_y))
+                                    .child(img(arc).size_full().object_fit(ObjectFit::Contain))
+                                    .into_any_element(),
+                                Some(arc) => img(arc)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Rendering…")
+                                    .into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .px_2()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgba(0x141418e0))
+                                    .border_1()
+                                    .border_color(if is_current {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if is_current {
+                                        rgb(0x86efac)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .child(title),
+                            )
+                            .when(!is_current, |d| {
+                                d.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "ver-promote-{key}"
+                                        ))))
+                                        .absolute()
+                                        .top(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x253858))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.promote_compare_version(ver_id, window, cx);
+                                        }))
+                                        .child("Make Active"),
+                                )
+                            });
+                        row_el = row_el.child(card);
+                    }
+                    grid = grid.child(row_el);
+                }
+                grid.into_any_element()
+            }
+        };
 
         let filmstrip = self.render_shared_filmstrip(&visible, false, cx);
 
@@ -17561,7 +18774,7 @@ impl PhotoApp {
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .child(split)
+            .child(body)
             .child(filmstrip)
             .into_any_element()
     }
@@ -17835,6 +19048,16 @@ impl PhotoApp {
                         }
                     }
 
+                    if app.is_speed_edit_active() && app.zoom_level <= 1.05 {
+                        if app.drag_start_edits.is_none() {
+                            app.drag_start_edits = Some(app.current_edits());
+                        }
+                        let cur_val = app.slider_current_value(app.speed_edit_param);
+                        app.speed_edit_drag = Some((mx, cur_val));
+                        cx.notify();
+                        return;
+                    }
+
                     if ev.click_count >= 2 {
                         app.toggle_zoom(cx);
                     } else if app.zoom_level > 1.05 {
@@ -17842,8 +19065,10 @@ impl PhotoApp {
                     }
                 }),
             )
-            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
-                app.handle_viewport_scroll(ev, cx);
+            .on_scroll(cx.listener(|app, ev: &ScrollEvent, window, cx| {
+                if !app.apply_speed_edit_scroll(ev, window, cx) {
+                    app.handle_viewport_scroll(ev, cx);
+                }
             }))
             .child(
                 canvas(
@@ -18093,6 +19318,302 @@ impl PhotoApp {
                             ),
                     )
                 },
+            )
+            .when(self.is_speed_edit_active(), |vp| {
+                let param = self.speed_edit_param;
+                let cur_val = self.slider_current_value(param);
+                let (min_v, max_v) = param.range();
+                let norm = ((cur_val - min_v) / (max_v - min_v).max(1e-4)).clamp(0.0, 1.0);
+                let is_bipolar = min_v < 0.0 && max_v > 0.0;
+                let zero_norm = ((-min_v) / (max_v - min_v).max(1e-4)).clamp(0.0, 1.0);
+                let (fill_left, fill_w) = if is_bipolar {
+                    if norm >= zero_norm {
+                        (zero_norm, norm - zero_norm)
+                    } else {
+                        (norm, zero_norm - norm)
+                    }
+                } else {
+                    (0.0, norm)
+                };
+                let is_held = self.speed_edit_held_key.is_some();
+                let is_pinned = self.speed_edit_pinned;
+
+                vp.child(
+                    div()
+                        .absolute()
+                        .bottom(px(16.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("speed-edit-hud")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgba(0x141418eb))
+                                .border_1()
+                                .border_color(if is_held {
+                                    rgb(ACCENT_ORANGE)
+                                } else {
+                                    rgb(ACCENT_BLUE)
+                                })
+                                .shadow_lg()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .min_w(px(300.0))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(if is_held {
+                                                            rgb(ACCENT_ORANGE)
+                                                        } else {
+                                                            rgb(ACCENT_BLUE)
+                                                        })
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .child("SPEED EDIT"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(param.label()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(param.format_value(cur_val)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("speed-edit-reset-param")
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x27272c))
+                                                        .hover(|s| s.bg(rgb(0x3a3a42)))
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |app, _, window, cx| {
+                                                                let p = app.speed_edit_param;
+                                                                let prev = app.current_edits();
+                                                                app.set_slider_value(
+                                                                    p,
+                                                                    p.default_value(),
+                                                                    true,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                                if let Some(path) =
+                                                                    app.editing_path.clone()
+                                                                    && prev != app.current_edits()
+                                                                {
+                                                                    app.push_edit_undo(&path, prev);
+                                                                    app.invalidate_preview_cache(
+                                                                        &path, window,
+                                                                    );
+                                                                }
+                                                            },
+                                                        ))
+                                                        .child("↺"),
+                                                ),
+                                        ),
+                                )
+                                // Visual scrub bar
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(rgb(0x2a2a32))
+                                        .relative()
+                                        .when(is_bipolar, |bar| {
+                                            bar.child(
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(zero_norm))
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .w(px(1.0))
+                                                    .bg(rgba(0xffffff66)),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(relative(fill_left))
+                                                .top_0()
+                                                .bottom_0()
+                                                .w(relative(fill_w))
+                                                .rounded_full()
+                                                .bg(if is_held {
+                                                    rgb(ACCENT_ORANGE)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(relative(norm))
+                                                .top(px(-3.0))
+                                                .ml(px(-6.0))
+                                                .size(px(12.0))
+                                                .rounded_full()
+                                                .bg(rgb(0xffffff))
+                                                .border_2()
+                                                .border_color(if is_held {
+                                                    rgb(ACCENT_ORANGE)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                }),
+                                        ),
+                                )
+                                .when(is_pinned, |card| {
+                                    card.child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_1()
+                                            .children(SPEED_EDIT_SLOTS.iter().map(
+                                                |&(key_lbl, short_lbl, slot_param)| {
+                                                    let selected = slot_param == param;
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "se-chip-{key_lbl}"
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .cursor_pointer()
+                                                        .bg(if selected {
+                                                            rgb(0x253858)
+                                                        } else {
+                                                            rgb(0x222228)
+                                                        })
+                                                        .border_1()
+                                                        .border_color(if selected {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(0x34343e)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(0x2e2e38)))
+                                                        .text_xs()
+                                                        .text_color(if selected {
+                                                            rgb(0xffffff)
+                                                        } else {
+                                                            rgb(TEXT_SECONDARY)
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.speed_edit_param = slot_param;
+                                                                app.speed_edit_drag = None;
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(format!("[{key_lbl}] {short_lbl}"))
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if is_held {
+                                            "Glide cursor horizontally or scroll • Shift = fine • Release to commit"
+                                        } else {
+                                            "Drag canvas or scroll • Shift = fine • 0 = reset • Esc / Q = close"
+                                        }),
+                                ),
+                        ),
+                )
+            })
+            // Top-right quick Speed Edit toggle pill
+            .child(
+                div()
+                    .absolute()
+                    .top(px(12.0))
+                    .right(px(12.0))
+                    .id("edit-speed-edit-toggle")
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .bg(if self.is_speed_edit_active() {
+                        rgba(0x1e3a5fe8)
+                    } else {
+                        rgba(0x141416d8)
+                    })
+                    .border_1()
+                    .border_color(if self.is_speed_edit_active() {
+                        rgb(ACCENT_BLUE)
+                    } else {
+                        rgb(0x34343e)
+                    })
+                    .hover(|s| s.bg(rgba(0x25252de8)))
+                    .text_xs()
+                    .text_color(if self.is_speed_edit_active() {
+                        rgb(0xbfdbfe)
+                    } else {
+                        rgb(TEXT_SECONDARY)
+                    })
+                    .tooltip(make_tooltip(
+                        "Speed Edit (Hold Q/Y/L/N or Alt+E/C/H/S/W/B/T/V/U/R + glide, or click/tap Q to pin HUD)",
+                    ))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.speed_edit_pinned = !app.speed_edit_pinned;
+                        app.speed_edit_drag = None;
+                        cx.notify();
+                    }))
+                    .child(if self.is_speed_edit_active() {
+                        format!(
+                            "⚡ {} {}",
+                            self.speed_edit_param.label(),
+                            self.speed_edit_param
+                                .format_value(self.slider_current_value(self.speed_edit_param))
+                        )
+                    } else {
+                        "⚡ Speed Edit [Q]".to_string()
+                    }),
             )
             // Top-left status pills (Before/After, Split, Clipping, WB Picker, Crop, Zoom)
             .child(
@@ -19352,6 +20873,21 @@ impl PhotoApp {
                                                     );
                                                 }))
                                                 .child("+ Save"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-compare-versions-from-edit")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x253858))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.open_compare_versions(window, cx);
+                                                }))
+                                                .child("Compare"),
                                         ),
                                 )
                                 .children(cur_edits.versions.iter().map(|ver| {
@@ -19720,6 +21256,42 @@ impl PhotoApp {
                                     .gap_1p5()
                                     .child(
                                         div()
+                                            .id("btn-toggle-agx")
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(0x25252c)
+                                            })
+                                            .hover(|s| s.bg(rgb(0x253858)))
+                                            .text_size(px(10.0))
+                                            .text_color(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                rgb(0x93c5fd)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        s.tone_mapping =
+                                                            if s.tone_mapping == ToneMappingMode::AgX {
+                                                                ToneMappingMode::Standard
+                                                            } else {
+                                                                ToneMappingMode::AgX
+                                                            };
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("AgX"),
+                                    )
+                                    .child(
+                                        div()
                                             .id("btn-auto-tone")
                                             .px_1p5()
                                             .py(px(1.0))
@@ -19753,6 +21325,8 @@ impl PhotoApp {
                                                         s.shadows = 0.0;
                                                         s.whites = 0.0;
                                                         s.blacks = 0.0;
+                                                        s.highlight_recovery = 0.0;
+                                                        s.tone_mapping = ToneMappingMode::Standard;
                                                     },
                                                     true,
                                                     window,
@@ -19773,9 +21347,10 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Shadows, cx))
                     .child(self.render_slider(SliderParam::Whites, cx))
                     .child(self.render_slider(SliderParam::Blacks, cx))
-                    // Detail section
+                    .child(self.render_slider(SliderParam::HighlightRecovery, cx))
+                    // Detail & Noise Reduction section
                     .child(section_hdr(
-                        "Detail",
+                        "Detail & Noise Reduction",
                         "rst-sec-detail",
                         cx,
                         Box::new(|app, window, cx| {
@@ -19784,6 +21359,8 @@ impl PhotoApp {
                                     s.sharpness = 0.0;
                                     s.clarity = 0.0;
                                     s.dehaze = 0.0;
+                                    s.luma_noise_reduction = 0.0;
+                                    s.chroma_noise_reduction = 0.0;
                                 },
                                 true,
                                 window,
@@ -19794,6 +21371,8 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Sharpness, cx))
                     .child(self.render_slider(SliderParam::Clarity, cx))
                     .child(self.render_slider(SliderParam::Dehaze, cx))
+                    .child(self.render_slider(SliderParam::LumaNR, cx))
+                    .child(self.render_slider(SliderParam::ChromaNR, cx))
                     // Tone Curve section
                     .child(section_hdr(
                         "Tone Curve",
@@ -22650,6 +24229,90 @@ impl PhotoApp {
                             .text_xs()
                             .text_color(rgb(0x86efac))
                             .child(format!("Preview: {sample_name}")),
+                    )
+                    // Color space & embedded ICC profile
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Color Space"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-exp-embed-icc")
+                                    .px_2()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .bg(if self.export_preset.embed_icc_profile {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.export_preset.embed_icc_profile {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(if self.export_preset.embed_icc_profile {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.export_preset.embed_icc_profile =
+                                            !app.export_preset.embed_icc_profile;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.export_preset.embed_icc_profile {
+                                        "Embed ICC: On"
+                                    } else {
+                                        "Embed ICC: Off"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .children(ExportColorSpace::ALL.into_iter().map(|cs| {
+                                let active = self.export_preset.color_space == cs;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "ecs-{cs:?}"
+                                    ))))
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.export_preset.color_space = cs;
+                                        cx.notify();
+                                    }))
+                                    .child(cs.label())
+                            })),
                     )
                     // Metadata policy
                     .child(
@@ -29842,6 +31505,9 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::OpenStructuredImport, _, cx| {
                 app.open_settings_window(SettingsTab::StructuredImport, cx);
             }))
+            .on_action(cx.listener(|app, _: &menu_actions::ImportLightroomCatalog, _, cx| {
+                app.open_settings_window(SettingsTab::StructuredImport, cx);
+            }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {
                 app.open_settings_window(SettingsTab::Faces, cx);
             }))
@@ -29858,8 +31524,51 @@ impl Render for PhotoApp {
             .on_key_down(cx.listener(|app, ev, window, cx| {
                 app.handle_key_down(ev, window, cx);
             }))
+            .on_key_up(cx.listener(|app, ev, window, cx| {
+                app.handle_key_up(ev, window, cx);
+            }))
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
                 app.update_edit_cursor_local(ev.position, cx);
+                if app.speed_edit_held_key.is_some() && app.mode == ViewMode::Edit {
+                    let mx: f32 = ev.position.x.into();
+                    let param = app.speed_edit_param;
+                    let (start_x, start_val) = match app.speed_edit_drag {
+                        Some(pair) => pair,
+                        None => {
+                            let v = app.slider_current_value(param);
+                            app.speed_edit_drag = Some((mx, v));
+                            (mx, v)
+                        }
+                    };
+                    if (mx - start_x).abs() >= 1.5 {
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.speed_edit_hold_adjusted = true;
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    }
+                    return;
+                }
+                if let Some((start_x, start_val)) = app.speed_edit_drag {
+                    if ev.dragging() && app.mode == ViewMode::Edit {
+                        let mx: f32 = ev.position.x.into();
+                        let param = app.speed_edit_param;
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    } else {
+                        app.speed_edit_drag = None;
+                        app.commit_speed_edit_gesture(window, cx);
+                    }
+                    return;
+                }
                 if app.color_filter_drag.is_some() {
                     if ev.dragging() {
                         app.handle_color_filter_drag_move(ev.position.x, cx);
@@ -30052,6 +31761,9 @@ impl Render for PhotoApp {
                         }
                         app.persist_current_edits_to_xmp();
                         app.reprocess_preview(window, cx);
+                    }
+                    if app.speed_edit_drag.take().is_some() && app.speed_edit_held_key.is_none() {
+                        app.commit_speed_edit_gesture(window, cx);
                     }
                     if app.active_drag.take().is_some() {
                         if let Some(prev) = app.drag_start_edits.take()
@@ -30291,5 +32003,70 @@ mod toolbar_drag_tests {
         // Tag delta merged cleanly without erasing unique tags
         assert_eq!(a.keywords, vec!["oslo".to_string(), "nordic".to_string()]);
         assert_eq!(b.keywords, vec!["press".to_string(), "nordic".to_string()]);
+    }
+
+    #[test]
+    fn multi_frame_compare_grid_and_elimination_work() {
+        assert_eq!(compare_grid_dims(1), (1, 1));
+        assert_eq!(compare_grid_dims(2), (2, 1));
+        assert_eq!(compare_grid_dims(3), (3, 1));
+        assert_eq!(compare_grid_dims(4), (2, 2));
+        assert_eq!(compare_grid_dims(6), (3, 2));
+        assert_eq!(compare_grid_dims(9), (3, 3));
+        assert_eq!(compare_grid_dims(12), (4, 3));
+
+        let mut frames = vec![10, 11, 12];
+        let mut undo = Vec::new();
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 11), Some(12));
+        assert_eq!(frames, vec![10, 12]);
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 12), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Never eliminates the final winning frame
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 10), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Undo restores the last eliminated frame
+        assert_eq!(undo_eliminate_compare_frame(&mut frames, &mut undo), Some(12));
+        assert_eq!(frames, vec![10, 12]);
+    }
+
+    #[test]
+    fn speed_edit_key_mapping_and_drag_math_work() {
+        let bare = ShortcutModifiers::default();
+        let alt = ShortcutModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd = ShortcutModifiers {
+            primary: true,
+            ..Default::default()
+        };
+
+        assert_eq!(speed_edit_hold_param("q", bare), Some(SliderParam::Exposure));
+        assert_eq!(speed_edit_hold_param("y", bare), Some(SliderParam::Temperature));
+        assert_eq!(speed_edit_hold_param("l", bare), Some(SliderParam::Clarity));
+        assert_eq!(speed_edit_hold_param("n", bare), Some(SliderParam::LumaNR));
+        // Never collides with existing bare Edit shortcuts like A (Auto Tone) or R (Reset)
+        assert_eq!(speed_edit_hold_param("a", bare), None);
+        assert_eq!(speed_edit_hold_param("r", bare), None);
+        assert_eq!(speed_edit_hold_param("q", cmd), None);
+        // Alt+letter covers the full Speed Edit palette
+        assert_eq!(speed_edit_hold_param("h", alt), Some(SliderParam::Highlights));
+        assert_eq!(speed_edit_hold_param("s", alt), Some(SliderParam::Shadows));
+        assert_eq!(speed_edit_hold_param("r", alt), Some(SliderParam::HighlightRecovery));
+        assert_eq!(speed_edit_pinned_param("t"), Some(SliderParam::Temperature));
+
+        // Dragging 240 px on Exposure (-5..5, span 10) moves +5.0 EV; fine mode (Shift) is 4x finer (+1.25 EV)
+        let normal = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, false);
+        let fine = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, true);
+        assert!((normal - 5.0).abs() < 1e-4, "normal={normal}");
+        assert!((fine - 1.25).abs() < 1e-4, "fine={fine}");
+
+        // Clamping holds at slider bounds
+        let clamped = compute_speed_edit_value(SliderParam::Contrast, 80.0, 400.0, false);
+        assert!((clamped - 100.0).abs() < 1e-4);
+
+        // Scroll math moves smoothly in the scroll direction
+        let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
+        assert!((scrolled - 1.0).abs() < 1e-4);
     }
 }

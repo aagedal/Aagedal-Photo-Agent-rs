@@ -8,6 +8,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "brotli-decompressor",
+ "bytemuck",
  "chrono",
  "dirs",
  "flate2",
@@ -16,6 +17,7 @@ dependencies = [
  "image",
  "jxl-oxide",
  "ort",
+ "pollster",
  "quick-xml",
  "raw-window-handle",
  "rawler",
@@ -25,6 +27,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "wgpu",
 ]
 
 [[package]]

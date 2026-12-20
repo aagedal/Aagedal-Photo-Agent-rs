@@ -4,6 +4,7 @@ mod edits;
 mod export;
 mod face_models;
 mod faces;
+mod gpu_edits;
 mod ingest;
 mod lightroom;
 mod macos_edr;

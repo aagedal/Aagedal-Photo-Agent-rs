@@ -3011,6 +3011,22 @@ impl LinearImage {
         let params = PrecomputedParams::from_settings(settings);
         let w = self.width as usize;
         let h = self.height as usize;
+
+        let mut bgra = crate::gpu_edits::render_base_bgra8_gpu(self, settings, &params)
+            .unwrap_or_else(|| self.render_base_bgra8_cpu(settings, &params));
+
+        apply_post_srgb_effects_bgra(&mut bgra, w, h, settings);
+
+        bgra
+    }
+
+    pub(crate) fn render_base_bgra8_cpu(
+        &self,
+        settings: &EditSettings,
+        params: &PrecomputedParams,
+    ) -> Vec<u8> {
+        let w = self.width as usize;
+        let h = self.height as usize;
         let pixel_count = w * h;
         let mut bgra = vec![0u8; pixel_count * 4];
         let has_vignette = settings.vignette_amount.abs() > 0.25;
@@ -3030,7 +3046,7 @@ impl LinearImage {
                     let s = x * 3;
                     let d = x * 4;
                     let (mut r, mut g, mut b) =
-                        process_pixel(src_row[s], src_row[s + 1], src_row[s + 2], &params);
+                        process_pixel(src_row[s], src_row[s + 1], src_row[s + 2], params);
                     if has_vignette {
                         let nx = x as f32 * inv_w * 2.0 - 1.0;
                         let dist = (nx * nx + ny2).sqrt() / std::f32::consts::SQRT_2;
@@ -3062,8 +3078,6 @@ impl LinearImage {
                     dst_row[d + 3] = 255;
                 }
             });
-
-        apply_post_srgb_effects_bgra(&mut bgra, w, h, settings);
 
         bgra
     }

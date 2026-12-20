@@ -401,7 +401,7 @@ impl RedactRegion {
     }
 }
 
-/// Kind of local adjustment / anonymizer mask layer.
+/// Kind of local adjustment / anonymizer / LUT / extra global layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MaskKind {
     #[default]
@@ -409,6 +409,10 @@ pub enum MaskKind {
     Radial,
     Linear,
     Box,
+    /// Full-frame extra global adjustment layer (reorderable with local masks & LUTs).
+    Global,
+    /// External Adobe `.cube` 3D / 1D color grading LUT layer.
+    Lut,
 }
 
 impl MaskKind {
@@ -418,6 +422,296 @@ impl MaskKind {
             Self::Radial => "Radial",
             Self::Linear => "Linear",
             Self::Box => "Box",
+            Self::Global => "Global",
+            Self::Lut => "LUT",
+        }
+    }
+}
+
+/// Parsed Adobe `.cube` 3D or 1D color grading LUT.
+#[derive(Debug, Clone)]
+pub struct CubeLut {
+    pub title: String,
+    pub is_3d: bool,
+    pub size: usize,
+    pub domain_min: [f32; 3],
+    pub domain_max: [f32; 3],
+    /// RGB triplets in `[0.0, 1.0]`. For 3D LUTs, R varies fastest (`idx = (b * size + g) * size + r`).
+    pub table: Vec<[f32; 3]>,
+}
+
+impl CubeLut {
+    /// Parse an Adobe `.cube` LUT file from text (supports 3D and 1D tables, `DOMAIN_MIN`/`DOMAIN_MAX`, comments).
+    pub fn parse_str(text: &str) -> Result<Self, String> {
+        let mut title = String::new();
+        let mut size_3d: Option<usize> = None;
+        let mut size_1d: Option<usize> = None;
+        let mut domain_min = [0.0f32; 3];
+        let mut domain_max = [1.0f32; 3];
+        let mut table: Vec<[f32; 3]> = Vec::new();
+
+        for raw_line in text.lines() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("TITLE") {
+                title = rest.trim().trim_matches('"').to_string();
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("LUT_3D_SIZE") {
+                let n: usize = rest
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid LUT_3D_SIZE: {rest}"))?;
+                if !(2..=129).contains(&n) {
+                    return Err(format!("LUT_3D_SIZE out of range (2..=129): {n}"));
+                }
+                size_3d = Some(n);
+                table.reserve(n * n * n);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("LUT_1D_SIZE") {
+                let n: usize = rest
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid LUT_1D_SIZE: {rest}"))?;
+                if !(2..=65536).contains(&n) {
+                    return Err(format!("LUT_1D_SIZE out of range: {n}"));
+                }
+                size_1d = Some(n);
+                table.reserve(n);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("DOMAIN_MIN") {
+                let vals: Vec<f32> = rest
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<f32>().ok())
+                    .collect();
+                if vals.len() >= 3 {
+                    domain_min = [vals[0], vals[1], vals[2]];
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("DOMAIN_MAX") {
+                let vals: Vec<f32> = rest
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<f32>().ok())
+                    .collect();
+                if vals.len() >= 3 {
+                    domain_max = [vals[0], vals[1], vals[2]];
+                }
+                continue;
+            }
+            // Numeric RGB triplet
+            let mut parts = line.split_whitespace();
+            if let (Some(sr), Some(sg), Some(sb)) = (parts.next(), parts.next(), parts.next())
+                && let (Ok(r), Ok(g), Ok(b)) = (sr.parse::<f32>(), sg.parse::<f32>(), sb.parse::<f32>())
+            {
+                table.push([r, g, b]);
+            }
+        }
+
+        if let Some(n) = size_3d {
+            let expected = n * n * n;
+            if table.len() < expected {
+                return Err(format!(
+                    "3D LUT expected {expected} entries for size {n}, got {}",
+                    table.len()
+                ));
+            }
+            table.truncate(expected);
+            Ok(Self {
+                title,
+                is_3d: true,
+                size: n,
+                domain_min,
+                domain_max,
+                table,
+            })
+        } else if let Some(n) = size_1d {
+            if table.len() < n {
+                return Err(format!(
+                    "1D LUT expected {n} entries, got {}",
+                    table.len()
+                ));
+            }
+            table.truncate(n);
+            Ok(Self {
+                title,
+                is_3d: false,
+                size: n,
+                domain_min,
+                domain_max,
+                table,
+            })
+        } else {
+            Err("missing LUT_3D_SIZE or LUT_1D_SIZE header".to_string())
+        }
+    }
+
+    /// Sample this LUT at normalized RGB `(r, g, b)` in `[0.0, 1.0]` using trilinear interpolation.
+    #[inline]
+    pub fn sample_rgb(&self, r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+        let nr = ((r - self.domain_min[0]) / (self.domain_max[0] - self.domain_min[0]).max(1e-5))
+            .clamp(0.0, 1.0);
+        let ng = ((g - self.domain_min[1]) / (self.domain_max[1] - self.domain_min[1]).max(1e-5))
+            .clamp(0.0, 1.0);
+        let nb = ((b - self.domain_min[2]) / (self.domain_max[2] - self.domain_min[2]).max(1e-5))
+            .clamp(0.0, 1.0);
+        let max_i = (self.size - 1) as f32;
+
+        if !self.is_3d {
+            let sample_1d = |v: f32, ch: usize| -> f32 {
+                let f = v * max_i;
+                let i0 = (f.floor() as usize).min(self.size - 1);
+                let i1 = (i0 + 1).min(self.size - 1);
+                let t = f - i0 as f32;
+                self.table[i0][ch] * (1.0 - t) + self.table[i1][ch] * t
+            };
+            return (
+                sample_1d(nr, 0).clamp(0.0, 1.0),
+                sample_1d(ng, 1).clamp(0.0, 1.0),
+                sample_1d(nb, 2).clamp(0.0, 1.0),
+            );
+        }
+
+        let fr = nr * max_i;
+        let fg = ng * max_i;
+        let fb = nb * max_i;
+        let r0 = (fr.floor() as usize).min(self.size - 1);
+        let g0 = (fg.floor() as usize).min(self.size - 1);
+        let b0 = (fb.floor() as usize).min(self.size - 1);
+        let r1 = (r0 + 1).min(self.size - 1);
+        let g1 = (g0 + 1).min(self.size - 1);
+        let b1 = (b0 + 1).min(self.size - 1);
+        let tr = fr - r0 as f32;
+        let tg = fg - g0 as f32;
+        let tb = fb - b0 as f32;
+
+        let n = self.size;
+        let at = |ri: usize, gi: usize, bi: usize| self.table[(bi * n + gi) * n + ri];
+        let c000 = at(r0, g0, b0);
+        let c100 = at(r1, g0, b0);
+        let c010 = at(r0, g1, b0);
+        let c110 = at(r1, g1, b0);
+        let c001 = at(r0, g0, b1);
+        let c101 = at(r1, g0, b1);
+        let c011 = at(r0, g1, b1);
+        let c111 = at(r1, g1, b1);
+
+        let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+            let inv = 1.0 - t;
+            [
+                a[0] * inv + b[0] * t,
+                a[1] * inv + b[1] * t,
+                a[2] * inv + b[2] * t,
+            ]
+        };
+        let c00 = lerp3(c000, c100, tr);
+        let c10 = lerp3(c010, c110, tr);
+        let c01 = lerp3(c001, c101, tr);
+        let c11 = lerp3(c011, c111, tr);
+        let c0 = lerp3(c00, c10, tg);
+        let c1 = lerp3(c01, c11, tg);
+        let out = lerp3(c0, c1, tb);
+        (
+            out[0].clamp(0.0, 1.0),
+            out[1].clamp(0.0, 1.0),
+            out[2].clamp(0.0, 1.0),
+        )
+    }
+}
+
+/// Load & cache a parsed `.cube` LUT file in memory (keyed by path + mtime).
+pub fn load_cube_lut_cached(path: &Path) -> Option<std::sync::Arc<CubeLut>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::SystemTime;
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<SystemTime>, Arc<CubeLut>)>>> =
+        OnceLock::new();
+    let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_mtime, lut)) = guard.get(path)
+        && *cached_mtime == mtime
+    {
+        return Some(Arc::clone(lut));
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let lut = Arc::new(CubeLut::parse_str(&text).ok()?);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 24 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), (mtime, Arc::clone(&lut)));
+    }
+    Some(lut)
+}
+
+/// Anchor placement for non-destructive per-photo watermark layers (relative to the crop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WatermarkLayerPos {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+    Center,
+    Tiled,
+}
+
+impl WatermarkLayerPos {
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+        Self::Center,
+        Self::Tiled,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Top-L",
+            Self::TopRight => "Top-R",
+            Self::BottomLeft => "Bot-L",
+            Self::BottomRight => "Bot-R",
+            Self::Center => "Center",
+            Self::Tiled => "Tiled",
+        }
+    }
+}
+
+/// Non-destructive per-photo watermark layer (up to 4 per photo, placed relative to crop,
+/// rendered live in Edit preview and baked into exports; stored in `apa:WatermarksJson` XMP).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatermarkLayer {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub text: String,
+    pub image_path: Option<String>,
+    pub position: WatermarkLayerPos,
+    /// Layer opacity (`0.05..=1.0`).
+    pub opacity: f32,
+    /// Relative size (`0.05..=0.50`, logo width relative to short edge or text scale multiplier).
+    pub scale: f32,
+}
+
+impl Default for WatermarkLayer {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            name: "Watermark 1".to_string(),
+            enabled: true,
+            text: "© PHOTO AGENT".to_string(),
+            image_path: None,
+            position: WatermarkLayerPos::BottomRight,
+            opacity: 0.72,
+            scale: 0.18,
         }
     }
 }
@@ -456,6 +750,8 @@ pub struct MaskLayer {
     pub rx: f32,
     pub ry: f32,
     pub feather: f32,
+    /// Normalized rounded corner radius for `MaskKind::Box` (`0.0` = sharp rectangle, `1.0` = full pill/ellipse).
+    pub corner_radius: f32,
 
     // Linear gradient endpoints (for MaskKind::Linear)
     pub x0: f32,
@@ -484,6 +780,9 @@ pub struct MaskLayer {
     pub anon_blur_radius: f32,
     pub anon_mosaic: bool,
     pub anon_mosaic_size: f32,
+
+    // External Adobe `.cube` 3D / 1D LUT file path (used when `kind == MaskKind::Lut`)
+    pub lut_path: Option<String>,
 }
 
 impl Default for MaskLayer {
@@ -501,6 +800,7 @@ impl Default for MaskLayer {
             rx: 0.22,
             ry: 0.22,
             feather: 0.45,
+            corner_radius: 0.0,
             x0: 0.5,
             y0: 0.15,
             x1: 0.5,
@@ -523,6 +823,7 @@ impl Default for MaskLayer {
             anon_blur_radius: 18.0,
             anon_mosaic: true,
             anon_mosaic_size: 28.0,
+            lut_path: None,
         }
     }
 }
@@ -557,10 +858,11 @@ impl MaskLayer {
             || self.sharpness.abs() > 1e-3
     }
 
-    /// True if this layer has any active tonal/color adjustment or anonymizer effect.
+    /// True if this layer has any active tonal/color adjustment, LUT, or anonymizer effect.
     pub fn has_visible_effect(&self) -> bool {
         self.enabled
             && (self.has_tonal_adjustments()
+                || (self.kind == MaskKind::Lut && self.lut_path.is_some())
                 || (self.anonymizer_enabled && (self.anon_blur || self.anon_mosaic)))
     }
 
@@ -730,17 +1032,32 @@ impl MaskLayer {
                     }
                 });
             }
+            MaskKind::Global | MaskKind::Lut => {
+                mask.fill(1.0);
+            }
             MaskKind::Box => {
                 let rx = self.rx.max(0.01);
                 let ry = self.ry.max(0.01);
                 let inner = (1.0 - self.feather.clamp(0.01, 0.95)).clamp(0.0, 0.99);
+                let cr = self.corner_radius.clamp(0.0, 1.0);
                 mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
                     let ny = (y as f32 + 0.5) * inv_h;
                     let dy = ((ny - self.cy) / ry).abs();
                     for (x, slot) in row.iter_mut().enumerate() {
                         let nx = (x as f32 + 0.5) * inv_w;
                         let dx = ((nx - self.cx) / rx).abs();
-                        let d = dx.max(dy);
+                        // Rounded-box SDF in normalized [-1, 1] box coordinates
+                        let d = if cr <= 1e-4 {
+                            dx.max(dy)
+                        } else {
+                            let qx = dx - (1.0 - cr);
+                            let qy = dy - (1.0 - cr);
+                            if qx > 0.0 && qy > 0.0 {
+                                (1.0 - cr) + (qx * qx + qy * qy).sqrt()
+                            } else {
+                                dx.max(dy)
+                            }
+                        };
                         if d >= 1.0 {
                             *slot = 0.0;
                         } else if d <= inner {
@@ -992,6 +1309,8 @@ pub struct EditSettings {
     pub grain_size: f32,
     pub halation: f32,
     pub bloom: f32,
+    /// Optical lens-edge softness blur (`0.0..=100.0`, center remains tack sharp).
+    pub edge_blur: f32,
 
     // 5-point RGB + per-channel tone curves (y values at x = 0.0, 0.25, 0.5, 0.75, 1.0)
     pub tone_curve: [f32; 5],
@@ -1009,8 +1328,11 @@ pub struct EditSettings {
     // Non-destructive privacy redaction / anonymization regions (legacy support)
     pub redactions: Vec<RedactRegion>,
 
-    // Non-destructive local adjustment & masked anonymizer layers
+    // Non-destructive local adjustment, extra global, LUT & masked anonymizer layers
     pub layers: Vec<MaskLayer>,
+
+    // Non-destructive per-photo watermark layers (up to 4, placed relative to crop)
+    pub watermarks: Vec<WatermarkLayer>,
 
     // Named Develop snapshots / versions (non-recursive JSON payloads)
     pub versions: Vec<EditVersion>,
@@ -1056,6 +1378,7 @@ impl Default for EditSettings {
             grain_size: 25.0,
             halation: 0.0,
             bloom: 0.0,
+            edge_blur: 0.0,
             tone_curve: DEFAULT_TONE_CURVE,
             tone_curve_r: DEFAULT_TONE_CURVE,
             tone_curve_g: DEFAULT_TONE_CURVE,
@@ -1067,6 +1390,7 @@ impl Default for EditSettings {
             crop: CropRect::default(),
             redactions: Vec::new(),
             layers: Vec::new(),
+            watermarks: Vec::new(),
             versions: Vec::new(),
             hdr_enabled: false,
             hdr_headroom_stops: 2.0,
@@ -1233,6 +1557,7 @@ impl EditSettings {
             self.grain_size = source.grain_size;
             self.halation = source.halation;
             self.bloom = source.bloom;
+            self.edge_blur = source.edge_blur;
         }
         if mask.geometry {
             self.rotation_quarter_turns = source.rotation_quarter_turns;
@@ -1243,6 +1568,7 @@ impl EditSettings {
         }
         if mask.layers {
             self.layers = source.layers.clone();
+            self.watermarks = source.watermarks.clone();
             // Never weaken or erase existing privacy redactions on the target photo during paste;
             // merge any non-duplicate source redactions on top of existing ones.
             for src_r in &source.redactions {
@@ -1310,7 +1636,177 @@ pub enum ScopeMode {
     Waveform,
     Parade,
     Vectorscope,
+    Chromaticity,
     Histogram,
+}
+
+/// Target color gamut for interactive Gamut Clipping Soft-Proof overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GamutProofTarget {
+    #[default]
+    Off,
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+    Rec2020,
+}
+
+impl GamutProofTarget {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Srgb,
+            Self::Srgb => Self::DisplayP3,
+            Self::DisplayP3 => Self::AdobeRgb,
+            Self::AdobeRgb => Self::Rec2020,
+            Self::Rec2020 => Self::Off,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Off => "Gamut",
+            Self::Srgb => "Proof: sRGB",
+            Self::DisplayP3 => "Proof: P3",
+            Self::AdobeRgb => "Proof: AdobeRGB",
+            Self::Rec2020 => "Proof: Rec.2020",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Srgb => "sRGB",
+            Self::DisplayP3 => "Display P3",
+            Self::AdobeRgb => "Adobe RGB",
+            Self::Rec2020 => "Rec. 2020",
+        }
+    }
+}
+
+/// CIE 1931 2-degree standard observer spectral locus `(x, y)` coordinates (380nm..700nm).
+const CIE_SPECTRAL_LOCUS: [(f32, f32); 33] = [
+    (0.1741, 0.0050),
+    (0.1740, 0.0050),
+    (0.1738, 0.0049),
+    (0.1733, 0.0048),
+    (0.1726, 0.0048),
+    (0.1714, 0.0051),
+    (0.1689, 0.0069),
+    (0.1644, 0.0109),
+    (0.1566, 0.0177),
+    (0.1440, 0.0297),
+    (0.1241, 0.0578),
+    (0.0913, 0.1327),
+    (0.0454, 0.2950),
+    (0.0082, 0.5384),
+    (0.0139, 0.7502),
+    (0.0743, 0.8338),
+    (0.1547, 0.8059),
+    (0.2296, 0.7543),
+    (0.3016, 0.6923),
+    (0.3731, 0.6245),
+    (0.4441, 0.5547),
+    (0.5125, 0.4866),
+    (0.5752, 0.4242),
+    (0.6270, 0.3725),
+    (0.6658, 0.3340),
+    (0.6915, 0.3083),
+    (0.7079, 0.2920),
+    (0.7190, 0.2809),
+    (0.7260, 0.2740),
+    (0.7300, 0.2700),
+    (0.7320, 0.2680),
+    (0.7334, 0.2666),
+    (0.7347, 0.2653),
+];
+
+/// Map CIE 1931 chromaticity `(cx, cy)` to pixel coordinates in a `(sw, sh)` scope buffer.
+#[inline(always)]
+fn cie_xy_to_pixel(cx: f32, cy: f32, sw: usize, sh: usize) -> (f32, f32) {
+    let pad = 8.0f32;
+    let usable_w = (sw as f32 - pad * 2.0).max(1.0);
+    let usable_h = (sh as f32 - pad * 2.0).max(1.0);
+    let px = pad + (cx / 0.78) * usable_w;
+    let py = pad + (1.0 - (cy / 0.88)) * usable_h;
+    (px, py)
+}
+
+/// Convert linear D65 RGB into CIE 1931 chromaticity `(x, y)`. Returns `None` for near-black.
+#[inline(always)]
+fn linear_srgb_to_cie_xy(r: f32, g: f32, b: f32) -> Option<(f32, f32)> {
+    let x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+    let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+    let z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+    let sum = x + y + z;
+    if sum <= 1e-4 {
+        return None;
+    }
+    Some((x / sum, y / sum))
+}
+
+/// Draw a 1px crisp line segment onto a BGRA8 buffer using max-blending.
+fn draw_scope_line(
+    out: &mut [u8],
+    sw: usize,
+    sh: usize,
+    p0: (f32, f32),
+    p1: (f32, f32),
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = (p0.0 + dx * t).round() as isize;
+        let y = (p0.1 + dy * t).round() as isize;
+        if x >= 0 && x < sw as isize && y >= 0 && y < sh as isize {
+            let o = ((y as usize) * sw + (x as usize)) * 4;
+            out[o] = out[o].max(b);
+            out[o + 1] = out[o + 1].max(g);
+            out[o + 2] = out[o + 2].max(r);
+        }
+    }
+}
+
+/// Draw CIE 1931 spectral horseshoe, Rec.2020 / Display P3 / sRGB triangles, and D65 white point.
+fn draw_cie_1931_overlay(out: &mut [u8], sw: usize, sh: usize) {
+    for w in CIE_SPECTRAL_LOCUS.windows(2) {
+        let p0 = cie_xy_to_pixel(w[0].0, w[0].1, sw, sh);
+        let p1 = cie_xy_to_pixel(w[1].0, w[1].1, sw, sh);
+        draw_scope_line(out, sw, sh, p0, p1, 66, 74, 92);
+    }
+    let first = cie_xy_to_pixel(CIE_SPECTRAL_LOCUS[0].0, CIE_SPECTRAL_LOCUS[0].1, sw, sh);
+    let last = cie_xy_to_pixel(
+        CIE_SPECTRAL_LOCUS[CIE_SPECTRAL_LOCUS.len() - 1].0,
+        CIE_SPECTRAL_LOCUS[CIE_SPECTRAL_LOCUS.len() - 1].1,
+        sw,
+        sh,
+    );
+    draw_scope_line(out, sw, sh, last, first, 66, 74, 92);
+
+    let draw_tri = |out: &mut [u8], pts: [(f32, f32); 3], r: u8, g: u8, b: u8| {
+        let p0 = cie_xy_to_pixel(pts[0].0, pts[0].1, sw, sh);
+        let p1 = cie_xy_to_pixel(pts[1].0, pts[1].1, sw, sh);
+        let p2 = cie_xy_to_pixel(pts[2].0, pts[2].1, sw, sh);
+        draw_scope_line(out, sw, sh, p0, p1, r, g, b);
+        draw_scope_line(out, sw, sh, p1, p2, r, g, b);
+        draw_scope_line(out, sw, sh, p2, p0, r, g, b);
+    };
+
+    // Rec. 2020 triangle (teal)
+    draw_tri(out, [(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)], 44, 134, 150);
+    // Display P3 triangle (amber)
+    draw_tri(out, [(0.680, 0.320), (0.265, 0.690), (0.150, 0.060)], 166, 120, 52);
+    // sRGB / Rec. 709 triangle (crisp silver-white)
+    draw_tri(out, [(0.640, 0.330), (0.300, 0.600), (0.150, 0.060)], 150, 156, 170);
+
+    // D65 white point crosshair (0.3127, 0.3290)
+    let (wx, wy) = cie_xy_to_pixel(0.3127, 0.3290, sw, sh);
+    draw_scope_line(out, sw, sh, (wx - 3.0, wy), (wx + 3.0, wy), 210, 210, 220);
+    draw_scope_line(out, sw, sh, (wx, wy - 3.0), (wx, wy + 3.0), 210, 210, 220);
 }
 
 /// Vertical / horizontal dynamic-range scale for live scopes.
@@ -1553,6 +2049,36 @@ pub fn render_hdr_scope_bgra8(
                     }
                 }
             }
+            ScopeMode::Chromaticity => {
+                for sy in (0..src_h).step_by(step_y) {
+                    let row_off = sy * src_w * 3;
+                    for sx in (0..src_w).step_by(step_x) {
+                        let o = row_off + sx * 3;
+                        let (lr, lg, lb) =
+                            (linear.pixels[o], linear.pixels[o + 1], linear.pixels[o + 2]);
+                        let is_hdr_px = lr > 1.01 || lg > 1.01 || lb > 1.01;
+                        let Some((cx, cy)) = linear_srgb_to_cie_xy(lr, lg, lb) else {
+                            continue;
+                        };
+                        let (px_f, py_f) = cie_xy_to_pixel(cx, cy, sw, sh);
+                        let px = px_f.round() as isize;
+                        let py = py_f.round() as isize;
+                        if px >= 0 && px < sw as isize && py >= 0 && py < sh as isize {
+                            let idx_s = (py as usize) * sw + (px as usize);
+                            let peak = lr.max(lg).max(lb).max(1e-4);
+                            let nr = (lr / peak).clamp(0.0, 1.0);
+                            let ng = (lg / peak).clamp(0.0, 1.0);
+                            let nb = (lb / peak).clamp(0.0, 1.0);
+                            accum_r[idx_s] += (nr * 3.0) as u32 + 1;
+                            accum_g[idx_s] += (ng * 3.0) as u32 + 1;
+                            accum_b[idx_s] += (nb * 3.0) as u32 + 1;
+                            if is_hdr_px {
+                                accum_hdr[idx_s] += 2;
+                            }
+                        }
+                    }
+                }
+            }
             ScopeMode::Histogram => {
                 let mut hr = vec![0u32; sw];
                 let mut hg = vec![0u32; sw];
@@ -1644,7 +2170,7 @@ pub fn render_hdr_scope_bgra8(
     let mut out = vec![0u8; sw * sh * 4];
     let gain = if mode == ScopeMode::Histogram {
         56.0f32
-    } else if mode == ScopeMode::Vectorscope {
+    } else if matches!(mode, ScopeMode::Vectorscope | ScopeMode::Chromaticity) {
         65.0f32
     } else {
         80.0f32
@@ -1652,12 +2178,13 @@ pub fn render_hdr_scope_bgra8(
     let v_cx = sw as f32 * 0.5;
     let v_cy = sh as f32 * 0.5;
     let v_rad = (sw.min(sh) as f32 * 0.44).max(12.0);
+    let is_2d_scope = matches!(mode, ScopeMode::Vectorscope | ScopeMode::Chromaticity);
 
     for y in 0..sh {
         let is_tick_row = tick_rows.contains(&y);
-        let is_sdr_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y == sdr_line_y;
-        let is_headroom_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y == headroom_y;
-        let in_hdr_band_y = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && mode != ScopeMode::Vectorscope && y < sdr_line_y;
+        let is_sdr_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && !is_2d_scope && y == sdr_line_y;
+        let is_headroom_row = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && !is_2d_scope && y == headroom_y;
+        let in_hdr_band_y = scale != ScopeScale::Sdr && mode != ScopeMode::Histogram && !is_2d_scope && y < sdr_line_y;
 
         for x in 0..sw {
             let idx = y * sw + x;
@@ -1703,6 +2230,8 @@ pub fn render_hdr_scope_bgra8(
                     bg_g = 46;
                     bg_b = 34;
                 }
+            } else if mode == ScopeMode::Chromaticity {
+                // Dark neutral base; CIE horseshoe & gamut triangles are overlaid after the loop
             } else if mode == ScopeMode::Histogram {
                 if scale != ScopeScale::Sdr && x == sdr_line_x {
                     bg_r = 180;
@@ -1745,6 +2274,9 @@ pub fn render_hdr_scope_bgra8(
             out[o + 2] = r.max(bg_r);
             out[o + 3] = 255;
         }
+    }
+    if mode == ScopeMode::Chromaticity {
+        draw_cie_1931_overlay(&mut out, sw, sh);
     }
     out
 }
@@ -1883,6 +2415,31 @@ pub fn render_scope_bgra8(
                     }
                 }
             }
+            ScopeMode::Chromaticity => {
+                let to_lin = srgb_u8_to_linear_lut();
+                for sy in (0..src_h as usize).step_by(step_y) {
+                    let row_off = sy * src_w as usize * 4;
+                    for sx in (0..src_w as usize).step_by(step_x) {
+                        let idx = row_off + sx * 4;
+                        let lb = to_lin[src_bgra[idx] as usize];
+                        let lg = to_lin[src_bgra[idx + 1] as usize];
+                        let lr = to_lin[src_bgra[idx + 2] as usize];
+                        let Some((cx, cy)) = linear_srgb_to_cie_xy(lr, lg, lb) else {
+                            continue;
+                        };
+                        let (px_f, py_f) = cie_xy_to_pixel(cx, cy, sw, sh);
+                        let px = px_f.round() as isize;
+                        let py = py_f.round() as isize;
+                        if px >= 0 && px < sw as isize && py >= 0 && py < sh as isize {
+                            let i = (py as usize) * sw + (px as usize);
+                            let peak = lr.max(lg).max(lb).max(1e-4);
+                            accum_r[i] += ((lr / peak) * 3.0).ceil() as u32;
+                            accum_g[i] += ((lg / peak) * 3.0).ceil() as u32;
+                            accum_b[i] += ((lb / peak) * 3.0).ceil() as u32;
+                        }
+                    }
+                }
+            }
             ScopeMode::Histogram => {
                 let hist = Histogram::from_bgra8(src_bgra);
                 for dx in 0..sw {
@@ -1912,6 +2469,8 @@ pub fn render_scope_bgra8(
         let is_graticule = if mode == ScopeMode::Vectorscope {
             let dx = y as f32 - cy;
             dx.abs() < 0.75
+        } else if mode == ScopeMode::Chromaticity {
+            false
         } else {
             y == 0 || y == sh / 4 || y == sh / 2 || y == (3 * sh) / 4 || y == sh - 1
         };
@@ -1956,6 +2515,10 @@ pub fn render_scope_bgra8(
             out[o + 2] = r.max(bg);
             out[o + 3] = 255;
         }
+    }
+
+    if mode == ScopeMode::Chromaticity {
+        draw_cie_1931_overlay(&mut out, sw, sh);
     }
 
     out
@@ -2850,6 +3413,10 @@ impl LinearImage {
             }
         }
 
+        if !(hdr_mode && hdr_visualize_headroom) && !settings.watermarks.is_empty() {
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
+        }
+
         if show_clipping {
             if hdr_mode {
                 apply_hdr_clipping_overlay_bgra(&mut bgra, &lin_buf, hdr_peak);
@@ -2993,6 +3560,9 @@ impl LinearImage {
             } else {
                 apply_redactions_bgra(&mut bgra, w, h, &settings.redactions);
             }
+        }
+        if !settings.watermarks.is_empty() {
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
         }
         bgra
     }
@@ -3210,9 +3780,168 @@ fn apply_post_srgb_effects_bgra(bgra: &mut [u8], w: usize, h: usize, settings: &
     if settings.halation > 0.5 || settings.bloom > 0.5 {
         apply_halation_bloom_bgra(bgra, w, h, settings.halation, settings.bloom);
     }
+    if settings.edge_blur > 0.5 {
+        apply_edge_blur_bgra(bgra, w, h, settings.edge_blur);
+    }
     if settings.grain_amount > 0.5 {
         apply_film_grain_bgra(bgra, w, h, settings.grain_amount, settings.grain_size);
     }
+}
+
+/// Built-in 1-click Film Emulation stock looks (pure editable Develop parameters, zero gen-AI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilmLookPreset {
+    Neutral,
+    ClassicChrome,
+    PortraWarm,
+    Cinestill800T,
+    TriX400,
+    Kodachrome,
+}
+
+impl FilmLookPreset {
+    pub const ALL: [Self; 6] = [
+        Self::Neutral,
+        Self::ClassicChrome,
+        Self::PortraWarm,
+        Self::Cinestill800T,
+        Self::TriX400,
+        Self::Kodachrome,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Neutral => "Neutral",
+            Self::ClassicChrome => "Classic Chrome",
+            Self::PortraWarm => "Portra 400",
+            Self::Cinestill800T => "CineStill 800T",
+            Self::TriX400 => "Tri-X 400 B&W",
+            Self::Kodachrome => "Kodachrome",
+        }
+    }
+
+    pub fn apply(self, s: &mut EditSettings) {
+        // Reset film-specific look fields cleanly before stamping the chosen stock
+        s.black_and_white = false;
+        s.tone_mapping = ToneMappingMode::Standard;
+        s.split_shadow_sat = 0.0;
+        s.split_highlight_sat = 0.0;
+        s.split_balance = 0.0;
+        s.grain_amount = 0.0;
+        s.grain_size = 25.0;
+        s.halation = 0.0;
+        s.bloom = 0.0;
+        s.edge_blur = 0.0;
+        s.vignette_amount = 0.0;
+        match self {
+            Self::Neutral => {
+                s.contrast = 0.0;
+                s.saturation = 0.0;
+                s.density = 0.0;
+            }
+            Self::ClassicChrome => {
+                s.tone_mapping = ToneMappingMode::AgX;
+                s.contrast = 16.0;
+                s.saturation = -14.0;
+                s.density = 18.0;
+                s.split_shadow_hue = 205.0;
+                s.split_shadow_sat = 14.0;
+                s.split_highlight_hue = 42.0;
+                s.split_highlight_sat = 10.0;
+                s.grain_amount = 16.0;
+                s.grain_size = 24.0;
+                s.vignette_amount = -12.0;
+            }
+            Self::PortraWarm => {
+                s.tone_mapping = ToneMappingMode::AgX;
+                s.contrast = 6.0;
+                s.saturation = 6.0;
+                s.vibrance = 10.0;
+                s.split_shadow_hue = 38.0;
+                s.split_shadow_sat = 12.0;
+                s.split_highlight_hue = 48.0;
+                s.split_highlight_sat = 16.0;
+                s.grain_amount = 18.0;
+                s.grain_size = 28.0;
+                s.bloom = 12.0;
+            }
+            Self::Cinestill800T => {
+                s.tone_mapping = ToneMappingMode::AgX;
+                s.contrast = 18.0;
+                s.split_shadow_hue = 195.0;
+                s.split_shadow_sat = 26.0;
+                s.split_highlight_hue = 28.0;
+                s.split_highlight_sat = 18.0;
+                s.halation = 48.0;
+                s.bloom = 18.0;
+                s.grain_amount = 28.0;
+                s.grain_size = 34.0;
+                s.vignette_amount = -18.0;
+            }
+            Self::TriX400 => {
+                s.black_and_white = true;
+                s.tone_mapping = ToneMappingMode::AgX;
+                s.contrast = 28.0;
+                s.blacks = -10.0;
+                s.grain_amount = 34.0;
+                s.grain_size = 36.0;
+                s.vignette_amount = -16.0;
+            }
+            Self::Kodachrome => {
+                s.tone_mapping = ToneMappingMode::AgX;
+                s.contrast = 22.0;
+                s.saturation = 14.0;
+                s.density = 22.0;
+                s.split_shadow_hue = 215.0;
+                s.split_shadow_sat = 12.0;
+                s.split_highlight_hue = 36.0;
+                s.split_highlight_sat = 18.0;
+                s.grain_amount = 14.0;
+                s.grain_size = 22.0;
+                s.vignette_amount = -14.0;
+                s.edge_blur = 10.0;
+            }
+        }
+    }
+}
+
+/// Radial optical lens-edge softness blur (`0..=100`): keeps the center 40% sharp and smoothly
+/// blends in multi-pass blurred pixels toward the corners.
+fn apply_edge_blur_bgra(bgra: &mut [u8], w: usize, h: usize, amount: f32) {
+    if w < 8 || h < 8 || amount <= 0.5 {
+        return;
+    }
+    let s = (amount / 100.0).clamp(0.0, 1.0);
+    let mut blurred = bgra.to_vec();
+    let radius = ((w.min(h) as f32 * (0.004 + s * 0.016)).round() as usize).clamp(2, 28);
+    fast_box_blur_bgra(&mut blurred, w, h, radius, 2);
+
+    let inv_w = if w > 1 { 1.0 / (w as f32 - 1.0) } else { 0.0 };
+    let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
+    let stride = w * 4;
+    bgra.par_chunks_mut(stride)
+        .zip(blurred.par_chunks(stride))
+        .enumerate()
+        .for_each(|(y, (dst_row, blur_row))| {
+            let ny = y as f32 * inv_h * 2.0 - 1.0;
+            let ny2 = ny * ny;
+            for x in 0..w {
+                let nx = x as f32 * inv_w * 2.0 - 1.0;
+                let dist = (nx * nx + ny2).sqrt() / std::f32::consts::SQRT_2;
+                let t = ((dist - 0.35) / 0.65).clamp(0.0, 1.0);
+                let alpha = (t * t * (3.0 - 2.0 * t) * s).clamp(0.0, 1.0);
+                if alpha <= 0.003 {
+                    continue;
+                }
+                let inv = 1.0 - alpha;
+                let o = x * 4;
+                dst_row[o] = (dst_row[o] as f32 * inv + blur_row[o] as f32 * alpha).round() as u8;
+                dst_row[o + 1] =
+                    (dst_row[o + 1] as f32 * inv + blur_row[o + 1] as f32 * alpha).round() as u8;
+                dst_row[o + 2] =
+                    (dst_row[o + 2] as f32 * inv + blur_row[o + 2] as f32 * alpha).round() as u8;
+            }
+        });
 }
 
 /// Classic Chroma Noise Reduction: converts BGRA -> BT.709 YCbCr, runs a multi-pass separable
@@ -3443,6 +4172,73 @@ fn apply_hdr_clipping_overlay_bgra(bgra: &mut [u8], lin_buf: &[f32], hdr_peak: f
         });
 }
 
+/// Gamut clipping soft-proof overlay: highlights pixels whose linear RGB values fall outside the
+/// selected target gamut (`sRGB`, `Display P3`, `Adobe RGB`, or `Rec. 2020`) in magenta and
+/// returns the percentage (`0.0..=100.0`) of out-of-gamut pixels.
+pub fn apply_gamut_soft_proof_bgra(
+    bgra: &mut [u8],
+    lin_buf: &[f32],
+    target: GamutProofTarget,
+) -> f32 {
+    if target == GamutProofTarget::Off || bgra.len() < 4 || lin_buf.len() < 3 {
+        return 0.0;
+    }
+    let m: [[f32; 3]; 3] = match target {
+        GamutProofTarget::Off => return 0.0,
+        GamutProofTarget::Srgb => [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        GamutProofTarget::DisplayP3 => [
+            [0.8224620, 0.1775380, 0.0000000],
+            [0.0331942, 0.9668058, 0.0000000],
+            [0.0170826, 0.0723974, 0.9105200],
+        ],
+        GamutProofTarget::AdobeRgb => [
+            [0.7151687, 0.2848313, 0.0000000],
+            [0.0000000, 1.0000000, 0.0000000],
+            [0.0000000, 0.0411695, 0.9588305],
+        ],
+        GamutProofTarget::Rec2020 => [
+            [0.6274039, 0.3292830, 0.0433131],
+            [0.0690973, 0.9195404, 0.0113623],
+            [0.0163914, 0.0880133, 0.8955953],
+        ],
+    };
+
+    let pixel_count = (bgra.len() / 4).min(lin_buf.len() / 3);
+    let oob_count: usize = bgra[..pixel_count * 4]
+        .par_chunks_mut(4096 * 4)
+        .zip(lin_buf[..pixel_count * 3].par_chunks(4096 * 3))
+        .map(|(dst_chunk, src_chunk)| {
+            let mut local_oob = 0usize;
+            for (px, lin) in dst_chunk.chunks_exact_mut(4).zip(src_chunk.chunks_exact(3)) {
+                let (r, g, b) = (lin[0], lin[1], lin[2]);
+                let tr = m[0][0] * r + m[0][1] * g + m[0][2] * b;
+                let tg = m[1][0] * r + m[1][1] * g + m[1][2] * b;
+                let tb = m[2][0] * r + m[2][1] * g + m[2][2] * b;
+                let out_low = tr < -0.002 || tg < -0.002 || tb < -0.002;
+                let out_high = tr > 1.005 || tg > 1.005 || tb > 1.005;
+                if out_low || out_high {
+                    local_oob += 1;
+                    // Blend crisp magenta warning (BGR: 215, 48, 232) at 75%
+                    px[0] = ((px[0] as u32 + 215 * 3) / 4) as u8;
+                    px[1] = ((px[1] as u32 + 48 * 3) / 4) as u8;
+                    px[2] = ((px[2] as u32 + 232 * 3) / 4) as u8;
+                }
+            }
+            local_oob
+        })
+        .sum();
+
+    if pixel_count == 0 {
+        0.0
+    } else {
+        (oob_count as f32 / pixel_count as f32) * 100.0
+    }
+}
+
 /// Apply an sRGB-domain 5-point tone curve to a linear float channel while smoothly extending
 /// values `> 1.0` so HDR highlight headroom is preserved without clamping.
 #[inline(always)]
@@ -3613,6 +4409,9 @@ pub fn apply_post_layers_bgra(
             apply_redactions_bgra(bgra, w as usize, h as usize, &settings.redactions);
         }
     }
+    if !settings.watermarks.is_empty() {
+        apply_watermark_layers_bgra(bgra, w as usize, h as usize, &settings.watermarks);
+    }
 }
 
 /// O(1)-per-pixel sliding-window horizontal box blur parallelized across rows with Rayon.
@@ -3746,12 +4545,40 @@ fn apply_mask_layers_bgra_impl(
     let stride = w * 4;
 
     for layer in layers {
-        let show_overlay = overlay_layer_id == Some(layer.id);
+        let show_overlay = overlay_layer_id == Some(layer.id)
+            && !matches!(layer.kind, MaskKind::Global | MaskKind::Lut);
         let needs_tonal = apply_tonal && layer.enabled && layer.has_tonal_adjustments();
+        let needs_lut = layer.enabled
+            && layer.kind == MaskKind::Lut
+            && layer.lut_path.is_some()
+            && layer.opacity > 0.002;
         let needs_anon =
             layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic);
-        if !needs_tonal && !needs_anon && !show_overlay {
+        if !needs_tonal && !needs_lut && !needs_anon && !show_overlay {
             continue;
+        }
+
+        // 0. External `.cube` 3D/1D LUT layer (blended in sRGB space by layer opacity)
+        if needs_lut
+            && let Some(ref lp) = layer.lut_path
+            && let Some(lut) = load_cube_lut_cached(Path::new(lp))
+        {
+            let op = layer.opacity.clamp(0.0, 1.0);
+            let inv = 1.0 - op;
+            bgra.par_chunks_mut(4096 * 4).for_each(|chunk| {
+                for px in chunk.chunks_exact_mut(4) {
+                    let r = px[2] as f32 / 255.0;
+                    let g = px[1] as f32 / 255.0;
+                    let b = px[0] as f32 / 255.0;
+                    let (lr, lg, lb) = lut.sample_rgb(r, g, b);
+                    px[2] = ((r * inv + lr * op) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    px[1] = ((g * inv + lg * op) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    px[0] = ((b * inv + lb * op) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                }
+            });
+            if !needs_tonal && !needs_anon && !show_overlay {
+                continue;
+            }
         }
 
         let mask = layer.rasterize_mask(w, h);
@@ -3957,6 +4784,201 @@ fn redact_cell_hash(cx: i32, cy: i32, seed: u32, channel: u32) -> f32 {
     h ^= h >> 16;
     // Map to -1.0..=1.0
     ((h as f32) / (u32::MAX as f32)) * 2.0 - 1.0
+}
+
+/// Cached decoded RGBA8 PNG logo image for live interactive WatermarkLayer preview.
+fn load_watermark_logo_cached(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::SystemTime;
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<SystemTime>, Arc<image::RgbaImage>)>>> =
+        OnceLock::new();
+    let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_mtime, img)) = guard.get(path)
+        && *cached_mtime == mtime
+    {
+        return Some(Arc::clone(img));
+    }
+    let img = Arc::new(image::open(path).ok()?.to_rgba8());
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 16 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), (mtime, Arc::clone(&img)));
+    }
+    Some(img)
+}
+
+fn wm_layer_origins(
+    iw: i32,
+    ih: i32,
+    bw: i32,
+    bh: i32,
+    margin: i32,
+    pos: WatermarkLayerPos,
+) -> Vec<(i32, i32)> {
+    match pos {
+        WatermarkLayerPos::TopLeft => vec![(margin, margin)],
+        WatermarkLayerPos::TopRight => vec![((iw - bw - margin).max(4), margin)],
+        WatermarkLayerPos::BottomLeft => vec![(margin, (ih - bh - margin).max(4))],
+        WatermarkLayerPos::BottomRight => {
+            vec![((iw - bw - margin).max(4), (ih - bh - margin).max(4))]
+        }
+        WatermarkLayerPos::Center => vec![(((iw - bw) / 2).max(4), ((ih - bh) / 2).max(4))],
+        WatermarkLayerPos::Tiled => {
+            let mut pts = Vec::with_capacity(9);
+            for gy in 0..3 {
+                for gx in 0..3 {
+                    let cx = ((iw * (gx * 2 + 1)) / 6) - bw / 2;
+                    let cy = ((ih * (gy * 2 + 1)) / 6) - bh / 2;
+                    pts.push((cx.clamp(4, (iw - bw).max(4)), cy.clamp(4, (ih - bh).max(4))));
+                }
+            }
+            pts
+        }
+    }
+}
+
+/// Apply non-destructive per-photo watermark layers (up to 4, placed relative to crop) onto BGRA8.
+pub fn apply_watermark_layers_bgra(
+    bgra: &mut [u8],
+    w: usize,
+    h: usize,
+    watermarks: &[WatermarkLayer],
+) {
+    if w < 32 || h < 32 || watermarks.is_empty() {
+        return;
+    }
+    let iw = w as i32;
+    let ih = h as i32;
+    let margin = ((w.max(h) as f32) * 0.025).round() as i32;
+
+    for wm in watermarks.iter().take(4) {
+        if !wm.enabled || wm.opacity <= 0.01 {
+            continue;
+        }
+        let op = if wm.position == WatermarkLayerPos::Tiled {
+            (wm.opacity * 0.55).clamp(0.05, 0.75)
+        } else {
+            wm.opacity.clamp(0.05, 1.0)
+        };
+
+        if let Some(ref img_path) = wm.image_path
+            && !img_path.trim().is_empty()
+            && let Some(logo_src) = load_watermark_logo_cached(Path::new(img_path))
+        {
+            let target_w = ((w.min(h) as f32) * wm.scale.clamp(0.05, 0.50))
+                .round()
+                .max(16.0) as u32;
+            let (sw, sh) = logo_src.dimensions();
+            if sw == 0 || sh == 0 {
+                continue;
+            }
+            let aspect = sh as f32 / sw as f32;
+            let lw = target_w.min(w as u32).max(8) as usize;
+            let lh = ((lw as f32 * aspect).round() as usize).min(h).max(4);
+            let origins = wm_layer_origins(iw, ih, lw as i32, lh as i32, margin, wm.position);
+            for (ox, oy) in origins {
+                for ly in 0..lh {
+                    let dy = oy + ly as i32;
+                    if dy < 0 || dy >= ih {
+                        continue;
+                    }
+                    let sy = ((ly as f32 / lh as f32) * (sh as f32 - 1.0)).round() as u32;
+                    for lx in 0..lw {
+                        let dx = ox + lx as i32;
+                        if dx < 0 || dx >= iw {
+                            continue;
+                        }
+                        let sx = ((lx as f32 / lw as f32) * (sw as f32 - 1.0)).round() as u32;
+                        let spx = logo_src.get_pixel(sx.min(sw - 1), sy.min(sh - 1)).0;
+                        let a = (spx[3] as f32 / 255.0) * op;
+                        if a <= 0.002 {
+                            continue;
+                        }
+                        let inv = 1.0 - a;
+                        let o = ((dy as usize) * w + (dx as usize)) * 4;
+                        bgra[o] = (bgra[o] as f32 * inv + spx[2] as f32 * a).round() as u8;
+                        bgra[o + 1] = (bgra[o + 1] as f32 * inv + spx[1] as f32 * a).round() as u8;
+                        bgra[o + 2] = (bgra[o + 2] as f32 * inv + spx[0] as f32 * a).round() as u8;
+                    }
+                }
+            }
+            continue;
+        }
+
+        let text = wm.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let max_dim = w.max(h) as f32;
+        let base_scale = (max_dim / 520.0) * (wm.scale.clamp(0.05, 0.50) / 0.18);
+        let scale = (base_scale.round() as i32).clamp(1, 16);
+        let glyph_h = 7 * scale;
+        let advance = 6 * scale;
+        let total_w = (chars.len() as i32) * advance - scale;
+        let origins = wm_layer_origins(iw, ih, total_w, glyph_h, margin, wm.position);
+        let shadow_alpha = (op * 0.65).clamp(0.05, 0.8);
+        let shadow_off = (scale / 2).max(1);
+
+        let blend_bgra = |buf: &mut [u8], x: i32, y: i32, fg: [u8; 3], a: f32| {
+            if x < 0 || y < 0 || x >= iw || y >= ih {
+                return;
+            }
+            let o = ((y as usize) * w + (x as usize)) * 4;
+            let inv = 1.0 - a;
+            buf[o] = (buf[o] as f32 * inv + fg[2] as f32 * a).round() as u8;
+            buf[o + 1] = (buf[o + 1] as f32 * inv + fg[1] as f32 * a).round() as u8;
+            buf[o + 2] = (buf[o + 2] as f32 * inv + fg[0] as f32 * a).round() as u8;
+        };
+
+        for (ox, oy) in origins {
+            for (ci, &ch) in chars.iter().enumerate() {
+                let bitmap = crate::export::glyph_5x7(ch);
+                let gx = ox + (ci as i32) * advance;
+                for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                    for col_idx in 0..5 {
+                        if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    let px_x = gx + col_idx * scale + sx;
+                                    let px_y = oy + (row_idx as i32) * scale + sy;
+                                    blend_bgra(
+                                        bgra,
+                                        px_x + shadow_off,
+                                        px_y + shadow_off,
+                                        [0, 0, 0],
+                                        shadow_alpha,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (ci, &ch) in chars.iter().enumerate() {
+                let bitmap = crate::export::glyph_5x7(ch);
+                let gx = ox + (ci as i32) * advance;
+                for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                    for col_idx in 0..5 {
+                        if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    let px_x = gx + col_idx * scale + sx;
+                                    let px_y = oy + (row_idx as i32) * scale + sy;
+                                    blend_bgra(bgra, px_x, px_y, [255, 255, 255], op);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Apply non-destructive privacy redactions (Square/Hexagon/Triangle Mosaic with optional noise,
@@ -5572,5 +6594,171 @@ mod tests {
             edge_right - edge_left > 60,
             "Luma NR should preserve sharp edge contrast: {edge_left} vs {edge_right}"
         );
+    }
+
+    #[test]
+    fn cie_1931_scope_gamut_soft_proof_edge_blur_and_rounded_box_mask_work() {
+        // 1. CIE 1931 chromaticity scope renders valid BGRA buffer for both linear & 8-bit inputs
+        let lin = LinearImage::new(
+            16,
+            16,
+            vec![0.8, 0.1, 0.1, 0.1, 0.8, 0.1, 0.1, 0.1, 0.8, 1.5, 0.2, 0.05]
+                .into_iter()
+                .cycle()
+                .take(16 * 16 * 3)
+                .collect(),
+        );
+        let cie_hdr = render_hdr_scope_bgra8(&lin, ScopeMode::Chromaticity, ScopeScale::Sdr, 2.0, 128, 128);
+        assert_eq!(cie_hdr.len(), 128 * 128 * 4);
+        assert!(cie_hdr.iter().any(|&b| b > 100), "CIE scope must render chromaticity traces & triangles");
+
+        let bgra_src = lin.render_bgra8(&EditSettings::default());
+        let cie_sdr = render_scope_bgra8(&bgra_src, 16, 16, ScopeMode::Chromaticity, 128, 128);
+        assert_eq!(cie_sdr.len(), 128 * 128 * 4);
+
+        // 2. Gamut soft-proof detects out-of-gamut HDR/wide-gamut pixels for sRGB
+        let mut proof_bgra = bgra_src.clone();
+        let oob_srgb = apply_gamut_soft_proof_bgra(&mut proof_bgra, &lin.pixels, GamutProofTarget::Srgb);
+        assert!(
+            oob_srgb > 20.0,
+            "sRGB gamut proof must flag >1.0 linear pixels, got {oob_srgb}%"
+        );
+        let mut proof_off = bgra_src.clone();
+        let oob_off = apply_gamut_soft_proof_bgra(&mut proof_off, &lin.pixels, GamutProofTarget::Off);
+        assert_eq!(oob_off, 0.0);
+        assert_eq!(proof_off, bgra_src);
+
+        // 3. Rounded Box mask corner_radius softens corners while keeping center at 1.0
+        let mut box_sharp = MaskLayer::default();
+        box_sharp.kind = MaskKind::Box;
+        box_sharp.cx = 0.5;
+        box_sharp.cy = 0.5;
+        box_sharp.rx = 0.4;
+        box_sharp.ry = 0.4;
+        box_sharp.feather = 0.02;
+        box_sharp.corner_radius = 0.0;
+        let m_sharp = box_sharp.rasterize_mask(100, 100);
+
+        let mut box_round = box_sharp.clone();
+        box_round.corner_radius = 0.9;
+        let m_round = box_round.rasterize_mask(100, 100);
+
+        // Center pixel stays 1.0 in both
+        assert!(m_sharp[50 * 100 + 50] > 0.99);
+        assert!(m_round[50 * 100 + 50] > 0.99);
+        // Near top-left corner of the box (x=13, y=13 -> dx=0.91, dy=0.91) is inside sharp box but outside rounded box!
+        assert!(m_sharp[13 * 100 + 13] > 0.8);
+        assert!(m_round[13 * 100 + 13] < 0.05);
+
+        // 4. Edge blur keeps center crisp while softening outer corners, and FilmLookPreset applies cleanly
+        let mut checker = vec![0.0f32; 64 * 64 * 3];
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if (x + y) % 2 == 0 { 0.9 } else { 0.05 };
+                let o = (y * 64 + x) * 3;
+                checker[o] = v;
+                checker[o + 1] = v;
+                checker[o + 2] = v;
+            }
+        }
+        let chk = LinearImage::new(64, 64, checker);
+        let mut s = EditSettings::default();
+        FilmLookPreset::Cinestill800T.apply(&mut s);
+        assert!(s.halation > 30.0 && s.tone_mapping == ToneMappingMode::AgX);
+        let mut eb = EditSettings::default();
+        eb.edge_blur = 100.0;
+        let eb_out = chk.render_bgra8(&eb);
+        let center_diff = (eb_out[(32 * 64 + 32) * 4] as i32 - eb_out[(32 * 64 + 33) * 4] as i32).abs();
+        let corner_diff = (eb_out[(2 * 64 + 2) * 4] as i32 - eb_out[(2 * 64 + 3) * 4] as i32).abs();
+        assert!(
+            center_diff > corner_diff + 40,
+            "edge blur should keep center sharp ({center_diff}) while softening corner ({corner_diff})"
+        );
+    }
+
+    #[test]
+    fn cube_3d_lut_global_layer_and_watermark_layers_work() {
+        // 1. Parse a 2x2x2 channel-swap 3D .cube LUT (maps R->G, G->B, B->R)
+        let cube_text = r#"
+            # Test 3D LUT
+            TITLE "Channel Swap"
+            LUT_3D_SIZE 2
+            DOMAIN_MIN 0.0 0.0 0.0
+            DOMAIN_MAX 1.0 1.0 1.0
+            0.0 0.0 0.0
+            0.0 1.0 0.0
+            0.0 0.0 1.0
+            0.0 1.0 1.0
+            1.0 0.0 0.0
+            1.0 1.0 0.0
+            1.0 0.0 1.0
+            1.0 1.0 1.0
+        "#;
+        let lut = CubeLut::parse_str(cube_text).unwrap();
+        assert_eq!(lut.title, "Channel Swap");
+        assert!(lut.is_3d && lut.size == 2);
+        let (r, g, b) = lut.sample_rgb(1.0, 0.0, 0.0);
+        assert!(r < 0.01 && g > 0.99 && b < 0.01, "expected red->green swap, got ({r},{g},{b})");
+
+        // Write .cube to disk and apply via MaskKind::Lut layer
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_cube_lut_{}.cube",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&tmp, cube_text).unwrap();
+
+        let img = LinearImage::new(
+            64,
+            64,
+            vec![0.8, 0.05, 0.05]
+                .into_iter()
+                .cycle()
+                .take(64 * 64 * 3)
+                .collect(),
+        );
+        let mut lut_layer = MaskLayer::new(1, MaskKind::Lut, "Swap LUT".to_string());
+        lut_layer.lut_path = Some(tmp.to_string_lossy().to_string());
+        lut_layer.opacity = 1.0;
+
+        let mut global_layer = MaskLayer::new(2, MaskKind::Global, "Extra Global".to_string());
+        global_layer.exposure = 0.5;
+        let gm = global_layer.rasterize_mask(8, 8);
+        assert!(gm.iter().all(|&v| (v - 1.0).abs() < 1e-4));
+
+        let wm = WatermarkLayer {
+            id: 1,
+            name: "Proof".to_string(),
+            enabled: true,
+            text: "TEST".to_string(),
+            image_path: None,
+            position: WatermarkLayerPos::Center,
+            opacity: 0.9,
+            scale: 0.25,
+        };
+
+        let mut s = EditSettings::default();
+        s.layers.push(lut_layer);
+        s.watermarks.push(wm);
+        let rendered = img.render_bgra8(&s);
+        // Corner pixel (no watermark) should now be green-dominant from the 3D LUT!
+        let corner_b = rendered[0];
+        let corner_g = rendered[1];
+        let corner_r = rendered[2];
+        assert!(
+            corner_g > corner_r + 80 && corner_g > corner_b + 80,
+            "3D LUT should swap red->green, got BGRA ({corner_b},{corner_g},{corner_r})"
+        );
+        // Center region should contain bright white watermark pixels
+        let max_center_r = (20..44)
+            .flat_map(|y| (20..44).map(move |x| (x, y)))
+            .map(|(x, y)| rendered[(y * 64 + x) * 4 + 2])
+            .max()
+            .unwrap_or(0);
+        assert!(max_center_r > 200, "watermark layer should render bright text in center");
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -5,16 +5,17 @@ use crate::decoder::{
 };
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
-    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer, ScopeMode,
-    ScopeScale, SelectiveEditMask, ToneMappingMode, WhiteBalancePreset, apply_post_layers_bgra,
-    compute_wb_from_neutral_rgb, eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
-    temperature_slider_to_kelvin,
+    FilmLookPreset, GamutProofTarget, HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage,
+    MaskKind, MaskLayer, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode,
+    WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra,
+    apply_post_layers_bgra, compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached,
+    render_hdr_scope_bgra8, render_scope_bgra8, temperature_slider_to_kelvin,
 };
 use crate::export::{
-    ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS,
-    ReportPhotoItem, WatermarkPosition, check_required_fields, export_all_named_versions,
-    export_html_contact_sheet, export_metadata_csv, export_single_photo, load_export_presets,
-    resize_label, resolve_export_filename, save_export_presets,
+    ExportBitDepth, ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset,
+    RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition, check_required_fields,
+    export_all_named_versions, export_html_contact_sheet, export_metadata_csv, export_single_photo,
+    load_export_presets, resize_label, resolve_export_filename, save_export_presets,
 };
 use crate::face_models::{
     AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
@@ -87,7 +88,7 @@ use gpui::{
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -212,11 +213,166 @@ const THUMB_MAX_EDGE: u32 = 380;
 const WORKING_MAX_EDGE: u32 = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum BrowserSplitMode {
+    #[default]
+    Single,
+    SideBySide,
+    Stacked,
+}
+
+impl BrowserSplitMode {
+    const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Single => "1-Pane",
+            Self::SideBySide => "Split H",
+            Self::Stacked => "Split V",
+        }
+    }
+}
+
+struct SecondaryBrowserPane {
+    dir: Option<PathBuf>,
+    photos: Vec<PhotoEntry>,
+    thumbnails: HashMap<PathBuf, ThumbnailEntry>,
+    selected_indices: BTreeSet<usize>,
+    primary_index: Option<usize>,
+    scroll_handle: ScrollHandle,
+    load_gen: u64,
+}
+
+impl SecondaryBrowserPane {
+    fn new() -> Self {
+        Self {
+            dir: None,
+            photos: Vec::new(),
+            thumbnails: HashMap::new(),
+            selected_indices: BTreeSet::new(),
+            primary_index: None,
+            scroll_handle: ScrollHandle::new(),
+            load_gen: 0,
+        }
+    }
+}
+
+/// Copy or move a photo plus its adjacent `.xmp` / `.ext.xmp` / `.edits.json` sidecars into
+/// `dest_dir`, avoiding same-folder clobbering by auto-suffixing collisions (`_1`, `_2`, ...).
+fn transfer_photo_with_sidecars(
+    src_photo: &Path,
+    dest_dir: &Path,
+    move_file: bool,
+) -> std::io::Result<PathBuf> {
+    if !dest_dir.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("destination folder not found: {}", dest_dir.display()),
+        ));
+    }
+    let file_name = src_photo.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source has no file name")
+    })?;
+    let mut dst_photo = dest_dir.join(file_name);
+    if dst_photo == src_photo {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "source and destination folders are identical",
+        ));
+    }
+    if dst_photo.exists() {
+        let stem = src_photo
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("photo");
+        let ext = src_photo.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let mut n = 1usize;
+        loop {
+            let candidate = if ext.is_empty() {
+                dest_dir.join(format!("{stem}_{n}"))
+            } else {
+                dest_dir.join(format!("{stem}_{n}.{ext}"))
+            };
+            if !candidate.exists() {
+                dst_photo = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    let copy_or_move = |src: &Path, dst: &Path| -> std::io::Result<()> {
+        if move_file {
+            match std::fs::rename(src, dst) {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    std::fs::copy(src, dst)?;
+                    std::fs::remove_file(src)?;
+                    Ok(())
+                }
+            }
+        } else {
+            std::fs::copy(src, dst)?;
+            Ok(())
+        }
+    };
+
+    copy_or_move(src_photo, &dst_photo)?;
+
+    // Keep adjacent XMP & legacy .edits.json sidecars synchronized with the transferred photo
+    let src_xmp = crate::metadata::sidecar_xmp_path(src_photo);
+    if src_xmp.is_file() {
+        let dst_xmp = crate::metadata::sidecar_xmp_path(&dst_photo);
+        let _ = copy_or_move(&src_xmp, &dst_xmp);
+    }
+    let src_alt_xmp = crate::metadata::alt_sidecar_xmp_path(src_photo);
+    if src_alt_xmp.is_file() {
+        let dst_alt_xmp = crate::metadata::alt_sidecar_xmp_path(&dst_photo);
+        let _ = copy_or_move(&src_alt_xmp, &dst_alt_xmp);
+    }
+    let src_edits = EditSettings::sidecar_path(src_photo);
+    if src_edits.is_file() {
+        let dst_edits = EditSettings::sidecar_path(&dst_photo);
+        let _ = copy_or_move(&src_edits, &dst_edits);
+    }
+
+    Ok(dst_photo)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum CompareSubMode {
     #[default]
     SelectCandidate,
     MultiFrame,
     Versions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CompareLayout {
+    #[default]
+    SideBySide,
+    Stacked,
+    Wipe,
+}
+
+impl CompareLayout {
+    const ALL: [Self; 3] = [Self::SideBySide, Self::Stacked, Self::Wipe];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::SideBySide => "Side-by-Side",
+            Self::Stacked => "Stacked",
+            Self::Wipe => "Wipe",
+        }
+    }
+}
+
+enum BrowserUndoAction {
+    Trash(TrashBatch),
+    MetadataBatch {
+        label: String,
+        before: Vec<(PathBuf, PhotoMetadata)>,
+        after: Vec<(PathBuf, PhotoMetadata)>,
+    },
 }
 
 /// Adaptive `(cols, rows)` grid layout for 1..=12 side-by-side compare frames.
@@ -317,18 +473,20 @@ pub enum QuickFilter {
     HasMetadata,
     MissingCaption,
     HasFaces,
+    HasC2pa,
     UploadedOnly,
     RejectedOnly,
 }
 
 impl QuickFilter {
-    const ALL: [QuickFilter; 8] = [
+    const ALL: [QuickFilter; 9] = [
         Self::All,
         Self::RawOnly,
         Self::EditedOnly,
         Self::HasMetadata,
         Self::MissingCaption,
         Self::HasFaces,
+        Self::HasC2pa,
         Self::UploadedOnly,
         Self::RejectedOnly,
     ];
@@ -341,6 +499,7 @@ impl QuickFilter {
             Self::HasMetadata => "Has Metadata",
             Self::MissingCaption => "Missing Caption",
             Self::HasFaces => "Has Detected Faces",
+            Self::HasC2pa => "Has C2PA Credentials",
             Self::UploadedOnly => "Uploaded / Delivered",
             Self::RejectedOnly => "Rejected Flagged",
         }
@@ -555,6 +714,7 @@ pub enum InputFieldId {
     ShiftMinutes,
     ShiftSeconds,
     NewVersionName,
+    WatermarkLayerText,
     SliderNumeric(SliderParam),
 }
 
@@ -678,6 +838,7 @@ pub enum SliderParam {
     GrainSize,
     Halation,
     Bloom,
+    EdgeBlur,
     SplitShadowHue,
     SplitShadowSat,
     SplitHighlightHue,
@@ -692,6 +853,7 @@ pub enum SliderParam {
     // Local layer & tool sliders
     LayerOpacity,
     LayerFeather,
+    LayerCornerRadius,
     BrushSize,
     BrushHardness,
     BrushFlow,
@@ -727,6 +889,7 @@ impl SliderParam {
             Self::GrainSize,
             Self::Halation,
             Self::Bloom,
+            Self::EdgeBlur,
             Self::SplitShadowHue,
             Self::SplitShadowSat,
             Self::SplitHighlightHue,
@@ -735,6 +898,7 @@ impl SliderParam {
             Self::HdrHeadroom,
             Self::LayerOpacity,
             Self::LayerFeather,
+            Self::LayerCornerRadius,
             Self::BrushSize,
             Self::BrushHardness,
             Self::BrushFlow,
@@ -776,6 +940,7 @@ impl SliderParam {
             Self::GrainSize => "Grain Size",
             Self::Halation => "Halation",
             Self::Bloom => "Bloom",
+            Self::EdgeBlur => "Edge Blur",
             Self::SplitShadowHue => "Shadow Hue",
             Self::SplitShadowSat => "Shadow Sat",
             Self::SplitHighlightHue => "Highlight Hue",
@@ -787,6 +952,7 @@ impl SliderParam {
             Self::HslLum(_) => "Luminance",
             Self::LayerOpacity => "Opacity",
             Self::LayerFeather => "Feather",
+            Self::LayerCornerRadius => "Corner Radius",
             Self::BrushSize => "Size",
             Self::BrushHardness => "Hardness",
             Self::BrushFlow => "Flow",
@@ -811,9 +977,14 @@ impl SliderParam {
             | Self::GrainSize
             | Self::Halation
             | Self::Bloom
+            | Self::EdgeBlur
             | Self::SplitShadowSat
             | Self::SplitHighlightSat => (0.0, 100.0),
-            Self::LayerOpacity | Self::LayerFeather | Self::BrushHardness | Self::BrushFlow => {
+            Self::LayerOpacity
+            | Self::LayerFeather
+            | Self::LayerCornerRadius
+            | Self::BrushHardness
+            | Self::BrushFlow => {
                 (0.0, 100.0)
             }
             Self::BrushSize => (2.0, 100.0),
@@ -871,6 +1042,7 @@ impl SliderParam {
             Self::GrainSize => s.grain_size,
             Self::Halation => s.halation,
             Self::Bloom => s.bloom,
+            Self::EdgeBlur => s.edge_blur,
             Self::SplitShadowHue => s.split_shadow_hue,
             Self::SplitShadowSat => s.split_shadow_sat,
             Self::SplitHighlightHue => s.split_highlight_hue,
@@ -918,6 +1090,7 @@ impl SliderParam {
             Self::GrainSize => s.grain_size = rounded,
             Self::Halation => s.halation = rounded,
             Self::Bloom => s.bloom = rounded,
+            Self::EdgeBlur => s.edge_blur = rounded,
             Self::SplitShadowHue => s.split_shadow_hue = rounded,
             Self::SplitShadowSat => s.split_shadow_sat = rounded,
             Self::SplitHighlightHue => s.split_highlight_hue = rounded,
@@ -960,6 +1133,7 @@ impl SliderParam {
             Self::Sharpness => l.sharpness,
             Self::LayerOpacity => (l.opacity * 100.0).round(),
             Self::LayerFeather => (l.feather * 100.0).round(),
+            Self::LayerCornerRadius => (l.corner_radius * 100.0).round(),
             Self::AnonBlurRadius => l.anon_blur_radius,
             Self::AnonMosaicSize => l.anon_mosaic_size,
             _ => self.default_value(),
@@ -989,6 +1163,7 @@ impl SliderParam {
             Self::Sharpness => l.sharpness = rounded,
             Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
             Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
+            Self::LayerCornerRadius => l.corner_radius = (rounded / 100.0).clamp(0.0, 1.0),
             Self::AnonBlurRadius => l.anon_blur_radius = rounded,
             Self::AnonMosaicSize => l.anon_mosaic_size = rounded,
             _ => {}
@@ -1018,6 +1193,7 @@ impl SliderParam {
             Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
             Self::LayerOpacity
             | Self::LayerFeather
+            | Self::LayerCornerRadius
             | Self::BrushSize
             | Self::BrushHardness
             | Self::BrushFlow => format!("{}%", value.round() as i32),
@@ -1033,6 +1209,7 @@ impl SliderParam {
             | Self::GrainSize
             | Self::Halation
             | Self::Bloom
+            | Self::EdgeBlur
             | Self::SplitShadowSat
             | Self::SplitHighlightSat => format!("{}", value.round() as i32),
             _ => {
@@ -1969,10 +2146,12 @@ pub struct PhotoApp {
     star_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
     star_filter_drag: Option<StarFilterDrag>,
 
-    // Folder & photo state (with multi-tab persistent browser session)
+    // Folder & photo state (with multi-tab & dual split-pane browser session)
     current_dir: Option<PathBuf>,
     browser_tabs: Vec<PathBuf>,
     active_tab_index: usize,
+    browser_split_mode: BrowserSplitMode,
+    secondary_pane: SecondaryBrowserPane,
     pub(crate) shortcut_profile: ShortcutProfile,
     pub(crate) photos: Vec<PhotoEntry>,
     pub(crate) selected_indices: BTreeSet<usize>,
@@ -1980,12 +2159,21 @@ pub struct PhotoApp {
     compare_select_index: Option<usize>,
     compare_candidate_index: Option<usize>,
     compare_sub_mode: CompareSubMode,
+    compare_layout: CompareLayout,
+    compare_wipe_x: f32,
+    compare_wipe_dragging: bool,
+    compare_wipe_bounds: Rc<Cell<Bounds<Pixels>>>,
+    compare_sync_pan: bool,
+    compare_cand_pan_x: f32,
+    compare_cand_pan_y: f32,
+    pan_drag_is_candidate: bool,
     compare_burst_indices: Vec<usize>,
     compare_eliminated_stack: Vec<usize>,
     compare_version_photo: Option<PathBuf>,
     compare_version_previews: HashMap<String, Arc<RenderImage>>,
     compare_version_gen: u64,
-    trash_undo_stack: Vec<TrashBatch>,
+    browser_undo_stack: Vec<BrowserUndoAction>,
+    browser_redo_stack: Vec<BrowserUndoAction>,
     folder_trash_items: Vec<DiskTrashedItem>,
     confirm_empty_trash: bool,
 
@@ -2188,6 +2376,8 @@ pub struct PhotoApp {
     show_before_split: bool,
     before_split_x: f32,
     show_clipping_overlay: bool,
+    gamut_proof_target: GamutProofTarget,
+    gamut_oob_pct: f32,
     wb_eyedropper_active: bool,
     // Speed Edit (keyboard hold + canvas drag / pinned HUD in Edit mode)
     speed_edit_pinned: bool,
@@ -2201,6 +2391,9 @@ pub struct PhotoApp {
     active_hsl_channel: usize,
     show_hsl_panel: bool,
     show_film_panel: bool,
+    show_watermarks_panel: bool,
+    selected_wm_layer_id: Option<u64>,
+    wm_layer_text_buf: TextFieldBuffer,
     show_split_tone_panel: bool,
     show_versions_panel: bool,
     new_version_name_buf: TextFieldBuffer,
@@ -2346,6 +2539,8 @@ impl PhotoApp {
             current_dir: None,
             browser_tabs: restored_tabs,
             active_tab_index: restored_tab_idx,
+            browser_split_mode: BrowserSplitMode::Single,
+            secondary_pane: SecondaryBrowserPane::new(),
             shortcut_profile,
             photos: Vec::new(),
             selected_indices: BTreeSet::new(),
@@ -2353,12 +2548,21 @@ impl PhotoApp {
             compare_select_index: None,
             compare_candidate_index: None,
             compare_sub_mode: CompareSubMode::SelectCandidate,
+            compare_layout: CompareLayout::SideBySide,
+            compare_wipe_x: 0.5,
+            compare_wipe_dragging: false,
+            compare_wipe_bounds: Rc::new(Cell::new(Bounds::default())),
+            compare_sync_pan: true,
+            compare_cand_pan_x: 0.0,
+            compare_cand_pan_y: 0.0,
+            pan_drag_is_candidate: false,
             compare_burst_indices: Vec::new(),
             compare_eliminated_stack: Vec::new(),
             compare_version_photo: None,
             compare_version_previews: HashMap::new(),
             compare_version_gen: 0,
-            trash_undo_stack: Vec::new(),
+            browser_undo_stack: Vec::new(),
+            browser_redo_stack: Vec::new(),
             folder_trash_items: Vec::new(),
             confirm_empty_trash: false,
             thumbnails: HashMap::new(),
@@ -2538,6 +2742,8 @@ impl PhotoApp {
             show_before_split: false,
             before_split_x: 0.5,
             show_clipping_overlay: false,
+            gamut_proof_target: GamutProofTarget::Off,
+            gamut_oob_pct: 0.0,
             wb_eyedropper_active: false,
             speed_edit_pinned: false,
             speed_edit_param: SliderParam::Exposure,
@@ -2548,6 +2754,9 @@ impl PhotoApp {
             active_hsl_channel: 0,
             show_hsl_panel: false,
             show_film_panel: false,
+            show_watermarks_panel: false,
+            selected_wm_layer_id: None,
+            wm_layer_text_buf: TextFieldBuffer::single_line(""),
             show_split_tone_panel: false,
             show_versions_panel: false,
             new_version_name_buf: TextFieldBuffer::single_line(""),
@@ -3247,7 +3456,8 @@ impl PhotoApp {
         self.edits.clear();
         self.edit_undo_stack.clear();
         self.edit_redo_stack.clear();
-        self.trash_undo_stack.clear();
+        self.browser_undo_stack.clear();
+        self.browser_redo_stack.clear();
         self.fingerprints.clear();
         self.similarity_ref = None;
         self.similarity_scores.clear();
@@ -3339,6 +3549,549 @@ impl PhotoApp {
     }
 
     /// Open a new browser tab pointing at the current folder (or Home) and activate it.
+    fn set_browser_split_mode(
+        &mut self,
+        mode: BrowserSplitMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser_split_mode = mode;
+        if mode != BrowserSplitMode::Single && self.secondary_pane.dir.is_none() {
+            // Prefer another open tab folder if available, else fall back to current_dir
+            let initial_dir = self
+                .browser_tabs
+                .iter()
+                .enumerate()
+                .find(|(i, p)| *i != self.active_tab_index && p.is_dir())
+                .map(|(_, p)| p.clone())
+                .or_else(|| self.current_dir.clone());
+            if let Some(dir) = initial_dir {
+                self.load_secondary_pane_dir(dir, window, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn pick_secondary_pane_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Folder for Second Browser Pane".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.load_secondary_pane_dir(dir, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_secondary_pane_dir(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.secondary_pane.load_gen = self.secondary_pane.load_gen.wrapping_add(1);
+        let load_gen = self.secondary_pane.load_gen;
+        for (_, entry) in self.secondary_pane.thumbnails.drain() {
+            let _ = window.drop_image(entry.image);
+        }
+        self.secondary_pane.selected_indices.clear();
+        self.secondary_pane.primary_index = None;
+        self.secondary_pane.dir = Some(dir.clone());
+        self.secondary_pane.photos = scan_directory(&dir).unwrap_or_default();
+        if !self.secondary_pane.photos.is_empty() {
+            self.secondary_pane.selected_indices.insert(0);
+            self.secondary_pane.primary_index = Some(0);
+        }
+        let paths: Vec<PathBuf> = self
+            .secondary_pane
+            .photos
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        let decoder = self.decoder.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            for chunk in paths.chunks(8) {
+                let batch_paths = chunk.to_vec();
+                let dec = decoder.clone();
+                let decoded: Vec<(PathBuf, u32, u32, Vec<u8>)> = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use rayon::prelude::*;
+                        batch_paths
+                            .par_iter()
+                            .filter_map(|p| {
+                                let t = dec.load_thumbnail(p, THUMB_MAX_EDGE).ok()?;
+                                Some((p.clone(), t.width, t.height, t.bgra))
+                            })
+                            .collect()
+                    })
+                    .await;
+                let keep_going = this
+                    .update_in(cx, |app, _window, cx| {
+                        if app.secondary_pane.load_gen != load_gen {
+                            return false;
+                        }
+                        for (p, w, h, bgra) in decoded {
+                            if let Some(img) = bgra8_to_render_image(w, h, bgra.clone()) {
+                                app.secondary_pane.thumbnails.insert(
+                                    p,
+                                    ThumbnailEntry {
+                                        width: w,
+                                        height: h,
+                                        bgra,
+                                        image: Arc::new(img),
+                                    },
+                                );
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn swap_browser_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sec_dir) = self.secondary_pane.dir.clone() else {
+            return;
+        };
+        let pri_dir = self.current_dir.clone();
+        self.load_directory(sec_dir, window, cx);
+        if let Some(d) = pri_dir {
+            self.load_secondary_pane_dir(d, window, cx);
+        }
+        self.status_message = "Swapped Primary and Secondary browser panes".to_string();
+        cx.notify();
+    }
+
+    fn transfer_between_browser_panes(
+        &mut self,
+        from_primary: bool,
+        move_files: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pri_dir) = self.current_dir.clone() else {
+            return;
+        };
+        let Some(sec_dir) = self.secondary_pane.dir.clone() else {
+            return;
+        };
+        if pri_dir == sec_dir {
+            self.status_message =
+                "Open a different folder in Pane 2 before copying or moving photos".to_string();
+            cx.notify();
+            return;
+        }
+        let (src_paths, dst_dir): (Vec<PathBuf>, PathBuf) = if from_primary {
+            let idxs: Vec<usize> = self.selected_indices.iter().copied().collect();
+            let expanded = self.expand_with_paired_siblings(&idxs);
+            let paths = expanded
+                .into_iter()
+                .filter_map(|i| self.photos.get(i).map(|e| e.path.clone()))
+                .collect();
+            (paths, sec_dir.clone())
+        } else {
+            let paths = self
+                .secondary_pane
+                .selected_indices
+                .iter()
+                .filter_map(|&i| self.secondary_pane.photos.get(i).map(|e| e.path.clone()))
+                .collect();
+            (paths, pri_dir.clone())
+        };
+        if src_paths.is_empty() {
+            self.status_message = "Select photo(s) to copy or move".to_string();
+            cx.notify();
+            return;
+        }
+        let mut ok_count = 0usize;
+        let mut err_count = 0usize;
+        for src in &src_paths {
+            match transfer_photo_with_sidecars(src, &dst_dir, move_files) {
+                Ok(_) => ok_count += 1,
+                Err(_) => err_count += 1,
+            }
+        }
+        let verb = if move_files { "Moved" } else { "Copied" };
+        let dir_name = dst_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("folder");
+        self.status_message = if err_count > 0 {
+            format!("{verb} {ok_count} photo(s) to '{dir_name}' ({err_count} skipped)")
+        } else {
+            format!("{verb} {ok_count} photo(s) + sidecars to '{dir_name}'")
+        };
+        self.load_directory(pri_dir, window, cx);
+        self.load_secondary_pane_dir(sec_dir, window, cx);
+    }
+
+    fn select_secondary_photo(&mut self, idx: usize, cmd: bool, shift: bool, cx: &mut Context<Self>) {
+        if idx >= self.secondary_pane.photos.len() {
+            return;
+        }
+        if shift && let Some(anchor) = self.secondary_pane.primary_index {
+            let (lo, hi) = if anchor <= idx {
+                (anchor, idx)
+            } else {
+                (idx, anchor)
+            };
+            self.secondary_pane.selected_indices.clear();
+            for i in lo..=hi {
+                self.secondary_pane.selected_indices.insert(i);
+            }
+        } else if cmd {
+            if self.secondary_pane.selected_indices.contains(&idx)
+                && self.secondary_pane.selected_indices.len() > 1
+            {
+                self.secondary_pane.selected_indices.remove(&idx);
+            } else {
+                self.secondary_pane.selected_indices.insert(idx);
+                self.secondary_pane.primary_index = Some(idx);
+            }
+        } else {
+            self.secondary_pane.selected_indices.clear();
+            self.secondary_pane.selected_indices.insert(idx);
+            self.secondary_pane.primary_index = Some(idx);
+        }
+        cx.notify();
+    }
+
+    fn render_secondary_browser_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir_label = self
+            .secondary_pane
+            .dir
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Pick Folder…")
+            .to_string();
+        let total = self.secondary_pane.photos.len();
+        let sec_sel_count = self.secondary_pane.selected_indices.len();
+        let pri_sel_count = self.selected_indices.len();
+        let card_w = (self.thumb_card_width * 0.88).clamp(116.0, 260.0);
+        let thumb_h = (card_w * 0.72).round();
+        let thumb_fill = self.thumb_fill;
+        let is_stacked = self.browser_split_mode == BrowserSplitMode::Stacked;
+
+        div()
+            .id("secondary-browser-pane")
+            .flex_1()
+            .min_w(px(260.0))
+            .min_h(px(180.0))
+            .h_full()
+            .w_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(0x141417))
+            .when(!is_stacked, |d| d.border_l_1().border_color(rgb(0x2e2e36)))
+            .when(is_stacked, |d| d.border_t_1().border_color(rgb(0x2e2e36)))
+            // Secondary Pane Header Bar: Folder name | Open | Swap | Copy/Move between panes | Close
+            .child(
+                div()
+                    .h(px(32.0))
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_2p5()
+                    .bg(rgb(0x1c1c21))
+                    .border_b_1()
+                    .border_color(rgb(0x2a2a32))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x253858))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(0x93c5fd))
+                                    .child("PANE 2"),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(format!("{dir_label} ({total})")),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-sec-open-dir")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.pick_secondary_pane_folder(window, cx);
+                                    }))
+                                    .child("Open…"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .flex_shrink_0()
+                            .when(pri_sel_count > 0, |row| {
+                                row.child(
+                                    div()
+                                        .id("btn-sec-copy-from-pri")
+                                        .px_1p5()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x1f3652))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(0xbfdbfe))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.transfer_between_browser_panes(
+                                                true, false, window, cx,
+                                            );
+                                        }))
+                                        .child(format!("Copy {pri_sel_count} →")),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-sec-move-from-pri")
+                                        .px_1p5()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.transfer_between_browser_panes(
+                                                true, true, window, cx,
+                                            );
+                                        }))
+                                        .child("Move →"),
+                                )
+                            })
+                            .when(sec_sel_count > 0, |row| {
+                                row.child(
+                                    div()
+                                        .id("btn-sec-copy-to-pri")
+                                        .px_1p5()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.transfer_between_browser_panes(
+                                                false, false, window, cx,
+                                            );
+                                        }))
+                                        .child(format!("← Copy {sec_sel_count}")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("btn-sec-swap")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.swap_browser_panes(window, cx);
+                                    }))
+                                    .child("⇄ Swap"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-sec-close")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(0x4c1d24)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.set_browser_split_mode(
+                                            BrowserSplitMode::Single,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child("×"),
+                            ),
+                    ),
+            )
+            // Secondary Pane Thumbnail Grid
+            .child(
+                div()
+                    .id("secondary-grid-scroll")
+                    .track_scroll(&self.secondary_pane.scroll_handle)
+                    .flex_1()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .when(self.secondary_pane.photos.is_empty(), |d| {
+                        d.flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("No photos in Pane 2 — click Open… to pick another folder")
+                    })
+                    .when(!self.secondary_pane.photos.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(10.0))
+                                .children(self.secondary_pane.photos.iter().enumerate().map(
+                                    |(idx, entry)| {
+                                        let is_sel =
+                                            self.secondary_pane.selected_indices.contains(&idx);
+                                        let is_pri = self.secondary_pane.primary_index == Some(idx);
+                                        let thumb = self.secondary_pane.thumbnails.get(&entry.path);
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "sec-card-{idx}"
+                                            ))))
+                                            .w(px(card_w))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(4.0))
+                                            .p(px(4.0))
+                                            .rounded_md()
+                                            .bg(if is_sel {
+                                                rgb(0x232d3f)
+                                            } else {
+                                                rgb(0x1b1b1d)
+                                            })
+                                            .hover(|s| {
+                                                s.bg(if is_sel {
+                                                    rgb(0x283449)
+                                                } else {
+                                                    rgb(0x232327)
+                                                })
+                                            })
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    let cmd = ev.modifiers.platform
+                                                        || ev.modifiers.control;
+                                                    let shift = ev.modifiers.shift;
+                                                    if ev.click_count >= 2 && !cmd && !shift {
+                                                        app.swap_browser_panes(window, cx);
+                                                    } else {
+                                                        app.select_secondary_photo(
+                                                            idx, cmd, shift, cx,
+                                                        );
+                                                    }
+                                                }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(px(thumb_h))
+                                                    .rounded_sm()
+                                                    .overflow_hidden()
+                                                    .bg(rgb(0x111113))
+                                                    .border_2()
+                                                    .border_color(if is_pri {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else if is_sel {
+                                                        rgb(0x60a5fa)
+                                                    } else {
+                                                        rgb(0x28282f)
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(match thumb {
+                                                        Some(t) => img(t.image.clone())
+                                                            .size_full()
+                                                            .object_fit(if thumb_fill {
+                                                                ObjectFit::Cover
+                                                            } else {
+                                                                ObjectFit::Contain
+                                                            })
+                                                            .into_any_element(),
+                                                        None => div()
+                                                            .text_xs()
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child("…")
+                                                            .into_any_element(),
+                                                    }),
+                                            )
+                                            .when(self.show_filename, |card| {
+                                                card.child(
+                                                    div()
+                                                        .w_full()
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .child(entry.file_name.clone()),
+                                                )
+                                            })
+                                    },
+                                )),
+                        )
+                    }),
+            )
+    }
+
     fn open_new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self
             .current_dir
@@ -3715,6 +4468,16 @@ impl PhotoApp {
                             .iter()
                             .any(|f| f.photo_name == entry.file_name);
                         if !has_face {
+                            return false;
+                        }
+                    }
+                    QuickFilter::HasC2pa => {
+                        let has_c2pa = self
+                            .technical_map
+                            .get(&entry.path)
+                            .map(|t| t.has_c2pa)
+                            .unwrap_or(false);
+                        if !has_c2pa {
                             return false;
                         }
                     }
@@ -4151,7 +4914,10 @@ impl PhotoApp {
         self.zoom_level = 1.0;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
+        self.compare_cand_pan_x = 0.0;
+        self.compare_cand_pan_y = 0.0;
         self.pan_drag_start = None;
+        self.pan_drag_is_candidate = false;
     }
 
     fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
@@ -5005,10 +5771,13 @@ impl PhotoApp {
         let single_target = base_targets.len() == 1;
         let targets = self.expand_with_paired_siblings(&base_targets);
         let mut applied_rating = rating;
+        let mut before_snaps = Vec::with_capacity(targets.len());
+        let mut after_snaps = Vec::with_capacity(targets.len());
         for idx in &targets {
             if let Some(entry) = self.photos.get(*idx) {
                 let path = entry.path.clone();
                 let meta = self.metadata_map.entry(path.clone()).or_default();
+                let before_meta = meta.clone();
                 let new_r = if rating == 0 || meta.rating == rating {
                     0
                 } else {
@@ -5020,9 +5789,25 @@ impl PhotoApp {
                 }
                 applied_rating = new_r;
                 let meta_clone = meta.clone();
+                if meta_clone != before_meta {
+                    before_snaps.push((path.clone(), before_meta));
+                    after_snaps.push((path.clone(), meta_clone.clone()));
+                }
                 let ed = self.edits.get(&path).cloned();
                 self.enqueue_metadata_write(path, meta_clone, ed);
             }
+        }
+        if !before_snaps.is_empty() {
+            let label = if applied_rating == 0 {
+                format!("Clear rating ({} photo(s))", base_targets.len())
+            } else {
+                format!("Set {applied_rating}★ ({} photo(s))", base_targets.len())
+            };
+            self.push_browser_undo(BrowserUndoAction::MetadataBatch {
+                label,
+                before: before_snaps,
+                after: after_snaps,
+            });
         }
         self.status_message = if applied_rating == 0 {
             format!("Cleared star rating on {} photo(s)", base_targets.len())
@@ -5053,10 +5838,13 @@ impl PhotoApp {
         let single_target = base_targets.len() == 1;
         let targets = self.expand_with_paired_siblings(&base_targets);
         let mut applied_color = color;
+        let mut before_snaps = Vec::with_capacity(targets.len());
+        let mut after_snaps = Vec::with_capacity(targets.len());
         for idx in &targets {
             if let Some(entry) = self.photos.get(*idx) {
                 let path = entry.path.clone();
                 let meta = self.metadata_map.entry(path.clone()).or_default();
+                let before_meta = meta.clone();
                 let new_c = if color == ColorLabel::None || meta.color_label == color {
                     ColorLabel::None
                 } else {
@@ -5065,9 +5853,29 @@ impl PhotoApp {
                 meta.color_label = new_c;
                 applied_color = new_c;
                 let meta_clone = meta.clone();
+                if meta_clone != before_meta {
+                    before_snaps.push((path.clone(), before_meta));
+                    after_snaps.push((path.clone(), meta_clone.clone()));
+                }
                 let ed = self.edits.get(&path).cloned();
                 self.enqueue_metadata_write(path, meta_clone, ed);
             }
+        }
+        if !before_snaps.is_empty() {
+            let label = if applied_color == ColorLabel::None {
+                format!("Clear color label ({} photo(s))", base_targets.len())
+            } else {
+                format!(
+                    "Set '{}' label ({} photo(s))",
+                    applied_color.display_name(),
+                    base_targets.len()
+                )
+            };
+            self.push_browser_undo(BrowserUndoAction::MetadataBatch {
+                label,
+                before: before_snaps,
+                after: after_snaps,
+            });
         }
         self.status_message = if applied_color == ColorLabel::None {
             format!("Cleared color label on {} photo(s)", base_targets.len())
@@ -5093,19 +5901,38 @@ impl PhotoApp {
         let single_target = base_targets.len() == 1;
         let targets = self.expand_with_paired_siblings(&base_targets);
         let mut now_rejected = true;
+        let mut before_snaps = Vec::with_capacity(targets.len());
+        let mut after_snaps = Vec::with_capacity(targets.len());
         for idx in &targets {
             if let Some(entry) = self.photos.get(*idx) {
                 let path = entry.path.clone();
                 let meta = self.metadata_map.entry(path.clone()).or_default();
+                let before_meta = meta.clone();
                 meta.rejected = !meta.rejected;
                 if meta.rejected {
                     meta.rating = 0;
                 }
                 now_rejected = meta.rejected;
                 let meta_clone = meta.clone();
+                if meta_clone != before_meta {
+                    before_snaps.push((path.clone(), before_meta));
+                    after_snaps.push((path.clone(), meta_clone.clone()));
+                }
                 let ed = self.edits.get(&path).cloned();
                 self.enqueue_metadata_write(path, meta_clone, ed);
             }
+        }
+        if !before_snaps.is_empty() {
+            let label = if now_rejected {
+                format!("Reject flag ({} photo(s))", base_targets.len())
+            } else {
+                format!("Unreject flag ({} photo(s))", base_targets.len())
+            };
+            self.push_browser_undo(BrowserUndoAction::MetadataBatch {
+                label,
+                before: before_snaps,
+                after: after_snaps,
+            });
         }
         self.status_message = if now_rejected {
             format!("Flagged {} photo(s) as Rejected (xmp:Rating=-1)", base_targets.len())
@@ -5185,9 +6012,9 @@ impl PhotoApp {
 
         self.photos.retain(|e| !removed_paths.contains(&e.path));
         let count = trashed_items.len();
-        self.trash_undo_stack.push(TrashBatch {
+        self.push_browser_undo(BrowserUndoAction::Trash(TrashBatch {
             items: trashed_items,
-        });
+        }));
 
         self.selected_indices.clear();
         let visible_after = self.visible_indices();
@@ -5237,12 +6064,80 @@ impl PhotoApp {
         cx.notify();
     }
 
-    fn undo_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(batch) = self.trash_undo_stack.pop() else {
+    fn push_browser_undo(&mut self, action: BrowserUndoAction) {
+        self.browser_undo_stack.push(action);
+        if self.browser_undo_stack.len() > 80 {
+            self.browser_undo_stack.remove(0);
+        }
+        self.browser_redo_stack.clear();
+    }
+
+    fn undo_browser_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.browser_undo_stack.pop() else {
             self.status_message = "Nothing to undo".to_string();
             cx.notify();
             return;
         };
+        match action {
+            BrowserUndoAction::MetadataBatch {
+                label,
+                before,
+                after,
+            } => {
+                for (path, prev_meta) in &before {
+                    self.metadata_map.insert(path.clone(), prev_meta.clone());
+                    let ed = self.edits.get(path).cloned();
+                    self.enqueue_metadata_write(path.clone(), prev_meta.clone(), ed);
+                }
+                self.browser_redo_stack.push(BrowserUndoAction::MetadataBatch {
+                    label: label.clone(),
+                    before,
+                    after,
+                });
+                self.sync_form_from_selection();
+                self.status_message = format!("Undid: {label}");
+                cx.notify();
+            }
+            BrowserUndoAction::Trash(batch) => {
+                self.restore_trash_batch(batch, window, cx);
+            }
+        }
+    }
+
+    fn redo_browser_action(&mut self, cx: &mut Context<Self>) {
+        let Some(action) = self.browser_redo_stack.pop() else {
+            self.status_message = "Nothing to redo".to_string();
+            cx.notify();
+            return;
+        };
+        match action {
+            BrowserUndoAction::MetadataBatch {
+                label,
+                before,
+                after,
+            } => {
+                for (path, next_meta) in &after {
+                    self.metadata_map.insert(path.clone(), next_meta.clone());
+                    let ed = self.edits.get(path).cloned();
+                    self.enqueue_metadata_write(path.clone(), next_meta.clone(), ed);
+                }
+                self.browser_undo_stack.push(BrowserUndoAction::MetadataBatch {
+                    label: label.clone(),
+                    before,
+                    after,
+                });
+                self.sync_form_from_selection();
+                self.status_message = format!("Redid: {label}");
+                cx.notify();
+            }
+            BrowserUndoAction::Trash(_) => {
+                self.status_message = "Redo not available for trash restore".to_string();
+                cx.notify();
+            }
+        }
+    }
+
+    fn restore_trash_batch(&mut self, batch: TrashBatch, window: &mut Window, cx: &mut Context<Self>) {
 
         let mut restored_paths = Vec::new();
         for item in batch.items {
@@ -7183,18 +8078,26 @@ impl PhotoApp {
             || has_linear_mask_tonal
             || !apply_crop
             || interactive_drag
-            || self.show_clipping_overlay;
+            || self.show_clipping_overlay
+            || self.gamut_proof_target != GamutProofTarget::Off;
 
         let (w, h, mut bgra, edited_linear_opt) = if use_linear_hdr_pipeline {
-            let (w, h, bgra, lin) = source_lin.render_with_linear_output(
+            let (w, h, mut bgra, lin) = source_lin.render_with_linear_output(
                 &settings,
                 overlay_id,
                 self.show_clipping_overlay && !self.show_before,
                 apply_crop,
                 self.hdr_visualize_headroom && !self.show_before,
             );
+            if self.gamut_proof_target != GamutProofTarget::Off && !self.show_before {
+                self.gamut_oob_pct =
+                    apply_gamut_soft_proof_bgra(&mut bgra, &lin.pixels, self.gamut_proof_target);
+            } else {
+                self.gamut_oob_pct = 0.0;
+            }
             (w, h, bgra, Some(lin))
         } else {
+            self.gamut_oob_pct = 0.0;
             // Fast cached global base path for painting/anonymizer brush strokes at full working res
             let mut global_key = settings.clone();
             global_key.layers.clear();
@@ -7474,6 +8377,34 @@ impl PhotoApp {
             }
             Err(err) => {
                 self.status_message = format!("Could not reveal file: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_selected_in_default_app(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.path.clone())
+            .or_else(|| self.editing_path.clone());
+        let Some(path) = path else {
+            return;
+        };
+
+        #[cfg(target_os = "macos")]
+        let spawn_res = std::process::Command::new("open").arg(&path).spawn();
+
+        #[cfg(not(target_os = "macos"))]
+        let spawn_res = std::process::Command::new("xdg-open").arg(&path).spawn();
+
+        match spawn_res {
+            Ok(_) => {
+                self.status_message =
+                    format!("Opened {} in default external app", path_file_name(&path));
+            }
+            Err(err) => {
+                self.status_message = format!("Could not open file in external app: {err}");
             }
         }
         cx.notify();
@@ -8518,6 +9449,33 @@ impl PhotoApp {
         }
     }
 
+    fn pick_watermark_image_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select PNG Watermark Logo".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.export_preset.watermark_image_path = Some(path.clone());
+                    app.export_preset.watermark_enabled = true;
+                    app.status_message = format!(
+                        "Selected watermark logo: {}",
+                        path.file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("logo.png")
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn pick_upload_local_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -8848,7 +9806,8 @@ impl PhotoApp {
         };
         match empty_folder_trash(&dir) {
             Ok(n) => {
-                self.trash_undo_stack.clear();
+                self.browser_undo_stack
+                    .retain(|a| !matches!(a, BrowserUndoAction::Trash(_)));
                 self.refresh_folder_trash();
                 self.status_message = format!("Permanently emptied {n} photo(s) from .apa_trash");
             }
@@ -9205,6 +10164,7 @@ impl PhotoApp {
             InputFieldId::ShiftMinutes => &mut self.shift_minutes_buf,
             InputFieldId::ShiftSeconds => &mut self.shift_seconds_buf,
             InputFieldId::NewVersionName => &mut self.new_version_name_buf,
+            InputFieldId::WatermarkLayerText => &mut self.wm_layer_text_buf,
             InputFieldId::SliderNumeric(_) => &mut self.slider_numeric_buf,
         })
     }
@@ -9253,6 +10213,7 @@ impl PhotoApp {
                 | InputFieldId::ShiftMinutes
                 | InputFieldId::ShiftSeconds
                 | InputFieldId::NewVersionName
+                | InputFieldId::WatermarkLayerText
                 | InputFieldId::SliderNumeric(_)
         )
     }
@@ -9447,6 +10408,11 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let cur = self.current_edits();
+        if cur.layers.len() >= 8 {
+            self.status_message = "Maximum of 8 Develop layers per photo reached".to_string();
+            cx.notify();
+            return;
+        }
         let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
@@ -9462,13 +10428,162 @@ impl PhotoApp {
         );
         self.selected_layer_id = Some(next_id);
         self.brush_painting = kind == MaskKind::Brush;
-        if kind == MaskKind::Brush {
-            self.status_message =
-                format!("{name} created — drag on photo to paint (works zoomed in, [/] size, X erase)");
-        } else {
-            self.status_message = format!("{name} created — drag on photo to position mask");
+        self.status_message = match kind {
+            MaskKind::Brush => format!(
+                "{name} created — drag on photo to paint (works zoomed in, [/] size, X erase)"
+            ),
+            MaskKind::Global => {
+                format!("{name} extra global layer created — adjust sliders or reorder in layer stack")
+            }
+            MaskKind::Lut => {
+                format!("{name} created — pick an Adobe .cube 3D/1D LUT file")
+            }
+            _ => format!("{name} created — drag on photo to position mask"),
+        };
+        if kind == MaskKind::Lut {
+            self.pick_lut_file_for_layer(next_id, window, cx);
         }
         cx.notify();
+    }
+
+    fn pick_lut_file_for_layer(&mut self, layer_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Adobe .cube 3D/1D LUT File".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let parsed_title = load_cube_lut_cached(&path).map(|lut| {
+                    if !lut.title.is_empty() {
+                        lut.title.clone()
+                    } else {
+                        path.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("LUT")
+                            .to_string()
+                    }
+                });
+                let _ = this.update_in(cx, |app, window, cx| {
+                    if let Some(title) = parsed_title {
+                        let path_str = path.to_string_lossy().to_string();
+                        app.update_current_edits(
+                            |s| {
+                                if let Some(l) = s.layers.iter_mut().find(|l| l.id == layer_id) {
+                                    l.lut_path = Some(path_str.clone());
+                                    l.name = title.clone();
+                                    l.enabled = true;
+                                }
+                            },
+                            true,
+                            window,
+                            cx,
+                        );
+                        app.status_message = format!("Loaded .cube LUT: {title}");
+                    } else {
+                        app.status_message = format!(
+                            "Could not parse .cube LUT file: {}",
+                            path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
+                        );
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn add_watermark_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cur = self.current_edits();
+        if cur.watermarks.len() >= 4 {
+            self.status_message = "Maximum of 4 Watermark layers per photo reached".to_string();
+            cx.notify();
+            return;
+        }
+        let next_id = cur.watermarks.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let default_text = if !self.default_creator.trim().is_empty() {
+            format!("© {}", self.default_creator.trim())
+        } else {
+            "© PHOTO AGENT".to_string()
+        };
+        let wm = WatermarkLayer {
+            id: next_id,
+            name: format!("Watermark {next_id}"),
+            enabled: true,
+            text: default_text.clone(),
+            image_path: None,
+            position: WatermarkLayerPos::BottomRight,
+            opacity: 0.72,
+            scale: 0.18,
+        };
+        self.update_current_edits(
+            |s| {
+                s.watermarks.push(wm);
+            },
+            true,
+            window,
+            cx,
+        );
+        self.show_watermarks_panel = true;
+        self.selected_wm_layer_id = Some(next_id);
+        self.wm_layer_text_buf.set_value(default_text);
+        self.status_message = format!("Added Watermark layer {next_id} (placed relative to crop)");
+        cx.notify();
+    }
+
+    fn pick_watermark_layer_logo(&mut self, wm_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select PNG Logo for Watermark Layer".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    let p_str = path.to_string_lossy().to_string();
+                    app.update_current_edits(
+                        |s| {
+                            if let Some(w) = s.watermarks.iter_mut().find(|w| w.id == wm_id) {
+                                w.image_path = Some(p_str.clone());
+                                w.enabled = true;
+                            }
+                        },
+                        true,
+                        window,
+                        cx,
+                    );
+                    app.status_message = format!(
+                        "Loaded watermark layer logo: {}",
+                        path.file_name().and_then(|s| s.to_str()).unwrap_or("logo.png")
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn sync_active_watermark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(wm_id) = self.selected_wm_layer_id else {
+            return;
+        };
+        let txt = self.wm_layer_text_buf.value.clone();
+        self.update_current_edits(
+            |s| {
+                if let Some(w) = s.watermarks.iter_mut().find(|w| w.id == wm_id) {
+                    w.text = txt.clone();
+                }
+            },
+            false,
+            window,
+            cx,
+        );
     }
 
     fn add_face_anonymizer_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9667,7 +10782,7 @@ impl PhotoApp {
                             layer.x1 = e_pt.0;
                             layer.y1 = e_pt.1;
                         }
-                        MaskKind::Brush => {}
+                        MaskKind::Brush | MaskKind::Global | MaskKind::Lut => {}
                     }
                 }
             },
@@ -9986,6 +11101,8 @@ impl PhotoApp {
                             | InputFieldId::IngestStartSeq
                     ) {
                         self.sync_ingest_from_inputs();
+                    } else if field_id == InputFieldId::WatermarkLayerText {
+                        self.sync_active_watermark_text(window, cx);
                     }
                     cx.notify();
                 }
@@ -10341,12 +11458,14 @@ impl PhotoApp {
                 {
                     self.undo_eliminate_burst_frame(window, cx);
                 } else {
-                    self.undo_trash(window, cx);
+                    self.undo_browser_action(window, cx);
                 }
             }
             ShortcutAction::Redo => {
                 if self.mode == ViewMode::Edit {
                     self.redo_edit(window, cx);
+                } else {
+                    self.redo_browser_action(cx);
                 }
             }
 
@@ -10672,7 +11791,8 @@ impl PhotoApp {
                 self.scope_mode = match self.scope_mode {
                     ScopeMode::Waveform => ScopeMode::Parade,
                     ScopeMode::Parade => ScopeMode::Vectorscope,
-                    ScopeMode::Vectorscope => ScopeMode::Histogram,
+                    ScopeMode::Vectorscope => ScopeMode::Chromaticity,
+                    ScopeMode::Chromaticity => ScopeMode::Histogram,
                     ScopeMode::Histogram => ScopeMode::Waveform,
                 };
                 if self.mode == ViewMode::Edit && self.working.is_some() {
@@ -10898,6 +12018,12 @@ impl PhotoApp {
                     self.rename_recipe_name_buf.clear();
                     self.status_message = format!("Saved rename recipe '{name}'");
                 }
+                cx.notify();
+            }
+            InputFieldId::WatermarkLayerText => {
+                self.sync_active_watermark_text(window, cx);
+                self.persist_current_edits_to_xmp();
+                self.active_input = None;
                 cx.notify();
             }
             InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText => {
@@ -12868,6 +13994,7 @@ impl PhotoApp {
                                 .child(scope_tab("sc-wave", "Wave", ScopeMode::Waveform, cx))
                                 .child(scope_tab("sc-parade", "Parade", ScopeMode::Parade, cx))
                                 .child(scope_tab("sc-vec", "Vec", ScopeMode::Vectorscope, cx))
+                                .child(scope_tab("sc-cie", "CIE", ScopeMode::Chromaticity, cx))
                                 .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
                         )
                         // Scope dynamic-range scale: SDR (0-100%) | +Stops (EDR headroom) | PQ Nits (ST 2084)
@@ -14270,6 +15397,11 @@ impl PhotoApp {
                             .unwrap_or(false);
                         let is_auto_draft_unsure = self.auto_draft_unsure.contains(&entry.path);
                         let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
+                        let has_c2pa = self
+                            .technical_map
+                            .get(&entry.path)
+                            .map(|t| t.has_c2pa)
+                            .unwrap_or(false);
                         let sim_badge = if self.sort_field == SortField::Similarity {
                             if self.similarity_ref.as_ref() == Some(&entry.path) {
                                 Some(("REF".to_string(), true))
@@ -14367,8 +15499,8 @@ impl PhotoApp {
                                             )
                                             .into_any_element(),
                                     })
-                                    // Optional top-left format badge (+ RAW+JPG pair / REJ pill)
-                                    .when(self.show_format_badge || is_paired_raw || is_rejected, |box_el| {
+                                    // Optional top-left format badge (+ RAW+JPG pair / CR / REJ pill)
+                                    .when(self.show_format_badge || is_paired_raw || is_rejected || has_c2pa, |box_el| {
                                         box_el.child(
                                             div()
                                                 .absolute()
@@ -14395,6 +15527,19 @@ impl PhotoApp {
                                                             } else {
                                                                 entry.extension.clone()
                                                             }),
+                                                    )
+                                                })
+                                                .when(has_c2pa, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .px_1p5()
+                                                            .py(px(1.0))
+                                                            .rounded_sm()
+                                                            .bg(rgba(0x0f766ee8))
+                                                            .text_color(rgb(0xecfeff))
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .child("CR"),
                                                     )
                                                 })
                                                 .when(is_rejected, |row| {
@@ -14671,13 +15816,52 @@ impl PhotoApp {
                             .child(self.status_message.clone()),
                     ),
             )
-            // Right: Continuous draggable Thumbnail Size Slider (matching screenshots)
+            // Right: Split-Pane toggle (1-Pane / Split H / Split V) + Continuous Thumbnail Size Slider
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .mr_1()
+                            .children(BrowserSplitMode::ALL.into_iter().map(|sm| {
+                                let active = self.browser_split_mode == sm;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "btn-bsplit-{sm:?}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(0x253858)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_size(px(10.0))
+                                    .text_color(if active {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.set_browser_split_mode(sm, window, cx);
+                                    }))
+                                    .child(sm.label())
+                            })),
+                    )
                     .child(
                         div()
                             .id("btn-grid-smaller")
@@ -14758,6 +15942,30 @@ impl PhotoApp {
                     ),
             );
 
+        let split_body: gpui::AnyElement = match self.browser_split_mode {
+            BrowserSplitMode::Single => grid.into_any_element(),
+            BrowserSplitMode::SideBySide => div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .overflow_hidden()
+                .child(grid)
+                .child(self.render_secondary_browser_pane(cx))
+                .into_any_element(),
+            BrowserSplitMode::Stacked => div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(grid)
+                .child(self.render_secondary_browser_pane(cx))
+                .into_any_element(),
+        };
+
         div()
             .flex_1()
             .h_full()
@@ -14765,7 +15973,7 @@ impl PhotoApp {
             .flex_col()
             .overflow_hidden()
             .child(self.render_face_bar(cx))
-            .child(grid)
+            .child(split_body)
             .child(footer)
             .into_any_element()
     }
@@ -14859,6 +16067,36 @@ impl PhotoApp {
             .and_then(|i| self.photos.get(i))
             .and_then(|e| self.uploaded_tracker.last_destination(&e.file_name))
             .map(str::to_string);
+        let c2pa_banner: Option<(String, String)> = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .and_then(|e| self.technical_map.get(&e.path))
+            .filter(|t| t.has_c2pa)
+            .map(|t| {
+                let mut detail = String::new();
+                if let Some(ref generator) = t.c2pa_claim_generator {
+                    detail.push_str(generator);
+                }
+                if let Some(ref author) = t.c2pa_author {
+                    if !detail.is_empty() {
+                        detail.push_str(" • ");
+                    }
+                    detail.push_str(author);
+                }
+                if t.c2pa_edited {
+                    if !detail.is_empty() {
+                        detail.push_str(" • ");
+                    }
+                    detail.push_str("Edited manifest");
+                }
+                if detail.is_empty() {
+                    detail.push_str("Signed manifest detected");
+                }
+                (
+                    "C2PA Content Credentials (XMP sidecar protected)".to_string(),
+                    detail,
+                )
+            });
 
         div()
             .id("metadata-inspector")
@@ -14889,6 +16127,37 @@ impl PhotoApp {
                         .text_color(rgb(0xbfdbfe))
                         .child(icons::icon(icons::CHECK, 11.0, 0x60a5fa))
                         .child(format!("Delivered to {dest_name}")),
+                )
+            })
+            .when_some(c2pa_banner, |col, (title, detail)| {
+                col.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(0x123234))
+                        .border_1()
+                        .border_color(rgb(0x14b8a6))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x99f6e4))
+                                .child("CR")
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(rgb(0x5eead4))
+                                .child(detail),
+                        ),
                 )
             })
             // Top bar: Star rating + Color label dots
@@ -18051,6 +19320,7 @@ impl PhotoApp {
                            badge: &'static str,
                            badge_color: u32,
                            idx_opt: Option<usize>,
+                           is_candidate_pane: bool,
                            cx: &mut Context<Self>| {
             let Some(idx) = idx_opt.filter(|&i| i < self.photos.len()) else {
                 return div()
@@ -18077,11 +19347,17 @@ impl PhotoApp {
                 .or_else(|| self.thumbnails.get(&entry.path).map(|t| t.image.clone()));
             let exif = tech.map(|t| t.exif_line()).unwrap_or_default();
             let zoomed = self.zoom_level > 1.05;
+            let (pane_pan_x, pane_pan_y) = if is_candidate_pane && !self.compare_sync_pan {
+                (self.compare_cand_pan_x, self.compare_cand_pan_y)
+            } else {
+                (self.pan_x, self.pan_y)
+            };
 
             div()
                 .id(pane_id)
                 .flex_1()
                 .h_full()
+                .w_full()
                 .bg(rgb(0x0f0f11))
                 .border_1()
                 .border_color(if self.primary_index == Some(idx) {
@@ -18109,7 +19385,14 @@ impl PhotoApp {
                             if app.zoom_level > 1.05 {
                                 let mx: f32 = ev.position.x.into();
                                 let my: f32 = ev.position.y.into();
-                                app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                let use_cand = is_candidate_pane && !app.compare_sync_pan;
+                                app.pan_drag_is_candidate = use_cand;
+                                let (px0, py0) = if use_cand {
+                                    (app.compare_cand_pan_x, app.compare_cand_pan_y)
+                                } else {
+                                    (app.pan_x, app.pan_y)
+                                };
+                                app.pan_drag_start = Some((mx, my, px0, py0));
                             }
                             cx.notify();
                         }
@@ -18125,8 +19408,8 @@ impl PhotoApp {
                                 .w(relative(self.zoom_level))
                                 .h(relative(self.zoom_level))
                                 .flex_shrink_0()
-                                .ml(px(self.pan_x))
-                                .mt(px(self.pan_y))
+                                .ml(px(pane_pan_x))
+                                .mt(px(pane_pan_y))
                                 .child(img(arc).size_full().object_fit(ObjectFit::Contain))
                                 .into_any_element()
                         } else {
@@ -18323,7 +19606,70 @@ impl PhotoApp {
                     .items_center()
                     .gap_1p5()
                     .when(self.compare_sub_mode == CompareSubMode::SelectCandidate, |r| {
-                        r.child(
+                        r.children(CompareLayout::ALL.into_iter().map(|lay| {
+                            let active = self.compare_layout == lay;
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "cmp-lay-{lay:?}"
+                                ))))
+                                .px_1p5()
+                                .py(px(2.0))
+                                .rounded_sm()
+                                .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                .border_1()
+                                .border_color(if active {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .text_color(if active {
+                                    rgb(0x93c5fd)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.compare_layout = lay;
+                                    cx.notify();
+                                }))
+                                .child(lay.label())
+                        }))
+                        .when(self.compare_layout != CompareLayout::Wipe, |r2| {
+                            r2.child(
+                                div()
+                                    .id("btn-compare-sync-pan")
+                                    .px_1p5()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(if self.compare_sync_pan {
+                                        rgb(0x1f3b2c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.compare_sync_pan {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.compare_sync_pan = !app.compare_sync_pan;
+                                        if app.compare_sync_pan {
+                                            app.compare_cand_pan_x = app.pan_x;
+                                            app.compare_cand_pan_y = app.pan_y;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(if self.compare_sync_pan {
+                                        "Pan: Sync"
+                                    } else {
+                                        "Pan: Free"
+                                    }),
+                            )
+                        })
+                        .child(
                             div()
                                 .id("btn-compare-swap")
                                 .px_2()
@@ -18403,29 +19749,253 @@ impl PhotoApp {
             );
 
         let body: gpui::AnyElement = match self.compare_sub_mode {
-            CompareSubMode::SelectCandidate => div()
-                .flex_1()
-                .w_full()
-                .flex()
-                .gap_1()
-                .p_1()
-                .bg(rgb(BG_CANVAS))
-                .overflow_hidden()
-                .child(render_pane(
-                    "cmp-select",
-                    "SELECT (Pinned)",
-                    ACCENT_GREEN,
-                    sel_idx,
-                    cx,
-                ))
-                .child(render_pane(
-                    "cmp-cand",
-                    "CANDIDATE (←/→)",
-                    ACCENT_BLUE,
-                    cand_idx,
-                    cx,
-                ))
-                .into_any_element(),
+            CompareSubMode::SelectCandidate => match self.compare_layout {
+                CompareLayout::SideBySide => div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden()
+                    .child(render_pane(
+                        "cmp-select",
+                        "SELECT (Pinned)",
+                        ACCENT_GREEN,
+                        sel_idx,
+                        false,
+                        cx,
+                    ))
+                    .child(render_pane(
+                        "cmp-cand",
+                        "CANDIDATE (←/→)",
+                        ACCENT_BLUE,
+                        cand_idx,
+                        true,
+                        cx,
+                    ))
+                    .into_any_element(),
+                CompareLayout::Stacked => div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden()
+                    .child(render_pane(
+                        "cmp-select-top",
+                        "SELECT (Pinned)",
+                        ACCENT_GREEN,
+                        sel_idx,
+                        false,
+                        cx,
+                    ))
+                    .child(render_pane(
+                        "cmp-cand-bot",
+                        "CANDIDATE (←/→)",
+                        ACCENT_BLUE,
+                        cand_idx,
+                        true,
+                        cx,
+                    ))
+                    .into_any_element(),
+                CompareLayout::Wipe => {
+                    let sel_arc = sel_idx.and_then(|i| self.photos.get(i)).and_then(|e| {
+                        self.preview_cache
+                            .get(&e.path)
+                            .map(|(_, _, a)| a.clone())
+                            .or_else(|| self.thumbnails.get(&e.path).map(|t| t.image.clone()))
+                    });
+                    let cand_arc = cand_idx.and_then(|i| self.photos.get(i)).and_then(|e| {
+                        self.preview_cache
+                            .get(&e.path)
+                            .map(|(_, _, a)| a.clone())
+                            .or_else(|| self.thumbnails.get(&e.path).map(|t| t.image.clone()))
+                    });
+                    let sel_name = sel_idx
+                        .and_then(|i| self.photos.get(i))
+                        .map(|e| e.file_name.clone())
+                        .unwrap_or_else(|| "Select".to_string());
+                    let cand_name = cand_idx
+                        .and_then(|i| self.photos.get(i))
+                        .map(|e| e.file_name.clone())
+                        .unwrap_or_else(|| "Candidate".to_string());
+                    let wipe_bounds_rc = Rc::clone(&self.compare_wipe_bounds);
+                    let cur_b = self.compare_wipe_bounds.get();
+                    let cur_w: f32 = cur_b.size.width.into();
+                    let cur_w = cur_w.max(320.0);
+                    let wipe_frac = self.compare_wipe_x.clamp(0.05, 0.95);
+                    let zoomed = self.zoom_level > 1.05;
+
+                    let render_wipe_img = |arc_opt: Option<Arc<RenderImage>>| -> gpui::AnyElement {
+                        match arc_opt {
+                            Some(arc) if zoomed => div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .w(relative(self.zoom_level))
+                                        .h(relative(self.zoom_level))
+                                        .flex_shrink_0()
+                                        .ml(px(self.pan_x))
+                                        .mt(px(self.pan_y))
+                                        .child(img(arc).size_full().object_fit(ObjectFit::Contain)),
+                                )
+                                .into_any_element(),
+                            Some(arc) => img(arc)
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Loading...")
+                                .into_any_element(),
+                        }
+                    };
+
+                    div()
+                        .id("cmp-wipe-vp")
+                        .flex_1()
+                        .w_full()
+                        .h_full()
+                        .relative()
+                        .overflow_hidden()
+                        .bg(rgb(0x0f0f11))
+                        .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                            app.handle_viewport_scroll(ev, cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                if ev.click_count >= 2 {
+                                    app.toggle_zoom(cx);
+                                } else {
+                                    let b = app.compare_wipe_bounds.get();
+                                    let bw: f32 = b.size.width.into();
+                                    let ox: f32 = b.origin.x.into();
+                                    let mx: f32 = ev.position.x.into();
+                                    if bw > 20.0 {
+                                        let frac = ((mx - ox) / bw).clamp(0.05, 0.95);
+                                        if (frac - app.compare_wipe_x).abs() < 0.04
+                                            || app.zoom_level <= 1.05
+                                        {
+                                            app.compare_wipe_x = frac;
+                                            app.compare_wipe_dragging = true;
+                                        } else {
+                                            let my: f32 = ev.position.y.into();
+                                            app.pan_drag_is_candidate = false;
+                                            app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                        }
+                                        cx.notify();
+                                    }
+                                }
+                            }),
+                        )
+                        // Track wipe viewport bounds cleanly
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    wipe_bounds_rc.set(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        // Base layer: Candidate (right side)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .p_3()
+                                .child(render_wipe_img(cand_arc)),
+                        )
+                        // Clipped left overlay: Select (left side)
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left_0()
+                                .w(relative(wipe_frac))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .w(px(cur_w))
+                                        .h_full()
+                                        .p_3()
+                                        .child(render_wipe_img(sel_arc)),
+                                ),
+                        )
+                        // Draggable vertical wipe divider
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(wipe_frac))
+                                .ml(px(-1.0))
+                                .w(px(2.0))
+                                .bg(rgba(0xffffffd8))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(3.0))
+                                        .rounded_full()
+                                        .bg(rgba(0x141418e8))
+                                        .border_1()
+                                        .border_color(rgb(0xffffff))
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(0xffffff))
+                                        .child("◀ ▶"),
+                                ),
+                        )
+                        // Left & Right badges
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(10.0))
+                                .left(px(10.0))
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_sm()
+                                .bg(rgba(0x141418e0))
+                                .border_1()
+                                .border_color(rgb(ACCENT_GREEN))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(format!("SELECT: {sel_name}")),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(10.0))
+                                .right(px(10.0))
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_sm()
+                                .bg(rgba(0x141418e0))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(format!("CANDIDATE: {cand_name}")),
+                        )
+                        .into_any_element()
+                }
+            },
             CompareSubMode::MultiFrame => {
                 let frames: Vec<usize> = self
                     .compare_burst_indices
@@ -18936,7 +20506,8 @@ impl PhotoApp {
                 .map(|l| l.kind)
         });
         let layer_interactive = active_layer_kind.is_some_and(|k| {
-            k != MaskKind::Brush || self.brush_painting
+            !matches!(k, MaskKind::Global | MaskKind::Lut)
+                && (k != MaskKind::Brush || self.brush_painting)
         });
         let crop_interactive = self.show_crop_panel && !zoomed;
         let wb_mode = self.wb_eyedropper_active;
@@ -19038,7 +20609,7 @@ impl PhotoApp {
                                 app.layer_drag_start = None;
                                 app.paint_brush_stroke_to(pt, window, cx);
                                 return;
-                            } else if k != MaskKind::Brush {
+                            } else if !matches!(k, MaskKind::Brush | MaskKind::Global | MaskKind::Lut) {
                                 app.drag_start_edits = Some(app.current_edits());
                                 app.layer_canvas_dragging = true;
                                 app.layer_drag_start = Some(pt);
@@ -19702,6 +21273,24 @@ impl PhotoApp {
                                 .child("CLIPPING (J)"),
                         )
                     })
+                    .when(self.gamut_proof_target != GamutProofTarget::Off, |row| {
+                        row.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x321434e0))
+                                .border_1()
+                                .border_color(rgb(0xe879f9))
+                                .text_xs()
+                                .text_color(rgb(0xf5d0fe))
+                                .child(format!(
+                                    "GAMUT {} ({:.1}% OOG)",
+                                    self.gamut_proof_target.label(),
+                                    self.gamut_oob_pct
+                                )),
+                        )
+                    })
                     .when(wb_mode, |row| {
                         row.child(
                             div()
@@ -19969,6 +21558,8 @@ impl PhotoApp {
                     MaskKind::Radial => icons::RADIAL_DASHED,
                     MaskKind::Linear => icons::LINEAR_GRAD,
                     MaskKind::Box => icons::BOX_DASHED,
+                    MaskKind::Global => icons::EDIT_SPARK,
+                    MaskKind::Lut => icons::TEMPLATES,
                 };
                 let enabled = layer.enabled;
                 let kind = layer.kind;
@@ -20096,6 +21687,16 @@ impl PhotoApp {
                                 Box::new(|app, window, cx| {
                                     app.add_mask_layer(MaskKind::Box, false, window, cx);
                                 }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-global",
+                                icons::EDIT_SPARK,
+                                "Add Extra Global Adjustment Layer",
+                                0x34d399,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Global, false, window, cx);
+                                }),
                             )),
                     )
                     .child(
@@ -20131,6 +21732,16 @@ impl PhotoApp {
                                 cx,
                                 Box::new(|app, window, cx| {
                                     app.add_mask_layer(MaskKind::Brush, true, window, cx);
+                                }),
+                            ))
+                            .child(mini_tool_btn(
+                                "add-layer-lut",
+                                icons::TEMPLATES,
+                                "Add .cube 3D / 1D LUT Layer",
+                                0xf59e0b,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.add_mask_layer(MaskKind::Lut, false, window, cx);
                                 }),
                             )),
                     ),
@@ -20416,6 +22027,44 @@ impl PhotoApp {
                     )
                     .child(
                         div()
+                            .id("btn-edit-gamut-proof")
+                            .px_1p5()
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .text_size(px(10.0))
+                            .cursor_pointer()
+                            .bg(if self.gamut_proof_target != GamutProofTarget::Off {
+                                rgb(0x3c1b44)
+                            } else {
+                                rgb(0x24242b)
+                            })
+                            .border_1()
+                            .border_color(if self.gamut_proof_target != GamutProofTarget::Off {
+                                rgb(0xd946ef)
+                            } else {
+                                rgb(0x34343d)
+                            })
+                            .text_color(if self.gamut_proof_target != GamutProofTarget::Off {
+                                rgb(0xf5d0fe)
+                            } else {
+                                rgb(TEXT_PRIMARY)
+                            })
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.gamut_proof_target = app.gamut_proof_target.next();
+                                app.status_message = if app.gamut_proof_target == GamutProofTarget::Off {
+                                    "Gamut soft-proof off".to_string()
+                                } else {
+                                    format!(
+                                        "Gamut soft-proof: {} (magenta = out-of-gamut)",
+                                        app.gamut_proof_target.label()
+                                    )
+                                };
+                                app.reprocess_preview(window, cx);
+                            }))
+                            .child(self.gamut_proof_target.short_label()),
+                    )
+                    .child(
+                        div()
                             .id("btn-edit-wb-picker")
                             .px_1p5()
                             .py(px(1.5))
@@ -20673,6 +22322,7 @@ impl PhotoApp {
                                     ("edsc-w", "Wave", ScopeMode::Waveform),
                                     ("edsc-p", "Parade", ScopeMode::Parade),
                                     ("edsc-v", "Vec", ScopeMode::Vectorscope),
+                                    ("edsc-c", "CIE", ScopeMode::Chromaticity),
                                     ("edsc-h", "Hist", ScopeMode::Histogram),
                                 ].into_iter().map(|(id, lbl, mode)| {
                                     let active = self.scope_mode == mode;
@@ -21604,6 +23254,7 @@ impl PhotoApp {
                                                 s.grain_size = 25.0;
                                                 s.halation = 0.0;
                                                 s.bloom = 0.0;
+                                                s.edge_blur = 0.0;
                                             },
                                             true,
                                             window,
@@ -21614,13 +23265,425 @@ impl PhotoApp {
                             ),
                     )
                     .when(self.show_film_panel, |col| {
-                        col.child(self.render_slider(SliderParam::VignetteAmount, cx))
-                            .child(self.render_slider(SliderParam::VignetteMidpoint, cx))
-                            .child(self.render_slider(SliderParam::VignetteFeather, cx))
-                            .child(self.render_slider(SliderParam::GrainAmount, cx))
-                            .child(self.render_slider(SliderParam::GrainSize, cx))
-                            .child(self.render_slider(SliderParam::Halation, cx))
-                            .child(self.render_slider(SliderParam::Bloom, cx))
+                        col.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(3.0))
+                                .mb(px(2.0))
+                                .children(FilmLookPreset::ALL.into_iter().map(|look| {
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "film-look-{look:?}"
+                                        ))))
+                                        .px_1p5()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| {
+                                            s.bg(rgb(0x253858))
+                                                .border_color(rgb(ACCENT_BLUE))
+                                        })
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.update_current_edits(
+                                                |s| look.apply(s),
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                            app.status_message =
+                                                format!("Applied Film Look: {}", look.label());
+                                        }))
+                                        .child(look.label())
+                                })),
+                        )
+                        .child(self.render_slider(SliderParam::VignetteAmount, cx))
+                        .child(self.render_slider(SliderParam::VignetteMidpoint, cx))
+                        .child(self.render_slider(SliderParam::VignetteFeather, cx))
+                        .child(self.render_slider(SliderParam::GrainAmount, cx))
+                        .child(self.render_slider(SliderParam::GrainSize, cx))
+                        .child(self.render_slider(SliderParam::Halation, cx))
+                        .child(self.render_slider(SliderParam::Bloom, cx))
+                        .child(self.render_slider(SliderParam::EdgeBlur, cx))
+                    })
+                    // Non-destructive Per-Photo Watermark Layers (up to 4, placed relative to crop)
+                    .child(
+                        div()
+                            .id("toggle-wm-layers-sec")
+                            .mt(px(4.0))
+                            .pt(px(3.0))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a30))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_watermarks_panel = !app.show_watermarks_panel;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(format!(
+                                        "{} Watermarks ({}/4)",
+                                        if self.show_watermarks_panel { "▾" } else { "▸" },
+                                        cur_edits.watermarks.len()
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-add-wm-layer")
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x253858))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        cx.stop_propagation();
+                                        app.add_watermark_layer(window, cx);
+                                    }))
+                                    .child("+ Add"),
+                            ),
+                    )
+                    .when(self.show_watermarks_panel, |col| {
+                        let sel_wm_id = self
+                            .selected_wm_layer_id
+                            .filter(|id| cur_edits.watermarks.iter().any(|w| w.id == *id))
+                            .or_else(|| cur_edits.watermarks.first().map(|w| w.id));
+                        let sel_wm = sel_wm_id.and_then(|id| {
+                            cur_edits.watermarks.iter().find(|w| w.id == id).cloned()
+                        });
+                        col.when(cur_edits.watermarks.is_empty(), |c| {
+                            c.child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("No watermark layers yet. Click + Add to place a non-destructive text or PNG logo relative to crop."),
+                            )
+                        })
+                        .when(!cur_edits.watermarks.is_empty(), |c| {
+                            c.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(3.0))
+                                    .children(cur_edits.watermarks.iter().map(|wm| {
+                                        let wid = wm.id;
+                                        let active = sel_wm_id == Some(wid);
+                                        let wm_txt = wm.text.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "wm-chip-{wid}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_size(px(9.5))
+                                            .text_color(if wm.enabled {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.selected_wm_layer_id = Some(wid);
+                                                app.wm_layer_text_buf.set_value(wm_txt.clone());
+                                                cx.notify();
+                                            }))
+                                            .child(wm.name.clone())
+                                    })),
+                            )
+                        })
+                        .when_some(sel_wm, |c, wm| {
+                            let wid = wm.id;
+                            let logo_label = wm
+                                .image_path
+                                .as_deref()
+                                .and_then(|p| Path::new(p).file_name())
+                                .and_then(|s| s.to_str())
+                                .map(str::to_string);
+                            c.child(
+                                div()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x232329))
+                                    .border_1()
+                                    .border_color(rgb(0x32323b))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .id("btn-wm-layer-vis")
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(if wm.enabled {
+                                                        rgb(0x1f3b2c)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                if let Some(w) = s
+                                                                    .watermarks
+                                                                    .iter_mut()
+                                                                    .find(|w| w.id == wid)
+                                                                {
+                                                                    w.enabled = !w.enabled;
+                                                                }
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(if wm.enabled { "Visible" } else { "Hidden" }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-wm-layer-del")
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x3b1d20))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0xfca5a5))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                s.watermarks.retain(|w| w.id != wid);
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        app.selected_wm_layer_id = None;
+                                                    }))
+                                                    .child("Remove"),
+                                            ),
+                                    )
+                                    .child(self.render_text_box(
+                                        InputFieldId::WatermarkLayerText,
+                                        &self.wm_layer_text_buf,
+                                        "Watermark text...",
+                                        false,
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id("btn-wm-layer-logo")
+                                                    .flex_1()
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.pick_watermark_layer_logo(wid, window, cx);
+                                                    }))
+                                                    .child(match logo_label {
+                                                        Some(ref f) => format!("PNG: {f}"),
+                                                        None => "Pick PNG Logo...".to_string(),
+                                                    }),
+                                            )
+                                            .when(wm.image_path.is_some(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .id("btn-wm-layer-clear-logo")
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(w) = s
+                                                                        .watermarks
+                                                                        .iter_mut()
+                                                                        .find(|w| w.id == wid)
+                                                                    {
+                                                                        w.image_path = None;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child("✕"),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap(px(2.0))
+                                            .children(WatermarkLayerPos::ALL.into_iter().map(|pos| {
+                                                let active = wm.position == pos;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "wml-pos-{pos:?}"
+                                                    ))))
+                                                    .min_w(px(46.0))
+                                                    .flex_1()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_size(px(9.0))
+                                                    .cursor_pointer()
+                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                    .border_1()
+                                                    .border_color(if active {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(BORDER_SUBTLE)
+                                                    })
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                if let Some(w) = s
+                                                                    .watermarks
+                                                                    .iter_mut()
+                                                                    .find(|w| w.id == wid)
+                                                                {
+                                                                    w.position = pos;
+                                                                }
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(pos.label())
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Op"))
+                                            .children([0.30f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
+                                                let pct = (op * 100.0).round() as u32;
+                                                let active = (wm.opacity - op).abs() < 0.08;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!("wml-op-{pct}"))))
+                                                    .flex_1()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_size(px(9.0))
+                                                    .cursor_pointer()
+                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                if let Some(w) = s
+                                                                    .watermarks
+                                                                    .iter_mut()
+                                                                    .find(|w| w.id == wid)
+                                                                {
+                                                                    w.opacity = op;
+                                                                }
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(format!("{pct}%"))
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Sz"))
+                                            .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
+                                                let pct = (sc * 100.0).round() as u32;
+                                                let active = (wm.scale - sc).abs() < 0.04;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!("wml-sc-{pct}"))))
+                                                    .flex_1()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_size(px(9.0))
+                                                    .cursor_pointer()
+                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                if let Some(w) = s
+                                                                    .watermarks
+                                                                    .iter_mut()
+                                                                    .find(|w| w.id == wid)
+                                                                {
+                                                                    w.scale = sc;
+                                                                }
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(format!("{pct}%"))
+                                            })),
+                                    ),
+                            )
+                        })
                     })
                     .into_any_element(),
                 Some(layer) => {
@@ -21935,16 +23998,65 @@ impl PhotoApp {
                                         .text_size(px(11.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!("{} Mask", layer.kind.default_prefix())),
+                                        .child(match layer.kind {
+                                            MaskKind::Global => "Extra Global Layer".to_string(),
+                                            MaskKind::Lut => "3D / 1D .cube LUT Layer".to_string(),
+                                            _ => format!("{} Mask", layer.kind.default_prefix()),
+                                        }),
                                 )
-                                .when(layer.kind != MaskKind::Linear, |card| {
-                                    card.child(self.render_slider(SliderParam::LayerFeather, cx))
+                                .when(layer.kind == MaskKind::Lut, |card| {
+                                    let lut_file = layer
+                                        .lut_path
+                                        .as_deref()
+                                        .and_then(|p| Path::new(p).file_name())
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("No .cube LUT loaded")
+                                        .to_string();
+                                    card.child(
+                                        div()
+                                            .id("btn-pick-layer-lut")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(rgb(0x253858))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2d466d)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xbfdbfe))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.pick_lut_file_for_layer(lid, window, cx);
+                                            }))
+                                            .child(format!("Load .cube: {lut_file}")),
+                                    )
+                                })
+                                .when(
+                                    matches!(layer.kind, MaskKind::Radial | MaskKind::Box),
+                                    |card| {
+                                        card.child(self.render_slider(SliderParam::LayerFeather, cx))
+                                    },
+                                )
+                                .when(layer.kind == MaskKind::Box, |card| {
+                                    card.child(
+                                        self.render_slider(SliderParam::LayerCornerRadius, cx),
+                                    )
                                 })
                                 .child(
                                     div()
                                         .text_size(px(9.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Drag on the image to position & resize mask."),
+                                        .child(match layer.kind {
+                                            MaskKind::Global => {
+                                                "Full-frame reorderable adjustment layer. Adjust Opacity & sliders below."
+                                            }
+                                            MaskKind::Lut => {
+                                                "Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength."
+                                            }
+                                            _ => "Drag on the image to position & resize mask.",
+                                        }),
                                 )
                                 .into_any_element()
                         })
@@ -24170,6 +26282,54 @@ impl PhotoApp {
                                 })),
                         )
                     })
+                    // Bit Depth pills for PNG / TIFF (8-bit vs 16-bit Archival)
+                    .when(
+                        matches!(self.export_preset.format, ExportFormat::Png | ExportFormat::Tiff),
+                        |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Bit Depth"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .children(ExportBitDepth::ALL.into_iter().map(|bd| {
+                                        let active = self.export_preset.bit_depth == bd;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "ebd-{bd:?}"
+                                            ))))
+                                            .flex_1()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .flex()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .bg(if active {
+                                                rgb(0x23385c)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.export_preset.bit_depth = bd;
+                                                cx.notify();
+                                            }))
+                                            .child(bd.label())
+                                    })),
+                            )
+                        },
+                    )
                     // Resize max long edge
                     .child(
                         div()
@@ -24412,7 +26572,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Text Watermark"),
+                                    .child("Watermark (Text / PNG Logo)"),
                             )
                             .child(
                                 div()
@@ -24447,16 +26607,131 @@ impl PhotoApp {
                             ),
                     )
                     .when(self.export_preset.watermark_enabled, |col| {
+                        let logo_name = self
+                            .export_preset
+                            .watermark_image_path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .and_then(|s| s.to_str())
+                            .map(str::to_string);
+                        let has_logo = logo_name.is_some();
                         col.child(self.render_text_box(
                             InputFieldId::ExportWatermarkText,
                             &self.export_watermark_buf,
-                            "© {year} {creator}",
+                            "© {year} {creator} (or pick PNG logo below)",
                             false,
                             cx,
                         ))
                         .child(
                             div()
                                 .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id("btn-pick-wm-logo")
+                                        .flex_1()
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(if has_logo {
+                                            rgb(0x1f3652)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if has_logo {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.pick_watermark_image_file(window, cx);
+                                        }))
+                                        .child(match logo_name {
+                                            Some(name) => format!("PNG Logo: {name}"),
+                                            None => "Pick PNG Logo...".to_string(),
+                                        }),
+                                )
+                                .when(has_logo, |row| {
+                                    row.child(
+                                        div()
+                                            .id("btn-clear-wm-logo")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(0x4c1d24)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.export_preset.watermark_image_path = None;
+                                                cx.notify();
+                                            }))
+                                            .child("Clear"),
+                                    )
+                                }),
+                        )
+                        .when(has_logo, |c| {
+                            c.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Size"),
+                                    )
+                                    .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
+                                        let pct = (sc * 100.0).round() as u32;
+                                        let active =
+                                            (self.export_preset.watermark_scale - sc).abs() < 0.04;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "wsc-{pct}"
+                                            ))))
+                                            .flex_1()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .flex()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .bg(if active {
+                                                rgb(0x23385c)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.export_preset.watermark_scale = sc;
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{pct}%"))
+                                    })),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
                                 .gap_1()
                                 .children(WatermarkPosition::ALL.into_iter().map(|pos| {
                                     let active = self.export_preset.watermark_position == pos;
@@ -24464,6 +26739,7 @@ impl PhotoApp {
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "wpos-{pos:?}"
                                         ))))
+                                        .min_w(px(64.0))
                                         .flex_1()
                                         .py(px(2.0))
                                         .rounded_sm()
@@ -28025,6 +30301,18 @@ impl PhotoApp {
                                 }),
                             ),
                         )
+                        .child(
+                            menu_row(
+                                "ctx-open-external",
+                                "Open in Default App".to_string(),
+                                "",
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.context_menu = None;
+                                app.open_selected_in_default_app(cx);
+                            })),
+                        )
                         .child(sep())
                         // Views & similarity
                         .child(
@@ -31107,6 +33395,7 @@ impl PhotoApp {
             || self.show_crop_panel
             || self.show_before_split
             || self.show_clipping_overlay
+            || self.gamut_proof_target != GamutProofTarget::Off
             || self.hdr_visualize_headroom
             || self.show_mask_overlay
             || self.brush_painting
@@ -31235,12 +33524,14 @@ impl Render for PhotoApp {
                 if app.mode == ViewMode::Edit {
                     app.undo_edit(window, cx);
                 } else {
-                    app.undo_trash(window, cx);
+                    app.undo_browser_action(window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &menu_actions::Redo, window, cx| {
                 if app.mode == ViewMode::Edit {
                     app.redo_edit(window, cx);
+                } else {
+                    app.redo_browser_action(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &menu_actions::SelectAll, window, cx| {
@@ -31704,15 +33995,36 @@ impl Render for PhotoApp {
                     } else {
                         app.commit_manual_face_drag(cx);
                     }
+                } else if app.compare_wipe_dragging {
+                    if ev.dragging() {
+                        let b = app.compare_wipe_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let ox: f32 = b.origin.x.into();
+                        let mx: f32 = ev.position.x.into();
+                        if bw > 20.0 {
+                            app.compare_wipe_x = ((mx - ox) / bw).clamp(0.05, 0.95);
+                            cx.notify();
+                        }
+                    } else {
+                        app.compare_wipe_dragging = false;
+                    }
                 } else if let Some((sx, sy, spx, spy)) = app.pan_drag_start {
                     if ev.dragging() && app.zoom_level > 1.05 {
                         let mx: f32 = ev.position.x.into();
                         let my: f32 = ev.position.y.into();
-                        app.pan_x = (spx + (mx - sx)).clamp(-1600.0, 1600.0);
-                        app.pan_y = (spy + (my - sy)).clamp(-1200.0, 1200.0);
+                        let nx = (spx + (mx - sx)).clamp(-1600.0, 1600.0);
+                        let ny = (spy + (my - sy)).clamp(-1200.0, 1200.0);
+                        if app.pan_drag_is_candidate && !app.compare_sync_pan {
+                            app.compare_cand_pan_x = nx;
+                            app.compare_cand_pan_y = ny;
+                        } else {
+                            app.pan_x = nx;
+                            app.pan_y = ny;
+                        }
                         cx.notify();
                     } else {
                         app.pan_drag_start = None;
+                        app.pan_drag_is_candidate = false;
                     }
                 }
             }))
@@ -31726,6 +34038,8 @@ impl Render for PhotoApp {
                         app.save_workspace_settings();
                     }
                     app.pan_drag_start = None;
+                    app.pan_drag_is_candidate = false;
+                    app.compare_wipe_dragging = false;
                     if app.layer_canvas_dragging {
                         app.layer_canvas_dragging = false;
                         app.layer_drag_start = None;
@@ -32068,5 +34382,44 @@ mod toolbar_drag_tests {
         // Scroll math moves smoothly in the scroll direction
         let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
         assert!((scrolled - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn split_pane_transfer_copies_and_moves_photo_with_xmp_sidecar() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_split_pane_transfer_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir_a = base.join("folder_a");
+        let dir_b = base.join("folder_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let src = dir_a.join("IMG_1001.CR3");
+        let src_xmp = dir_a.join("IMG_1001.xmp");
+        std::fs::write(&src, b"RAW-DATA").unwrap();
+        std::fs::write(&src_xmp, b"<x:xmpmeta/>").unwrap();
+
+        // Copy preserves source and copies sidecar
+        let copied = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
+        assert!(src.is_file() && src_xmp.is_file());
+        assert_eq!(copied, dir_b.join("IMG_1001.CR3"));
+        assert!(dir_b.join("IMG_1001.xmp").is_file());
+
+        // Second copy avoids overwriting existing file via `_1` suffix + matching sidecar
+        let copied2 = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
+        assert_eq!(copied2, dir_b.join("IMG_1001_1.CR3"));
+        assert!(dir_b.join("IMG_1001_1.xmp").is_file());
+
+        // Move transfers both photo and sidecar out of source folder
+        let moved = transfer_photo_with_sidecars(&src, &dir_b, true).unwrap();
+        assert!(!src.exists() && !src_xmp.exists());
+        assert_eq!(moved, dir_b.join("IMG_1001_2.CR3"));
+        assert!(dir_b.join("IMG_1001_2.xmp").is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

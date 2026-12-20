@@ -836,6 +836,10 @@ fn apply_scalar_property(
                     crs.edits.bloom = v.clamp(0.0, 100.0);
                     crs.has_crs = true;
                 }
+                "FilmEdgeBlur" | "EdgeBlur" => {
+                    crs.edits.edge_blur = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
+                }
                 "FilmVignette" => {
                     crs.edits.vignette_amount = v.clamp(-100.0, 100.0);
                     crs.has_crs = true;
@@ -1105,6 +1109,15 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             return;
         }
+        "WatermarksJson" => {
+            if let Ok(parsed) = serde_json::from_str::<Vec<crate::edits::WatermarkLayer>>(value)
+                && !parsed.is_empty()
+            {
+                edits.watermarks = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
         "HslJson" => {
             if let Ok(parsed) = serde_json::from_str::<[HslAdjustment; 8]>(value) {
                 edits.hsl = parsed;
@@ -1245,6 +1258,10 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             "Bloom" => {
                 edits.bloom = v;
+                *has_apa_edits = true;
+            }
+            "EdgeBlur" => {
+                edits.edge_blur = v;
                 *has_apa_edits = true;
             }
             "SplitShadowHue" => {
@@ -2296,6 +2313,9 @@ fn serialize_xmp_internal(
             if e.bloom > 0.1 {
                 xml.push_str(&format!("\n    apa:Bloom=\"{:.2}\"", e.bloom));
             }
+            if e.edge_blur > 0.1 {
+                xml.push_str(&format!("\n    apa:EdgeBlur=\"{:.2}\"", e.edge_blur));
+            }
             if e.has_split_toning() {
                 xml.push_str(&format!(
                     "\n    apa:SplitShadowHue=\"{:.1}\"\n    apa:SplitShadowSat=\"{:.1}\"\n    apa:SplitHighlightHue=\"{:.1}\"\n    apa:SplitHighlightSat=\"{:.1}\"\n    apa:SplitBalance=\"{:.1}\"",
@@ -2356,6 +2376,11 @@ fn serialize_xmp_internal(
                 && let Ok(json) = serde_json::to_string(&e.layers)
             {
                 xml.push_str(&format!("\n    apa:LayersJson=\"{}\"", escape_xml(&json)));
+            }
+            if !e.watermarks.is_empty()
+                && let Ok(json) = serde_json::to_string(&e.watermarks)
+            {
+                xml.push_str(&format!("\n    apa:WatermarksJson=\"{}\"", escape_xml(&json)));
             }
             if !e.versions.is_empty()
                 && let Ok(json) = serde_json::to_string(&e.versions)

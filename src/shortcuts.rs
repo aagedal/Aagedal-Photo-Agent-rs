@@ -419,14 +419,448 @@ fn command_id_to_action(id: &str) -> Option<ShortcutAction> {
     match id {
         "auto_draft" => Some(ShortcutAction::AutoDraftBatch),
         "open_caption" => Some(ShortcutAction::OpenCaption),
+        "open_edit" => Some(ShortcutAction::OpenEdit),
+        "open_browser" => Some(ShortcutAction::OpenBrowser),
+        "toggle_compare" => Some(ShortcutAction::ToggleCompare),
+        "toggle_loupe" => Some(ShortcutAction::ToggleLoupe),
+        "toggle_auto_advance" => Some(ShortcutAction::ToggleAutoAdvance),
+        "toggle_reject" => Some(ShortcutAction::ToggleRejectFlag),
+        "trash_selection" => Some(ShortcutAction::TrashSelection),
         "toggle_ingest" => Some(ShortcutAction::ToggleIngestDrawer),
         "toggle_upload" => Some(ShortcutAction::ToggleUploadDrawer),
         "toggle_rename" => Some(ShortcutAction::ToggleRenameDrawer),
         "toggle_export" => Some(ShortcutAction::ToggleExportDrawer),
-        "toggle_loupe" => Some(ShortcutAction::ToggleLoupe),
+        "toggle_templates" => Some(ShortcutAction::ToggleTemplatesDrawer),
+        "toggle_keywords" => Some(ShortcutAction::ToggleKeywordsDrawer),
+        "toggle_teams" => Some(ShortcutAction::ToggleTeamsDrawer),
+        "toggle_face_view" => Some(ShortcutAction::ToggleExpandedFaceView),
+        "auto_tone" => Some(ShortcutAction::AutoTone),
+        "toggle_before_after" => Some(ShortcutAction::ToggleBeforeAfter),
+        "toggle_clipping" => Some(ShortcutAction::ToggleClippingOverlay),
+        "toggle_crop" => Some(ShortcutAction::ToggleCropTool),
+        "toggle_wb_eyedropper" => Some(ShortcutAction::ToggleWbEyedropper),
+        "cycle_scope" => Some(ShortcutAction::CycleScopeMode),
         "new_tab" => Some(ShortcutAction::NewTab),
         "close_tab" => Some(ShortcutAction::CloseTab),
         _ => None,
+    }
+}
+
+/// Visual color category for keycaps in the interactive keyboard layout map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutCategory {
+    Navigation,
+    Culling,
+    Metadata,
+    Editing,
+    Workspace,
+}
+
+impl ShortcutCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Navigation,
+        Self::Culling,
+        Self::Metadata,
+        Self::Editing,
+        Self::Workspace,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Navigation => "Navigation",
+            Self::Culling => "Culling",
+            Self::Metadata => "Metadata",
+            Self::Editing => "Editing",
+            Self::Workspace => "Workspace",
+        }
+    }
+
+    pub fn fill_hex(self) -> u32 {
+        match self {
+            Self::Navigation => 0x1e3a5f,
+            Self::Culling => 0x5c3a14,
+            Self::Metadata => 0x194632,
+            Self::Editing => 0x3b225c,
+            Self::Workspace => 0x16424a,
+        }
+    }
+
+    pub fn border_hex(self) -> u32 {
+        match self {
+            Self::Navigation => 0x3b82f6,
+            Self::Culling => 0xf59e0b,
+            Self::Metadata => 0x10b981,
+            Self::Editing => 0xa855f7,
+            Self::Workspace => 0x06b6d4,
+        }
+    }
+}
+
+/// Physical keyboard geometry selectable in the interactive Shortcut Manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyboardLayoutKind {
+    #[default]
+    Ansi,
+    Iso,
+}
+
+impl KeyboardLayoutKind {
+    pub const ALL: [Self; 2] = [Self::Ansi, Self::Iso];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ansi => "ANSI (US)",
+            Self::Iso => "ISO (EU / Nordic)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct KeyCapDef {
+    /// Canonical lowercase key code matching GPUI `Keystroke::key` (e.g. `"a"`, `"space"`, `"left"`).
+    pub code: &'static str,
+    /// Display legend printed on the keycap.
+    pub label: &'static str,
+    /// Relative width in standard 1U keycap units (e.g. `1.0` = letter, `2.0` = backspace, `6.0` = space).
+    pub width_u: f32,
+}
+
+pub fn keyboard_rows(layout: KeyboardLayoutKind) -> Vec<Vec<KeyCapDef>> {
+    let k = |code: &'static str, label: &'static str, width_u: f32| KeyCapDef {
+        code,
+        label,
+        width_u,
+    };
+    let row1 = vec![
+        k("`", "`", 1.0),
+        k("1", "1", 1.0),
+        k("2", "2", 1.0),
+        k("3", "3", 1.0),
+        k("4", "4", 1.0),
+        k("5", "5", 1.0),
+        k("6", "6", 1.0),
+        k("7", "7", 1.0),
+        k("8", "8", 1.0),
+        k("9", "9", 1.0),
+        k("0", "0", 1.0),
+        k("-", "-", 1.0),
+        k("=", "=", 1.0),
+        k("backspace", "⌫", 1.8),
+    ];
+    let row2 = match layout {
+        KeyboardLayoutKind::Ansi => vec![
+            k("tab", "Tab", 1.4),
+            k("q", "Q", 1.0),
+            k("w", "W", 1.0),
+            k("e", "E", 1.0),
+            k("r", "R", 1.0),
+            k("t", "T", 1.0),
+            k("y", "Y", 1.0),
+            k("u", "U", 1.0),
+            k("i", "I", 1.0),
+            k("o", "O", 1.0),
+            k("p", "P", 1.0),
+            k("[", "[", 1.0),
+            k("]", "]", 1.0),
+            k("\\", "\\", 1.4),
+        ],
+        KeyboardLayoutKind::Iso => vec![
+            k("tab", "Tab", 1.4),
+            k("q", "Q", 1.0),
+            k("w", "W", 1.0),
+            k("e", "E", 1.0),
+            k("r", "R", 1.0),
+            k("t", "T", 1.0),
+            k("y", "Y", 1.0),
+            k("u", "U", 1.0),
+            k("i", "I", 1.0),
+            k("o", "O", 1.0),
+            k("p", "P", 1.0),
+            k("[", "Å/[", 1.0),
+            k("]", "¨/]", 1.0),
+            k("return", "↵", 1.4),
+        ],
+    };
+    let row3 = match layout {
+        KeyboardLayoutKind::Ansi => vec![
+            k("escape", "Esc", 1.65),
+            k("a", "A", 1.0),
+            k("s", "S", 1.0),
+            k("d", "D", 1.0),
+            k("f", "F", 1.0),
+            k("g", "G", 1.0),
+            k("h", "H", 1.0),
+            k("j", "J", 1.0),
+            k("k", "K", 1.0),
+            k("l", "L", 1.0),
+            k(";", ";", 1.0),
+            k("'", "'", 1.0),
+            k("return", "Return", 2.15),
+        ],
+        KeyboardLayoutKind::Iso => vec![
+            k("escape", "Esc", 1.65),
+            k("a", "A", 1.0),
+            k("s", "S", 1.0),
+            k("d", "D", 1.0),
+            k("f", "F", 1.0),
+            k("g", "G", 1.0),
+            k("h", "H", 1.0),
+            k("j", "J", 1.0),
+            k("k", "K", 1.0),
+            k("l", "L", 1.0),
+            k(";", "Ø/;", 1.0),
+            k("'", "Æ/'", 1.0),
+            k("\\", "'/\\", 1.0),
+            k("return", "Return", 1.15),
+        ],
+    };
+    let row4 = match layout {
+        KeyboardLayoutKind::Ansi => vec![
+            k("f2", "F2", 1.9),
+            k("z", "Z", 1.0),
+            k("x", "X", 1.0),
+            k("c", "C", 1.0),
+            k("v", "V", 1.0),
+            k("b", "B", 1.0),
+            k("n", "N", 1.0),
+            k("m", "M", 1.0),
+            k(",", ",", 1.0),
+            k(".", ".", 1.0),
+            k("/", "/", 1.0),
+            k("up", "↑", 1.0),
+            k("delete", "Del", 1.9),
+        ],
+        KeyboardLayoutKind::Iso => vec![
+            k("f2", "F2", 1.25),
+            k("<", "< >", 0.9),
+            k("z", "Z", 1.0),
+            k("x", "X", 1.0),
+            k("c", "C", 1.0),
+            k("v", "V", 1.0),
+            k("b", "B", 1.0),
+            k("n", "N", 1.0),
+            k("m", "M", 1.0),
+            k(",", ",", 1.0),
+            k(".", ".", 1.0),
+            k("/", "/", 1.0),
+            k("up", "↑", 1.0),
+            k("delete", "Del", 1.65),
+        ],
+    };
+    let row5 = vec![
+        k("home", "Home", 1.5),
+        k("end", "End", 1.5),
+        k("space", "Space (Loupe)", 6.8),
+        k("left", "←", 1.3),
+        k("down", "↓", 1.3),
+        k("right", "→", 1.4),
+    ];
+    vec![row1, row2, row3, row4, row5]
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CustomizableCommand {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: ShortcutCategory,
+}
+
+pub const CUSTOMIZABLE_COMMANDS: &[CustomizableCommand] = &[
+    CustomizableCommand { id: "toggle_loupe", label: "Toggle Loupe Preview", category: ShortcutCategory::Navigation },
+    CustomizableCommand { id: "open_edit", label: "Open Edit / Develop", category: ShortcutCategory::Navigation },
+    CustomizableCommand { id: "open_caption", label: "Open Caption Workspace", category: ShortcutCategory::Navigation },
+    CustomizableCommand { id: "toggle_compare", label: "Toggle Compare Mode", category: ShortcutCategory::Navigation },
+    CustomizableCommand { id: "new_tab", label: "New Browser Tab", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "close_tab", label: "Close Browser Tab", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "toggle_auto_advance", label: "Toggle Auto-Advance", category: ShortcutCategory::Culling },
+    CustomizableCommand { id: "toggle_reject", label: "Toggle Reject Flag", category: ShortcutCategory::Culling },
+    CustomizableCommand { id: "trash_selection", label: "Move Selection to Trash", category: ShortcutCategory::Culling },
+    CustomizableCommand { id: "toggle_ingest", label: "Ingest / Import Photos", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "toggle_upload", label: "Upload / Delivery Queue", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "toggle_rename", label: "Batch Rename Drawer", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "toggle_export", label: "Export Studio Drawer", category: ShortcutCategory::Workspace },
+    CustomizableCommand { id: "toggle_templates", label: "Metadata Templates Drawer", category: ShortcutCategory::Metadata },
+    CustomizableCommand { id: "toggle_keywords", label: "Structured Keywords Drawer", category: ShortcutCategory::Metadata },
+    CustomizableCommand { id: "toggle_teams", label: "Team Manager & Rosters", category: ShortcutCategory::Metadata },
+    CustomizableCommand { id: "toggle_face_view", label: "Expanded Face Groups View", category: ShortcutCategory::Metadata },
+    CustomizableCommand { id: "auto_draft", label: "Auto Draft Batch Develop", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "auto_tone", label: "Auto Tone (Edit)", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "toggle_before_after", label: "Before / After Original", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "toggle_clipping", label: "Clipping Overlay (J)", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "toggle_crop", label: "Toggle Crop Tool", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "toggle_wb_eyedropper", label: "WB Eyedropper", category: ShortcutCategory::Editing },
+    CustomizableCommand { id: "cycle_scope", label: "Cycle Scopes", category: ShortcutCategory::Editing },
+];
+
+/// Return `(short_keycap_label, full_description, category)` for any resolved `ShortcutAction`.
+pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str, ShortcutCategory) {
+    use ShortcutCategory::*;
+    match action {
+        ShortcutAction::NavLeft { .. } => ("Prev", "Previous photo", Navigation),
+        ShortcutAction::NavRight { .. } => ("Next", "Next photo", Navigation),
+        ShortcutAction::NavUp { .. } => ("Up", "Row up", Navigation),
+        ShortcutAction::NavDown { .. } => ("Down", "Row down", Navigation),
+        ShortcutAction::NavFirst => ("First", "Jump to first photo", Navigation),
+        ShortcutAction::NavLast => ("Last", "Jump to last photo", Navigation),
+        ShortcutAction::SelectAll => ("All", "Select all visible", Navigation),
+        ShortcutAction::DeselectOthers => ("Desel", "Deselect extra photos", Navigation),
+        ShortcutAction::ToggleLoupe => ("Loupe", "Toggle Loupe preview", Navigation),
+        ShortcutAction::OpenEdit => ("Edit", "Open Edit / Develop", Navigation),
+        ShortcutAction::OpenBrowser => ("Grid", "Return to Browser grid", Navigation),
+        ShortcutAction::OpenCaption => ("Cap", "Open Caption workspace", Navigation),
+        ShortcutAction::ToggleCompare => ("Cmp", "Toggle Compare mode", Navigation),
+        ShortcutAction::SwapCompareCandidate => ("Swap", "Swap Select / Candidate", Navigation),
+        ShortcutAction::Escape => ("Esc", "Back / close overlay", Navigation),
+        ShortcutAction::SetRating(0) => ("0★", "Clear star rating", Culling),
+        ShortcutAction::SetRating(1) => ("1★", "Set 1-star rating", Culling),
+        ShortcutAction::SetRating(2) => ("2★", "Set 2-star rating", Culling),
+        ShortcutAction::SetRating(3) => ("3★", "Set 3-star rating", Culling),
+        ShortcutAction::SetRating(4) => ("4★", "Set 4-star rating", Culling),
+        ShortcutAction::SetRating(_) => ("5★", "Set 5-star rating", Culling),
+        ShortcutAction::SetColor(_) => ("Color", "Set color label", Culling),
+        ShortcutAction::ToggleRejectFlag => ("Rej", "Toggle Reject flag", Culling),
+        ShortcutAction::FilterMinRating(_) => ("Flt★", "Filter by star rating", Culling),
+        ShortcutAction::FilterColor(_) => ("FltC", "Filter by color label", Culling),
+        ShortcutAction::ClearFilters => ("ClrF", "Clear all filters", Culling),
+        ShortcutAction::ToggleAutoAdvance => ("Adv", "Toggle Auto-Advance", Culling),
+        ShortcutAction::TrashSelection => ("Trash", "Move selection to .apa_trash", Culling),
+        ShortcutAction::Undo => ("Undo", "Undo last action", Workspace),
+        ShortcutAction::Redo => ("Redo", "Redo last action", Workspace),
+        ShortcutAction::Save => ("Save", "Save IPTC/XMP metadata", Metadata),
+        ShortcutAction::SaveAndExpandVariables => ("Exp", "Save & expand {variables}", Metadata),
+        ShortcutAction::CopyMetadata => ("CpM", "Copy IPTC metadata", Metadata),
+        ShortcutAction::PasteMetadata => ("PsM", "Paste IPTC metadata", Metadata),
+        ShortcutAction::CopyPreviousMetadata => ("PrevM", "Copy previous photo metadata", Metadata),
+        ShortcutAction::FixNextMetadataIssue => ("FixM", "Jump to next missing field", Metadata),
+        ShortcutAction::CopyImagePaths => ("Path", "Copy image file path(s)", Metadata),
+        ShortcutAction::CopyEdits => ("CpEd", "Copy Edit adjustments", Editing),
+        ShortcutAction::PasteEdits => ("PsEd", "Paste Edit adjustments", Editing),
+        ShortcutAction::FocusSearch => ("Find", "Focus search bar", Navigation),
+        ShortcutAction::FocusHeadline => ("Head", "Focus Headline field", Metadata),
+        ShortcutAction::FocusAddKeyword => ("Kw+", "Focus Add Keyword field", Metadata),
+        ShortcutAction::FocusAddPerson => ("Per+", "Focus Add Person field", Metadata),
+        ShortcutAction::ToggleTemplatesDrawer => ("Tpl", "Templates drawer", Metadata),
+        ShortcutAction::ToggleVariablesDrawer => ("Vars", "Variables { } drawer", Metadata),
+        ShortcutAction::ToggleKeywordsDrawer => ("Keys", "Structured Keywords drawer", Metadata),
+        ShortcutAction::ToggleTeamsDrawer => ("Team", "Team Manager & Rosters", Metadata),
+        ShortcutAction::ToggleMetadataToolsDrawer => ("FindR", "Batch Find & Replace / Shift Time", Metadata),
+        ShortcutAction::ToggleRenameDrawer => ("Ren", "Batch Rename drawer", Workspace),
+        ShortcutAction::ToggleExportDrawer => ("Exp", "Export Studio drawer", Workspace),
+        ShortcutAction::ToggleIngestDrawer => ("Ing", "Photo Ingest drawer", Workspace),
+        ShortcutAction::ToggleUploadDrawer => ("Up", "Upload / Delivery Queue", Workspace),
+        ShortcutAction::OpenQuickTemplateModal => ("QTpl", "Quick-Apply Template palette", Metadata),
+        ShortcutAction::ApplyTemplateShortcut(_) | ShortcutAction::ApplyTemplateSlot(_) => ("Tpl#", "Apply template shortcut", Metadata),
+        ShortcutAction::RotateCcw => ("RotL", "Rotate 90° CCW", Editing),
+        ShortcutAction::RotateCw => ("RotR", "Rotate 90° CW", Editing),
+        ShortcutAction::ToggleBeforeAfter => ("B/A", "Before / After Original", Editing),
+        ShortcutAction::ToggleBeforeAfterSplit => ("Split", "Split Before / After wipe", Editing),
+        ShortcutAction::ToggleClippingOverlay => ("Clip", "Clipping overlay", Editing),
+        ShortcutAction::ToggleHdrVisualize => ("HDR", "HDR headroom heatmap", Editing),
+        ShortcutAction::ToggleWbEyedropper => ("WB", "WB Eyedropper", Editing),
+        ShortcutAction::ToggleCropTool => ("Crop", "Toggle Crop tool", Editing),
+        ShortcutAction::AutoTone => ("Auto", "Auto Tone", Editing),
+        ShortcutAction::AutoDraftBatch => ("Draft", "Auto Draft batch develop", Editing),
+        ShortcutAction::ResetEdits => ("Rst", "Reset Edits", Editing),
+        ShortcutAction::ToggleBrushErase => ("Eras", "Toggle Brush Add / Erase", Editing),
+        ShortcutAction::ToggleZoom => ("Zoom", "Toggle 100% Zoom", Navigation),
+        ShortcutAction::ZoomInOrGridLarger => ("+", "Zoom in / larger thumbs", Navigation),
+        ShortcutAction::ZoomOutOrGridSmaller => ("-", "Zoom out / smaller thumbs", Navigation),
+        ShortcutAction::ExportSelection => ("QExp", "Quick Export selection", Workspace),
+        ShortcutAction::ToggleSidebar => ("Side", "Toggle Left Sidebar", Workspace),
+        ShortcutAction::ToggleInspector => ("Insp", "Toggle Right Inspector", Workspace),
+        ShortcutAction::ToggleInfoHud => ("HUD", "Toggle Info HUD", Workspace),
+        ShortcutAction::ToggleFaceUi => ("Face", "Toggle Face Strip / Boxes", Metadata),
+        ShortcutAction::ToggleExpandedFaceView => ("FGrp", "Expanded Face Groups view", Metadata),
+        ShortcutAction::CycleScopeMode => ("Scp", "Cycle Scopes", Editing),
+        ShortcutAction::CycleSortField => ("Sort", "Cycle Sort field", Workspace),
+        ShortcutAction::ToggleSortDirection => ("Rev", "Reverse Sort order", Workspace),
+        ShortcutAction::SortBySimilarity => ("Sim", "Sort by Visual Similarity", Workspace),
+        ShortcutAction::NewTab => ("Tab+", "New Browser tab", Workspace),
+        ShortcutAction::CloseTab => ("Tab×", "Close Browser tab", Workspace),
+        ShortcutAction::OpenFolder => ("Open", "Open photo folder", Workspace),
+        ShortcutAction::RefreshFolder => ("Refr", "Refresh folder", Workspace),
+        ShortcutAction::OpenSettings => ("Pref", "Open Settings window", Workspace),
+        ShortcutAction::OpenTemplateEditor => ("TplE", "Open Template Editor", Metadata),
+        ShortcutAction::ToggleShortcutsHelp => ("Help", "Shortcuts cheatsheet", Workspace),
+        ShortcutAction::Quit => ("Quit", "Quit application", Workspace),
+    }
+}
+
+impl ShortcutProfile {
+    /// Assign a custom primary key chord to `cmd_id`, validating against reserved chords and
+    /// clearing any conflicting custom binding on other commands.
+    pub fn set_command_binding(&mut self, cmd_id: &str, chord: KeyChord) -> Result<(), String> {
+        let norm = chord.normalized();
+        if is_reserved_chord(&norm) {
+            return Err(format!(
+                "{} is reserved by the OS and cannot be assigned",
+                norm.display_label()
+            ));
+        }
+        // Clear any existing custom binding that uses this exact chord
+        for (other_id, binding) in self.bindings.iter_mut() {
+            if other_id == cmd_id {
+                continue;
+            }
+            if binding.primary.as_ref() == Some(&norm) {
+                binding.primary = None;
+            }
+            if binding.alternate.as_ref() == Some(&norm) {
+                binding.alternate = None;
+            }
+        }
+        let entry = self.bindings.entry(cmd_id.to_string()).or_default();
+        entry.primary = Some(norm);
+        self.preset = ShortcutPresetKind::Custom;
+        self.name = "Custom".to_string();
+        Ok(())
+    }
+
+    /// Remove a custom override for `cmd_id` (falling back to default preset behavior).
+    pub fn clear_command_binding(&mut self, cmd_id: &str) {
+        self.bindings.remove(cmd_id);
+        self.preset = ShortcutPresetKind::Custom;
+        self.name = "Custom".to_string();
+    }
+
+    /// Inspect what action (if any) a key triggers under `(mods, ctx)` for the visual keyboard map.
+    pub fn inspect_key_for_mods(
+        &self,
+        key: &str,
+        mods: ShortcutModifiers,
+        ctx: ShortcutContext,
+    ) -> Option<(&'static str, &'static str, ShortcutCategory)> {
+        let act = resolve_shortcut_with_profile(key, None, mods, ctx, self)?;
+        Some(action_visual_info(act))
+    }
+
+    /// Return all modifier layers where `key` triggers an action in `ctx` (for keycap click inspector).
+    pub fn all_bindings_for_key(
+        &self,
+        key: &str,
+        ctx: ShortcutContext,
+    ) -> Vec<(String, &'static str, ShortcutCategory)> {
+        let layers: [(&str, ShortcutModifiers); 6] = [
+            ("Bare", ShortcutModifiers::default()),
+            ("⇧", ShortcutModifiers { shift: true, ..Default::default() }),
+            ("⌘/Ctrl", ShortcutModifiers { primary: true, ..Default::default() }),
+            ("⇧⌘/Ctrl", ShortcutModifiers { primary: true, shift: true, ..Default::default() }),
+            ("⌥/Alt", ShortcutModifiers { alt: true, ..Default::default() }),
+            ("⌃Ctrl", ShortcutModifiers { control: true, ..Default::default() }),
+        ];
+        let mut out = Vec::new();
+        for (prefix, mods) in layers {
+            if let Some(act) = resolve_shortcut_with_profile(key, None, mods, ctx, self) {
+                let (_, desc, cat) = action_visual_info(act);
+                let chord_lbl = if prefix == "Bare" {
+                    key.to_ascii_uppercase()
+                } else {
+                    format!("{prefix} + {}", key.to_ascii_uppercase())
+                };
+                out.push((chord_lbl, desc, cat));
+            }
+        }
+        out
     }
 }
 
@@ -1253,5 +1687,47 @@ mod tests {
         assert_eq!(d, 0);
         assert_eq!(reloaded.preset, ShortcutPresetKind::PhotoMechanic);
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn visual_keyboard_layouts_and_custom_rebinding_work() {
+        let ansi = keyboard_rows(KeyboardLayoutKind::Ansi);
+        let iso = keyboard_rows(KeyboardLayoutKind::Iso);
+        assert_eq!(ansi.len(), 5);
+        assert_eq!(iso.len(), 5);
+        // ISO row 4 includes the extra `<>` key next to Z
+        assert!(iso[3].iter().any(|k| k.code == "<"));
+        assert!(!ansi[3].iter().any(|k| k.code == "<"));
+
+        let mut prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
+        // Bare 'e' opens Export Studio in Browser
+        let info = prof
+            .inspect_key_for_mods("e", ShortcutModifiers::default(), ShortcutContext::Browser)
+            .expect("bare E should be bound");
+        assert_eq!(info.2, ShortcutCategory::Workspace);
+
+        // Rebind `toggle_compare` to Alt+C
+        let chord = KeyChord::new("c", false, false, false, true);
+        prof.set_command_binding("toggle_compare", chord.clone()).unwrap();
+        assert_eq!(prof.preset, ShortcutPresetKind::Custom);
+        assert_eq!(
+            resolve_shortcut_with_profile(
+                "c",
+                None,
+                ShortcutModifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser,
+                &prof
+            ),
+            Some(ShortcutAction::ToggleCompare)
+        );
+
+        // Reserved chord Cmd+Q must be rejected
+        assert!(
+            prof.set_command_binding("toggle_compare", KeyChord::new("q", true, false, false, false))
+                .is_err()
+        );
     }
 }

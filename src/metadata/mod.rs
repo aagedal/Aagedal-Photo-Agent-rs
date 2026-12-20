@@ -207,6 +207,32 @@ pub fn write_metadata(
     with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits))
 }
 
+/// Check whether an embeddable image container (JPEG, PNG, TIFF, WebP) currently carries
+/// embedded C2PA Content Credentials whose cryptographic signature would be invalidated by
+/// in-place segment rewriting.
+pub fn file_has_embedded_c2pa(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => jpeg::read_jpeg_metadata(path)
+            .map(|b| b.technical.has_c2pa)
+            .unwrap_or(false),
+        "png" => png::read_png_metadata(path)
+            .map(|b| b.technical.has_c2pa)
+            .unwrap_or(false),
+        "tif" | "tiff" => tiff::read_tiff_metadata(path)
+            .map(|b| b.technical.has_c2pa)
+            .unwrap_or(false),
+        "webp" => webp::read_webp_metadata(path)
+            .map(|b| b.technical.has_c2pa)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 fn write_metadata_unlocked(
     path: &Path,
     meta: &PhotoMetadata,
@@ -224,6 +250,13 @@ fn write_metadata_unlocked(
     // Hard safety boundary: proprietary RAW files are NEVER rewritten directly
     if is_raw_path(path) {
         return write_sidecar_verified(path, meta, edits);
+    }
+
+    // C2PA Content Credentials safety boundary: rewriting embedded JPEG/PNG/TIFF/WebP segments
+    // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar.
+    if file_has_embedded_c2pa(path) {
+        write_sidecar_verified(path, meta, edits)?;
+        return Ok("Wrote XMP sidecar (C2PA signature preserved)".to_string());
     }
 
     let ext = path
@@ -303,6 +336,7 @@ pub fn should_skip_empty_new_sidecar(
     edits: Option<&EditSettings>,
 ) -> bool {
     let uses_sidecar_only = is_raw_path(photo_path)
+        || file_has_embedded_c2pa(photo_path)
         || !matches!(
             photo_path
                 .extension()
@@ -1518,6 +1552,73 @@ mod tests {
             &empty_meta,
             Some(&id_edits)
         ));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn c2pa_signed_jpeg_routes_writes_to_xmp_sidecar_preserving_bytes() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_c2pa_protect_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let jpg_path = tmp.join("signed_leica.jpg");
+
+        // Build a valid minimal JPEG and inject an APP11 JUMBF C2PA segment before SOS/EOI
+        let mut base = Vec::new();
+        {
+            let img = image::RgbImage::from_pixel(8, 8, image::Rgb([120, 140, 160]));
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut base, 90);
+            enc.encode(img.as_raw(), 8, 8, image::ExtendedColorType::Rgb8)
+                .unwrap();
+        }
+        let mut c2pa_payload = Vec::new();
+        c2pa_payload.extend_from_slice(b"jumb\0\0\0\x20c2pa");
+        c2pa_payload.extend_from_slice(b"claim_generator");
+        c2pa_payload.push(0x6F);
+        c2pa_payload.extend_from_slice(b"Leica_M11-P/2.1");
+
+        let mut signed_jpeg = Vec::new();
+        signed_jpeg.extend_from_slice(&base[..2]); // SOI
+        signed_jpeg.extend_from_slice(&[0xFF, 0xEB]); // APP11
+        let seg_len = (c2pa_payload.len() + 2) as u16;
+        signed_jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        signed_jpeg.extend_from_slice(&c2pa_payload);
+        signed_jpeg.extend_from_slice(&base[2..]);
+        std::fs::write(&jpg_path, &signed_jpeg).unwrap();
+
+        assert!(file_has_embedded_c2pa(&jpg_path));
+
+        let meta = sample_journalist_meta();
+        let msg = write_metadata(&jpg_path, &meta, None).unwrap();
+        assert!(
+            msg.contains("C2PA"),
+            "status message should confirm C2PA protection, got: {msg}"
+        );
+        // Signed JPEG bytes must be 100% untouched so cryptographic C2PA signature stays valid
+        assert_eq!(
+            std::fs::read(&jpg_path).unwrap(),
+            signed_jpeg,
+            "C2PA-signed JPEG bytes must never be mutated in-place"
+        );
+        assert!(
+            sidecar_xmp_path(&jpg_path).is_file(),
+            "metadata must be stored in adjacent .xmp sidecar"
+        );
+
+        // Reading back merges embedded C2PA telemetry + sidecar IPTC/XMP
+        let loaded = read_metadata(&jpg_path);
+        assert!(loaded.technical.has_c2pa);
+        assert_eq!(
+            loaded.technical.c2pa_claim_generator.as_deref(),
+            Some("Leica_M11-P/2.1")
+        );
+        assert_eq!(loaded.metadata.headline, meta.headline);
+        assert_eq!(loaded.metadata.rating, meta.rating);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

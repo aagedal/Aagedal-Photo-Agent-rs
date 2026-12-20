@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 /// Convert IEEE 754 binary32 (`f32`) to binary16 (`f16` bits as `u16`).
 /// Clamps NaNs to 0.0 and infinities/overflows to finite f16 max (`65504.0`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[inline]
 pub fn f32_to_f16(val: f32) -> u16 {
     if !val.is_finite() {
@@ -67,6 +68,7 @@ pub fn f32_to_f16(val: f32) -> u16 {
 
 /// Convert a `LinearImage` (`f32` RGB, where `1.0` = SDR diffuse white 203 nits and `> 1.0` = EDR)
 /// into tightly packed `RGBA16Float` (`[u16; 4]` per pixel, alpha = `1.0_f16` = `0x3C00`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn linear_to_rgba16f(linear: &LinearImage) -> Vec<u16> {
     use rayon::prelude::*;
     let px_count = (linear.width as usize) * (linear.height as usize);
@@ -95,6 +97,7 @@ pub fn linear_to_rgba16f(linear: &LinearImage) -> Vec<u16> {
 
 /// Compute the exact `ObjectFit::Contain` destination rectangle inside `viewport` for an image
 /// with aspect `img_w × img_h`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn fit_contain_bounds(viewport: Bounds<Pixels>, img_w: u32, img_h: u32) -> Bounds<Pixels> {
     let vx: f32 = viewport.origin.x.into();
     let vy: f32 = viewport.origin.y.into();

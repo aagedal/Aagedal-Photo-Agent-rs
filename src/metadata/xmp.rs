@@ -1,6 +1,6 @@
 use crate::edits::{
     CropRect, DEFAULT_TONE_CURVE, EditSettings, EditVersion, HSL_CHANNEL_NAMES, HslAdjustment,
-    RedactRegion,
+    RedactRegion, ToneMappingMode,
 };
 use crate::metadata::model::{
     ColorLabel, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText, LocationInfo,
@@ -1083,6 +1083,11 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             return;
         }
+        "ToneMapping" => {
+            edits.tone_mapping = ToneMappingMode::from_code(value);
+            *has_apa_edits = true;
+            return;
+        }
         "Redactions" => {
             let parsed = RedactRegion::parse_list(value);
             if !parsed.is_empty() {
@@ -1166,6 +1171,10 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
                 edits.blacks = v;
                 *has_apa_edits = true;
             }
+            "HighlightRecovery" => {
+                edits.highlight_recovery = v.clamp(0.0, 100.0);
+                *has_apa_edits = true;
+            }
             "Temperature" => {
                 edits.temperature = v;
                 *has_apa_edits = true;
@@ -1196,6 +1205,14 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
             }
             "Dehaze" => {
                 edits.dehaze = v;
+                *has_apa_edits = true;
+            }
+            "LumaNR" => {
+                edits.luma_noise_reduction = v.clamp(0.0, 100.0);
+                *has_apa_edits = true;
+            }
+            "ChromaNR" => {
+                edits.chroma_noise_reduction = v.clamp(0.0, 100.0);
                 *has_apa_edits = true;
             }
             "Straighten" => {
@@ -1383,6 +1400,14 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
         }
         "Sharpness" => {
             crs.edits.sharpness = v.clamp(0.0, 100.0);
+            crs.has_crs = true;
+        }
+        "LuminanceSmoothing" => {
+            crs.edits.luma_noise_reduction = v.clamp(0.0, 100.0);
+            crs.has_crs = true;
+        }
+        "ColorNoiseReduction" => {
+            crs.edits.chroma_noise_reduction = v.clamp(0.0, 100.0);
             crs.has_crs = true;
         }
         "IncrementalTemperature" => {
@@ -2111,6 +2136,18 @@ fn serialize_xmp_internal(
             e.temperature,
             e.tint,
         ));
+        if e.luma_noise_reduction > 0.1 {
+            xml.push_str(&format!(
+                "\n    crs:LuminanceSmoothing=\"{:.0}\"",
+                e.luma_noise_reduction
+            ));
+        }
+        if e.chroma_noise_reduction > 0.1 {
+            xml.push_str(&format!(
+                "\n    crs:ColorNoiseReduction=\"{:.0}\"",
+                e.chroma_noise_reduction
+            ));
+        }
         if e.black_and_white {
             xml.push_str("\n    crs:ConvertToGrayscale=\"True\"");
         }
@@ -2210,6 +2247,30 @@ fn serialize_xmp_internal(
             }
             if e.black_and_white {
                 xml.push_str("\n    apa:BlackAndWhite=\"True\"");
+            }
+            if e.highlight_recovery > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:HighlightRecovery=\"{:.2}\"",
+                    e.highlight_recovery
+                ));
+            }
+            if e.tone_mapping != ToneMappingMode::Standard {
+                xml.push_str(&format!(
+                    "\n    apa:ToneMapping=\"{}\"",
+                    e.tone_mapping.code()
+                ));
+            }
+            if e.luma_noise_reduction > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:LumaNR=\"{:.2}\"",
+                    e.luma_noise_reduction
+                ));
+            }
+            if e.chroma_noise_reduction > 0.1 {
+                xml.push_str(&format!(
+                    "\n    apa:ChromaNR=\"{:.2}\"",
+                    e.chroma_noise_reduction
+                ));
             }
             if e.hdr_enabled {
                 xml.push_str(&format!(

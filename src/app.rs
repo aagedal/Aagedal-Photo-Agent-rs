@@ -6,8 +6,9 @@ use crate::decoder::{
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
     HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer, ScopeMode,
-    ScopeScale, SelectiveEditMask, WhiteBalancePreset, apply_post_layers_bgra,
+    ScopeScale, SelectiveEditMask, ToneMappingMode, WhiteBalancePreset, apply_post_layers_bgra,
     compute_wb_from_neutral_rgb, eval_tone_curve, render_hdr_scope_bgra8, render_scope_bgra8,
+    temperature_slider_to_kelvin,
 };
 use crate::export::{
     ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
@@ -612,9 +613,12 @@ pub enum SliderParam {
     Shadows,
     Whites,
     Blacks,
+    HighlightRecovery,
     Sharpness,
     Clarity,
     Dehaze,
+    LumaNR,
+    ChromaNR,
     // Geometry & Film / Color Grading
     Straighten,
     VignetteAmount,
@@ -659,9 +663,12 @@ impl SliderParam {
             Self::Shadows,
             Self::Whites,
             Self::Blacks,
+            Self::HighlightRecovery,
             Self::Sharpness,
             Self::Clarity,
             Self::Dehaze,
+            Self::LumaNR,
+            Self::ChromaNR,
             Self::Straighten,
             Self::VignetteAmount,
             Self::VignetteMidpoint,
@@ -705,9 +712,12 @@ impl SliderParam {
             Self::Shadows => "Shadows",
             Self::Whites => "Whites",
             Self::Blacks => "Blacks",
+            Self::HighlightRecovery => "Highlight Recovery",
             Self::Sharpness => "Sharpness",
             Self::Clarity => "Clarity",
             Self::Dehaze => "Dehaze",
+            Self::LumaNR => "Luma NR",
+            Self::ChromaNR => "Chroma NR",
             Self::Straighten => "Straighten",
             Self::VignetteAmount => "Vignette",
             Self::VignetteMidpoint => "Midpoint",
@@ -741,7 +751,10 @@ impl SliderParam {
             Self::HdrHeadroom => (0.5, 4.0),
             Self::Straighten => (-45.0, 45.0),
             Self::SplitShadowHue | Self::SplitHighlightHue => (0.0, 360.0),
-            Self::Sharpness
+            Self::HighlightRecovery
+            | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
             | Self::VignetteMidpoint
             | Self::VignetteFeather
             | Self::GrainAmount
@@ -794,9 +807,12 @@ impl SliderParam {
             Self::Shadows => s.shadows,
             Self::Whites => s.whites,
             Self::Blacks => s.blacks,
+            Self::HighlightRecovery => s.highlight_recovery,
             Self::Sharpness => s.sharpness,
             Self::Clarity => s.clarity,
             Self::Dehaze => s.dehaze,
+            Self::LumaNR => s.luma_noise_reduction,
+            Self::ChromaNR => s.chroma_noise_reduction,
             Self::Straighten => s.straighten_degrees,
             Self::VignetteAmount => s.vignette_amount,
             Self::VignetteMidpoint => s.vignette_midpoint,
@@ -838,9 +854,12 @@ impl SliderParam {
             Self::Shadows => s.shadows = rounded,
             Self::Whites => s.whites = rounded,
             Self::Blacks => s.blacks = rounded,
+            Self::HighlightRecovery => s.highlight_recovery = rounded,
             Self::Sharpness => s.sharpness = rounded,
             Self::Clarity => s.clarity = rounded,
             Self::Dehaze => s.dehaze = rounded,
+            Self::LumaNR => s.luma_noise_reduction = rounded,
+            Self::ChromaNR => s.chroma_noise_reduction = rounded,
             Self::Straighten => s.straighten_degrees = rounded,
             Self::VignetteAmount => s.vignette_amount = rounded,
             Self::VignetteMidpoint => s.vignette_midpoint = rounded,
@@ -928,6 +947,10 @@ impl SliderParam {
 
     fn format_value(self, value: f32) -> String {
         match self {
+            Self::Temperature => {
+                let k = (temperature_slider_to_kelvin(value) / 50.0).round() as u32 * 50;
+                format!("{k} K")
+            }
             Self::Exposure => {
                 if value > 0.005 {
                     format!("+{value:.2}")
@@ -950,7 +973,10 @@ impl SliderParam {
             | Self::BrushFlow => format!("{}%", value.round() as i32),
             Self::AnonBlurRadius
             | Self::AnonMosaicSize
+            | Self::HighlightRecovery
             | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
             | Self::VignetteMidpoint
             | Self::VignetteFeather
             | Self::GrainAmount
@@ -19802,6 +19828,42 @@ impl PhotoApp {
                                     .gap_1p5()
                                     .child(
                                         div()
+                                            .id("btn-toggle-agx")
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(0x25252c)
+                                            })
+                                            .hover(|s| s.bg(rgb(0x253858)))
+                                            .text_size(px(10.0))
+                                            .text_color(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                rgb(0x93c5fd)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        s.tone_mapping =
+                                                            if s.tone_mapping == ToneMappingMode::AgX {
+                                                                ToneMappingMode::Standard
+                                                            } else {
+                                                                ToneMappingMode::AgX
+                                                            };
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("AgX"),
+                                    )
+                                    .child(
+                                        div()
                                             .id("btn-auto-tone")
                                             .px_1p5()
                                             .py(px(1.0))
@@ -19835,6 +19897,8 @@ impl PhotoApp {
                                                         s.shadows = 0.0;
                                                         s.whites = 0.0;
                                                         s.blacks = 0.0;
+                                                        s.highlight_recovery = 0.0;
+                                                        s.tone_mapping = ToneMappingMode::Standard;
                                                     },
                                                     true,
                                                     window,
@@ -19855,9 +19919,10 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Shadows, cx))
                     .child(self.render_slider(SliderParam::Whites, cx))
                     .child(self.render_slider(SliderParam::Blacks, cx))
-                    // Detail section
+                    .child(self.render_slider(SliderParam::HighlightRecovery, cx))
+                    // Detail & Noise Reduction section
                     .child(section_hdr(
-                        "Detail",
+                        "Detail & Noise Reduction",
                         "rst-sec-detail",
                         cx,
                         Box::new(|app, window, cx| {
@@ -19866,6 +19931,8 @@ impl PhotoApp {
                                     s.sharpness = 0.0;
                                     s.clarity = 0.0;
                                     s.dehaze = 0.0;
+                                    s.luma_noise_reduction = 0.0;
+                                    s.chroma_noise_reduction = 0.0;
                                 },
                                 true,
                                 window,
@@ -19876,6 +19943,8 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Sharpness, cx))
                     .child(self.render_slider(SliderParam::Clarity, cx))
                     .child(self.render_slider(SliderParam::Dehaze, cx))
+                    .child(self.render_slider(SliderParam::LumaNR, cx))
+                    .child(self.render_slider(SliderParam::ChromaNR, cx))
                     // Tone Curve section
                     .child(section_hdr(
                         "Tone Curve",

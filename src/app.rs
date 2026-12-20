@@ -210,6 +210,55 @@ const ACCENT_STAR: u32 = 0xf5b82e;
 const THUMB_MAX_EDGE: u32 = 380;
 const WORKING_MAX_EDGE: u32 = 2048;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CompareSubMode {
+    #[default]
+    SelectCandidate,
+    MultiFrame,
+    Versions,
+}
+
+/// Adaptive `(cols, rows)` grid layout for 1..=12 side-by-side compare frames.
+fn compare_grid_dims(count: usize) -> (usize, usize) {
+    match count {
+        0 | 1 => (1, 1),
+        2 => (2, 1),
+        3 => (3, 1),
+        4 => (2, 2),
+        5 | 6 => (3, 2),
+        7..=9 => (3, 3),
+        _ => (4, 3),
+    }
+}
+
+/// Remove `target` from a multi-frame burst elimination list (preserving at least 1 winner).
+fn eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+    target: usize,
+) -> Option<usize> {
+    if frames.len() <= 1 {
+        return frames.first().copied();
+    }
+    let pos = frames.iter().position(|&i| i == target)?;
+    frames.remove(pos);
+    undo_stack.push(target);
+    let next_pos = pos.min(frames.len().saturating_sub(1));
+    frames.get(next_pos).copied()
+}
+
+/// Restore the most recently eliminated frame in a burst elimination session.
+fn undo_eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+) -> Option<usize> {
+    let restored = undo_stack.pop()?;
+    if !frames.contains(&restored) && frames.len() < 12 {
+        frames.push(restored);
+    }
+    Some(restored)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     Browser,
@@ -1834,6 +1883,12 @@ pub struct PhotoApp {
     primary_index: Option<usize>,
     compare_select_index: Option<usize>,
     compare_candidate_index: Option<usize>,
+    compare_sub_mode: CompareSubMode,
+    compare_burst_indices: Vec<usize>,
+    compare_eliminated_stack: Vec<usize>,
+    compare_version_photo: Option<PathBuf>,
+    compare_version_previews: HashMap<String, Arc<RenderImage>>,
+    compare_version_gen: u64,
     trash_undo_stack: Vec<TrashBatch>,
     folder_trash_items: Vec<DiskTrashedItem>,
     confirm_empty_trash: bool,
@@ -2195,6 +2250,12 @@ impl PhotoApp {
             primary_index: None,
             compare_select_index: None,
             compare_candidate_index: None,
+            compare_sub_mode: CompareSubMode::SelectCandidate,
+            compare_burst_indices: Vec::new(),
+            compare_eliminated_stack: Vec::new(),
+            compare_version_photo: None,
+            compare_version_previews: HashMap::new(),
+            compare_version_gen: 0,
             trash_undo_stack: Vec::new(),
             folder_trash_items: Vec::new(),
             confirm_empty_trash: false,
@@ -3091,6 +3152,10 @@ impl PhotoApp {
         self.primary_index = None;
         self.compare_select_index = None;
         self.compare_candidate_index = None;
+        self.compare_burst_indices.clear();
+        self.compare_eliminated_stack.clear();
+        self.compare_version_photo = None;
+        self.compare_version_previews.clear();
         self.filter_colors.clear();
         self.filter_min_rating = 0;
         self.star_filter_mode = StarFilterMode::AtLeast;
@@ -4232,8 +4297,8 @@ impl PhotoApp {
 
     fn open_in_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.visible_indices();
-        if visible.len() < 2 {
-            self.status_message = "Need at least 2 visible photos for Compare mode.".to_string();
+        if visible.is_empty() {
+            self.status_message = "No visible photos for Compare mode.".to_string();
             cx.notify();
             return;
         }
@@ -4245,6 +4310,16 @@ impl PhotoApp {
             .copied()
             .filter(|i| self.selected_indices.contains(i))
             .collect();
+
+        // If only 1 visible photo exists, allow comparing its Edit Versions directly
+        if visible.len() < 2 {
+            self.primary_index = Some(visible[0]);
+            self.selected_indices.clear();
+            self.selected_indices.insert(visible[0]);
+            self.open_compare_versions(window, cx);
+            return;
+        }
+
         let (sel_idx, cand_idx) = if selected_vec.len() >= 2 {
             (selected_vec[0], selected_vec[1])
         } else {
@@ -4258,6 +4333,22 @@ impl PhotoApp {
             (visible[pos], visible[next_pos])
         };
 
+        // Populate burst elimination list: either all selected frames (up to 12) or up to 6 adjacent frames
+        self.compare_eliminated_stack.clear();
+        if selected_vec.len() >= 3 {
+            self.compare_burst_indices = selected_vec.iter().copied().take(12).collect();
+            self.compare_sub_mode = CompareSubMode::MultiFrame;
+        } else {
+            let start_pos = visible.iter().position(|&v| v == sel_idx).unwrap_or(0);
+            self.compare_burst_indices = visible
+                .iter()
+                .skip(start_pos)
+                .take(6)
+                .copied()
+                .collect();
+            self.compare_sub_mode = CompareSubMode::SelectCandidate;
+        }
+
         self.compare_select_index = Some(sel_idx);
         self.compare_candidate_index = Some(cand_idx);
         self.selected_indices.clear();
@@ -4268,11 +4359,271 @@ impl PhotoApp {
         self.context_menu = None;
         self.reset_zoom_pan();
         self.sync_form_from_selection();
-        // Bump generation FIRST in ensure_loupe_and_neighbors_loaded, then load sel_idx under the SAME generation!
+        // Bump generation FIRST in ensure_loupe_and_neighbors_loaded, then load other frames!
         self.ensure_loupe_and_neighbors_loaded(cand_idx, window, cx);
         self.ensure_preview_loaded(sel_idx, false, window, cx);
-        self.status_message =
-            "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+        if self.compare_sub_mode == CompareSubMode::MultiFrame {
+            let burst_copy = self.compare_burst_indices.clone();
+            for idx in burst_copy {
+                self.ensure_preview_loaded(idx, false, window, cx);
+            }
+            self.status_message = format!(
+                "Burst Elimination Compare ({} frames): click a frame and press X / Eliminate to narrow to winner",
+                self.compare_burst_indices.len()
+            );
+        } else {
+            self.status_message =
+                "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+        }
+        cx.notify();
+    }
+
+    fn set_compare_sub_mode(
+        &mut self,
+        sub: CompareSubMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compare_sub_mode = sub;
+        self.reset_zoom_pan();
+        match sub {
+            CompareSubMode::SelectCandidate => {
+                self.status_message =
+                    "2-Up Compare: ←/→ browse Candidate, Tab swaps Select ↔ Candidate".to_string();
+                cx.notify();
+            }
+            CompareSubMode::MultiFrame => {
+                let visible = self.visible_indices();
+                if self.compare_burst_indices.is_empty() && !visible.is_empty() {
+                    let anchor = self
+                        .primary_index
+                        .or(self.compare_select_index)
+                        .unwrap_or(visible[0]);
+                    let start = visible.iter().position(|&v| v == anchor).unwrap_or(0);
+                    self.compare_burst_indices =
+                        visible.iter().skip(start).take(6).copied().collect();
+                }
+                let frames = self.compare_burst_indices.clone();
+                for idx in frames {
+                    self.ensure_preview_loaded(idx, false, window, cx);
+                }
+                self.status_message = format!(
+                    "Burst Elimination ({} frames): press X or × to eliminate weakest frame",
+                    self.compare_burst_indices.len()
+                );
+                cx.notify();
+            }
+            CompareSubMode::Versions => {
+                self.open_compare_versions(window, cx);
+            }
+        }
+    }
+
+    fn eliminate_burst_frame(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next_idx) = eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+            idx,
+        ) {
+            self.primary_index = Some(next_idx);
+            self.selected_indices.clear();
+            self.selected_indices.insert(next_idx);
+            self.sync_form_from_selection();
+            self.refresh_scope_from_selection(window);
+            let rem = self.compare_burst_indices.len();
+            self.status_message = if rem == 1 {
+                format!(
+                    "Winner selected: {} (Cmd/Ctrl+Z to undo elimination)",
+                    self.photos[next_idx].file_name
+                )
+            } else {
+                format!("Eliminated frame — {rem} remaining in burst (Cmd/Ctrl+Z to undo)")
+            };
+            cx.notify();
+        }
+    }
+
+    fn undo_eliminate_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(restored) = undo_eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+        ) {
+            self.ensure_preview_loaded(restored, false, window, cx);
+            self.primary_index = Some(restored);
+            self.selected_indices.clear();
+            self.selected_indices.insert(restored);
+            self.sync_form_from_selection();
+            self.status_message = format!(
+                "Restored frame {} ({} in burst)",
+                self.photos[restored].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    fn add_next_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare_burst_indices.len() >= 12 {
+            self.status_message = "Burst Compare supports up to 12 frames at once".to_string();
+            cx.notify();
+            return;
+        }
+        let visible = self.visible_indices();
+        let after = self
+            .compare_burst_indices
+            .last()
+            .and_then(|last| visible.iter().position(|v| v == last))
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        let next = visible
+            .iter()
+            .skip(after)
+            .chain(visible.iter())
+            .copied()
+            .find(|idx| !self.compare_burst_indices.contains(idx));
+        if let Some(idx) = next {
+            self.compare_burst_indices.push(idx);
+            self.ensure_preview_loaded(idx, false, window, cx);
+            self.status_message = format!(
+                "Added {} ({} frames in burst)",
+                self.photos[idx].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    /// Open Compare mode in Multi-Edit Version Comparison for the currently selected photo.
+    fn open_compare_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        let idx = self
+            .primary_index
+            .or(self.compare_select_index)
+            .or_else(|| self.visible_indices().first().copied());
+        let Some(idx) = idx.filter(|&i| i < self.photos.len()) else {
+            return;
+        };
+        let path = self.photos[idx].path.clone();
+        let cur_edits = self.edits.get(&path).cloned().unwrap_or_default();
+
+        self.mode = ViewMode::Compare;
+        self.compare_sub_mode = CompareSubMode::Versions;
+        self.primary_index = Some(idx);
+        self.selected_indices.clear();
+        self.selected_indices.insert(idx);
+        self.compare_version_photo = Some(path.clone());
+        self.compare_version_previews.clear();
+        self.compare_version_gen += 1;
+        let version_gen = self.compare_version_gen;
+        self.reset_zoom_pan();
+
+        // Build list of (key, EditSettings) to render: Original + Current + each named EditVersion
+        let mut jobs: Vec<(String, EditSettings)> = Vec::new();
+        jobs.push(("original".to_string(), EditSettings::default()));
+        jobs.push(("current".to_string(), cur_edits.clone()));
+        for ver in &cur_edits.versions {
+            if let Ok(parsed) = serde_json::from_str::<EditSettings>(&ver.settings_json) {
+                jobs.push((format!("ver:{}", ver.id), parsed));
+            }
+        }
+
+        let decoder = self.decoder.clone();
+        let cached_linear = if self.editing_path.as_ref() == Some(&path) {
+            self.working.as_ref().map(|w| w.linear.clone())
+        } else {
+            None
+        };
+
+        self.status_message = format!(
+            "Comparing {} edit version(s) of {}…",
+            jobs.len(),
+            self.photos[idx].file_name
+        );
+        cx.notify();
+
+        let _ = window;
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move {
+                    let linear = match cached_linear {
+                        Some(l) => l,
+                        None => match decoder.load_linear_working(&path, 1400) {
+                            Ok(w) => w.linear,
+                            Err(_) => return Vec::new(),
+                        },
+                    };
+                    jobs.into_iter()
+                        .map(|(key, ed)| {
+                            let (w, h, bgra) = linear.render_bgra8_rotated(&ed);
+                            (key, w, h, bgra)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.compare_version_gen != version_gen {
+                    return;
+                }
+                for (key, w, h, bgra) in rendered {
+                    if let Some(img) = bgra8_to_render_image(w, h, bgra) {
+                        app.compare_version_previews.insert(key, Arc::new(img));
+                    }
+                }
+                app.status_message = format!(
+                    "Compare Versions: {} variant(s) ready • click Make Active to adopt a version",
+                    app.compare_version_previews.len()
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn promote_compare_version(
+        &mut self,
+        ver_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.compare_version_photo.clone() else {
+            return;
+        };
+        let mut settings = self.edits.get(&path).cloned().unwrap_or_default();
+        let label = match ver_id {
+            None => {
+                let saved_versions = std::mem::take(&mut settings.versions);
+                settings = EditSettings::default();
+                settings.versions = saved_versions;
+                "Original (Unedited)".to_string()
+            }
+            Some(id) => {
+                let name = settings
+                    .versions
+                    .iter()
+                    .find(|v| v.id == id)
+                    .map(|v| v.name.clone())
+                    .unwrap_or_else(|| format!("Version #{id}"));
+                if !settings.apply_named_version(id) {
+                    return;
+                }
+                name
+            }
+        };
+        self.edits.insert(path.clone(), settings.clone());
+        let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+        self.enqueue_metadata_write(path.clone(), meta, Some(settings));
+        self.invalidate_preview_cache(&path, window);
+        self.open_compare_versions(window, cx);
+        self.status_message = format!("Activated '{label}' and saved to XMP");
         cx.notify();
     }
 
@@ -9693,10 +10044,24 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
-            ShortcutAction::TrashSelection => self.trash_selection(window, cx),
+            ShortcutAction::TrashSelection => {
+                if self.mode == ViewMode::Compare
+                    && self.compare_sub_mode == CompareSubMode::MultiFrame
+                    && let Some(idx) = self.primary_index
+                {
+                    self.eliminate_burst_frame(idx, window, cx);
+                } else {
+                    self.trash_selection(window, cx);
+                }
+            }
             ShortcutAction::Undo => {
                 if self.mode == ViewMode::Edit {
                     self.undo_edit(window, cx);
+                } else if self.mode == ViewMode::Compare
+                    && self.compare_sub_mode == CompareSubMode::MultiFrame
+                    && !self.compare_eliminated_stack.is_empty()
+                {
+                    self.undo_eliminate_burst_frame(window, cx);
                 } else {
                     self.undo_trash(window, cx);
                 }
@@ -17581,8 +17946,45 @@ impl PhotoApp {
                 .into_any_element()
         };
 
+        let active_versions_count = self
+            .primary_index
+            .or(sel_idx)
+            .and_then(|i| self.photos.get(i))
+            .and_then(|e| self.edits.get(&e.path))
+            .map(|ed| ed.versions.len())
+            .unwrap_or(0);
+
+        let sub_pill = |id: &'static str,
+                        label: String,
+                        target: CompareSubMode,
+                        cx: &mut Context<Self>| {
+            let active = self.compare_sub_mode == target;
+            div()
+                .id(id)
+                .px_2()
+                .py(px(2.0))
+                .rounded_sm()
+                .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                .border_1()
+                .border_color(if active {
+                    rgb(ACCENT_BLUE)
+                } else {
+                    rgb(BORDER_SUBTLE)
+                })
+                .text_color(if active {
+                    rgb(0x93c5fd)
+                } else {
+                    rgb(TEXT_SECONDARY)
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.set_compare_sub_mode(target, window, cx);
+                }))
+                .child(label)
+        };
+
         let header = div()
-            .h(px(32.0))
+            .h(px(34.0))
             .w_full()
             .px_3()
             .bg(rgb(BG_SURFACE))
@@ -17591,34 +17993,119 @@ impl PhotoApp {
             .flex()
             .items_center()
             .justify_between()
+            .gap_2()
             .text_xs()
             .child(
                 div()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("Side-by-Side Compare • ←/→ browse Candidate • Z toggles synced zoom"),
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(sub_pill(
+                        "cmp-mode-2up",
+                        "2-Up".to_string(),
+                        CompareSubMode::SelectCandidate,
+                        cx,
+                    ))
+                    .child(sub_pill(
+                        "cmp-mode-burst",
+                        format!("Burst ({})", self.compare_burst_indices.len()),
+                        CompareSubMode::MultiFrame,
+                        cx,
+                    ))
+                    .child(sub_pill(
+                        "cmp-mode-versions",
+                        if active_versions_count > 0 {
+                            format!("Versions ({})", active_versions_count + 2)
+                        } else {
+                            "Versions".to_string()
+                        },
+                        CompareSubMode::Versions,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .ml_2()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(match self.compare_sub_mode {
+                                CompareSubMode::SelectCandidate => {
+                                    "←/→ Candidate • Z synced zoom"
+                                }
+                                CompareSubMode::MultiFrame => {
+                                    "Click frame • X eliminates weakest • Z synced zoom"
+                                }
+                                CompareSubMode::Versions => {
+                                    "Compare Original, Current & saved Develop Versions • Z synced zoom"
+                                }
+                            }),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("btn-compare-swap")
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.swap_compare_candidate(cx);
-                            }))
-                            .child("Swap Select ↔ Candidate (Tab)"),
-                    )
+                    .gap_1p5()
+                    .when(self.compare_sub_mode == CompareSubMode::SelectCandidate, |r| {
+                        r.child(
+                            div()
+                                .id("btn-compare-swap")
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.swap_compare_candidate(cx);
+                                }))
+                                .child("Swap (Tab)"),
+                        )
+                    })
+                    .when(self.compare_sub_mode == CompareSubMode::MultiFrame, |r| {
+                        r.when(self.compare_burst_indices.len() < 12, |r2| {
+                            r2.child(
+                                div()
+                                    .id("btn-burst-add")
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.add_next_burst_frame(window, cx);
+                                    }))
+                                    .child("+ Add Frame"),
+                            )
+                        })
+                        .when(!self.compare_eliminated_stack.is_empty(), |r2| {
+                            r2.child(
+                                div()
+                                    .id("btn-burst-undo")
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.undo_eliminate_burst_frame(window, cx);
+                                    }))
+                                    .child(format!(
+                                        "Undo Eliminate ({})",
+                                        self.compare_eliminated_stack.len()
+                                    )),
+                            )
+                        })
+                    })
                     .child(
                         div()
                             .id("btn-compare-close")
@@ -17637,28 +18124,368 @@ impl PhotoApp {
                     ),
             );
 
-        let split = div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .gap_1()
-            .p_1()
-            .bg(rgb(BG_CANVAS))
-            .overflow_hidden()
-            .child(render_pane(
-                "cmp-select",
-                "SELECT (Pinned)",
-                ACCENT_GREEN,
-                sel_idx,
-                cx,
-            ))
-            .child(render_pane(
-                "cmp-cand",
-                "CANDIDATE (←/→)",
-                ACCENT_BLUE,
-                cand_idx,
-                cx,
-            ));
+        let body: gpui::AnyElement = match self.compare_sub_mode {
+            CompareSubMode::SelectCandidate => div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .gap_1()
+                .p_1()
+                .bg(rgb(BG_CANVAS))
+                .overflow_hidden()
+                .child(render_pane(
+                    "cmp-select",
+                    "SELECT (Pinned)",
+                    ACCENT_GREEN,
+                    sel_idx,
+                    cx,
+                ))
+                .child(render_pane(
+                    "cmp-cand",
+                    "CANDIDATE (←/→)",
+                    ACCENT_BLUE,
+                    cand_idx,
+                    cx,
+                ))
+                .into_any_element(),
+            CompareSubMode::MultiFrame => {
+                let frames: Vec<usize> = self
+                    .compare_burst_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| i < self.photos.len())
+                    .collect();
+                let (cols, rows) = compare_grid_dims(frames.len());
+                let is_winner = frames.len() == 1;
+                let zoomed = self.zoom_level > 1.05;
+
+                let mut grid = div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden();
+
+                for r in 0..rows {
+                    let mut row_el = div().flex_1().w_full().flex().gap_1().overflow_hidden();
+                    for c in 0..cols {
+                        let slot = r * cols + c;
+                        let Some(&idx) = frames.get(slot) else {
+                            continue;
+                        };
+                        let entry = &self.photos[idx];
+                        let meta = self.metadata_map.get(&entry.path);
+                        let rating = meta.map(|m| m.rating).unwrap_or(0);
+                        let color = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);
+                        let img_arc = self
+                            .preview_cache
+                            .get(&entry.path)
+                            .map(|(_, _, a)| a.clone())
+                            .or_else(|| self.thumbnails.get(&entry.path).map(|t| t.image.clone()));
+                        let focused = self.primary_index == Some(idx);
+
+                        let card = div()
+                            .id(ElementId::Name(SharedString::from(format!("burst-pane-{idx}"))))
+                            .flex_1()
+                            .h_full()
+                            .bg(rgb(0x0f0f11))
+                            .border_1()
+                            .border_color(if is_winner {
+                                rgb(ACCENT_GREEN)
+                            } else if focused {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .relative()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    if ev.click_count >= 2 {
+                                        app.toggle_zoom(cx);
+                                    } else {
+                                        app.primary_index = Some(idx);
+                                        app.selected_indices.clear();
+                                        app.selected_indices.insert(idx);
+                                        app.sync_form_from_selection();
+                                        app.refresh_scope_from_selection(window);
+                                        if app.zoom_level > 1.05 {
+                                            let mx: f32 = ev.position.x.into();
+                                            let my: f32 = ev.position.y.into();
+                                            app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                        }
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                                app.handle_viewport_scroll(ev, cx);
+                            }))
+                            .child(match img_arc {
+                                Some(arc) if zoomed => div()
+                                    .w(relative(self.zoom_level))
+                                    .h(relative(self.zoom_level))
+                                    .flex_shrink_0()
+                                    .ml(px(self.pan_x))
+                                    .mt(px(self.pan_y))
+                                    .child(img(arc).size_full().object_fit(ObjectFit::Contain))
+                                    .into_any_element(),
+                                Some(arc) => img(arc)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Loading…")
+                                    .into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .px_2()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgba(0x141418e0))
+                                    .border_1()
+                                    .border_color(if is_winner {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if is_winner {
+                                        rgb(0x86efac)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .child(if is_winner {
+                                        "★ WINNER".to_string()
+                                    } else {
+                                        format!("#{}  {}", slot + 1, entry.file_name)
+                                    }),
+                            )
+                            .when(!is_winner, |d| {
+                                d.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "burst-elim-{idx}"
+                                        ))))
+                                        .absolute()
+                                        .top(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgba(0x281416e0))
+                                        .border_1()
+                                        .border_color(rgb(0x7f1d1d))
+                                        .hover(|s| s.bg(rgb(0xe5484d)))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0xfca5a5))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.eliminate_burst_frame(idx, window, cx);
+                                        }))
+                                        .child("× Eliminate"),
+                                )
+                            })
+                            .when(rating > 0 || color != ColorLabel::None, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(rgba(0x141418dc))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when(rating > 0, |r2| {
+                                            r2.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(ACCENT_STAR))
+                                                    .child(format!("{rating}★")),
+                                            )
+                                        })
+                                        .when(color != ColorLabel::None, |r2| {
+                                            r2.child(
+                                                div()
+                                                    .size(px(9.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(color.rgb_hex())),
+                                            )
+                                        }),
+                                )
+                            });
+                        row_el = row_el.child(card);
+                    }
+                    grid = grid.child(row_el);
+                }
+                grid.into_any_element()
+            }
+            CompareSubMode::Versions => {
+                let path_opt = self.compare_version_photo.clone();
+                let cur_edits = path_opt
+                    .as_ref()
+                    .and_then(|p| self.edits.get(p))
+                    .cloned()
+                    .unwrap_or_default();
+                let mut cards: Vec<(String, String, Option<u64>, bool)> = vec![
+                    ("original".to_string(), "Original (Unedited)".to_string(), None, false),
+                    ("current".to_string(), "Current Edit (Active)".to_string(), None, true),
+                ];
+                for ver in &cur_edits.versions {
+                    cards.push((
+                        format!("ver:{}", ver.id),
+                        ver.name.clone(),
+                        Some(ver.id),
+                        false,
+                    ));
+                }
+                let (cols, rows) = compare_grid_dims(cards.len());
+                let zoomed = self.zoom_level > 1.05;
+
+                let mut grid = div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .bg(rgb(BG_CANVAS))
+                    .overflow_hidden();
+
+                for r in 0..rows {
+                    let mut row_el = div().flex_1().w_full().flex().gap_1().overflow_hidden();
+                    for c in 0..cols {
+                        let slot = r * cols + c;
+                        let Some((key, title, ver_id, is_current)) = cards.get(slot).cloned() else {
+                            continue;
+                        };
+                        let img_arc = self.compare_version_previews.get(&key).cloned();
+                        let card = div()
+                            .id(ElementId::Name(SharedString::from(format!("ver-cmp-{key}"))))
+                            .flex_1()
+                            .h_full()
+                            .bg(rgb(0x0f0f11))
+                            .border_1()
+                            .border_color(if is_current {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .relative()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                    if ev.click_count >= 2 {
+                                        app.toggle_zoom(cx);
+                                    } else if app.zoom_level > 1.05 {
+                                        let mx: f32 = ev.position.x.into();
+                                        let my: f32 = ev.position.y.into();
+                                        app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                                app.handle_viewport_scroll(ev, cx);
+                            }))
+                            .child(match img_arc {
+                                Some(arc) if zoomed => div()
+                                    .w(relative(self.zoom_level))
+                                    .h(relative(self.zoom_level))
+                                    .flex_shrink_0()
+                                    .ml(px(self.pan_x))
+                                    .mt(px(self.pan_y))
+                                    .child(img(arc).size_full().object_fit(ObjectFit::Contain))
+                                    .into_any_element(),
+                                Some(arc) => img(arc)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Rendering…")
+                                    .into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .left(px(8.0))
+                                    .px_2()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgba(0x141418e0))
+                                    .border_1()
+                                    .border_color(if is_current {
+                                        rgb(ACCENT_GREEN)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if is_current {
+                                        rgb(0x86efac)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .child(title),
+                            )
+                            .when(!is_current, |d| {
+                                d.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "ver-promote-{key}"
+                                        ))))
+                                        .absolute()
+                                        .top(px(8.0))
+                                        .right(px(8.0))
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x253858))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.promote_compare_version(ver_id, window, cx);
+                                        }))
+                                        .child("Make Active"),
+                                )
+                            });
+                        row_el = row_el.child(card);
+                    }
+                    grid = grid.child(row_el);
+                }
+                grid.into_any_element()
+            }
+        };
 
         let filmstrip = self.render_shared_filmstrip(&visible, false, cx);
 
@@ -17669,7 +18496,7 @@ impl PhotoApp {
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .child(split)
+            .child(body)
             .child(filmstrip)
             .into_any_element()
     }
@@ -19460,6 +20287,21 @@ impl PhotoApp {
                                                     );
                                                 }))
                                                 .child("+ Save"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-compare-versions-from-edit")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x253858))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.open_compare_versions(window, cx);
+                                                }))
+                                                .child("Compare"),
                                         ),
                                 )
                                 .children(cur_edits.versions.iter().map(|ver| {
@@ -30445,5 +31287,29 @@ mod toolbar_drag_tests {
         // Tag delta merged cleanly without erasing unique tags
         assert_eq!(a.keywords, vec!["oslo".to_string(), "nordic".to_string()]);
         assert_eq!(b.keywords, vec!["press".to_string(), "nordic".to_string()]);
+    }
+
+    #[test]
+    fn multi_frame_compare_grid_and_elimination_work() {
+        assert_eq!(compare_grid_dims(1), (1, 1));
+        assert_eq!(compare_grid_dims(2), (2, 1));
+        assert_eq!(compare_grid_dims(3), (3, 1));
+        assert_eq!(compare_grid_dims(4), (2, 2));
+        assert_eq!(compare_grid_dims(6), (3, 2));
+        assert_eq!(compare_grid_dims(9), (3, 3));
+        assert_eq!(compare_grid_dims(12), (4, 3));
+
+        let mut frames = vec![10, 11, 12];
+        let mut undo = Vec::new();
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 11), Some(12));
+        assert_eq!(frames, vec![10, 12]);
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 12), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Never eliminates the final winning frame
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 10), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Undo restores the last eliminated frame
+        assert_eq!(undo_eliminate_compare_frame(&mut frames, &mut undo), Some(12));
+        assert_eq!(frames, vec![10, 12]);
     }
 }

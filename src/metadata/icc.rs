@@ -1,5 +1,352 @@
-//! Pure-Rust ICC profile description parser, CICP/NCLX color space decoder,
-//! and C2PA JUMBF presence/claim-generator detector.
+//! Pure-Rust ICC profile description parser, ICC v2 profile generator, wide-gamut export color
+//! space conversion, CICP/NCLX color space decoder, and C2PA JUMBF presence/claim-generator detector.
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// Target RGB color space for rendered photo exports (matching SwiftUI ColorSync options).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportColorSpace {
+    #[default]
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+    Rec2020,
+}
+
+impl ExportColorSpace {
+    pub const ALL: [ExportColorSpace; 4] = [
+        Self::Srgb,
+        Self::DisplayP3,
+        Self::AdobeRgb,
+        Self::Rec2020,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Srgb => "sRGB",
+            Self::DisplayP3 => "Display P3",
+            Self::AdobeRgb => "Adobe RGB",
+            Self::Rec2020 => "Rec. 2020",
+        }
+    }
+
+    pub fn icc_description(self) -> &'static str {
+        match self {
+            Self::Srgb => "sRGB IEC61966-2.1",
+            Self::DisplayP3 => "Display P3",
+            Self::AdobeRgb => "Adobe RGB (1998)",
+            Self::Rec2020 => "Rec. 2020",
+        }
+    }
+
+    pub fn png_profile_name(self) -> &'static str {
+        match self {
+            Self::Srgb => "sRGB IEC61966-2.1",
+            Self::DisplayP3 => "Display P3",
+            Self::AdobeRgb => "Adobe RGB (1998)",
+            Self::Rec2020 => "Rec. 2020",
+        }
+    }
+}
+
+/// Convert an 8-bit sRGB RGB buffer in-place into `target` color space primaries + transfer curve.
+///
+/// Neutral grays remain strictly neutral, and saturated colors are matrix-adapted in linear D65
+/// space so color-managed viewers reading the embedded ICC profile reproduce the exact image look.
+pub fn convert_srgb8_to_export_color_space(rgb8: &mut [u8], target: ExportColorSpace) {
+    if target == ExportColorSpace::Srgb || rgb8.len() < 3 {
+        return;
+    }
+
+    // Precompute exact 256-entry sRGB8 -> linear f32 LUT
+    let mut srgb_to_lin = [0.0f32; 256];
+    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
+        let s = i as f32 / 255.0;
+        *slot = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        };
+    }
+
+    // Exact D65 linear sRGB -> linear target primaries 3x3 matrices (row sums = 1.0)
+    let m: [[f32; 3]; 3] = match target {
+        ExportColorSpace::Srgb => unreachable!(),
+        ExportColorSpace::DisplayP3 => [
+            [0.8224620, 0.1775380, 0.0000000],
+            [0.0331942, 0.9668058, 0.0000000],
+            [0.0170826, 0.0723974, 0.9105200],
+        ],
+        ExportColorSpace::AdobeRgb => [
+            [0.7151687, 0.2848313, 0.0000000],
+            [0.0000000, 1.0000000, 0.0000000],
+            [0.0000000, 0.0411695, 0.9588305],
+        ],
+        ExportColorSpace::Rec2020 => [
+            [0.6274039, 0.3292830, 0.0433131],
+            [0.0690973, 0.9195404, 0.0113623],
+            [0.0163914, 0.0880133, 0.8955953],
+        ],
+    };
+
+    let encode_channel = move |lin: f32| -> u8 {
+        let c = lin.clamp(0.0, 1.0);
+        let enc = match target {
+            ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
+                if c <= 0.0031308 {
+                    12.92 * c
+                } else {
+                    1.055 * c.powf(1.0 / 2.4) - 0.055
+                }
+            }
+            ExportColorSpace::AdobeRgb => c.powf(256.0 / 563.0),
+            ExportColorSpace::Rec2020 => {
+                const ALPHA: f32 = 1.099_296_8;
+                const BETA: f32 = 0.018_053_968;
+                if c < BETA {
+                    4.5 * c
+                } else {
+                    ALPHA * c.powf(0.45) - (ALPHA - 1.0)
+                }
+            }
+        };
+        (enc.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    };
+
+    rgb8.par_chunks_mut(4096 * 3).for_each(|chunk| {
+        for px in chunk.chunks_exact_mut(3) {
+            let lr = srgb_to_lin[px[0] as usize];
+            let lg = srgb_to_lin[px[1] as usize];
+            let lb = srgb_to_lin[px[2] as usize];
+            let tr = m[0][0] * lr + m[0][1] * lg + m[0][2] * lb;
+            let tg = m[1][0] * lr + m[1][1] * lg + m[1][2] * lb;
+            let tb = m[2][0] * lr + m[2][1] * lg + m[2][2] * lb;
+            px[0] = encode_channel(tr);
+            px[1] = encode_channel(tg);
+            px[2] = encode_channel(tb);
+        }
+    });
+}
+
+fn s15fixed16(val: f64) -> [u8; 4] {
+    ((val * 65536.0).round() as i32).to_be_bytes()
+}
+
+fn build_xyz_tag(x: f64, y: f64, z: f64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(20);
+    out.extend_from_slice(b"XYZ ");
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&s15fixed16(x));
+    out.extend_from_slice(&s15fixed16(y));
+    out.extend_from_slice(&s15fixed16(z));
+    out
+}
+
+fn build_desc_tag(ascii: &str) -> Vec<u8> {
+    let mut text = ascii.as_bytes().to_vec();
+    text.push(0); // NUL-terminated ASCII count includes NUL per ICC v2 spec
+    let mut out = Vec::with_capacity(90 + text.len());
+    out.extend_from_slice(b"desc");
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(text.len() as u32).to_be_bytes());
+    out.extend_from_slice(&text);
+    // Unicode language code (4) + Unicode count (4)
+    out.extend_from_slice(&[0u8; 8]);
+    // ScriptCode code (2) + count (1) + 67-byte fixed Macintosh string
+    out.extend_from_slice(&[0u8; 70]);
+    out
+}
+
+fn build_text_tag(ascii: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9 + ascii.len());
+    out.extend_from_slice(b"text");
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(ascii.as_bytes());
+    out.push(0);
+    out
+}
+
+fn build_chad_d65_to_d50_tag() -> Vec<u8> {
+    // Standard ICC Bradford D65 -> D50 chromatic adaptation matrix (sf32Type)
+    const M: [f64; 9] = [
+        1.0478112, 0.0228866, -0.0501270,
+        0.0295424, 0.9904844, -0.0170491,
+        -0.0092345, 0.0150436, 0.7521316,
+    ];
+    let mut out = Vec::with_capacity(44);
+    out.extend_from_slice(b"sf32");
+    out.extend_from_slice(&[0u8; 4]);
+    for v in M {
+        out.extend_from_slice(&s15fixed16(v));
+    }
+    out
+}
+
+fn build_trc_tag(cs: ExportColorSpace) -> Vec<u8> {
+    match cs {
+        ExportColorSpace::AdobeRgb => {
+            // Exact Adobe RGB (1998) pure gamma 563/256 = 2.19921875 (u8Fixed8 = 0x0233)
+            let mut out = Vec::with_capacity(14);
+            out.extend_from_slice(b"curv");
+            out.extend_from_slice(&[0u8; 4]);
+            out.extend_from_slice(&1u32.to_be_bytes());
+            out.extend_from_slice(&0x0233u16.to_be_bytes());
+            out
+        }
+        ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
+            // 256-entry exact sRGB EOTF LUT (universally supported by ICC v2 and v4 CMMs)
+            let mut out = Vec::with_capacity(12 + 256 * 2);
+            out.extend_from_slice(b"curv");
+            out.extend_from_slice(&[0u8; 4]);
+            out.extend_from_slice(&256u32.to_be_bytes());
+            for i in 0..256u32 {
+                let s = i as f64 / 255.0;
+                let lin = if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                };
+                let v = (lin.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+            out
+        }
+        ExportColorSpace::Rec2020 => {
+            // 256-entry exact ITU-R BT.2020 EOTF LUT
+            const ALPHA: f64 = 1.099_296_826_809_44;
+            const BETA: f64 = 0.018_053_968_510_807;
+            let mut out = Vec::with_capacity(12 + 256 * 2);
+            out.extend_from_slice(b"curv");
+            out.extend_from_slice(&[0u8; 4]);
+            out.extend_from_slice(&256u32.to_be_bytes());
+            for i in 0..256u32 {
+                let s = i as f64 / 255.0;
+                let lin = if s < 4.5 * BETA {
+                    s / 4.5
+                } else {
+                    ((s + (ALPHA - 1.0)) / ALPHA).powf(1.0 / 0.45)
+                };
+                let v = (lin.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+            out
+        }
+    }
+}
+
+/// Generate a valid, compact ICC v2.4 RGB display profile for `cs` (Bradford D65→D50 primaries + TRC).
+///
+/// Round-trips cleanly through `parse_icc_description` and works in macOS ColorSync, Windows WCS,
+/// LittleCMS, web browsers, Photoshop, and Lightroom.
+pub fn build_icc_profile(cs: ExportColorSpace) -> Vec<u8> {
+    let (r_xyz, g_xyz, b_xyz) = match cs {
+        ExportColorSpace::Srgb => (
+            (0.4360747, 0.2225045, 0.0139322),
+            (0.3850649, 0.7168786, 0.0971045),
+            (0.1430804, 0.0606169, 0.7141733),
+        ),
+        ExportColorSpace::DisplayP3 => (
+            (0.515102, 0.241182, -0.001049),
+            (0.291978, 0.692244, 0.041882),
+            (0.157120, 0.066574, 0.784067),
+        ),
+        ExportColorSpace::AdobeRgb => (
+            (0.6097559, 0.3111242, 0.0194811),
+            (0.2052401, 0.6256560, 0.0608902),
+            (0.1492240, 0.0632197, 0.7448387),
+        ),
+        ExportColorSpace::Rec2020 => (
+            (0.673459, 0.279033, -0.001931),
+            (0.165661, 0.675338, 0.029979),
+            (0.125100, 0.045628, 0.797162),
+        ),
+    };
+
+    let desc_data = build_desc_tag(cs.icc_description());
+    let cprt_data = build_text_tag("Public Domain / Aagedal Photo Agent");
+    let wtpt_data = build_xyz_tag(0.9642, 1.0000, 0.8249);
+    let chad_data = build_chad_d65_to_d50_tag();
+    let rxyz_data = build_xyz_tag(r_xyz.0, r_xyz.1, r_xyz.2);
+    let gxyz_data = build_xyz_tag(g_xyz.0, g_xyz.1, g_xyz.2);
+    let bxyz_data = build_xyz_tag(b_xyz.0, b_xyz.1, b_xyz.2);
+    let trc_data = build_trc_tag(cs);
+
+    // 10 tag table entries (rTRC, gTRC, bTRC share the single TRC payload)
+    let tag_count = 10u32;
+    let header_and_table = 128 + 4 + (tag_count as usize) * 12;
+
+    let mut payloads: Vec<u8> = Vec::new();
+    let mut push_aligned = |bytes: &[u8]| -> (u32, u32) {
+        let off = (header_and_table + payloads.len()) as u32;
+        let len = bytes.len() as u32;
+        payloads.extend_from_slice(bytes);
+        while payloads.len() % 4 != 0 {
+            payloads.push(0);
+        }
+        (off, len)
+    };
+
+    let (desc_off, desc_len) = push_aligned(&desc_data);
+    let (cprt_off, cprt_len) = push_aligned(&cprt_data);
+    let (wtpt_off, wtpt_len) = push_aligned(&wtpt_data);
+    let (chad_off, chad_len) = push_aligned(&chad_data);
+    let (rxyz_off, rxyz_len) = push_aligned(&rxyz_data);
+    let (gxyz_off, gxyz_len) = push_aligned(&gxyz_data);
+    let (bxyz_off, bxyz_len) = push_aligned(&bxyz_data);
+    let (trc_off, trc_len) = push_aligned(&trc_data);
+
+    let total_size = (header_and_table + payloads.len()) as u32;
+    let mut out = vec![0u8; 128];
+    // 0..4: profile size
+    out[0..4].copy_from_slice(&total_size.to_be_bytes());
+    // 4..8: preferred CMM type ("APPL" / zero)
+    // 8..12: version 2.4.0.0
+    out[8..12].copy_from_slice(&0x0240_0000u32.to_be_bytes());
+    // 12..16: profile/device class = Display ("mntr")
+    out[12..16].copy_from_slice(b"mntr");
+    // 16..20: color space of data = RGB ("RGB ")
+    out[16..20].copy_from_slice(b"RGB ");
+    // 20..24: PCS = XYZ ("XYZ ")
+    out[20..24].copy_from_slice(b"XYZ ");
+    // 24..36: creation date/time (2026-01-01 00:00:00)
+    out[24..26].copy_from_slice(&2026u16.to_be_bytes());
+    out[26..28].copy_from_slice(&1u16.to_be_bytes());
+    out[28..30].copy_from_slice(&1u16.to_be_bytes());
+    // 36..40: profile file signature ("acsp")
+    out[36..40].copy_from_slice(b"acsp");
+    // 40..44: primary platform ("APPL")
+    out[40..44].copy_from_slice(b"APPL");
+    // 64..68: rendering intent = 0 (Perceptual)
+    // 68..80: PCS illuminant D50 (0.9642, 1.0000, 0.8249)
+    out[68..72].copy_from_slice(&s15fixed16(0.9642));
+    out[72..76].copy_from_slice(&s15fixed16(1.0000));
+    out[76..80].copy_from_slice(&s15fixed16(0.8249));
+    // 80..84: creator ("APA ")
+    out[80..84].copy_from_slice(b"APA ");
+
+    // Tag table
+    out.extend_from_slice(&tag_count.to_be_bytes());
+    let tags: [(&[u8; 4], u32, u32); 10] = [
+        (b"desc", desc_off, desc_len),
+        (b"cprt", cprt_off, cprt_len),
+        (b"wtpt", wtpt_off, wtpt_len),
+        (b"chad", chad_off, chad_len),
+        (b"rXYZ", rxyz_off, rxyz_len),
+        (b"gXYZ", gxyz_off, gxyz_len),
+        (b"bXYZ", bxyz_off, bxyz_len),
+        (b"rTRC", trc_off, trc_len),
+        (b"gTRC", trc_off, trc_len),
+        (b"bTRC", trc_off, trc_len),
+    ];
+    for (sig, off, len) in tags {
+        out.extend_from_slice(sig);
+        out.extend_from_slice(&off.to_be_bytes());
+        out.extend_from_slice(&len.to_be_bytes());
+    }
+    out.extend_from_slice(&payloads);
+    out
+}
 
 /// Parse the human-readable profile description (`desc` ICC v2 or `mluc` ICC v4)
 /// from raw ICC profile bytes.

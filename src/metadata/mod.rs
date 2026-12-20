@@ -975,7 +975,8 @@ mod tests {
         };
 
         let rewritten =
-            tiff::rewrite_export_tiff_bytes(&tiff_bytes, &meta, &tech, &opts).expect("rewrite tiff");
+            tiff::rewrite_export_tiff_bytes_with_icc(&tiff_bytes, &meta, &tech, &opts, None)
+                .expect("rewrite tiff");
 
         // Verify raster pixels survived byte-for-byte
         let decoded = image::load_from_memory(&rewritten)

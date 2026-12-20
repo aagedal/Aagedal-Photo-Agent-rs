@@ -7,8 +7,10 @@ use crate::metadata::xmp::{
     XmpExportOptions, parse_xmp, serialize_export_xmp, serialize_xmp_preserving,
 };
 use anyhow::{Context, Result, anyhow};
+use flate2::Compression;
 use flate2::read::ZlibDecoder;
-use std::io::Read;
+use flate2::write::ZlibEncoder;
+use std::io::{Read, Write};
 use std::path::Path;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -173,6 +175,74 @@ pub fn rewrite_export_png_bytes(
     export_opts: &XmpExportOptions<'_>,
 ) -> Result<Vec<u8>> {
     rewrite_png_bytes_inner(bytes, meta, export_opts.baked_edits, exif_tiff, Some(export_opts))
+}
+
+/// Losslessly embed a zlib-compressed `iCCP` ICC color profile chunk directly after `IHDR`
+/// (stripping any conflicting `sRGB` / `iCCP` / `gAMA` / `cHRM` chunks per PNG specification).
+pub fn inject_png_icc_profile(
+    bytes: &[u8],
+    profile_name: &str,
+    icc_profile: &[u8],
+) -> Result<Vec<u8>> {
+    if bytes.len() < 8 || bytes[..8] != PNG_SIGNATURE {
+        return Err(anyhow!("not a PNG file"));
+    }
+    if icc_profile.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+
+    let safe_name: String = profile_name
+        .chars()
+        .filter(|c| c.is_ascii() && !c.is_control())
+        .take(79)
+        .collect();
+    let name_bytes = if safe_name.is_empty() {
+        b"ICC Profile".as_slice()
+    } else {
+        safe_name.as_bytes()
+    };
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(icc_profile)?;
+    let compressed = encoder.finish()?;
+
+    let mut iccp_data = Vec::with_capacity(name_bytes.len() + 2 + compressed.len());
+    iccp_data.extend_from_slice(name_bytes);
+    iccp_data.push(0); // null separator
+    iccp_data.push(0); // compression method = 0 (deflate)
+    iccp_data.extend_from_slice(&compressed);
+
+    let mut out = Vec::with_capacity(bytes.len() + iccp_data.len() + 16);
+    out.extend_from_slice(&PNG_SIGNATURE);
+
+    let mut inserted = false;
+    let mut pos = 8usize;
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let chunk_type = &bytes[pos + 4..pos + 8];
+        let total = 12usize.saturating_add(len);
+        if pos + total > bytes.len() {
+            return Err(anyhow!("truncated PNG chunk"));
+        }
+
+        // Per PNG spec, iCCP supersedes sRGB / gAMA / cHRM / old iCCP
+        let skip = matches!(chunk_type, b"iCCP" | b"sRGB" | b"gAMA" | b"cHRM");
+        if !skip {
+            out.extend_from_slice(&bytes[pos..pos + total]);
+        }
+
+        if chunk_type == b"IHDR" && !inserted {
+            write_png_chunk(&mut out, b"iCCP", &iccp_data);
+            inserted = true;
+        }
+
+        pos += total;
+        if chunk_type == b"IEND" {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 fn rewrite_png_bytes_inner(

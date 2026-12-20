@@ -11,8 +11,8 @@ use crate::edits::{
     temperature_slider_to_kelvin,
 };
 use crate::export::{
-    ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
-    WatermarkPosition, check_required_fields, export_all_named_versions,
+    ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS,
+    ReportPhotoItem, WatermarkPosition, check_required_fields, export_all_named_versions,
     export_html_contact_sheet, export_metadata_csv, export_single_photo, load_export_presets,
     resize_label, resolve_export_filename, save_export_presets,
 };
@@ -24229,6 +24229,90 @@ impl PhotoApp {
                             .text_xs()
                             .text_color(rgb(0x86efac))
                             .child(format!("Preview: {sample_name}")),
+                    )
+                    // Color space & embedded ICC profile
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("Color Space"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-exp-embed-icc")
+                                    .px_2()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .bg(if self.export_preset.embed_icc_profile {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.export_preset.embed_icc_profile {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(if self.export_preset.embed_icc_profile {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.export_preset.embed_icc_profile =
+                                            !app.export_preset.embed_icc_profile;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.export_preset.embed_icc_profile {
+                                        "Embed ICC: On"
+                                    } else {
+                                        "Embed ICC: Off"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .children(ExportColorSpace::ALL.into_iter().map(|cs| {
+                                let active = self.export_preset.color_space == cs;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "ecs-{cs:?}"
+                                    ))))
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.export_preset.color_space = cs;
+                                        cx.notify();
+                                    }))
+                                    .child(cs.label())
+                            })),
                     )
                     // Metadata policy
                     .child(

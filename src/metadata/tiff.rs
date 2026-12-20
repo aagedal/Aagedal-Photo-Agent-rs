@@ -95,14 +95,136 @@ pub fn write_tiff_metadata(
     atomic_write(path, &updated)
 }
 
-/// Embed full technical EXIF + synchronized IPTC-IIM + export XMP into a newly exported TIFF file.
-pub fn rewrite_export_tiff_bytes(
+/// Embed full technical EXIF + synchronized IPTC-IIM + export XMP + optional ICC profile (`0x8773`)
+/// into a newly exported TIFF file.
+pub fn rewrite_export_tiff_bytes_with_icc(
     bytes: &[u8],
     meta: &PhotoMetadata,
     tech: &TechnicalMeta,
     export_opts: &XmpExportOptions<'_>,
+    icc_profile: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    rewrite_tiff_bytes(bytes, meta, export_opts.baked_edits, Some(tech), Some(export_opts))
+    rewrite_tiff_bytes_with_icc(
+        bytes,
+        meta,
+        export_opts.baked_edits,
+        Some(tech),
+        Some(export_opts),
+        icc_profile,
+    )
+}
+
+/// Losslessly embed ONLY an ICC color profile (`0x8773` InterColorProfile) into a classic TIFF
+/// without adding IPTC/XMP metadata (used when exporting with `StripAll` + Embed ICC Profile).
+pub fn inject_tiff_icc_profile(bytes: &[u8], icc_profile: &[u8]) -> Result<Vec<u8>> {
+    if icc_profile.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    if bytes.len() < 8 {
+        return Err(anyhow!("TIFF file too small"));
+    }
+    let le = match &bytes[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return Err(anyhow!("invalid TIFF byte order")),
+    };
+    let magic = read_u16(bytes, 2, le).ok_or_else(|| anyhow!("truncated TIFF magic"))?;
+    if magic != 42 {
+        return Err(anyhow!("only classic TIFF supports ICC injection"));
+    }
+    let ifd0_off = read_u32(bytes, 4, le).ok_or_else(|| anyhow!("truncated IFD0 offset"))? as usize;
+    let (orig_entries, _) = parse_classic_ifd(bytes, ifd0_off, le)?;
+
+    let strip_offsets = orig_entries
+        .iter()
+        .find(|e| e.tag == 0x0111)
+        .map(|e| entry_u32_vec(e, le))
+        .unwrap_or_default();
+    let strip_counts = orig_entries
+        .iter()
+        .find(|e| e.tag == 0x0117)
+        .map(|e| entry_u32_vec(e, le))
+        .unwrap_or_default();
+    let tile_offsets = orig_entries
+        .iter()
+        .find(|e| e.tag == 0x0144)
+        .map(|e| entry_u32_vec(e, le))
+        .unwrap_or_default();
+    let tile_counts = orig_entries
+        .iter()
+        .find(|e| e.tag == 0x0145)
+        .map(|e| entry_u32_vec(e, le))
+        .unwrap_or_default();
+
+    let mut out = Vec::with_capacity(bytes.len() + icc_profile.len() + 256);
+    out.extend_from_slice(if le { b"II" } else { b"MM" });
+    write_u16(&mut out, 42, le);
+    write_u32(&mut out, 0, le);
+
+    let mut new_strip_offsets = Vec::with_capacity(strip_offsets.len());
+    if !strip_offsets.is_empty() && strip_offsets.len() == strip_counts.len() {
+        for (&off, &cnt) in strip_offsets.iter().zip(strip_counts.iter()) {
+            let start = off as usize;
+            let end = start
+                .checked_add(cnt as usize)
+                .ok_or_else(|| anyhow!("TIFF strip offset overflow"))?;
+            if end > bytes.len() {
+                return Err(anyhow!("TIFF strip data out of bounds"));
+            }
+            if out.len() % 2 != 0 {
+                out.push(0);
+            }
+            new_strip_offsets.push(out.len() as u32);
+            out.extend_from_slice(&bytes[start..end]);
+        }
+    }
+
+    let mut new_tile_offsets = Vec::with_capacity(tile_offsets.len());
+    if !tile_offsets.is_empty() && tile_offsets.len() == tile_counts.len() {
+        for (&off, &cnt) in tile_offsets.iter().zip(tile_counts.iter()) {
+            let start = off as usize;
+            let end = start
+                .checked_add(cnt as usize)
+                .ok_or_else(|| anyhow!("TIFF tile offset overflow"))?;
+            if end > bytes.len() {
+                return Err(anyhow!("TIFF tile data out of bounds"));
+            }
+            if out.len() % 2 != 0 {
+                out.push(0);
+            }
+            new_tile_offsets.push(out.len() as u32);
+            out.extend_from_slice(&bytes[start..end]);
+        }
+    }
+
+    let mut entries: Vec<TiffEntry> = orig_entries
+        .into_iter()
+        .filter(|e| !matches!(e.tag, 0x0111 | 0x0144 | 0x8773))
+        .collect();
+    if !new_strip_offsets.is_empty() {
+        entries.push(make_u32_array_entry(0x0111, &new_strip_offsets, le));
+    }
+    if !new_tile_offsets.is_empty() {
+        entries.push(make_u32_array_entry(0x0144, &new_tile_offsets, le));
+    }
+    entries.push(TiffEntry {
+        tag: 0x8773,
+        typ: 7, // UNDEFINED
+        count: icc_profile.len() as u32,
+        data: icc_profile.to_vec(),
+    });
+
+    if out.len() % 2 != 0 {
+        out.push(0);
+    }
+    let final_ifd0_off = out.len() as u32;
+    out[4..8].copy_from_slice(&if le {
+        final_ifd0_off.to_le_bytes()
+    } else {
+        final_ifd0_off.to_be_bytes()
+    });
+    write_classic_ifd(&mut out, entries, le);
+    Ok(out)
 }
 
 #[derive(Clone)]
@@ -122,6 +244,17 @@ pub fn rewrite_tiff_bytes(
     edits: Option<&EditSettings>,
     export_tech: Option<&TechnicalMeta>,
     export_opts: Option<&XmpExportOptions<'_>>,
+) -> Result<Vec<u8>> {
+    rewrite_tiff_bytes_with_icc(bytes, meta, edits, export_tech, export_opts, None)
+}
+
+pub fn rewrite_tiff_bytes_with_icc(
+    bytes: &[u8],
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    export_tech: Option<&TechnicalMeta>,
+    export_opts: Option<&XmpExportOptions<'_>>,
+    icc_profile: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     if bytes.len() < 8 {
         return Err(anyhow!("TIFF file too small"));
@@ -282,7 +415,7 @@ pub fn rewrite_tiff_bytes(
             !matches!(
                 e.tag,
                 0x02BC | 0x83BB | 0x8649 | 0x8769 | 0x8825 | 0x0111 | 0x0144
-            )
+            ) && !(icc_profile.is_some() && e.tag == 0x8773)
         })
         .collect();
 
@@ -359,6 +492,18 @@ pub fn rewrite_tiff_bytes(
         count: irb_bytes.len() as u32,
         data: irb_bytes,
     });
+
+    // Optional embedded ICC color profile (tag 0x8773, InterColorProfile, UNDEFINED)
+    if let Some(icc) = icc_profile
+        && !icc.is_empty()
+    {
+        entries.push(TiffEntry {
+            tag: 0x8773,
+            typ: 7,
+            count: icc.len() as u32,
+            data: icc.to_vec(),
+        });
+    }
 
     // Write ExifIFD and GPSIFD first so we know their exact offsets before writing IFD0
     if let Some(exif_e) = exif_ifd_entries

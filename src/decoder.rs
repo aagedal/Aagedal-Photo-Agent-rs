@@ -6,6 +6,8 @@ use rawler::Orientation;
 use rawler::decoders::{RawDecodeParams, RawMetadata, supported_extensions};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
+use std::io::Read;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -116,6 +118,170 @@ impl RawlerDecoder {
     }
 }
 
+/// Progressive prefix sizes (in bytes) attempted before reading an entire RAW file
+/// when extracting embedded JPEG previews or thumbnails.
+const RAW_PREFIX_STEPS: [usize; 4] = [256 * 1024, 1024 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024];
+
+/// Result of extracting an embedded preview/thumbnail from a RAW container.
+struct EmbeddedRawResult {
+    image: DynamicImage,
+    kind: &'static str,
+    metadata: Option<RawMetadata>,
+}
+
+/// Incrementally read a growing prefix of `path` and invoke `try_slice(buf, is_eof)` until it
+/// returns `Some(T)` or the prefix limit is exhausted. Never re-reads earlier bytes from disk.
+fn read_progressive_prefix<T>(
+    path: &Path,
+    steps: &[usize],
+    mut try_slice: impl FnMut(&[u8], bool) -> Option<T>,
+) -> Option<T> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok().map(|m| m.len() as usize);
+    let mut buf: Vec<u8> = Vec::with_capacity(steps.first().copied().unwrap_or(256 * 1024));
+    let mut hit_eof = false;
+
+    for &target_len in steps {
+        if buf.len() < target_len && !hit_eof {
+            let need = target_len - buf.len();
+            let read_n = (&mut file)
+                .take(need as u64)
+                .read_to_end(&mut buf)
+                .ok()?;
+            if read_n < need || file_len.is_some_and(|fl| buf.len() >= fl) {
+                hit_eof = true;
+            }
+        }
+        if buf.is_empty() {
+            return None;
+        }
+        if let Some(found) = try_slice(&buf, hit_eof) {
+            return Some(found);
+        }
+        if hit_eof {
+            return None;
+        }
+    }
+    None
+}
+
+/// Extract an embedded JPEG preview/thumbnail from a RAW file by progressively reading only
+/// its leading prefix bytes first (256 KB -> 1 MB -> 4 MB -> 16 MB), avoiding reading the
+/// 30-100 MB sensor payload on SD cards, NAS mounts, and large RAW folders.
+fn extract_raw_embedded_from_source(
+    rawsource: &RawSource,
+    prefer_full: bool,
+    allow_tiny_thumb: bool,
+) -> Option<EmbeddedRawResult> {
+    let decoder = rawler::get_decoder(rawsource).ok()?;
+    let params = RawDecodeParams::default();
+    let md = decoder.raw_metadata(rawsource, &params).ok();
+    let orientation = md
+        .as_ref()
+        .and_then(|m| m.exif.orientation)
+        .map(Orientation::from_u16)
+        .unwrap_or(Orientation::Normal);
+
+    let embedded = if prefer_full {
+        decoder
+            .preview_image(rawsource, &params)
+            .ok()
+            .flatten()
+            .map(|img| (img, "embedded-preview"))
+            .or_else(|| {
+                decoder
+                    .full_image(rawsource, &params)
+                    .ok()
+                    .flatten()
+                    .map(|img| (img, "embedded-full"))
+            })
+            .or_else(|| {
+                allow_tiny_thumb
+                    .then(|| {
+                        decoder
+                            .thumbnail_image(rawsource, &params)
+                            .ok()
+                            .flatten()
+                            .map(|img| (img, "embedded-thumb"))
+                    })
+                    .flatten()
+            })
+    } else {
+        decoder
+            .preview_image(rawsource, &params)
+            .ok()
+            .flatten()
+            .map(|img| (img, "embedded-preview"))
+            .or_else(|| {
+                allow_tiny_thumb
+                    .then(|| {
+                        decoder
+                            .thumbnail_image(rawsource, &params)
+                            .ok()
+                            .flatten()
+                            .map(|img| (img, "embedded-thumb"))
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                decoder
+                    .full_image(rawsource, &params)
+                    .ok()
+                    .flatten()
+                    .map(|img| (img, "embedded-full"))
+            })
+    };
+
+    let (img, kind) = embedded?;
+    let oriented = apply_orientation_dynamic(img, orientation);
+    Some(EmbeddedRawResult {
+        image: oriented,
+        kind,
+        metadata: md,
+    })
+}
+
+fn extract_raw_embedded_prefix(
+    path: &Path,
+    prefer_full: bool,
+    max_edge: u32,
+) -> Option<EmbeddedRawResult> {
+    let mut saw_full_file = false;
+    if let Some(hit) = read_progressive_prefix(path, &RAW_PREFIX_STEPS, |slice, is_eof| {
+        if is_eof {
+            saw_full_file = true;
+        }
+        // On partial prefixes, only accept a tiny 160x120 EXIF thumb if max_edge is tiny;
+        // otherwise keep growing the prefix so we find the crisp preview_image first.
+        let allow_thumb = is_eof || max_edge <= 240;
+        catch_unwind(AssertUnwindSafe(|| {
+            let source = RawSource::new_from_slice(slice);
+            let mut res = extract_raw_embedded_from_source(&source, prefer_full, allow_thumb)?;
+            if !is_eof {
+                res.kind = match res.kind {
+                    "embedded-preview" => "prefix-preview",
+                    "embedded-full" => "prefix-full",
+                    "embedded-thumb" => "prefix-thumb",
+                    other => other,
+                };
+            }
+            Some(res)
+        }))
+        .ok()
+        .flatten()
+    }) {
+        return Some(hit);
+    }
+
+    if saw_full_file {
+        return None;
+    }
+
+    // Fallback: full file read when the preview lives past 16 MB
+    let rawsource = RawSource::new(path).ok()?;
+    extract_raw_embedded_from_source(&rawsource, prefer_full, true)
+}
+
 impl PhotoDecoder for RawlerDecoder {
     fn backend_name(&self) -> &'static str {
         "rawler + jxl-oxide (pure Rust)"
@@ -128,28 +294,8 @@ impl PhotoDecoder for RawlerDecoder {
             {
                 return Ok(resize_dynamic_max_edge(&oriented, max_edge));
             }
-            let rawsource =
-                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
-            let decoder = rawler::get_decoder(&rawsource)
-                .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
-            let params = RawDecodeParams::default();
-            let orientation = decoder
-                .raw_metadata(&rawsource, &params)
-                .ok()
-                .and_then(|m| m.exif.orientation)
-                .map(Orientation::from_u16)
-                .unwrap_or(Orientation::Normal);
-
-            let embedded = decoder
-                .preview_image(&rawsource, &params)
-                .ok()
-                .flatten()
-                .or_else(|| decoder.thumbnail_image(&rawsource, &params).ok().flatten())
-                .or_else(|| decoder.full_image(&rawsource, &params).ok().flatten());
-
-            if let Some(img) = embedded {
-                let oriented = apply_orientation_dynamic(img, orientation);
-                return Ok(resize_dynamic_max_edge(&oriented, max_edge));
+            if let Some(embedded) = extract_raw_embedded_prefix(path, false, max_edge) {
+                return Ok(resize_dynamic_max_edge(&embedded.image, max_edge));
             }
 
             let working = self.load_linear_working(path, max_edge)?;
@@ -220,50 +366,15 @@ impl PhotoDecoder for RawlerDecoder {
                 });
             }
 
-            let rawsource =
-                RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
-            let decoder = rawler::get_decoder(&rawsource)
-                .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
-            let params = RawDecodeParams::default();
-
-            let orientation = decoder
-                .raw_metadata(&rawsource, &params)
-                .ok()
-                .and_then(|m| m.exif.orientation)
-                .map(Orientation::from_u16)
-                .unwrap_or(Orientation::Normal);
-
-            // Prefer crisp preview_image over tiny 160x120 EXIF thumbnail for grid cards
-            let embedded = decoder
-                .preview_image(&rawsource, &params)
-                .ok()
-                .flatten()
-                .map(|img| (img, "embedded-preview"))
-                .or_else(|| {
-                    decoder
-                        .thumbnail_image(&rawsource, &params)
-                        .ok()
-                        .flatten()
-                        .map(|img| (img, "embedded-thumb"))
-                })
-                .or_else(|| {
-                    decoder
-                        .full_image(&rawsource, &params)
-                        .ok()
-                        .flatten()
-                        .map(|img| (img, "embedded-full"))
-                });
-
-            if let Some((img, kind)) = embedded {
-                let oriented = apply_orientation_dynamic(img, orientation);
-                let resized = resize_dynamic_max_edge(&oriented, max_edge);
+            if let Some(embedded) = extract_raw_embedded_prefix(path, false, max_edge) {
+                let resized = resize_dynamic_max_edge(&embedded.image, max_edge);
                 let (w, h, bgra) = dynamic_to_bgra8(&resized);
                 return Ok(DecodedThumbnail {
                     width: w,
                     height: h,
                     bgra,
                     elapsed_ms: start.elapsed().as_secs_f32() * 1000.0,
-                    source_kind: kind,
+                    source_kind: embedded.kind,
                 });
             }
 
@@ -335,33 +446,14 @@ impl PhotoDecoder for RawlerDecoder {
             return Ok(working);
         }
 
-        let rawsource =
-            RawSource::new(path).map_err(|e| anyhow!("open raw {}: {e}", path.display()))?;
-        let decoder = rawler::get_decoder(&rawsource)
-            .map_err(|e| anyhow!("get decoder {}: {e}", path.display()))?;
-        let params = RawDecodeParams::default();
-        let md = decoder.raw_metadata(&rawsource, &params).ok();
-        let orientation = md
-            .as_ref()
-            .and_then(|m| m.exif.orientation)
-            .map(Orientation::from_u16)
-            .unwrap_or(Orientation::Normal);
-
-        let embedded = decoder
-            .preview_image(&rawsource, &params)
-            .ok()
-            .flatten()
-            .or_else(|| decoder.full_image(&rawsource, &params).ok().flatten())
-            .or_else(|| decoder.thumbnail_image(&rawsource, &params).ok().flatten())
+        let embedded = extract_raw_embedded_prefix(path, true, max_edge)
             .ok_or_else(|| anyhow!("no embedded preview"))?;
-
-        let oriented = apply_orientation_dynamic(embedded, orientation);
-        let orig_w = oriented.width();
-        let orig_h = oriented.height();
-        let resized = resize_dynamic_max_edge(&oriented, max_edge);
+        let orig_w = embedded.image.width();
+        let orig_h = embedded.image.height();
+        let resized = resize_dynamic_max_edge(&embedded.image, max_edge);
         let rgb = resized.to_rgb8();
         let linear = LinearImage::from_srgb_rgb8(rgb.width(), rgb.height(), rgb.as_raw());
-        let meta = meta_from_raw_metadata(path, md.as_ref(), orig_w, orig_h);
+        let meta = meta_from_raw_metadata(path, embedded.metadata.as_ref(), orig_w, orig_h);
         let total_ms = start.elapsed().as_secs_f32() * 1000.0;
 
         Ok(DecodedWorking {
@@ -371,7 +463,11 @@ impl PhotoDecoder for RawlerDecoder {
             develop_ms: 0.0,
             downscale_ms: 0.0,
             total_ms,
-            backend: "embedded JPEG preview",
+            backend: if embedded.kind.starts_with("prefix-") {
+                "embedded JPEG preview (prefix read)"
+            } else {
+                "embedded JPEG preview"
+            },
         })
     }
 
@@ -2002,5 +2098,33 @@ mod tests {
         let img = decode_psd_composite_bytes(&psd).unwrap().to_rgb8();
         assert_eq!(img.dimensions(), (2, 2));
         assert_eq!(img.get_pixel(0, 0).0, [200, 100, 50]);
+    }
+
+    #[test]
+    fn progressive_prefix_reader_stops_early_without_reading_full_payload() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "apa-prefix-test-{}-{stamp}.bin",
+            std::process::id()
+        ));
+        // Simulate a 2 MB file where the target signature sits at offset 4096
+        let mut payload = vec![0u8; 2 * 1024 * 1024];
+        payload[4096..4104].copy_from_slice(b"PREVJPEG");
+        std::fs::write(&path, &payload).unwrap();
+
+        let mut observed_sizes = Vec::new();
+        let found = read_progressive_prefix(&path, &[1024, 8192, 65536], |slice, is_eof| {
+            observed_sizes.push((slice.len(), is_eof));
+            slice
+                .windows(8)
+                .position(|w| w == b"PREVJPEG")
+        });
+
+        assert_eq!(found, Some(4096));
+        assert_eq!(observed_sizes, vec![(1024, false), (8192, false)]);
+        let _ = std::fs::remove_file(&path);
     }
 }

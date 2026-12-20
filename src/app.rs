@@ -78,8 +78,9 @@ use crate::upload::{
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyView, AppContext, Bounds, ClipboardItem, Context, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions, Pixels, Point, Render,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions,
+    Pixels, Point, Render,
     RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, StyledImage, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle,
     WindowOptions, canvas, div, img, point, px, relative, rgb, rgba, size,
@@ -1063,6 +1064,101 @@ impl SliderParam {
 struct ActiveSliderDrag {
     param: SliderParam,
     bounds: Bounds<Pixels>,
+}
+
+/// Core develop sliders exposed in the Speed Edit HUD (key badge, short chip label, param).
+const SPEED_EDIT_SLOTS: &[(&str, &str, SliderParam)] = &[
+    ("E", "Exp", SliderParam::Exposure),
+    ("C", "Con", SliderParam::Contrast),
+    ("H", "High", SliderParam::Highlights),
+    ("S", "Shad", SliderParam::Shadows),
+    ("W", "Wht", SliderParam::Whites),
+    ("B", "Blk", SliderParam::Blacks),
+    ("T", "Temp", SliderParam::Temperature),
+    ("Y", "Tint", SliderParam::Tint),
+    ("V", "Vib", SliderParam::Vibrance),
+    ("U", "Sat", SliderParam::Saturation),
+    ("L", "Clar", SliderParam::Clarity),
+    ("N", "NR", SliderParam::LumaNR),
+];
+
+/// Map a key-down event in Edit mode to a zero-conflict Speed Edit hold parameter.
+///
+/// Bare keys `Q` (Exposure), `Y` (WB Temp), `L` (Clarity), `N` (Luma NR) never collide with
+/// existing Edit shortcuts, and `Alt + <letter>` covers the full Speed Edit palette.
+fn speed_edit_hold_param(key: &str, mods: ShortcutModifiers) -> Option<SliderParam> {
+    if mods.primary || mods.control {
+        return None;
+    }
+    let k = key.to_ascii_lowercase();
+    if mods.alt {
+        return match k.as_str() {
+            "e" => Some(SliderParam::Exposure),
+            "c" => Some(SliderParam::Contrast),
+            "h" => Some(SliderParam::Highlights),
+            "s" => Some(SliderParam::Shadows),
+            "w" => Some(SliderParam::Whites),
+            "b" => Some(SliderParam::Blacks),
+            "t" => Some(SliderParam::Temperature),
+            "y" => Some(SliderParam::Tint),
+            "v" => Some(SliderParam::Vibrance),
+            "u" => Some(SliderParam::Saturation),
+            "l" => Some(SliderParam::Clarity),
+            "r" => Some(SliderParam::HighlightRecovery),
+            _ => None,
+        };
+    }
+    if !mods.shift {
+        return match k.as_str() {
+            "q" => Some(SliderParam::Exposure),
+            "y" => Some(SliderParam::Temperature),
+            "l" => Some(SliderParam::Clarity),
+            "n" => Some(SliderParam::LumaNR),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Map a single letter key to a Speed Edit parameter while the Pinned Speed Edit HUD is active.
+fn speed_edit_pinned_param(key: &str) -> Option<SliderParam> {
+    match key.to_ascii_lowercase().as_str() {
+        "e" => Some(SliderParam::Exposure),
+        "c" => Some(SliderParam::Contrast),
+        "h" => Some(SliderParam::Highlights),
+        "s" => Some(SliderParam::Shadows),
+        "w" => Some(SliderParam::Whites),
+        "b" => Some(SliderParam::Blacks),
+        "t" => Some(SliderParam::Temperature),
+        "y" => Some(SliderParam::Tint),
+        "v" => Some(SliderParam::Vibrance),
+        "u" => Some(SliderParam::Saturation),
+        "l" => Some(SliderParam::Clarity),
+        "n" => Some(SliderParam::LumaNR),
+        "r" => Some(SliderParam::HighlightRecovery),
+        _ => None,
+    }
+}
+
+/// Compute a new slider value from horizontal canvas drag delta (`fine = true` gives 4× precision).
+fn compute_speed_edit_value(param: SliderParam, start_val: f32, delta_px: f32, fine: bool) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 1920.0 } else { 480.0 };
+    (start_val + (delta_px / px_for_full_range) * span).clamp(min, max)
+}
+
+/// Compute a new slider value from mouse-wheel / trackpad scroll delta while Speed Edit is active.
+fn compute_speed_edit_scroll_value(
+    param: SliderParam,
+    cur_val: f32,
+    delta_px: f32,
+    fine: bool,
+) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 3200.0 } else { 800.0 };
+    (cur_val + (delta_px / px_for_full_range) * span).clamp(min, max)
 }
 
 struct SimpleTooltip {
@@ -2093,6 +2189,12 @@ pub struct PhotoApp {
     before_split_x: f32,
     show_clipping_overlay: bool,
     wb_eyedropper_active: bool,
+    // Speed Edit (keyboard hold + canvas drag / pinned HUD in Edit mode)
+    speed_edit_pinned: bool,
+    speed_edit_param: SliderParam,
+    speed_edit_held_key: Option<String>,
+    speed_edit_hold_adjusted: bool,
+    speed_edit_drag: Option<(f32, f32)>,
 
     // Develop panel sections, HSL, Curves, Versions, Interactive Crop & Selective Copy/Paste
     active_curve_channel: CurveChannel,
@@ -2437,6 +2539,11 @@ impl PhotoApp {
             before_split_x: 0.5,
             show_clipping_overlay: false,
             wb_eyedropper_active: false,
+            speed_edit_pinned: false,
+            speed_edit_param: SliderParam::Exposure,
+            speed_edit_held_key: None,
+            speed_edit_hold_adjusted: false,
+            speed_edit_drag: None,
             active_curve_channel: CurveChannel::Rgb,
             active_hsl_channel: 0,
             show_hsl_panel: false,
@@ -9218,6 +9325,99 @@ impl PhotoApp {
         }
     }
 
+    fn is_speed_edit_active(&self) -> bool {
+        self.mode == ViewMode::Edit
+            && (self.speed_edit_pinned || self.speed_edit_held_key.is_some())
+    }
+
+    fn commit_speed_edit_gesture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.drag_start_edits.take()
+            && let Some(path) = self.editing_path.clone()
+        {
+            if prev != self.current_edits() {
+                self.push_edit_undo(&path, prev);
+                self.invalidate_preview_cache(&path, window);
+                self.persist_current_edits_to_xmp();
+                self.reprocess_preview(window, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_speed_edit_scroll(
+        &mut self,
+        ev: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_speed_edit_active() {
+            return false;
+        }
+        let (dx, dy) = match ev.delta {
+            ScrollDelta::Lines(pt) => (pt.x * 28.0, pt.y * 28.0),
+            ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+        };
+        let delta = if dy.abs() >= dx.abs() { dy } else { dx };
+        if delta.abs() < 0.01 {
+            return true;
+        }
+        let param = self.speed_edit_param;
+        let cur = self.slider_current_value(param);
+        let next = compute_speed_edit_scroll_value(param, cur, delta, ev.modifiers.shift);
+        if self.speed_edit_held_key.is_some() {
+            self.speed_edit_hold_adjusted = true;
+            if self.drag_start_edits.is_none() {
+                self.drag_start_edits = Some(self.current_edits());
+            }
+            self.set_slider_value(param, next, false, window, cx);
+        } else {
+            let prev = self.current_edits();
+            self.set_slider_value(param, next, true, window, cx);
+            if let Some(path) = self.editing_path.clone()
+                && prev != self.current_edits()
+            {
+                self.push_edit_undo(&path, prev);
+                self.invalidate_preview_cache(&path, window);
+            }
+        }
+        true
+    }
+
+    fn handle_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let Some(held) = self.speed_edit_held_key.as_deref() else {
+            return;
+        };
+        if held != key && key != "alt" {
+            return;
+        }
+        let was_q = held == "q";
+        let adjusted = self.speed_edit_hold_adjusted;
+        self.speed_edit_held_key = None;
+        self.speed_edit_drag = None;
+        self.speed_edit_hold_adjusted = false;
+        if adjusted {
+            self.commit_speed_edit_gesture(window, cx);
+        } else {
+            self.drag_start_edits = None;
+            if was_q && self.mode == ViewMode::Edit {
+                self.speed_edit_pinned = !self.speed_edit_pinned;
+                self.status_message = if self.speed_edit_pinned {
+                    "Speed Edit HUD pinned — drag canvas, scroll, or tap E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fine, Esc = done)".to_string()
+                } else {
+                    "Speed Edit HUD closed".to_string()
+                };
+            }
+            cx.notify();
+        }
+    }
+
     fn apply_slider_pointer(
         &mut self,
         param: SliderParam,
@@ -9833,6 +10033,79 @@ impl PhotoApp {
             return;
         }
 
+        // Speed Edit in Edit mode: zero-conflict hold-keys (Q/Y/L/N or Alt+letter) and pinned HUD
+        if self.mode == ViewMode::Edit
+            && self.active_drawer == ActiveDrawer::None
+            && !self.show_crop_panel
+            && !self.wb_eyedropper_active
+            && self.context_menu.is_none()
+        {
+            let k_low = key.to_ascii_lowercase();
+            if self.speed_edit_pinned && !mods.primary && !mods.alt && !mods.control {
+                if k_low == "q" {
+                    self.speed_edit_pinned = false;
+                    self.speed_edit_drag = None;
+                    self.status_message = "Speed Edit HUD closed".to_string();
+                    cx.notify();
+                    return;
+                }
+                if k_low == "0" {
+                    let param = self.speed_edit_param;
+                    let def = param.default_value();
+                    let prev = self.current_edits();
+                    self.set_slider_value(param, def, true, window, cx);
+                    if let Some(path) = self.editing_path.clone()
+                        && prev != self.current_edits()
+                    {
+                        self.push_edit_undo(&path, prev);
+                        self.invalidate_preview_cache(&path, window);
+                    }
+                    self.status_message = format!("Speed Edit: reset {}", param.label());
+                    cx.notify();
+                    return;
+                }
+                if k_low == "left" || k_low == "right" {
+                    let param = self.speed_edit_param;
+                    let (min, max) = param.range();
+                    let frac = if mods.shift { 0.0025 } else { 0.01 };
+                    let step = (max - min) * frac * if k_low == "right" { 1.0 } else { -1.0 };
+                    let cur = self.slider_current_value(param);
+                    let prev = self.current_edits();
+                    self.set_slider_value(param, cur + step, true, window, cx);
+                    if let Some(path) = self.editing_path.clone()
+                        && prev != self.current_edits()
+                    {
+                        self.push_edit_undo(&path, prev);
+                        self.invalidate_preview_cache(&path, window);
+                    }
+                    return;
+                }
+                if !mods.shift
+                    && let Some(param) = speed_edit_pinned_param(&k_low)
+                {
+                    self.speed_edit_param = param;
+                    self.speed_edit_drag = None;
+                    self.status_message = format!(
+                        "Speed Edit: {} ({}) — drag canvas or scroll (Shift = fine)",
+                        param.label(),
+                        param.format_value(self.slider_current_value(param))
+                    );
+                    cx.notify();
+                    return;
+                }
+            } else if let Some(param) = speed_edit_hold_param(&k_low, mods) {
+                if self.speed_edit_held_key.as_deref() != Some(k_low.as_str()) {
+                    self.speed_edit_held_key = Some(k_low);
+                    self.speed_edit_param = param;
+                    self.speed_edit_hold_adjusted = false;
+                    self.speed_edit_drag = None;
+                    self.drag_start_edits = Some(self.current_edits());
+                    cx.notify();
+                }
+                return;
+            }
+        }
+
         let Some(action) = resolve_shortcut_with_profile(
             key,
             key_char,
@@ -9954,6 +10227,11 @@ impl PhotoApp {
                 } else if self.wb_eyedropper_active {
                     self.wb_eyedropper_active = false;
                     self.status_message = "Cancelled WB Eyedropper".to_string();
+                    cx.notify();
+                } else if self.speed_edit_pinned && self.mode == ViewMode::Edit {
+                    self.speed_edit_pinned = false;
+                    self.speed_edit_drag = None;
+                    self.status_message = "Speed Edit HUD closed".to_string();
                     cx.notify();
                 } else if self.manual_face_draw_mode {
                     self.manual_face_draw_mode = false;
@@ -18770,6 +19048,16 @@ impl PhotoApp {
                         }
                     }
 
+                    if app.is_speed_edit_active() && app.zoom_level <= 1.05 {
+                        if app.drag_start_edits.is_none() {
+                            app.drag_start_edits = Some(app.current_edits());
+                        }
+                        let cur_val = app.slider_current_value(app.speed_edit_param);
+                        app.speed_edit_drag = Some((mx, cur_val));
+                        cx.notify();
+                        return;
+                    }
+
                     if ev.click_count >= 2 {
                         app.toggle_zoom(cx);
                     } else if app.zoom_level > 1.05 {
@@ -18777,8 +19065,10 @@ impl PhotoApp {
                     }
                 }),
             )
-            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
-                app.handle_viewport_scroll(ev, cx);
+            .on_scroll(cx.listener(|app, ev: &ScrollEvent, window, cx| {
+                if !app.apply_speed_edit_scroll(ev, window, cx) {
+                    app.handle_viewport_scroll(ev, cx);
+                }
             }))
             .child(
                 canvas(
@@ -19028,6 +19318,302 @@ impl PhotoApp {
                             ),
                     )
                 },
+            )
+            .when(self.is_speed_edit_active(), |vp| {
+                let param = self.speed_edit_param;
+                let cur_val = self.slider_current_value(param);
+                let (min_v, max_v) = param.range();
+                let norm = ((cur_val - min_v) / (max_v - min_v).max(1e-4)).clamp(0.0, 1.0);
+                let is_bipolar = min_v < 0.0 && max_v > 0.0;
+                let zero_norm = ((-min_v) / (max_v - min_v).max(1e-4)).clamp(0.0, 1.0);
+                let (fill_left, fill_w) = if is_bipolar {
+                    if norm >= zero_norm {
+                        (zero_norm, norm - zero_norm)
+                    } else {
+                        (norm, zero_norm - norm)
+                    }
+                } else {
+                    (0.0, norm)
+                };
+                let is_held = self.speed_edit_held_key.is_some();
+                let is_pinned = self.speed_edit_pinned;
+
+                vp.child(
+                    div()
+                        .absolute()
+                        .bottom(px(16.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("speed-edit-hud")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgba(0x141418eb))
+                                .border_1()
+                                .border_color(if is_held {
+                                    rgb(ACCENT_ORANGE)
+                                } else {
+                                    rgb(ACCENT_BLUE)
+                                })
+                                .shadow_lg()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .min_w(px(300.0))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(if is_held {
+                                                            rgb(ACCENT_ORANGE)
+                                                        } else {
+                                                            rgb(ACCENT_BLUE)
+                                                        })
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .child("SPEED EDIT"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(param.label()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(param.format_value(cur_val)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("speed-edit-reset-param")
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x27272c))
+                                                        .hover(|s| s.bg(rgb(0x3a3a42)))
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |app, _, window, cx| {
+                                                                let p = app.speed_edit_param;
+                                                                let prev = app.current_edits();
+                                                                app.set_slider_value(
+                                                                    p,
+                                                                    p.default_value(),
+                                                                    true,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                                if let Some(path) =
+                                                                    app.editing_path.clone()
+                                                                    && prev != app.current_edits()
+                                                                {
+                                                                    app.push_edit_undo(&path, prev);
+                                                                    app.invalidate_preview_cache(
+                                                                        &path, window,
+                                                                    );
+                                                                }
+                                                            },
+                                                        ))
+                                                        .child("↺"),
+                                                ),
+                                        ),
+                                )
+                                // Visual scrub bar
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(rgb(0x2a2a32))
+                                        .relative()
+                                        .when(is_bipolar, |bar| {
+                                            bar.child(
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(zero_norm))
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .w(px(1.0))
+                                                    .bg(rgba(0xffffff66)),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(relative(fill_left))
+                                                .top_0()
+                                                .bottom_0()
+                                                .w(relative(fill_w))
+                                                .rounded_full()
+                                                .bg(if is_held {
+                                                    rgb(ACCENT_ORANGE)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(relative(norm))
+                                                .top(px(-3.0))
+                                                .ml(px(-6.0))
+                                                .size(px(12.0))
+                                                .rounded_full()
+                                                .bg(rgb(0xffffff))
+                                                .border_2()
+                                                .border_color(if is_held {
+                                                    rgb(ACCENT_ORANGE)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                }),
+                                        ),
+                                )
+                                .when(is_pinned, |card| {
+                                    card.child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_1()
+                                            .children(SPEED_EDIT_SLOTS.iter().map(
+                                                |&(key_lbl, short_lbl, slot_param)| {
+                                                    let selected = slot_param == param;
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "se-chip-{key_lbl}"
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .cursor_pointer()
+                                                        .bg(if selected {
+                                                            rgb(0x253858)
+                                                        } else {
+                                                            rgb(0x222228)
+                                                        })
+                                                        .border_1()
+                                                        .border_color(if selected {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(0x34343e)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(0x2e2e38)))
+                                                        .text_xs()
+                                                        .text_color(if selected {
+                                                            rgb(0xffffff)
+                                                        } else {
+                                                            rgb(TEXT_SECONDARY)
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.speed_edit_param = slot_param;
+                                                                app.speed_edit_drag = None;
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(format!("[{key_lbl}] {short_lbl}"))
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if is_held {
+                                            "Glide cursor horizontally or scroll • Shift = fine • Release to commit"
+                                        } else {
+                                            "Drag canvas or scroll • Shift = fine • 0 = reset • Esc / Q = close"
+                                        }),
+                                ),
+                        ),
+                )
+            })
+            // Top-right quick Speed Edit toggle pill
+            .child(
+                div()
+                    .absolute()
+                    .top(px(12.0))
+                    .right(px(12.0))
+                    .id("edit-speed-edit-toggle")
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .bg(if self.is_speed_edit_active() {
+                        rgba(0x1e3a5fe8)
+                    } else {
+                        rgba(0x141416d8)
+                    })
+                    .border_1()
+                    .border_color(if self.is_speed_edit_active() {
+                        rgb(ACCENT_BLUE)
+                    } else {
+                        rgb(0x34343e)
+                    })
+                    .hover(|s| s.bg(rgba(0x25252de8)))
+                    .text_xs()
+                    .text_color(if self.is_speed_edit_active() {
+                        rgb(0xbfdbfe)
+                    } else {
+                        rgb(TEXT_SECONDARY)
+                    })
+                    .tooltip(make_tooltip(
+                        "Speed Edit (Hold Q/Y/L/N or Alt+E/C/H/S/W/B/T/V/U/R + glide, or click/tap Q to pin HUD)",
+                    ))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.speed_edit_pinned = !app.speed_edit_pinned;
+                        app.speed_edit_drag = None;
+                        cx.notify();
+                    }))
+                    .child(if self.is_speed_edit_active() {
+                        format!(
+                            "⚡ {} {}",
+                            self.speed_edit_param.label(),
+                            self.speed_edit_param
+                                .format_value(self.slider_current_value(self.speed_edit_param))
+                        )
+                    } else {
+                        "⚡ Speed Edit [Q]".to_string()
+                    }),
             )
             // Top-left status pills (Before/After, Split, Clipping, WB Picker, Crop, Zoom)
             .child(
@@ -30854,8 +31440,51 @@ impl Render for PhotoApp {
             .on_key_down(cx.listener(|app, ev, window, cx| {
                 app.handle_key_down(ev, window, cx);
             }))
+            .on_key_up(cx.listener(|app, ev, window, cx| {
+                app.handle_key_up(ev, window, cx);
+            }))
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
                 app.update_edit_cursor_local(ev.position, cx);
+                if app.speed_edit_held_key.is_some() && app.mode == ViewMode::Edit {
+                    let mx: f32 = ev.position.x.into();
+                    let param = app.speed_edit_param;
+                    let (start_x, start_val) = match app.speed_edit_drag {
+                        Some(pair) => pair,
+                        None => {
+                            let v = app.slider_current_value(param);
+                            app.speed_edit_drag = Some((mx, v));
+                            (mx, v)
+                        }
+                    };
+                    if (mx - start_x).abs() >= 1.5 {
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.speed_edit_hold_adjusted = true;
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    }
+                    return;
+                }
+                if let Some((start_x, start_val)) = app.speed_edit_drag {
+                    if ev.dragging() && app.mode == ViewMode::Edit {
+                        let mx: f32 = ev.position.x.into();
+                        let param = app.speed_edit_param;
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    } else {
+                        app.speed_edit_drag = None;
+                        app.commit_speed_edit_gesture(window, cx);
+                    }
+                    return;
+                }
                 if app.color_filter_drag.is_some() {
                     if ev.dragging() {
                         app.handle_color_filter_drag_move(ev.position.x, cx);
@@ -31048,6 +31677,9 @@ impl Render for PhotoApp {
                         }
                         app.persist_current_edits_to_xmp();
                         app.reprocess_preview(window, cx);
+                    }
+                    if app.speed_edit_drag.take().is_some() && app.speed_edit_held_key.is_none() {
+                        app.commit_speed_edit_gesture(window, cx);
                     }
                     if app.active_drag.take().is_some() {
                         if let Some(prev) = app.drag_start_edits.take()
@@ -31311,5 +31943,46 @@ mod toolbar_drag_tests {
         // Undo restores the last eliminated frame
         assert_eq!(undo_eliminate_compare_frame(&mut frames, &mut undo), Some(12));
         assert_eq!(frames, vec![10, 12]);
+    }
+
+    #[test]
+    fn speed_edit_key_mapping_and_drag_math_work() {
+        let bare = ShortcutModifiers::default();
+        let alt = ShortcutModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd = ShortcutModifiers {
+            primary: true,
+            ..Default::default()
+        };
+
+        assert_eq!(speed_edit_hold_param("q", bare), Some(SliderParam::Exposure));
+        assert_eq!(speed_edit_hold_param("y", bare), Some(SliderParam::Temperature));
+        assert_eq!(speed_edit_hold_param("l", bare), Some(SliderParam::Clarity));
+        assert_eq!(speed_edit_hold_param("n", bare), Some(SliderParam::LumaNR));
+        // Never collides with existing bare Edit shortcuts like A (Auto Tone) or R (Reset)
+        assert_eq!(speed_edit_hold_param("a", bare), None);
+        assert_eq!(speed_edit_hold_param("r", bare), None);
+        assert_eq!(speed_edit_hold_param("q", cmd), None);
+        // Alt+letter covers the full Speed Edit palette
+        assert_eq!(speed_edit_hold_param("h", alt), Some(SliderParam::Highlights));
+        assert_eq!(speed_edit_hold_param("s", alt), Some(SliderParam::Shadows));
+        assert_eq!(speed_edit_hold_param("r", alt), Some(SliderParam::HighlightRecovery));
+        assert_eq!(speed_edit_pinned_param("t"), Some(SliderParam::Temperature));
+
+        // Dragging 240 px on Exposure (-5..5, span 10) moves +5.0 EV; fine mode (Shift) is 4x finer (+1.25 EV)
+        let normal = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, false);
+        let fine = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, true);
+        assert!((normal - 5.0).abs() < 1e-4, "normal={normal}");
+        assert!((fine - 1.25).abs() < 1e-4, "fine={fine}");
+
+        // Clamping holds at slider bounds
+        let clamped = compute_speed_edit_value(SliderParam::Contrast, 80.0, 400.0, false);
+        assert!((clamped - 100.0).abs() < 1e-4);
+
+        // Scroll math moves smoothly in the scroll direction
+        let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
+        assert!((scrolled - 1.0).abs() < 1e-4);
     }
 }

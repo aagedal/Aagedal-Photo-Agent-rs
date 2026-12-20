@@ -915,6 +915,10 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Clipping Overlay / Interactive Crop / WB Eyedropper",
             },
             ShortcutDoc {
+                keys: "Hold Q / Y / L / N (Edit)",
+                description: "Speed Edit: hold + glide mouse or scroll for Exposure / Temp / Clarity / NR (Alt+key for all sliders; tap Q to pin HUD)",
+            },
+            ShortcutDoc {
                 keys: "A (Edit)",
                 description: "Auto Tone (exposure, contrast, whites/blacks)",
             },

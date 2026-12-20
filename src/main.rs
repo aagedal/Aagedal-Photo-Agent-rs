@@ -5,6 +5,7 @@ mod export;
 mod face_models;
 mod faces;
 mod ingest;
+mod lightroom;
 mod macos_edr;
 mod metadata;
 mod metadata_tools;
@@ -104,6 +105,7 @@ pub mod menu_actions {
             OpenSettings,
             OpenTemplateEditor,
             OpenStructuredImport,
+            ImportLightroomCatalog,
             OpenKnownPeople,
             ShowShortcuts,
             MinimizeWindow,
@@ -126,6 +128,7 @@ fn build_app_menus() -> Vec<Menu> {
         Menu::new("File").items([
             MenuItem::action("Open Folder...", OpenFolder),
             MenuItem::action("Ingest / Import Photos...", ToggleIngest),
+            MenuItem::action("Import Lightroom Catalog (.lrcat)...", ImportLightroomCatalog),
             MenuItem::action("Load Demo Assignment", LoadDemo),
             MenuItem::action("Refresh Folder", RefreshFolder),
             MenuItem::separator(),
@@ -204,6 +207,7 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Quick-Apply Metadata Template (⌘T)...", QuickApplyTemplate),
             MenuItem::action("Template Editor (⇧⌘T)...", OpenTemplateEditor),
             MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", OpenStructuredImport),
+            MenuItem::action("Import Lightroom Catalog (.lrcat)...", ImportLightroomCatalog),
             MenuItem::action("Structured Keywords & IPTC Topics...", ToggleKeywords),
             MenuItem::action("Team Manager & Rosters...", ToggleTeams),
             MenuItem::action("Batch Find & Replace / Shift Time...", ToggleMetadataTools),

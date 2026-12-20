@@ -2599,6 +2599,88 @@ impl PhotoApp {
         stamped
     }
 
+    pub(crate) fn current_dir_snapshot(&self) -> Option<PathBuf> {
+        self.current_dir.clone()
+    }
+
+    pub(crate) fn finalize_lightroom_import(
+        &mut self,
+        catalog: &crate::lightroom::LightroomCatalog,
+        opts: &crate::lightroom::LightroomImportOptions,
+        report: &mut crate::lightroom::LightroomApplyReport,
+        cx: &mut Context<Self>,
+    ) {
+        // 1. Import hierarchical keyword tree into Structured Keywords
+        if opts.import_keywords_tree
+            && let Some(kw_list) = crate::lightroom::build_structured_keyword_list(catalog)
+        {
+            let count = kw_list.count_nodes();
+            if let Some(existing) = self
+                .structured_keyword_lists
+                .iter_mut()
+                .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
+            {
+                *existing = kw_list;
+            } else {
+                self.structured_keyword_lists.push(kw_list);
+            }
+            save_structured_keyword_lists(&self.structured_keyword_lists);
+            report.keyword_nodes_imported = count;
+        }
+
+        // 2. Add existing catalog root folders to sidebar Favorites
+        if opts.add_roots_to_favorites {
+            let mut added = 0usize;
+            for root in &catalog.roots {
+                if !root.exists_on_disk {
+                    continue;
+                }
+                let already = self.favorites.iter().any(|f| f == &root.path);
+                if !already {
+                    self.favorites.push(root.path.clone());
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                save_favorites(&self.favorites);
+            }
+            report.favorites_added = added;
+        }
+
+        // 3. Reload metadata & edits in memory for any updated photos in the currently open folder
+        if !report.updated_paths.is_empty() {
+            let updated_set: HashSet<&PathBuf> = report.updated_paths.iter().collect();
+            let matching_in_open: Vec<PathBuf> = self
+                .photos
+                .iter()
+                .filter(|p| updated_set.contains(&p.path))
+                .map(|p| p.path.clone())
+                .collect();
+            for path in matching_in_open {
+                let bundle = read_metadata(&path);
+                self.metadata_map.insert(path.clone(), bundle.metadata);
+                if let Some(ed) = bundle.edits {
+                    self.edits.insert(path.clone(), ed);
+                }
+                let rev = sidecar_xmp_revision(&path);
+                if let Ok(mut map) = self.xmp_baselines.lock() {
+                    map.insert(path, rev);
+                }
+            }
+            self.sync_form_from_selection();
+        }
+
+        self.status_message = format!(
+            "Lightroom import ({}): {} photo(s) updated, {} keyword terms, {} favorite(s) added",
+            catalog.catalog_name,
+            report.photos_updated,
+            report.keyword_nodes_imported,
+            report.favorites_added
+        );
+        self.log_activity(self.status_message.clone(), report.photos_failed > 0);
+        cx.notify();
+    }
+
     pub(crate) fn apply_structured_metadata_batch(
         &mut self,
         batch: &StructuredMetadataBatch,
@@ -29840,6 +29922,9 @@ impl Render for PhotoApp {
                 app.open_settings_window(SettingsTab::Templates, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenStructuredImport, _, cx| {
+                app.open_settings_window(SettingsTab::StructuredImport, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ImportLightroomCatalog, _, cx| {
                 app.open_settings_window(SettingsTab::StructuredImport, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {

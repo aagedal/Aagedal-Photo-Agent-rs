@@ -1,5 +1,5 @@
 use crate::decoder::PhotoDecoder;
-use crate::edits::EditSettings;
+use crate::edits::{EditSettings, ToneMappingMode, agx_tonemap_linear};
 pub use crate::metadata::icc::ExportColorSpace;
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::rename::sanitize_filename_stem;
@@ -8,10 +8,28 @@ use crate::templates::{
 };
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, RgbImage};
+use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportBitDepth {
+    #[default]
+    Bit8,
+    Bit16,
+}
+
+impl ExportBitDepth {
+    pub const ALL: [ExportBitDepth; 2] = [Self::Bit8, Self::Bit16];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bit8 => "8-bit Standard",
+            Self::Bit16 => "16-bit Archival",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ExportFormat {
@@ -67,20 +85,33 @@ impl ExportMetadataPolicy {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WatermarkPosition {
+    TopLeft,
+    TopRight,
     #[default]
     BottomRight,
     BottomLeft,
     Center,
+    Tiled,
 }
 
 impl WatermarkPosition {
-    pub const ALL: [WatermarkPosition; 3] = [Self::BottomRight, Self::BottomLeft, Self::Center];
+    pub const ALL: [WatermarkPosition; 6] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+        Self::Center,
+        Self::Tiled,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::BottomRight => "Bottom-Right",
-            Self::BottomLeft => "Bottom-Left",
+            Self::TopLeft => "Top-L",
+            Self::TopRight => "Top-R",
+            Self::BottomRight => "Bot-R",
+            Self::BottomLeft => "Bot-L",
             Self::Center => "Center",
+            Self::Tiled => "Tiled",
         }
     }
 }
@@ -91,6 +122,8 @@ impl WatermarkPosition {
 pub struct ExportPreset {
     pub name: String,
     pub format: ExportFormat,
+    /// Output bit depth for PNG and TIFF (`Bit8` or `Bit16` archival). Ignored for JPEG.
+    pub bit_depth: ExportBitDepth,
     pub jpeg_quality: u8, // 60..=100
     /// Optional maximum long-edge pixel dimension (`None` = Original resolution).
     pub max_long_edge: Option<u32>,
@@ -102,6 +135,10 @@ pub struct ExportPreset {
     pub metadata_policy: ExportMetadataPolicy,
     pub watermark_enabled: bool,
     pub watermark_text: String,
+    /// Optional PNG/RGBA logo file path overlaid instead of (or in addition to) text watermark.
+    pub watermark_image_path: Option<PathBuf>,
+    /// Logo width relative to image shorter dimension (`0.05..=0.50`, default `0.18`).
+    pub watermark_scale: f32,
     pub watermark_position: WatermarkPosition,
     pub watermark_opacity: f32, // 0.15..=1.0
     pub check_required_fields: bool,
@@ -112,6 +149,7 @@ impl Default for ExportPreset {
         Self {
             name: "Wire Agency JPEG".to_string(),
             format: ExportFormat::Jpeg,
+            bit_depth: ExportBitDepth::Bit8,
             jpeg_quality: 90,
             max_long_edge: Some(3000),
             color_space: ExportColorSpace::Srgb,
@@ -120,6 +158,8 @@ impl Default for ExportPreset {
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
@@ -311,51 +351,8 @@ pub fn export_single_photo(
     resolve_metadata_in_place(&mut resolved_meta, src_path, tech, custom_vars, sequence_index);
 
     let full = decoder.load_linear_full(src_path)?;
-    let (w, h, rgb8) = full.render_rgb8_rotated(settings);
-    let mut img = RgbImage::from_raw(w, h, rgb8)
-        .ok_or_else(|| anyhow!("construct export RGB buffer"))?;
 
-    // Optional long-edge downscale
-    if let Some(max_edge) = preset.max_long_edge
-        && max_edge >= 64
-        && (img.width() > max_edge || img.height() > max_edge)
-    {
-        let dyn_img = DynamicImage::ImageRgb8(img);
-        img = dyn_img
-            .resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3)
-            .to_rgb8();
-    }
-
-    // Optional text watermark
-    if preset.watermark_enabled && !preset.watermark_text.trim().is_empty() {
-        let ctx = VariableContext {
-            photo_path: src_path,
-            metadata: &resolved_meta,
-            technical: tech,
-            custom_vars,
-            sequence_index,
-        };
-        let wm_text = resolve_variables(&preset.watermark_text, &ctx);
-        if !wm_text.trim().is_empty() {
-            apply_text_watermark(
-                &mut img,
-                wm_text.trim(),
-                preset.watermark_position,
-                preset.watermark_opacity,
-            );
-        }
-    }
-
-    // Convert RGB8 pixels from working sRGB into the requested target export color space
-    crate::metadata::icc::convert_srgb8_to_export_color_space(img.as_mut(), preset.color_space);
-    let icc_profile_bytes = preset
-        .embed_icc_profile
-        .then(|| crate::metadata::icc::build_icc_profile(preset.color_space));
-
-    let final_w = img.width();
-    let final_h = img.height();
-
-    // Encode with explicit format & JPEG quality
+    // Determine effective output format & whether true 16-bit archival encoding is active
     let ext_override = out_path
         .extension()
         .and_then(|e| e.to_str())
@@ -366,12 +363,157 @@ pub fn export_single_photo(
         Some("jpg") | Some("jpeg") => ExportFormat::Jpeg,
         _ => preset.format,
     };
+    let use_16bit = preset.bit_depth == ExportBitDepth::Bit16
+        && matches!(effective_fmt, ExportFormat::Png | ExportFormat::Tiff);
 
     let has_redactions = !settings.redactions.is_empty()
         || settings
             .layers
             .iter()
             .any(|l| l.enabled && l.anonymizer_enabled);
+    let has_post_srgb_effects = settings.clarity.abs() > 0.25
+        || settings.sharpness.abs() > 0.25
+        || settings.luma_noise_reduction > 0.25
+        || settings.chroma_noise_reduction > 0.25
+        || settings.grain_amount > 0.25
+        || settings.halation > 0.25
+        || settings.bloom > 0.25
+        || settings.edge_blur > 0.25
+        || settings
+            .layers
+            .iter()
+            .any(|l| l.enabled && l.kind == crate::edits::MaskKind::Lut && l.lut_path.is_some())
+        || settings.watermarks.iter().any(|w| w.enabled);
+
+    let resolved_wm_text: Option<String> =
+        if preset.watermark_enabled && !preset.watermark_text.trim().is_empty() {
+            let ctx = VariableContext {
+                photo_path: src_path,
+                metadata: &resolved_meta,
+                technical: tech,
+                custom_vars,
+                sequence_index,
+            };
+            let t = resolve_variables(&preset.watermark_text, &ctx);
+            let trimmed = t.trim().to_string();
+            (!trimmed.is_empty()).then_some(trimmed)
+        } else {
+            None
+        };
+    let wm_img_path = preset
+        .watermark_enabled
+        .then(|| preset.watermark_image_path.as_deref())
+        .flatten()
+        .filter(|p| p.is_file());
+
+    let icc_profile_bytes = preset
+        .embed_icc_profile
+        .then(|| crate::metadata::icc::build_icc_profile(preset.color_space));
+
+    let (final_w, final_h, encoded_img_8, encoded_img_16) = if use_16bit {
+        let mut img16: ImageBuffer<Rgb<u16>, Vec<u16>> = if !has_redactions && !has_post_srgb_effects
+        {
+            // True end-to-end float32 linear -> target gamut 16-bit encoding (zero 8-bit banding!)
+            let (w, h, _bgra, mut lin) =
+                full.render_with_linear_output(settings, None, false, true, false);
+            // Apply SDR tone-mapping operator (AgX or soft-clip) in float32 linear space
+            let apply_agx = settings.tone_mapping == ToneMappingMode::AgX;
+            let apply_soft = settings.has_tonal_or_color_edits();
+            for px in lin.pixels.chunks_exact_mut(3) {
+                let (mut r, mut g, mut b) = (px[0].max(0.0), px[1].max(0.0), px[2].max(0.0));
+                if apply_agx {
+                    (r, g, b) = agx_tonemap_linear(r, g, b);
+                } else if apply_soft && (r > 0.96 || g > 0.96 || b > 0.96) {
+                    let sc = |x: f32| {
+                        if x <= 0.96 {
+                            x
+                        } else {
+                            let d = x - 0.96;
+                            0.96 + 0.04 * (d / (0.04 + d))
+                        }
+                    };
+                    r = sc(r);
+                    g = sc(g);
+                    b = sc(b);
+                }
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+            }
+            let rgb16 = crate::metadata::icc::convert_linear_srgb_to_export_rgb16(
+                &lin.pixels,
+                preset.color_space,
+            );
+            ImageBuffer::from_raw(w, h, rgb16)
+                .ok_or_else(|| anyhow!("construct 16-bit export RGB buffer"))?
+        } else {
+            // Preserve all post-sRGB detail/film/privacy redactions faithfully, then promote to 16-bit
+            let (w, h, mut rgb8) = full.render_rgb8_rotated(settings);
+            crate::metadata::icc::convert_srgb8_to_export_color_space(&mut rgb8, preset.color_space);
+            let rgb16: Vec<u16> = rgb8.into_iter().map(|v| (v as u16) * 257).collect();
+            ImageBuffer::from_raw(w, h, rgb16)
+                .ok_or_else(|| anyhow!("construct 16-bit export RGB buffer"))?
+        };
+
+        if let Some(max_edge) = preset.max_long_edge
+            && max_edge >= 64
+            && (img16.width() > max_edge || img16.height() > max_edge)
+        {
+            let dyn_img = DynamicImage::ImageRgb16(img16);
+            img16 = dyn_img
+                .resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3)
+                .to_rgb16();
+        }
+        if let Some(wm_path) = wm_img_path {
+            apply_image_watermark_u16(
+                &mut img16,
+                wm_path,
+                preset.watermark_position,
+                preset.watermark_opacity,
+                preset.watermark_scale,
+            );
+        } else if let Some(ref wm_text) = resolved_wm_text {
+            apply_text_watermark_u16(
+                &mut img16,
+                wm_text,
+                preset.watermark_position,
+                preset.watermark_opacity,
+            );
+        }
+        (img16.width(), img16.height(), None, Some(img16))
+    } else {
+        let (w, h, rgb8) = full.render_rgb8_rotated(settings);
+        let mut img = RgbImage::from_raw(w, h, rgb8)
+            .ok_or_else(|| anyhow!("construct export RGB buffer"))?;
+
+        if let Some(max_edge) = preset.max_long_edge
+            && max_edge >= 64
+            && (img.width() > max_edge || img.height() > max_edge)
+        {
+            let dyn_img = DynamicImage::ImageRgb8(img);
+            img = dyn_img
+                .resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3)
+                .to_rgb8();
+        }
+        if let Some(wm_path) = wm_img_path {
+            apply_image_watermark(
+                &mut img,
+                wm_path,
+                preset.watermark_position,
+                preset.watermark_opacity,
+                preset.watermark_scale,
+            );
+        } else if let Some(ref wm_text) = resolved_wm_text {
+            apply_text_watermark(
+                &mut img,
+                wm_text,
+                preset.watermark_position,
+                preset.watermark_opacity,
+            );
+        }
+        crate::metadata::icc::convert_srgb8_to_export_color_space(img.as_mut(), preset.color_space);
+        (img.width(), img.height(), Some(img), None)
+    };
     let baked_opt = (!settings.is_identity()).then_some(settings);
     let export_opts = crate::metadata::xmp::XmpExportOptions {
         creator_tool: Some("Aagedal Photo Agent Rust"),
@@ -393,6 +535,7 @@ pub fn export_single_photo(
 
     match effective_fmt {
         ExportFormat::Jpeg => {
+            let img = encoded_img_8.as_ref().ok_or_else(|| anyhow!("missing 8-bit JPEG buffer"))?;
             let mut jpeg_buf = Vec::new();
             {
                 let quality = preset.jpeg_quality.clamp(50, 100);
@@ -449,8 +592,14 @@ pub fn export_single_photo(
         }
         ExportFormat::Png => {
             let mut png_cursor = std::io::Cursor::new(Vec::new());
-            img.write_to(&mut png_cursor, image::ImageFormat::Png)
-                .with_context(|| format!("encode PNG {}", out_path.display()))?;
+            if let Some(ref img16) = encoded_img_16 {
+                img16
+                    .write_to(&mut png_cursor, image::ImageFormat::Png)
+                    .with_context(|| format!("encode 16-bit PNG {}", out_path.display()))?;
+            } else if let Some(ref img) = encoded_img_8 {
+                img.write_to(&mut png_cursor, image::ImageFormat::Png)
+                    .with_context(|| format!("encode PNG {}", out_path.display()))?;
+            }
             let mut png_buf = png_cursor.into_inner();
             match preset.metadata_policy {
                 ExportMetadataPolicy::FullIptcXmp => {
@@ -498,8 +647,14 @@ pub fn export_single_photo(
         }
         ExportFormat::Tiff => {
             let mut tiff_cursor = std::io::Cursor::new(Vec::new());
-            img.write_to(&mut tiff_cursor, image::ImageFormat::Tiff)
-                .with_context(|| format!("encode TIFF {}", out_path.display()))?;
+            if let Some(ref img16) = encoded_img_16 {
+                img16
+                    .write_to(&mut tiff_cursor, image::ImageFormat::Tiff)
+                    .with_context(|| format!("encode 16-bit TIFF {}", out_path.display()))?;
+            } else if let Some(ref img) = encoded_img_8 {
+                img.write_to(&mut tiff_cursor, image::ImageFormat::Tiff)
+                    .with_context(|| format!("encode TIFF {}", out_path.display()))?;
+            }
             let mut tiff_buf = tiff_cursor.into_inner();
             match preset.metadata_policy {
                 ExportMetadataPolicy::FullIptcXmp => {
@@ -553,6 +708,36 @@ pub fn export_single_photo(
     Ok((final_w, final_h))
 }
 
+fn watermark_origins(
+    iw: i32,
+    ih: i32,
+    box_w: i32,
+    box_h: i32,
+    margin: i32,
+    position: WatermarkPosition,
+) -> Vec<(i32, i32)> {
+    match position {
+        WatermarkPosition::TopLeft => vec![(margin, margin)],
+        WatermarkPosition::TopRight => vec![((iw - box_w - margin).max(4), margin)],
+        WatermarkPosition::BottomRight => {
+            vec![((iw - box_w - margin).max(4), (ih - box_h - margin).max(4))]
+        }
+        WatermarkPosition::BottomLeft => vec![(margin, (ih - box_h - margin).max(4))],
+        WatermarkPosition::Center => vec![(((iw - box_w) / 2).max(4), ((ih - box_h) / 2).max(4))],
+        WatermarkPosition::Tiled => {
+            let mut pts = Vec::with_capacity(9);
+            for gy in 0..3 {
+                for gx in 0..3 {
+                    let cx = ((iw * (gx * 2 + 1)) / 6) - box_w / 2;
+                    let cy = ((ih * (gy * 2 + 1)) / 6) - box_h / 2;
+                    pts.push((cx.clamp(4, (iw - box_w).max(4)), cy.clamp(4, (ih - box_h).max(4))));
+                }
+            }
+            pts
+        }
+    }
+}
+
 /// Apply a crisp pure-Rust bitmap text watermark with subtle drop shadow.
 pub fn apply_text_watermark(
     img: &mut RgbImage,
@@ -568,25 +753,17 @@ pub fn apply_text_watermark(
     let chars: Vec<char> = text.chars().collect();
     let max_dim = iw.max(ih) as f32;
     let scale = ((max_dim / 520.0).round() as i32).clamp(2, 14);
-    let glyph_w = 5 * scale;
     let glyph_h = 7 * scale;
     let advance = 6 * scale;
     let total_w = (chars.len() as i32) * advance - scale;
     let margin = (max_dim * 0.025).round() as i32;
+    let origins = watermark_origins(iw as i32, ih as i32, total_w, glyph_h, margin, position);
 
-    let (origin_x, origin_y) = match position {
-        WatermarkPosition::BottomRight => (
-            (iw as i32 - total_w - margin).max(4),
-            (ih as i32 - glyph_h - margin).max(4),
-        ),
-        WatermarkPosition::BottomLeft => (margin, (ih as i32 - glyph_h - margin).max(4)),
-        WatermarkPosition::Center => (
-            ((iw as i32 - total_w) / 2).max(4),
-            ((ih as i32 - glyph_h) / 2).max(4),
-        ),
+    let alpha = if position == WatermarkPosition::Tiled {
+        (opacity * 0.55).clamp(0.08, 0.7)
+    } else {
+        opacity.clamp(0.1, 1.0)
     };
-
-    let alpha = opacity.clamp(0.1, 1.0);
     let shadow_alpha = (alpha * 0.65).clamp(0.05, 0.8);
     let shadow_off = (scale / 2).max(1);
 
@@ -601,53 +778,236 @@ pub fn apply_text_watermark(
         px.0[2] = (px.0[2] as f32 * inv + fg[2] as f32 * a).round() as u8;
     };
 
-    // Draw subtle shadow first, then crisp white glyphs
-    for (ci, &ch) in chars.iter().enumerate() {
-        let bitmap = glyph_5x7(ch);
-        let gx = origin_x + (ci as i32) * advance;
-        for (row_idx, &row_bits) in bitmap.iter().enumerate() {
-            for col_idx in 0..5 {
-                if (row_bits >> (4 - col_idx)) & 1 != 0 {
-                    for sy in 0..scale {
-                        for sx in 0..scale {
-                            let px_x = gx + col_idx * scale + sx;
-                            let px_y = origin_y + (row_idx as i32) * scale + sy;
-                            blend_pixel(
-                                img,
-                                px_x + shadow_off,
-                                px_y + shadow_off,
-                                [0, 0, 0],
-                                shadow_alpha,
-                            );
+    for (origin_x, origin_y) in origins {
+        for (ci, &ch) in chars.iter().enumerate() {
+            let bitmap = glyph_5x7(ch);
+            let gx = origin_x + (ci as i32) * advance;
+            for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                for col_idx in 0..5 {
+                    if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px_x = gx + col_idx * scale + sx;
+                                let px_y = origin_y + (row_idx as i32) * scale + sy;
+                                blend_pixel(
+                                    img,
+                                    px_x + shadow_off,
+                                    px_y + shadow_off,
+                                    [0, 0, 0],
+                                    shadow_alpha,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (ci, &ch) in chars.iter().enumerate() {
+            let bitmap = glyph_5x7(ch);
+            let gx = origin_x + (ci as i32) * advance;
+            for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                for col_idx in 0..5 {
+                    if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px_x = gx + col_idx * scale + sx;
+                                let px_y = origin_y + (row_idx as i32) * scale + sy;
+                                blend_pixel(img, px_x, px_y, [255, 255, 255], alpha);
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
 
-    for (ci, &ch) in chars.iter().enumerate() {
-        let bitmap = glyph_5x7(ch);
-        let gx = origin_x + (ci as i32) * advance;
-        for (row_idx, &row_bits) in bitmap.iter().enumerate() {
-            for col_idx in 0..5 {
-                if (row_bits >> (4 - col_idx)) & 1 != 0 {
-                    for sy in 0..scale {
-                        for sx in 0..scale {
-                            let px_x = gx + col_idx * scale + sx;
-                            let px_y = origin_y + (row_idx as i32) * scale + sy;
-                            blend_pixel(img, px_x, px_y, [255, 255, 255], alpha);
+/// Apply crisp pure-Rust bitmap text watermark onto a 16-bit RGB export image.
+pub fn apply_text_watermark_u16(
+    img: &mut ImageBuffer<Rgb<u16>, Vec<u16>>,
+    text: &str,
+    position: WatermarkPosition,
+    opacity: f32,
+) {
+    let (iw, ih) = img.dimensions();
+    if iw < 64 || ih < 64 || text.is_empty() {
+        return;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let max_dim = iw.max(ih) as f32;
+    let scale = ((max_dim / 520.0).round() as i32).clamp(2, 14);
+    let glyph_h = 7 * scale;
+    let advance = 6 * scale;
+    let total_w = (chars.len() as i32) * advance - scale;
+    let margin = (max_dim * 0.025).round() as i32;
+    let origins = watermark_origins(iw as i32, ih as i32, total_w, glyph_h, margin, position);
+    let alpha = if position == WatermarkPosition::Tiled {
+        (opacity * 0.55).clamp(0.08, 0.7)
+    } else {
+        opacity.clamp(0.1, 1.0)
+    };
+    let shadow_alpha = (alpha * 0.65).clamp(0.05, 0.8);
+    let shadow_off = (scale / 2).max(1);
+
+    let blend = |img: &mut ImageBuffer<Rgb<u16>, Vec<u16>>, x: i32, y: i32, fg: f32, a: f32| {
+        if x < 0 || y < 0 || x >= iw as i32 || y >= ih as i32 {
+            return;
+        }
+        let px = img.get_pixel_mut(x as u32, y as u32);
+        let inv = 1.0 - a;
+        for ch in 0..3 {
+            px.0[ch] = (px.0[ch] as f32 * inv + fg * a).round().clamp(0.0, 65535.0) as u16;
+        }
+    };
+
+    for (origin_x, origin_y) in origins {
+        for (ci, &ch) in chars.iter().enumerate() {
+            let bitmap = glyph_5x7(ch);
+            let gx = origin_x + (ci as i32) * advance;
+            for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                for col_idx in 0..5 {
+                    if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px_x = gx + col_idx * scale + sx;
+                                let px_y = origin_y + (row_idx as i32) * scale + sy;
+                                blend(img, px_x + shadow_off, px_y + shadow_off, 0.0, shadow_alpha);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (ci, &ch) in chars.iter().enumerate() {
+            let bitmap = glyph_5x7(ch);
+            let gx = origin_x + (ci as i32) * advance;
+            for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                for col_idx in 0..5 {
+                    if (row_bits >> (4 - col_idx)) & 1 != 0 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px_x = gx + col_idx * scale + sx;
+                                let px_y = origin_y + (row_idx as i32) * scale + sy;
+                                blend(img, px_x, px_y, 65535.0, alpha);
+                            }
                         }
                     }
                 }
             }
         }
     }
-    let _ = glyph_w;
+}
+
+/// Composite an alpha-transparent PNG/RGBA logo watermark onto an 8-bit RGB image.
+pub fn apply_image_watermark(
+    img: &mut RgbImage,
+    logo_path: &Path,
+    position: WatermarkPosition,
+    opacity: f32,
+    scale_frac: f32,
+) {
+    let Ok(logo_dyn) = image::open(logo_path) else {
+        return;
+    };
+    let (iw, ih) = img.dimensions();
+    if iw < 32 || ih < 32 {
+        return;
+    }
+    let target_w = ((iw.min(ih) as f32) * scale_frac.clamp(0.05, 0.50)).round().max(16.0) as u32;
+    let logo = logo_dyn
+        .resize(target_w, target_w, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    let (lw, lh) = logo.dimensions();
+    let margin = ((iw.max(ih) as f32) * 0.025).round() as i32;
+    let origins = watermark_origins(iw as i32, ih as i32, lw as i32, lh as i32, margin, position);
+    let op = if position == WatermarkPosition::Tiled {
+        (opacity * 0.55).clamp(0.08, 0.75)
+    } else {
+        opacity.clamp(0.05, 1.0)
+    };
+
+    for (ox, oy) in origins {
+        for ly in 0..lh {
+            let dy = oy + ly as i32;
+            if dy < 0 || dy >= ih as i32 {
+                continue;
+            }
+            for lx in 0..lw {
+                let dx = ox + lx as i32;
+                if dx < 0 || dx >= iw as i32 {
+                    continue;
+                }
+                let src = logo.get_pixel(lx, ly).0;
+                let a = (src[3] as f32 / 255.0) * op;
+                if a <= 0.002 {
+                    continue;
+                }
+                let inv = 1.0 - a;
+                let dst = img.get_pixel_mut(dx as u32, dy as u32);
+                dst.0[0] = (dst.0[0] as f32 * inv + src[0] as f32 * a).round() as u8;
+                dst.0[1] = (dst.0[1] as f32 * inv + src[1] as f32 * a).round() as u8;
+                dst.0[2] = (dst.0[2] as f32 * inv + src[2] as f32 * a).round() as u8;
+            }
+        }
+    }
+}
+
+/// Composite an alpha-transparent PNG/RGBA logo watermark onto a 16-bit RGB image.
+pub fn apply_image_watermark_u16(
+    img: &mut ImageBuffer<Rgb<u16>, Vec<u16>>,
+    logo_path: &Path,
+    position: WatermarkPosition,
+    opacity: f32,
+    scale_frac: f32,
+) {
+    let Ok(logo_dyn) = image::open(logo_path) else {
+        return;
+    };
+    let (iw, ih) = img.dimensions();
+    if iw < 32 || ih < 32 {
+        return;
+    }
+    let target_w = ((iw.min(ih) as f32) * scale_frac.clamp(0.05, 0.50)).round().max(16.0) as u32;
+    let logo = logo_dyn
+        .resize(target_w, target_w, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    let (lw, lh) = logo.dimensions();
+    let margin = ((iw.max(ih) as f32) * 0.025).round() as i32;
+    let origins = watermark_origins(iw as i32, ih as i32, lw as i32, lh as i32, margin, position);
+    let op = if position == WatermarkPosition::Tiled {
+        (opacity * 0.55).clamp(0.08, 0.75)
+    } else {
+        opacity.clamp(0.05, 1.0)
+    };
+
+    for (ox, oy) in origins {
+        for ly in 0..lh {
+            let dy = oy + ly as i32;
+            if dy < 0 || dy >= ih as i32 {
+                continue;
+            }
+            for lx in 0..lw {
+                let dx = ox + lx as i32;
+                if dx < 0 || dx >= iw as i32 {
+                    continue;
+                }
+                let src = logo.get_pixel(lx, ly).0;
+                let a = (src[3] as f32 / 255.0) * op;
+                if a <= 0.002 {
+                    continue;
+                }
+                let inv = 1.0 - a;
+                let dst = img.get_pixel_mut(dx as u32, dy as u32);
+                dst.0[0] = (dst.0[0] as f32 * inv + (src[0] as f32 * 257.0) * a).round() as u16;
+                dst.0[1] = (dst.0[1] as f32 * inv + (src[1] as f32 * 257.0) * a).round() as u16;
+                dst.0[2] = (dst.0[2] as f32 * inv + (src[2] as f32 * 257.0) * a).round() as u16;
+            }
+        }
+    }
 }
 
 /// Compact 5×7 pixel font covering uppercase/lowercase ASCII, digits, punctuation, `©`, and Nordic letters.
-fn glyph_5x7(ch: char) -> [u8; 7] {
+pub(crate) fn glyph_5x7(ch: char) -> [u8; 7] {
     match ch.to_ascii_uppercase() {
         'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
         'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
@@ -710,6 +1070,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
         ExportPreset {
             name: "Wire Agency JPEG".to_string(),
             format: ExportFormat::Jpeg,
+            bit_depth: ExportBitDepth::Bit8,
             jpeg_quality: 90,
             max_long_edge: Some(3000),
             color_space: ExportColorSpace::Srgb,
@@ -718,6 +1079,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
@@ -725,6 +1088,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
         ExportPreset {
             name: "Web / Social".to_string(),
             format: ExportFormat::Jpeg,
+            bit_depth: ExportBitDepth::Bit8,
             jpeg_quality: 82,
             max_long_edge: Some(2048),
             color_space: ExportColorSpace::Srgb,
@@ -733,6 +1097,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.60,
             check_required_fields: false,
@@ -740,6 +1106,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
         ExportPreset {
             name: "Client Proof (Watermark)".to_string(),
             format: ExportFormat::Jpeg,
+            bit_depth: ExportBitDepth::Bit8,
             jpeg_quality: 80,
             max_long_edge: Some(1600),
             color_space: ExportColorSpace::Srgb,
@@ -748,13 +1115,16 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
             watermark_enabled: true,
             watermark_text: "© {year} {creator}".to_string(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.72,
             check_required_fields: false,
         },
         ExportPreset {
-            name: "Full-Res Archive (PNG)".to_string(),
-            format: ExportFormat::Png,
+            name: "Full-Res Archive (16-bit TIFF)".to_string(),
+            format: ExportFormat::Tiff,
+            bit_depth: ExportBitDepth::Bit16,
             jpeg_quality: 100,
             max_long_edge: None,
             color_space: ExportColorSpace::DisplayP3,
@@ -763,6 +1133,26 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             watermark_enabled: false,
             watermark_text: String::new(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
+            watermark_position: WatermarkPosition::BottomRight,
+            watermark_opacity: 0.65,
+            check_required_fields: true,
+        },
+        ExportPreset {
+            name: "Full-Res Archive (PNG)".to_string(),
+            format: ExportFormat::Png,
+            bit_depth: ExportBitDepth::Bit16,
+            jpeg_quality: 100,
+            max_long_edge: None,
+            color_space: ExportColorSpace::DisplayP3,
+            embed_icc_profile: true,
+            filename_pattern: "{filenameNoExt}".to_string(),
+            metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            watermark_enabled: false,
+            watermark_text: String::new(),
+            watermark_image_path: None,
+            watermark_scale: 0.18,
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
@@ -1136,6 +1526,7 @@ mod tests {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.8,
             check_required_fields: true,
+            ..ExportPreset::default()
         };
 
         let out = tmp.join("source_out.jpg");
@@ -1228,6 +1619,7 @@ mod tests {
                 watermark_position: WatermarkPosition::BottomRight,
                 watermark_opacity: 0.7,
                 check_required_fields: false,
+                ..ExportPreset::default()
             };
             let out = tmp.join(format!("out.{ext}"));
             export_single_photo(
@@ -1507,6 +1899,104 @@ mod tests {
                 assert_eq!(parsed.metadata.headline, "Color Managed Export");
             }
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn export_16bit_archival_png_tiff_and_png_logo_watermark_work() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_export_16bit_wm_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let src = tmp.join("grad.png");
+        let mut grad = RgbImage::new(128, 128);
+        for (x, y, px) in grad.enumerate_pixels_mut() {
+            *px = image::Rgb([(x * 2) as u8, (y * 2) as u8, 80]);
+        }
+        grad.save(&src).unwrap();
+
+        // Create a small RGBA PNG logo watermark
+        let logo = tmp.join("logo.png");
+        let mut logo_img = image::RgbaImage::from_pixel(32, 16, image::Rgba([255, 255, 255, 220]));
+        logo_img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        logo_img.save(&logo).unwrap();
+
+        let decoder = RawlerDecoder::new();
+        let mut meta = PhotoMetadata::default();
+        meta.headline = "16-bit Archive".to_string();
+
+        // 16-bit TIFF with Display P3 ICC + PNG logo watermark
+        let out_tif = tmp.join("archive16.tif");
+        let preset_tif = ExportPreset {
+            format: ExportFormat::Tiff,
+            bit_depth: ExportBitDepth::Bit16,
+            color_space: ExportColorSpace::DisplayP3,
+            embed_icc_profile: true,
+            max_long_edge: None,
+            watermark_enabled: true,
+            watermark_image_path: Some(logo.clone()),
+            watermark_position: WatermarkPosition::Tiled,
+            watermark_opacity: 0.7,
+            watermark_scale: 0.2,
+            ..ExportPreset::default()
+        };
+        export_single_photo(
+            &decoder,
+            &src,
+            &out_tif,
+            &EditSettings::default(),
+            &meta,
+            &TechnicalMeta::default(),
+            &BTreeMap::new(),
+            1,
+            &preset_tif,
+        )
+        .unwrap();
+
+        let decoded_tif = image::open(&out_tif).unwrap();
+        assert!(
+            matches!(decoded_tif, DynamicImage::ImageRgb16(_)),
+            "expected 16-bit TIFF output, got {:?}",
+            decoded_tif.color()
+        );
+        let parsed_tif = read_metadata(&out_tif);
+        assert_eq!(parsed_tif.metadata.headline, "16-bit Archive");
+        assert_eq!(parsed_tif.technical.color_space.as_deref(), Some("Display P3"));
+
+        // 16-bit PNG with Adobe RGB ICC
+        let out_png = tmp.join("archive16.png");
+        let preset_png = ExportPreset {
+            format: ExportFormat::Png,
+            bit_depth: ExportBitDepth::Bit16,
+            color_space: ExportColorSpace::AdobeRgb,
+            embed_icc_profile: true,
+            max_long_edge: None,
+            ..ExportPreset::default()
+        };
+        export_single_photo(
+            &decoder,
+            &src,
+            &out_png,
+            &EditSettings::default(),
+            &meta,
+            &TechnicalMeta::default(),
+            &BTreeMap::new(),
+            1,
+            &preset_png,
+        )
+        .unwrap();
+        let decoded_png = image::open(&out_png).unwrap();
+        assert!(
+            matches!(decoded_png, DynamicImage::ImageRgb16(_)),
+            "expected 16-bit PNG output, got {:?}",
+            decoded_png.color()
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

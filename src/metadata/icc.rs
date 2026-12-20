@@ -129,6 +129,76 @@ pub fn convert_srgb8_to_export_color_space(rgb8: &mut [u8], target: ExportColorS
     });
 }
 
+/// Convert float32 linear D65 sRGB pixels directly into 16-bit (`0..=65535`) target color space
+/// pixels without any intermediate 8-bit quantization (for archival 16-bit TIFF & PNG exports).
+pub fn convert_linear_srgb_to_export_rgb16(
+    lin_rgb: &[f32],
+    target: ExportColorSpace,
+) -> Vec<u16> {
+    let m: [[f32; 3]; 3] = match target {
+        ExportColorSpace::Srgb => [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        ExportColorSpace::DisplayP3 => [
+            [0.8224620, 0.1775380, 0.0000000],
+            [0.0331942, 0.9668058, 0.0000000],
+            [0.0170826, 0.0723974, 0.9105200],
+        ],
+        ExportColorSpace::AdobeRgb => [
+            [0.7151687, 0.2848313, 0.0000000],
+            [0.0000000, 1.0000000, 0.0000000],
+            [0.0000000, 0.0411695, 0.9588305],
+        ],
+        ExportColorSpace::Rec2020 => [
+            [0.6274039, 0.3292830, 0.0433131],
+            [0.0690973, 0.9195404, 0.0113623],
+            [0.0163914, 0.0880133, 0.8955953],
+        ],
+    };
+
+    let encode_u16 = move |lin: f32| -> u16 {
+        let c = lin.clamp(0.0, 1.0);
+        let enc = match target {
+            ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
+                if c <= 0.0031308 {
+                    12.92 * c
+                } else {
+                    1.055 * c.powf(1.0 / 2.4) - 0.055
+                }
+            }
+            ExportColorSpace::AdobeRgb => c.powf(256.0 / 563.0),
+            ExportColorSpace::Rec2020 => {
+                const ALPHA: f32 = 1.099_296_8;
+                const BETA: f32 = 0.018_053_968;
+                if c < BETA {
+                    4.5 * c
+                } else {
+                    ALPHA * c.powf(0.45) - (ALPHA - 1.0)
+                }
+            }
+        };
+        (enc.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16
+    };
+
+    let mut out = vec![0u16; lin_rgb.len()];
+    out.par_chunks_mut(4096 * 3)
+        .zip(lin_rgb.par_chunks(4096 * 3))
+        .for_each(|(dst_chunk, src_chunk)| {
+            for (dst, src) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                let (lr, lg, lb) = (src[0].max(0.0), src[1].max(0.0), src[2].max(0.0));
+                let tr = m[0][0] * lr + m[0][1] * lg + m[0][2] * lb;
+                let tg = m[1][0] * lr + m[1][1] * lg + m[1][2] * lb;
+                let tb = m[2][0] * lr + m[2][1] * lg + m[2][2] * lb;
+                dst[0] = encode_u16(tr);
+                dst[1] = encode_u16(tg);
+                dst[2] = encode_u16(tb);
+            }
+        });
+    out
+}
+
 fn s15fixed16(val: f64) -> [u8; 4] {
     ((val * 65536.0).round() as i32).to_be_bytes()
 }

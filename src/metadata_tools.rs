@@ -52,7 +52,7 @@ impl FindReplaceFields {
 }
 
 /// Configuration for Batch Find & Replace across IPTC/XMP metadata fields.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindReplaceOptions {
     pub find: String,
     pub replace: String,

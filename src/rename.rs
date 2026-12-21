@@ -132,12 +132,7 @@ pub fn sanitize_filename_stem(raw: &str) -> String {
             ch,
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
         ) || ch.is_control();
-        if forbidden {
-            if !last_sep && !out.is_empty() {
-                out.push('_');
-                last_sep = true;
-            }
-        } else if ch == ' ' {
+        if forbidden || ch == ' ' {
             if !last_sep && !out.is_empty() {
                 out.push('_');
                 last_sep = true;

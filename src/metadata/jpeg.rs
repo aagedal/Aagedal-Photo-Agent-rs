@@ -9,51 +9,138 @@ use crate::metadata::xmp::{
 };
 use anyhow::{Context, Result, anyhow};
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const ICC_PROFILE_HEADER: &[u8] = b"ICC_PROFILE\0";
 
 /// Extract raw EXIF APP1 payload (including `Exif\0\0` header) from a JPEG file, if present.
+/// Streams only segment headers until SOS/EOI without reading compressed scan data.
 pub fn extract_jpeg_exif_app1(path: &Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+    let file = File::open(path).ok()?;
+    let mut r = BufReader::with_capacity(16 * 1024, file);
+    let mut soi = [0u8; 2];
+    r.read_exact(&mut soi).ok()?;
+    if soi != [0xFF, 0xD8] {
         return None;
     }
-    let mut pos = 2usize;
-    while pos + 2 <= bytes.len() {
-        if bytes[pos] != 0xFF {
+    let mut b = [0u8; 1];
+    loop {
+        if r.read_exact(&mut b).is_err() || b[0] != 0xFF {
             break;
         }
-        while pos < bytes.len() && bytes[pos] == 0xFF {
-            pos += 1;
+        let mut marker = 0xFFu8;
+        while marker == 0xFF {
+            if r.read_exact(&mut b).is_err() {
+                return None;
+            }
+            marker = b[0];
         }
-        if pos >= bytes.len() {
-            break;
-        }
-        let marker = bytes[pos];
-        pos += 1;
         if marker == 0xDA || marker == 0xD9 {
             break;
         }
         if matches!(marker, 0x01 | 0xD0..=0xD7) {
             continue;
         }
-        if pos + 2 > bytes.len() {
+        let mut len_buf = [0u8; 2];
+        if r.read_exact(&mut len_buf).is_err() {
             break;
         }
-        let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-        if seg_len < 2 || pos + seg_len > bytes.len() {
+        let seg_len = u16::from_be_bytes(len_buf) as usize;
+        if seg_len < 2 {
             break;
         }
-        let payload = &bytes[pos + 2..pos + seg_len];
-        if marker == 0xE1 && payload.starts_with(EXIF_APP1_HEADER) {
-            return Some(payload.to_vec());
+        let payload_len = seg_len - 2;
+        if marker == 0xE1 && payload_len >= EXIF_APP1_HEADER.len() {
+            let mut prefix = [0u8; 6];
+            if r.read_exact(&mut prefix).is_err() {
+                break;
+            }
+            if prefix == EXIF_APP1_HEADER {
+                let mut payload = vec![0u8; payload_len];
+                payload[..6].copy_from_slice(&prefix);
+                r.read_exact(&mut payload[6..]).ok()?;
+                return Some(payload);
+            }
+            let remaining = (payload_len - 6) as i64;
+            if r.seek(SeekFrom::Current(remaining)).is_err() {
+                break;
+            }
+        } else if r.seek(SeekFrom::Current(payload_len as i64)).is_err() {
+            break;
         }
-        pos += seg_len;
     }
     None
+}
+
+/// Read only the JPEG header segments up to SOS (`0xDA`) / EOI (`0xD9`), avoiding loading
+/// multi-megabyte compressed scan data when only metadata/dimensions are needed.
+fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>> {
+    let file = File::open(path).with_context(|| format!("open jpeg {}", path.display()))?;
+    let mut r = BufReader::with_capacity(64 * 1024, file);
+    let mut soi = [0u8; 2];
+    r.read_exact(&mut soi)
+        .with_context(|| format!("read jpeg SOI {}", path.display()))?;
+    if soi != [0xFF, 0xD8] {
+        return Err(anyhow!("not a JPEG file"));
+    }
+
+    let mut out = Vec::with_capacity(64 * 1024);
+    out.extend_from_slice(&soi);
+
+    let mut b = [0u8; 1];
+    while r.read_exact(&mut b).is_ok() {
+        if b[0] != 0xFF {
+            break;
+        }
+        let mut marker = 0xFFu8;
+        while marker == 0xFF {
+            if r.read_exact(&mut b).is_err() {
+                return Ok(out);
+            }
+            marker = b[0];
+        }
+        if marker == 0xDA || marker == 0xD9 {
+            out.push(0xFF);
+            out.push(marker);
+            break;
+        }
+        if matches!(marker, 0x01 | 0xD0..=0xD7) {
+            out.push(0xFF);
+            out.push(marker);
+            continue;
+        }
+        let mut len_buf = [0u8; 2];
+        if r.read_exact(&mut len_buf).is_err() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes(len_buf) as usize;
+        if seg_len < 2 {
+            break;
+        }
+        let payload_len = seg_len - 2;
+        let is_metadata_or_sof = matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF | 0xE1 | 0xE2 | 0xEB | 0xED
+        );
+        if is_metadata_or_sof {
+            out.push(0xFF);
+            out.push(marker);
+            out.extend_from_slice(&len_buf);
+            let old_len = out.len();
+            out.resize(old_len + payload_len, 0);
+            if r.read_exact(&mut out[old_len..]).is_err() {
+                out.truncate(old_len - 4);
+                break;
+            }
+        } else if r.seek(SeekFrom::Current(payload_len as i64)).is_err() {
+            break;
+        }
+    }
+
+    Ok(out)
 }
 
 /// Inject an EXIF APP1 payload right after SOI/APP0 in an encoded JPEG buffer (used by Export).
@@ -179,7 +266,7 @@ pub fn inject_jpeg_icc_profile(jpeg_bytes: &[u8], icc_profile: &[u8]) -> Vec<u8>
 
 /// Read EXIF, ICC, C2PA, IPTC-IIM (APP13), and XMP (standard + ExtendedXMP APP1) from a JPEG file.
 pub fn read_jpeg_metadata(path: &Path) -> Result<MetadataBundle> {
-    let bytes = std::fs::read(path).with_context(|| format!("read jpeg {}", path.display()))?;
+    let bytes = read_jpeg_header_bytes(path)?;
     parse_jpeg_bytes(&bytes)
 }
 

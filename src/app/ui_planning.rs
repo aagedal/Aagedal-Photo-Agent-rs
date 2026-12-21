@@ -1,0 +1,1539 @@
+use super::*;
+
+impl PhotoApp {
+    // -------------------------------------------------------------------------
+    // Primary Workspace 1: Personal Mission Planning (3.0.0-beta.9/10)
+    //   Top = 7-Day NLE Timeline, Bottom = Two-Column Inline Mission Editor
+    // -------------------------------------------------------------------------
+
+    pub(super) fn render_planning_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let today = chrono::Local::now().date_naive();
+        let start_day = self.planning_window_start;
+        let visible_days = self.planning_visible_days.clamp(3, 7);
+        let end_day = start_day + chrono::Duration::days(visible_days as i64 - 1);
+        let range_title = format!(
+            "{} – {}",
+            start_day.format("%b %e"),
+            end_day.format("%b %e, %Y")
+        );
+        let hours_mode = self.planning_hours_mode;
+        let start_min = hours_mode.start_minute();
+        let total_min = hours_mode.total_minutes().max(60) as f32;
+        let selected_mission = self
+            .planning_selected_mission_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .cloned();
+
+        let timeline_header = div()
+            .h(px(40.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            // Left: date window navigation
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("plan-win-prev")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Previous window"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_window_start -=
+                                    chrono::Duration::days(app.planning_visible_days as i64);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .id("plan-win-today")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Jump to Today"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let t = chrono::Local::now().date_naive();
+                                app.planning_window_start = t;
+                                app.planning_displayed_year = chrono::Datelike::year(&t);
+                                app.planning_displayed_month = chrono::Datelike::month(&t);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CALENDAR, 13.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .id("plan-win-next")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Next window"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_window_start +=
+                                    chrono::Duration::days(app.planning_visible_days as i64);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .ml_1p5()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(range_title),
+                    ),
+            )
+            // Right: day count, hours mode, snap interval, + Mission button
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    // Day count (3d / 5d / 7d)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .rounded_sm()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .children([3usize, 5, 7].into_iter().map(|d| {
+                                let active = visible_days == d;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("plan-days-{d}"))))
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x232328)
+                                    })
+                                    .text_xs()
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(format!("Show {d}-day timeline")))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.planning_visible_days = d;
+                                        cx.notify();
+                                    }))
+                                    .child(format!("{d}d"))
+                            })),
+                    )
+                    // Hours mode icon toggle
+                    .child(
+                        div()
+                            .id("plan-hours-mode")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(format!(
+                                "Timeline hours: {} (click to toggle 24h)",
+                                hours_mode.label()
+                            )))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_hours_mode = match app.planning_hours_mode {
+                                    PlanningTimelineHoursMode::Daytime => {
+                                        PlanningTimelineHoursMode::FullDay
+                                    }
+                                    PlanningTimelineHoursMode::FullDay => {
+                                        PlanningTimelineHoursMode::Daytime
+                                    }
+                                };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::CLOCK_ACTIVITY,
+                                13.0,
+                                if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            )),
+                    )
+                    // Compact Snap interval icon+badge cycler
+                    .child({
+                        let snap = self.planning_snap_interval;
+                        let short = match snap {
+                            PlanningSnapInterval::FifteenMinutes => "15m",
+                            PlanningSnapInterval::ThirtyMinutes => "30m",
+                            PlanningSnapInterval::SixtyMinutes => "1h",
+                        };
+                        div()
+                            .id("plan-snap-cycle")
+                            .h(px(26.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(format!(
+                                "Snap step: {} (click to cycle 15m / 30m / 1h)",
+                                snap.label()
+                            )))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_snap_interval = match app.planning_snap_interval {
+                                    PlanningSnapInterval::FifteenMinutes => {
+                                        PlanningSnapInterval::ThirtyMinutes
+                                    }
+                                    PlanningSnapInterval::ThirtyMinutes => {
+                                        PlanningSnapInterval::SixtyMinutes
+                                    }
+                                    PlanningSnapInterval::SixtyMinutes => {
+                                        PlanningSnapInterval::FifteenMinutes
+                                    }
+                                };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::MAGNET, 11.5, TEXT_MUTED))
+                            .child(short)
+                    })
+                    // New Mission icon button
+                    .child(
+                        div()
+                            .id("plan-btn-new-mission")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(0x2563eb)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("New mission"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let color = MissionColorPreset::ALL
+                                    [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                                app.create_mission_on_day(
+                                    app.planning_window_start,
+                                    12 * 60,
+                                    15 * 60,
+                                    "New Mission",
+                                    color,
+                                    &[],
+                                    cx,
+                                );
+                            }))
+                            .child(icons::icon(icons::PLUS_SMALL, 14.0, 0xffffff)),
+                    ),
+            );
+
+        // Time ruler header
+        let ruler = div()
+            .h(px(24.0))
+            .w_full()
+            .flex_shrink_0()
+            .bg(rgb(0x18181b))
+            .border_b_1()
+            .border_color(rgb(0x2a2a30))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w(px(90.0))
+                    .flex_shrink_0()
+                    .px_2p5()
+                    .flex()
+                    .items_center()
+                    .child(icons::icon(icons::CALENDAR, 11.0, TEXT_MUTED)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .children(hours_mode.ruler_hours().iter().copied().map(|hr| {
+                        let frac = ((hr * 60 - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(relative(frac))
+                            .pl(px(4.0))
+                            .border_l_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .text_size(px(9.5))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(format!("{hr:02}:00"))
+                    })),
+            );
+
+        // NLE Day Tracks
+        let day_tracks = div()
+            .id("plan-timeline-tracks")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .bg(rgb(0x141417))
+            .flex()
+            .flex_col()
+            .children((0..visible_days).map(|day_off| {
+                let d = start_day + chrono::Duration::days(day_off as i64);
+                let is_today = d == today;
+                let day_missions = self.mission_store.missions_on_day(d);
+                let (placed, lanes) = place_day_clips(&day_missions);
+                let lane_h = 34.0_f32;
+                let row_h = (lanes as f32 * lane_h + 10.0).max(46.0);
+
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "plan-track-{day_off}"
+                    ))))
+                    .w_full()
+                    .h(px(row_h))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(0x24242b))
+                    .flex()
+                    // Day gutter
+                    .child(
+                        div()
+                            .w(px(90.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .px_2p5()
+                            .bg(if is_today {
+                                rgb(0x1b2638)
+                            } else {
+                                rgb(0x19191d)
+                            })
+                            .border_r_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if is_today {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
+                                            })
+                                            .text_color(if is_today {
+                                                rgb(0x93c5fd)
+                                            } else {
+                                                rgb(TEXT_PRIMARY)
+                                            })
+                                            .child(d.format("%a %e").to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(d.format("%b").to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-add-day-{day_off}"
+                                    ))))
+                                    .size(px(18.0))
+                                    .rounded_sm()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Add mission on this day"))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        let color = MissionColorPreset::ALL
+                                            [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                                        app.create_mission_on_day(
+                                            d,
+                                            10 * 60,
+                                            13 * 60,
+                                            "New Mission",
+                                            color,
+                                            &[],
+                                            cx,
+                                        );
+                                    }))
+                                    .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
+                            ),
+                    )
+                    // Timeline clip track
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .relative()
+                            .overflow_hidden()
+                            // Background hour lines
+                            .children(hours_mode.ruler_hours().iter().copied().map(|hr| {
+                                let frac =
+                                    ((hr * 60 - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(frac))
+                                    .w(px(1.0))
+                                    .bg(rgb(0x212128))
+                            }))
+                            // Mission Clips
+                            .children(placed.into_iter().filter_map(|clip| {
+                                let m = self.mission_store.mission(&clip.mission_id)?;
+                                let vis_start = (clip.start_minute - start_min).max(0) as f32;
+                                let vis_end =
+                                    (clip.end_minute - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
+                                let left_f = (vis_start / total_min).clamp(0.0, 0.96);
+                                let width_f = ((vis_end - vis_start) / total_min).clamp(0.04, 1.0 - left_f);
+                                let top_px = 5.0 + clip.sub_lane as f32 * lane_h;
+                                let is_sel = self.planning_selected_mission_id.as_deref()
+                                    == Some(&m.id);
+                                let col_hex = parse_mission_hex(&m.color_hex);
+                                let id_click = m.id.clone();
+
+                                let clip_tip = format!("{} · {}", m.display_title(), m.sidebar_subtitle());
+                                Some(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-clip-{}",
+                                            m.id
+                                        ))))
+                                        .absolute()
+                                        .top(px(top_px))
+                                        .left(relative(left_f))
+                                        .w(relative(width_f))
+                                        .h(px(29.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(rgb(col_hex))
+                                        .border_2()
+                                        .border_color(if is_sel {
+                                            rgb(0xffffff)
+                                        } else {
+                                            rgb(0x141417)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(clip_tip))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .overflow_hidden()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.select_mission(Some(id_click.clone()), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .child(m.display_title()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xe2e8f0))
+                                                .child(m.time_range_label()),
+                                        ),
+                                )
+                            })),
+                    )
+            }));
+
+        // Bottom Pane: Inline Two-Column Mission Editor
+        let editor_pane = if let Some(mission) = selected_mission {
+            let m_id = mission.id.clone();
+            let m_id_link = mission.id.clone();
+            let m_id_stamp = mission.id.clone();
+            let m_id_dup = mission.id.clone();
+            let m_id_del = mission.id.clone();
+            let m_id_earlier = mission.id.clone();
+            let m_id_later = mission.id.clone();
+            let m_id_shorter = mission.id.clone();
+            let m_id_longer = mission.id.clone();
+            let m_id_prev_day = mission.id.clone();
+            let m_id_next_day = mission.id.clone();
+            let linked_folder = mission.linked_folder_paths.last().map(PathBuf::from);
+            let active_dir_open = self.current_dir.is_some();
+
+            div()
+                .h(px(340.0))
+                .w_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_t_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                // Editor Header Bar
+                .child(
+                    div()
+                        .h(px(42.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .px_3()
+                        .bg(rgb(0x1f1f24))
+                        .border_b_1()
+                        .border_color(rgb(0x2d2d33))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                // Color swatches
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .children(MissionColorPreset::ALL.into_iter().map(|preset| {
+                                            let active = mission
+                                                .color_hex
+                                                .eq_ignore_ascii_case(preset.hex());
+                                            let id_col = m_id.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "m-color-{preset:?}"
+                                                ))))
+                                                .size(px(13.0))
+                                                .rounded_full()
+                                                .bg(rgb(preset.rgb()))
+                                                .when(active, |d| {
+                                                    d.border_2().border_color(rgb(0xffffff))
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(preset.label()))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&id_col)
+                                                    {
+                                                        m.color_hex = preset.hex().to_string();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                        })),
+                                )
+                                // Mission Title input
+                                .child(
+                                    div().w(px(210.0)).child(self.render_text_box(
+                                        InputFieldId::MissionTitle,
+                                        &self.mission_title_buf,
+                                        "Mission title",
+                                        false,
+                                        cx,
+                                    )),
+                                )
+                                // Compact icon Day & Time controls
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(
+                                            div()
+                                                .id("m-shift-prev-day")
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Move to previous day"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_prev_day)
+                                                    {
+                                                        m.shift_days(-1);
+                                                        app.mission_store.sort_missions();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_PRIMARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_1p5()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .whitespace_nowrap()
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    mission.date,
+                                                    mission.time_range_label()
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-shift-next-day")
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Move to next day"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_next_day)
+                                                    {
+                                                        m.shift_days(1);
+                                                        app.mission_store.sort_missions();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, TEXT_PRIMARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-start-earlier")
+                                                .ml_1()
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shift earlier by snap step"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_earlier)
+                                                    {
+                                                        let dur = m.end_minute - m.start_minute;
+                                                        m.start_minute = (m.start_minute - step).max(0);
+                                                        m.end_minute = (m.start_minute + dur).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::ARROW_LEFT, 11.5, TEXT_SECONDARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-start-later")
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shift later by snap step"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_later)
+                                                    {
+                                                        let dur = m.end_minute - m.start_minute;
+                                                        m.start_minute =
+                                                            (m.start_minute + step).min(24 * 60 - dur);
+                                                        m.end_minute = (m.start_minute + dur).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::ARROW_RIGHT, 11.5, TEXT_SECONDARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-dur-shorter")
+                                                .ml_1()
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shorten duration"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_shorter)
+                                                    {
+                                                        m.end_minute =
+                                                            (m.end_minute - step).max(m.start_minute + 15);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::MINUS_SMALL, 11.5, TEXT_SECONDARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-dur-longer")
+                                                .size(px(24.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Extend duration"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_longer)
+                                                    {
+                                                        m.end_minute = (m.end_minute + step).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(icons::icon(icons::PLUS_SMALL, 11.5, TEXT_SECONDARY)),
+                                        ),
+                                ),
+                        )
+                        // Right icon actions: Open Linked Folder / Link / Stamp / Duplicate / Delete
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .when_some(linked_folder, |r, folder| {
+                                    let tip = format!("Open linked folder: {}", folder.display());
+                                    r.child(
+                                        div()
+                                            .id("m-open-linked")
+                                            .size(px(26.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x163222))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_GREEN))
+                                            .hover(|s| s.bg(rgb(0x1e452f)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(tip))
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.load_directory(folder.clone(), window, cx);
+                                                app.return_to_organize_workspace(cx);
+                                            }))
+                                            .child(icons::icon(icons::FOLDER, 13.0, 0x86efac)),
+                                    )
+                                })
+                                .when(active_dir_open, |r| {
+                                    r.child(
+                                        div()
+                                            .id("m-link-folder")
+                                            .size(px(26.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Link active folder to this mission"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.apply_mission_to_current_folder(&m_id_link, cx);
+                                            }))
+                                            .child(icons::icon(icons::LINK, 13.0, TEXT_PRIMARY)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("m-stamp-meta")
+                                            .size(px(26.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x253858))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2c4670)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "Apply pre-programmed IPTC & GPS metadata to selected/visible photos",
+                                            ))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.stamp_mission_metadata_to_selection(
+                                                    &m_id_stamp,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(icons::CHECK, 13.0, 0xdbeafe)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("m-duplicate")
+                                        .size(px(26.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Duplicate mission"))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            if let Some(orig) =
+                                                app.mission_store.mission(&m_id_dup).cloned()
+                                            {
+                                                let copy = orig.duplicated();
+                                                let cid = copy.id.clone();
+                                                app.mission_store.upsert(copy);
+                                                save_mission_store(&app.mission_store);
+                                                app.select_mission(Some(cid), cx);
+                                            }
+                                        }))
+                                        .child(icons::icon(icons::MERGE_TABS, 13.0, TEXT_SECONDARY)),
+                                )
+                                .child(
+                                    div()
+                                        .id("m-delete")
+                                        .size(px(26.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0x3a1c20))
+                                        .border_1()
+                                        .border_color(rgb(0x7f1d1d))
+                                        .hover(|s| s.bg(rgb(0x522128)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Delete mission"))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.mission_store.delete(&m_id_del);
+                                            save_mission_store(&app.mission_store);
+                                            let next = app
+                                                .mission_store
+                                                .missions_in_window(
+                                                    app.planning_window_start,
+                                                    app.planning_visible_days,
+                                                )
+                                                .first()
+                                                .copied()
+                                                .or_else(|| app.mission_store.missions.first())
+                                                .map(|m| m.id.clone());
+                                            app.select_mission(next, cx);
+                                        }))
+                                        .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
+                                ),
+                        ),
+                )
+                // Three-column mission editor body (IPTC + Interactive Location Map + People & Notes)
+                .child({
+                    let m_gps = mission.metadata.gps_latitude.zip(mission.metadata.gps_longitude);
+                    let m_geo_key = m_gps.map(|(lat, lon)| geocode_cache_key(lat, lon));
+                    let m_geo = m_geo_key
+                        .as_ref()
+                        .and_then(|k| self.geocode_cache.get(k))
+                        .cloned();
+                    let m_geo_loading = m_geo_key
+                        .as_ref()
+                        .is_some_and(|k| self.geocode_inflight.contains(k));
+                    let m_id_rev = m_id.clone();
+                    let m_id_clr = m_id.clone();
+                    div()
+                        .id("plan-editor-body")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .p_3()
+                        .flex()
+                        .gap_3()
+                        // Column 1: Pre-programmed IPTC & Location Metadata
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(rgb(0x1f1f24))
+                                .border_1()
+                                .border_color(rgb(0x2e2e36))
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .id("plan-iptc-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "Pre-programmed IPTC & GPS metadata stamped onto photos",
+                                                ))
+                                                .child(icons::icon(icons::TEMPLATES, 11.5, TEXT_MUTED))
+                                                .child("IPTC"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .when_some(m_gps, |r, (lat, lon)| {
+                                                    let mid_r = m_id_rev.clone();
+                                                    let mid_c = m_id_clr.clone();
+                                                    r.child(
+                                                        div()
+                                                            .id("m-btn-revgeo")
+                                                            .size(px(20.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .border_1()
+                                                            .border_color(if m_geo_loading {
+                                                                rgb(ACCENT_ORANGE)
+                                                            } else {
+                                                                rgb(BORDER_SUBTLE)
+                                                            })
+                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip(
+                                                                "Reverse geocode GPS → IPTC Location fields",
+                                                            ))
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                app.request_reverse_geocode(
+                                                                    lat,
+                                                                    lon,
+                                                                    Some(mid_r.clone()),
+                                                                    None,
+                                                                    true,
+                                                                    cx,
+                                                                );
+                                                            }))
+                                                            .child(icons::icon(
+                                                                icons::GLOBE_LOCATE,
+                                                                11.0,
+                                                                if m_geo_loading { ACCENT_ORANGE } else { 0x93c5fd },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("m-btn-clr-gps")
+                                                            .size(px(20.0))
+                                                            .rounded_sm()
+                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip("Clear mission GPS"))
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                if let Some(m) = app.mission_store.mission_mut(&mid_c) {
+                                                                    m.metadata.gps_latitude = None;
+                                                                    m.metadata.gps_longitude = None;
+                                                                    save_mission_store(&app.mission_store);
+                                                                    app.mission_gps_buf.clear();
+                                                                    cx.notify();
+                                                                }
+                                                            }))
+                                                            .child(icons::icon(icons::CLOSE_X, 10.0, TEXT_MUTED)),
+                                                    )
+                                                })
+                                                .child(
+                                                    div()
+                                                        .id("m-btn-toggle-map")
+                                                        .size(px(20.0))
+                                                        .rounded_sm()
+                                                        .bg(if self.planning_map_open {
+                                                            rgb(0x1f3254)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .border_1()
+                                                        .border_color(if self.planning_map_open {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(BORDER_SUBTLE)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Toggle interactive location map"))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.planning_map_open = !app.planning_map_open;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::MAP_PIN,
+                                                            11.0,
+                                                            if self.planning_map_open || m_gps.is_some() {
+                                                                0x93c5fd
+                                                            } else {
+                                                                TEXT_SECONDARY
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionHeadline,
+                                    &self.mission_headline_buf,
+                                    "Headline",
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionDescription,
+                                    &self.mission_desc_buf,
+                                    "Caption…",
+                                    true,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionVenue,
+                                            &self.mission_venue_buf,
+                                            "Sublocation",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionCity,
+                                            &self.mission_city_buf,
+                                            "City",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionState,
+                                            &self.mission_state_buf,
+                                            "State",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionCountry,
+                                            &self.mission_country_buf,
+                                            "Country",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().w(px(58.0)).flex_shrink_0().child(self.render_text_box(
+                                            InputFieldId::MissionCountryCode,
+                                            &self.mission_country_code_buf,
+                                            "ISO",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionGpsCoords,
+                                            &self.mission_gps_buf,
+                                            "Lat, Lon",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                // Mission Keyword chips
+                                .when(!mission.metadata.keywords.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .children(mission.metadata.keywords.iter().enumerate().map(
+                                                |(ki, kw)| {
+                                                    let kw_rm = kw.clone();
+                                                    let mid = m_id.clone();
+                                                    div()
+                                                        .max_w_full()
+                                                        .min_w_0()
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_full()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(
+                                                            div()
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .text_ellipsis()
+                                                                .child(kw.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "m-rm-kw-{ki}"
+                                                                    )),
+                                                                ))
+                                                                .flex_shrink_0()
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip("Remove keyword"))
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        if let Some(m) = app
+                                                                            .mission_store
+                                                                            .mission_mut(&mid)
+                                                                        {
+                                                                            m.metadata
+                                                                                .keywords
+                                                                                .retain(|k| k != &kw_rm);
+                                                                            save_mission_store(
+                                                                                &app.mission_store,
+                                                                            );
+                                                                            cx.notify();
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED)),
+                                                        )
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionAddKeyword,
+                                    &self.mission_add_kw_buf,
+                                    "Add keyword…",
+                                    false,
+                                    cx,
+                                )),
+                        )
+                        // Column 2: Interactive Location Preprogramming Map + Reverse Geocoding
+                        .when(self.planning_map_open, |row| {
+                            row.child(
+                                div()
+                                    .w(px(280.0))
+                                    .flex_shrink_0()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x1f1f24))
+                                    .border_1()
+                                    .border_color(rgb(0x2e2e36))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionMapSearch,
+                                                &self.mission_map_search_buf,
+                                                "Search venue or city…",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(
+                                                div()
+                                                    .id("m-map-search-go")
+                                                    .size(px(24.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Search venue/city to drop pin & auto-fill IPTC location (Enter)",
+                                                    ))
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        let q = app.mission_map_search_buf.value.trim().to_string();
+                                                        if !q.is_empty() {
+                                                            app.request_forward_geocode(
+                                                                MapPanelId::Planning,
+                                                                q,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    }))
+                                                    .child(icons::icon(icons::SEARCH, 12.0, TEXT_PRIMARY)),
+                                            ),
+                                    )
+                                    .child(self.render_interactive_map(
+                                        MapPanelId::Planning,
+                                        None,
+                                        m_gps,
+                                        &[],
+                                        None,
+                                        cx,
+                                    ))
+                                    .when_some(m_geo, |col, geo| {
+                                        col.child(
+                                            div()
+                                                .id("plan-geo-status")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x182334))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .tooltip(make_tooltip(geo.display_name.clone()))
+                                                .child(geo.short_label()),
+                                        )
+                                    }),
+                            )
+                        })
+                        // Column 3: Prioritized People + Contact & Notes
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                // Prioritized People Card
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x1f1f24))
+                                        .border_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("plan-people-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "Prioritized Person Shown — surfaced first during face tagging",
+                                                ))
+                                                .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
+                                                .child("PEOPLE"),
+                                        )
+                                        .when(!mission.prioritized_people.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap_1()
+                                                    .children(
+                                                        mission
+                                                            .prioritized_people
+                                                            .iter()
+                                                            .enumerate()
+                                                            .map(|(pi, person)| {
+                                                                let p_rm = person.clone();
+                                                                let mid = m_id.clone();
+                                                                div()
+                                                                    .max_w_full()
+                                                                    .min_w_0()
+                                                                    .px_2()
+                                                                    .py(px(1.5))
+                                                                    .rounded_full()
+                                                                    .bg(rgb(0x28233a))
+                                                                    .border_1()
+                                                                    .border_color(rgb(0x5b4699))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .child(
+                                                                        div()
+                                                                            .min_w_0()
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .text_ellipsis()
+                                                                            .child(person.clone()),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "m-rm-p-{pi}"
+                                                                                    ),
+                                                                                ),
+                                                                            ))
+                                                                            .flex_shrink_0()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Remove person"))
+                                                                            .on_click(cx.listener(
+                                                                                move |app,
+                                                                                      _,
+                                                                                      _,
+                                                                                      cx| {
+                                                                                    if let Some(m) =
+                                                                                        app.mission_store
+                                                                                            .mission_mut(
+                                                                                                &mid,
+                                                                                            )
+                                                                                    {
+                                                                                        m.prioritized_people
+                                                                                            .retain(
+                                                                                                |p| {
+                                                                                                    p != &p_rm
+                                                                                                },
+                                                                                            );
+                                                                                        save_mission_store(&app.mission_store);
+                                                                                        cx.notify();
+                                                                                    }
+                                                                                },
+                                                                            ))
+                                                                            .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED)),
+                                                                    )
+                                                            }),
+                                                    ),
+                                            )
+                                        })
+                                        .child(self.render_text_box(
+                                            InputFieldId::MissionAddPerson,
+                                            &self.mission_add_person_buf,
+                                            "Add person…",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                // Contact & Notes Card
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x1f1f24))
+                                        .border_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("plan-notes-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "Private contact & filing notes shown in Deliver (never written to IPTC)",
+                                                ))
+                                                .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
+                                                .child("NOTES & CONTACT"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_1p5()
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactName,
+                                                    &self.mission_contact_name_buf,
+                                                    "Contact",
+                                                    false,
+                                                    cx,
+                                                )))
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactEmail,
+                                                    &self.mission_contact_email_buf,
+                                                    "Email",
+                                                    false,
+                                                    cx,
+                                                )))
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactPhone,
+                                                    &self.mission_contact_phone_buf,
+                                                    "Phone",
+                                                    false,
+                                                    cx,
+                                                ))),
+                                        )
+                                        .child(self.render_text_box(
+                                            InputFieldId::MissionNotes,
+                                            &self.mission_notes_buf,
+                                            "Shoot notes…",
+                                            true,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                })
+                .into_any_element()
+        } else {
+            div()
+                .h(px(340.0))
+                .w_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_t_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(icons::icon(icons::CALENDAR, 24.0, TEXT_MUTED))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child("No Mission Selected"),
+                )
+                .child(
+                    div()
+                        .id("plan-empty-create")
+                        .size(px(32.0))
+                        .rounded_md()
+                        .bg(rgb(ACCENT_BLUE))
+                        .hover(|s| s.bg(rgb(0x2563eb)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .tooltip(make_tooltip(
+                            "Create a new mission to pre-program IPTC & GPS location metadata",
+                        ))
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.create_mission_on_day(
+                                app.planning_window_start,
+                                12 * 60,
+                                15 * 60,
+                                "New Mission",
+                                MissionColorPreset::Blue,
+                                &[],
+                                cx,
+                            );
+                        }))
+                        .child(icons::icon(icons::PLUS_SMALL, 16.0, 0xffffff)),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(BG_CANVAS))
+            .child(timeline_header)
+            .child(ruler)
+            .child(day_tracks)
+            .child(editor_pane)
+    }
+
+
+}

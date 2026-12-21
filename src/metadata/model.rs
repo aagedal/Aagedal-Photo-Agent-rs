@@ -627,83 +627,85 @@ impl PhotoMetadata {
         }
     }
 
+    #[allow(dead_code)]
     pub fn matches_search(&self, file_name: &str, query: &str) -> bool {
-        let q = query.trim().to_ascii_lowercase();
-        if q.is_empty() {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
             return true;
         }
-        if file_name.to_ascii_lowercase().contains(&q)
-            || self.headline.to_ascii_lowercase().contains(&q)
-            || self.description.to_ascii_lowercase().contains(&q)
-            || self.extended_description.to_ascii_lowercase().contains(&q)
-            || self.title.to_ascii_lowercase().contains(&q)
-            || self.copyright.to_ascii_lowercase().contains(&q)
-            || self.credit.to_ascii_lowercase().contains(&q)
-            || self.source.to_ascii_lowercase().contains(&q)
-            || self.event.to_ascii_lowercase().contains(&q)
-            || self.job_id.to_ascii_lowercase().contains(&q)
-            || self.instructions.to_ascii_lowercase().contains(&q)
-            || self.digital_image_guid.to_ascii_lowercase().contains(&q)
-            || self.image_supplier_image_id.to_ascii_lowercase().contains(&q)
-            || self.location_created.city.to_ascii_lowercase().contains(&q)
+        let q = trimmed.to_ascii_lowercase();
+        self.matches_search_prepared(file_name, &q)
+    }
+
+    /// Zero-allocation (for ASCII) search match against a pre-lowercased, trimmed query string.
+    pub fn matches_search_prepared(&self, file_name: &str, query_lower: &str) -> bool {
+        if query_lower.is_empty() {
+            return true;
+        }
+        let has = |haystack: &str| contains_ascii_ci(haystack, query_lower);
+        if has(file_name)
+            || has(&self.headline)
+            || has(&self.description)
+            || has(&self.extended_description)
+            || has(&self.title)
+            || has(&self.copyright)
+            || has(&self.credit)
+            || has(&self.source)
+            || has(&self.event)
+            || has(&self.job_id)
+            || has(&self.instructions)
+            || has(&self.digital_image_guid)
+            || has(&self.image_supplier_image_id)
+            || has(&self.location_created.city)
+            || has(&self.location_created.sublocation)
+            || has(&self.location_created.country)
+            || has(&self.location_shown.city)
+        {
+            return true;
+        }
+        if self.keywords.iter().any(|k| has(k))
+            || self.person_shown.iter().any(|p| has(p))
+            || self.creators.iter().any(|c| has(c))
+            || self.organisation_in_image.iter().any(|o| has(o))
+            || self.organisation_in_image_code.iter().any(|o| has(o))
             || self
-                .location_created
-                .sublocation
-                .to_ascii_lowercase()
-                .contains(&q)
-            || self
-                .location_created
-                .country
-                .to_ascii_lowercase()
-                .contains(&q)
-            || self.location_shown.city.to_ascii_lowercase().contains(&q)
-        {
-            return true;
-        }
-        if self
-            .keywords
-            .iter()
-            .any(|k| k.to_ascii_lowercase().contains(&q))
-        {
-            return true;
-        }
-        if self
-            .person_shown
-            .iter()
-            .any(|p| p.to_ascii_lowercase().contains(&q))
-        {
-            return true;
-        }
-        if self
-            .creators
-            .iter()
-            .any(|c| c.to_ascii_lowercase().contains(&q))
-        {
-            return true;
-        }
-        if self
-            .organisation_in_image
-            .iter()
-            .any(|o| o.to_ascii_lowercase().contains(&q))
-        {
-            return true;
-        }
-        if self
-            .organisation_in_image_code
-            .iter()
-            .any(|o| o.to_ascii_lowercase().contains(&q))
-        {
-            return true;
-        }
-        if self
-            .image_suppliers
-            .iter()
-            .any(|s| s.name.to_ascii_lowercase().contains(&q) || s.id.to_ascii_lowercase().contains(&q))
+                .image_suppliers
+                .iter()
+                .any(|s| has(&s.name) || has(&s.id))
         {
             return true;
         }
         false
     }
+}
+
+/// Zero-allocation ASCII case-insensitive substring check (`needle_lower` must already be ASCII-lowercased).
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let n = needle_lower.as_bytes();
+    let h = haystack.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    if !haystack.is_ascii() || !needle_lower.is_ascii() {
+        return haystack.to_lowercase().contains(&needle_lower.to_lowercase());
+    }
+    let first = n[0];
+    let limit = h.len() - n.len();
+    for i in 0..=limit {
+        if h[i].to_ascii_lowercase() == first
+            && h[i..i + n.len()]
+                .iter()
+                .zip(n.iter())
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Technical camera & file metadata displayed in the left sidebar (matching the SwiftUI inspector).
@@ -918,5 +920,25 @@ impl MetadataBundle {
     /// Pretty-printed JSON view of all parsed descriptive & technical metadata (for Raw Metadata Inspector).
     pub fn to_raw_json_pretty(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_and_nordic_case_insensitive_search_works() {
+        let mut meta = PhotoMetadata::default();
+        meta.headline = "Press Conference in Ålesund".to_string();
+        meta.keywords = vec!["Østfold".to_string(), "Football".to_string()];
+        meta.person_shown = vec!["Erling Braut Haaland".to_string()];
+
+        assert!(meta.matches_search("DSC_0042.NEF", "dsc_0042"));
+        assert!(meta.matches_search("DSC_0042.NEF", "FOOTBALL"));
+        assert!(meta.matches_search("DSC_0042.NEF", "haaland"));
+        assert!(meta.matches_search("DSC_0042.NEF", "ålesund"));
+        assert!(meta.matches_search("DSC_0042.NEF", "østfold"));
+        assert!(!meta.matches_search("DSC_0042.NEF", "basketball"));
     }
 }

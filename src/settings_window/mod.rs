@@ -1,0 +1,1702 @@
+use crate::app::{PhotoApp, SortField};
+use crate::face_models::{
+    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, models_dir,
+};
+use crate::faces::effective_similarity_threshold;
+use crate::lightroom::{
+    LightroomApplyReport, LightroomCatalog, LightroomImportOptions, LightroomPreviewStats,
+    apply_lightroom_catalog, build_lightroom_preview, read_lightroom_catalog,
+};
+use crate::metadata::{ColorLabel, DigitalSourceType};
+use crate::rename::path_file_name;
+use crate::shortcuts::{
+    CUSTOMIZABLE_COMMANDS, KeyChord, KeyboardLayoutKind, SHORTCUT_GROUPS, ShortcutCategory,
+    ShortcutContext, ShortcutModifiers, ShortcutPresetKind, ShortcutProfile,
+    export_shortcut_profile_to_path, import_shortcut_profile_from_path, keyboard_rows,
+    save_shortcut_profile,
+};
+use crate::structured_import::{
+    MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
+    StructuredKeywordNode, StructuredMetadataBatch, build_import_preview, export_app_backup,
+    export_structured_keywords_text, import_app_backup, import_structured_keyword_file,
+    parse_pm_code_replacements, parse_structured_metadata_file, save_structured_keyword_lists,
+};
+use crate::templates::{
+    FieldApplyMode, MetadataTemplate, app_config_dir, assign_template_shortcut,
+    export_templates_to_path, import_templates_from_path, save_custom_variables, save_templates,
+};
+use crate::ui::icons;
+use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    App, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea, div, px, rgb,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::ui::theme::{
+    ACCENT_BLUE, ACCENT_GREEN, SETTINGS_ACCENT_BLUE_DIM as ACCENT_BLUE_DIM,
+    SETTINGS_ACCENT_RED as ACCENT_RED, SETTINGS_BG_CARD as BG_CARD,
+    SETTINGS_BG_CARD_HOVER as BG_CARD_HOVER, SETTINGS_BG_GROUP as BG_GROUP,
+    SETTINGS_BG_INPUT as BG_INPUT, SETTINGS_BG_SIDEBAR as BG_SIDEBAR,
+    SETTINGS_BG_WINDOW as BG_WINDOW, SETTINGS_BORDER_HAIRLINE as BORDER_HAIRLINE,
+    SETTINGS_BORDER_STRONG as BORDER_STRONG, SETTINGS_TEXT_MUTED as TEXT_MUTED,
+    SETTINGS_TEXT_PRIMARY as TEXT_PRIMARY, SETTINGS_TEXT_SECONDARY as TEXT_SECONDARY,
+};
+
+mod general_meta;
+mod import;
+mod keywords_faces;
+mod shortcuts;
+mod templates;
+
+use self::templates::TemplateEditorBuffers;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Metadata,
+    Templates,
+    Keywords,
+    Faces,
+    StructuredImport,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 7] = [
+        Self::General,
+        Self::Metadata,
+        Self::Templates,
+        Self::Keywords,
+        Self::Faces,
+        Self::StructuredImport,
+        Self::Shortcuts,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Metadata => "Metadata",
+            Self::Templates => "Templates",
+            Self::Keywords => "Keywords",
+            Self::Faces => "Faces & People",
+            Self::StructuredImport => "Import & Backup",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::General => "Workspace appearance, culling workflow, and startup preferences",
+            Self::Metadata => "Default IPTC stamp values and custom {variable} tokens",
+            Self::Templates => "Create, organize, and edit reusable IPTC/XMP metadata templates",
+            Self::Keywords => "Manage Photo Mechanic & Lightroom hierarchical structured keyword lists",
+            Self::Faces => "Face clustering sensitivity and global Known People identity library",
+            Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
+            Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
+        }
+    }
+
+    pub fn icon(self) -> &'static [u8] {
+        match self {
+            Self::General => icons::SETTINGS,
+            Self::Metadata => icons::META_FILTER_CIRCLE,
+            Self::Templates => icons::TEMPLATES,
+            Self::Keywords => icons::TAG_LIST,
+            Self::Faces => icons::FACE_SCAN,
+            Self::StructuredImport => icons::STRUCTURED_DOC,
+            Self::Shortcuts => icons::KEYBOARD,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SettingsInputId {
+    // Metadata defaults & custom vars
+    DefaultCreator,
+    DefaultCopyright,
+    DefaultCredit,
+    DefaultSource,
+    DefaultRights,
+    DefaultCaptionWriter,
+    NewVarKey,
+    NewVarValue,
+    // Template Editor
+    TplSearch,
+    TplName,
+    TplHeadline,
+    TplDescription,
+    TplEvent,
+    TplInstructions,
+    TplJobId,
+    TplAddKeyword,
+    TplAddPerson,
+    TplCreators,
+    TplCopyright,
+    TplRights,
+    TplCredit,
+    TplSource,
+    TplCaptionWriter,
+    TplCreatorJobTitle,
+    TplLocCreatedSubloc,
+    TplLocCreatedCity,
+    TplLocCreatedState,
+    TplLocCreatedCountry,
+    TplLocCreatedCode,
+    TplLocShownSubloc,
+    TplLocShownCity,
+    TplLocShownState,
+    TplLocShownCountry,
+    TplLocShownCode,
+    TplGpsLat,
+    TplGpsLon,
+    TplGeoSearch,
+    // Structured Keywords
+    KwNewListName,
+    KwNewCategory,
+    KwNewTag,
+    KwSearch,
+    // Faces / Known People
+    KnownPeopleSearch,
+    RenameKnownPerson(u64),
+    // Shortcuts search
+    ShortcutSearch,
+}
+
+
+pub struct SettingsWindow {
+    app: Entity<PhotoApp>,
+    _app_sub: Subscription,
+    focus_handle: FocusHandle,
+    active_tab: SettingsTab,
+    active_input: Option<SettingsInputId>,
+    last_tpl_var_target: SettingsInputId,
+    banner_message: Option<(bool, String)>,
+
+    // Metadata defaults buffers
+    default_creator_buf: TextFieldBuffer,
+    default_copyright_buf: TextFieldBuffer,
+    default_credit_buf: TextFieldBuffer,
+    default_source_buf: TextFieldBuffer,
+    default_rights_buf: TextFieldBuffer,
+    default_caption_writer_buf: TextFieldBuffer,
+    new_var_key_buf: TextFieldBuffer,
+    new_var_val_buf: TextFieldBuffer,
+
+    // Template Editor state
+    selected_template_index: usize,
+    tpl_search_buf: TextFieldBuffer,
+    tpl_buf: TemplateEditorBuffers,
+    tpl_show_locations: bool,
+
+    // Structured Keywords state
+    selected_kw_list_index: usize,
+    kw_new_list_buf: TextFieldBuffer,
+    kw_new_cat_buf: TextFieldBuffer,
+    kw_new_tag_buf: TextFieldBuffer,
+    kw_search_buf: TextFieldBuffer,
+
+    // Faces / Known People state
+    known_search_buf: TextFieldBuffer,
+    known_rename_buf: TextFieldBuffer,
+    neural_face_status: NeuralFaceStatus,
+
+    // Structured Metadata Import state
+    import_batch: Option<StructuredMetadataBatch>,
+    import_preview: StructuredImportPreview,
+    import_merge_mode: MetadataImportMergeMode,
+
+    // Lightroom Classic Catalog (.lrcat) Import state
+    lr_catalog: Option<LightroomCatalog>,
+    lr_preview: Option<LightroomPreviewStats>,
+    lr_options: LightroomImportOptions,
+    lr_busy: bool,
+    lr_status_detail: String,
+    lr_cancel: Arc<AtomicBool>,
+    lr_last_report: Option<LightroomApplyReport>,
+
+    // Shortcuts search & interactive visual keyboard layout map
+    shortcut_search_buf: TextFieldBuffer,
+    kb_layout: KeyboardLayoutKind,
+    kb_context: ShortcutContext,
+    kb_mods: ShortcutModifiers,
+    kb_selected_key: Option<String>,
+    kb_recording_cmd: Option<String>,
+}
+
+impl SettingsWindow {
+    pub fn new(
+        app: Entity<PhotoApp>,
+        initial_tab: SettingsTab,
+        initial_template_index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+
+        let _app_sub = cx.observe(&app, |this, _, cx| {
+            this.refresh_import_preview(cx);
+            if this.active_tab == SettingsTab::Faces {
+                this.neural_face_status = NeuralFaceStatus::probe();
+            }
+            cx.notify();
+        });
+
+        let (defaults, sel_tpl_idx, active_tpl) = {
+            let a = app.read(cx);
+            let idx = initial_template_index
+                .unwrap_or(0)
+                .min(a.templates.len().saturating_sub(1));
+            (a.export_workspace_settings(), idx, a.templates.get(idx).cloned())
+        };
+
+        let mut tpl_buf = TemplateEditorBuffers::default();
+        if let Some(ref t) = active_tpl {
+            tpl_buf.load_from(t);
+        }
+
+        Self {
+            app,
+            _app_sub,
+            focus_handle,
+            active_tab: initial_tab,
+            active_input: None,
+            last_tpl_var_target: SettingsInputId::TplDescription,
+            banner_message: None,
+            default_creator_buf: TextFieldBuffer::single_line(defaults.default_creator),
+            default_copyright_buf: TextFieldBuffer::single_line(defaults.default_copyright),
+            default_credit_buf: TextFieldBuffer::single_line(defaults.default_credit),
+            default_source_buf: TextFieldBuffer::single_line(defaults.default_source),
+            default_rights_buf: TextFieldBuffer::single_line(defaults.default_rights_usage_terms),
+            default_caption_writer_buf: TextFieldBuffer::single_line(
+                defaults.default_caption_writer,
+            ),
+            new_var_key_buf: TextFieldBuffer::single_line(""),
+            new_var_val_buf: TextFieldBuffer::single_line(""),
+            selected_template_index: sel_tpl_idx,
+            tpl_search_buf: TextFieldBuffer::single_line(""),
+            tpl_buf,
+            tpl_show_locations: false,
+            selected_kw_list_index: 0,
+            kw_new_list_buf: TextFieldBuffer::single_line(""),
+            kw_new_cat_buf: TextFieldBuffer::single_line(""),
+            kw_new_tag_buf: TextFieldBuffer::single_line(""),
+            kw_search_buf: TextFieldBuffer::single_line(""),
+            known_search_buf: TextFieldBuffer::single_line(""),
+            known_rename_buf: TextFieldBuffer::single_line(""),
+            neural_face_status: NeuralFaceStatus::probe(),
+            import_batch: None,
+            import_preview: StructuredImportPreview::default(),
+            import_merge_mode: MetadataImportMergeMode::FillEmpty,
+            lr_catalog: None,
+            lr_preview: None,
+            lr_options: LightroomImportOptions::default(),
+            lr_busy: false,
+            lr_status_detail: String::new(),
+            lr_cancel: Arc::new(AtomicBool::new(false)),
+            lr_last_report: None,
+            shortcut_search_buf: TextFieldBuffer::single_line(""),
+            kb_layout: KeyboardLayoutKind::Ansi,
+            kb_context: ShortcutContext::Browser,
+            kb_mods: ShortcutModifiers::default(),
+            kb_selected_key: Some("e".to_string()),
+            kb_recording_cmd: None,
+        }
+    }
+
+    pub fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.active_tab = tab;
+        self.active_input = None;
+        if tab == SettingsTab::Templates {
+            self.sync_selected_template_into_buffers(cx);
+        } else if tab == SettingsTab::StructuredImport {
+            self.refresh_import_preview(cx);
+        } else if tab == SettingsTab::Faces {
+            self.neural_face_status = NeuralFaceStatus::probe();
+        }
+        cx.notify();
+    }
+
+    pub fn open_template_at(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.active_tab = SettingsTab::Templates;
+        self.selected_template_index = idx;
+        self.active_input = None;
+        self.sync_selected_template_into_buffers(cx);
+        cx.notify();
+    }
+
+    fn set_banner(&mut self, ok: bool, msg: impl Into<String>) {
+        self.banner_message = Some((ok, msg.into()));
+    }
+
+    fn sync_selected_template_into_buffers(&mut self, cx: &mut Context<Self>) {
+        let tpl = {
+            let a = self.app.read(cx);
+            if a.templates.is_empty() {
+                None
+            } else {
+                let idx = self.selected_template_index.min(a.templates.len() - 1);
+                self.selected_template_index = idx;
+                Some(a.templates[idx].clone())
+            }
+        };
+        if let Some(t) = tpl {
+            self.tpl_buf.load_from(&t);
+        }
+    }
+
+    fn commit_template_buffers(&mut self, cx: &mut Context<Self>) {
+        let idx = self.selected_template_index;
+        let bufs = self.tpl_buf.clone();
+        self.app.update(cx, |app, cx| {
+            if let Some(tpl) = app.templates.get_mut(idx) {
+                bufs.write_into(tpl);
+                save_templates(&app.templates);
+                cx.notify();
+            }
+        });
+    }
+
+    fn geocode_template_location(&mut self, query: Option<String>, cx: &mut Context<Self>) {
+        let tpl_idx = self.selected_template_index;
+        if let Some(q) = query {
+            let trimmed = q.trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            if let Some((lat, lon)) = crate::geo::parse_lat_lon_pair(&trimmed) {
+                self.tpl_buf.gps_lat.set_value(format!("{lat:.6}"));
+                self.tpl_buf.gps_lon.set_value(format!("{lon:.6}"));
+                self.commit_template_buffers(cx);
+                self.geocode_template_location(None, cx);
+                return;
+            }
+            self.set_banner(true, format!("Searching \"{trimmed}\"…"));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { crate::geo::forward_geocode(&trimmed) })
+                    .await;
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(Some(geo)) => {
+                            if win.selected_template_index == tpl_idx {
+                                win.tpl_buf.gps_lat.set_value(format!("{:.6}", geo.lat));
+                                win.tpl_buf.gps_lon.set_value(format!("{:.6}", geo.lon));
+                                if !geo.sublocation.is_empty() {
+                                    win.tpl_buf.loc_created_subloc.set_value(&geo.sublocation);
+                                }
+                                if !geo.city.is_empty() {
+                                    win.tpl_buf.loc_created_city.set_value(&geo.city);
+                                }
+                                if !geo.state.is_empty() {
+                                    win.tpl_buf.loc_created_state.set_value(&geo.state);
+                                }
+                                if !geo.country.is_empty() {
+                                    win.tpl_buf.loc_created_country.set_value(&geo.country);
+                                }
+                                if !geo.country_code.is_empty() {
+                                    win.tpl_buf.loc_created_code.set_value(&geo.country_code);
+                                }
+                                win.commit_template_buffers(cx);
+                            }
+                            win.set_banner(true, format!("Geocoded: {}", geo.short_label()));
+                        }
+                        Ok(None) => {
+                            win.set_banner(false, "No geocoding results found");
+                        }
+                        Err(err) => {
+                            win.set_banner(false, format!("Geocode failed: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            let lat = self.tpl_buf.gps_lat.value.trim().parse::<f64>().ok();
+            let lon = self.tpl_buf.gps_lon.value.trim().parse::<f64>().ok();
+            let (Some(lat), Some(lon)) = (lat, lon) else {
+                self.set_banner(false, "Enter valid GPS Latitude and Longitude first");
+                cx.notify();
+                return;
+            };
+            self.set_banner(true, format!("Reverse geocoding {lat:.4}, {lon:.4}…"));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { crate::geo::reverse_geocode(lat, lon) })
+                    .await;
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(geo) => {
+                            if win.selected_template_index == tpl_idx {
+                                if !geo.sublocation.is_empty() {
+                                    win.tpl_buf.loc_created_subloc.set_value(&geo.sublocation);
+                                }
+                                if !geo.city.is_empty() {
+                                    win.tpl_buf.loc_created_city.set_value(&geo.city);
+                                }
+                                if !geo.state.is_empty() {
+                                    win.tpl_buf.loc_created_state.set_value(&geo.state);
+                                }
+                                if !geo.country.is_empty() {
+                                    win.tpl_buf.loc_created_country.set_value(&geo.country);
+                                }
+                                if !geo.country_code.is_empty() {
+                                    win.tpl_buf.loc_created_code.set_value(&geo.country_code);
+                                }
+                                win.commit_template_buffers(cx);
+                            }
+                            win.set_banner(true, format!("Reverse geocoded: {}", geo.short_label()));
+                        }
+                        Err(err) => {
+                            win.set_banner(false, format!("Reverse geocode failed: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn commit_metadata_defaults(&mut self, cx: &mut Context<Self>) {
+        let creator = self.default_creator_buf.value.clone();
+        let copyright = self.default_copyright_buf.value.clone();
+        let credit = self.default_credit_buf.value.clone();
+        let source = self.default_source_buf.value.clone();
+        let rights = self.default_rights_buf.value.clone();
+        let writer = self.default_caption_writer_buf.value.clone();
+        self.app.update(cx, |app, cx| {
+            app.default_creator = creator;
+            app.default_copyright = copyright;
+            app.default_credit = credit;
+            app.default_source = source;
+            app.default_rights_usage_terms = rights;
+            app.default_caption_writer = writer;
+            app.save_workspace_settings();
+            cx.notify();
+        });
+    }
+
+    fn refresh_import_preview(&mut self, cx: &Context<Self>) {
+        if let Some(ref batch) = self.import_batch {
+            let names: Vec<String> = self
+                .app
+                .read(cx)
+                .photos
+                .iter()
+                .map(|p| p.file_name.clone())
+                .collect();
+            self.import_preview = build_import_preview(batch, &names);
+        }
+        if let Some(ref catalog) = self.lr_catalog {
+            let cur_dir = self.app.read(cx).current_dir_snapshot();
+            self.lr_preview = Some(build_lightroom_preview(catalog, cur_dir.as_deref()));
+        }
+    }
+
+    fn buffer_mut(&mut self, id: SettingsInputId) -> Option<&mut TextFieldBuffer> {
+        match id {
+            SettingsInputId::DefaultCreator => Some(&mut self.default_creator_buf),
+            SettingsInputId::DefaultCopyright => Some(&mut self.default_copyright_buf),
+            SettingsInputId::DefaultCredit => Some(&mut self.default_credit_buf),
+            SettingsInputId::DefaultSource => Some(&mut self.default_source_buf),
+            SettingsInputId::DefaultRights => Some(&mut self.default_rights_buf),
+            SettingsInputId::DefaultCaptionWriter => Some(&mut self.default_caption_writer_buf),
+            SettingsInputId::NewVarKey => Some(&mut self.new_var_key_buf),
+            SettingsInputId::NewVarValue => Some(&mut self.new_var_val_buf),
+            SettingsInputId::TplSearch => Some(&mut self.tpl_search_buf),
+            SettingsInputId::TplName => Some(&mut self.tpl_buf.name),
+            SettingsInputId::TplHeadline => Some(&mut self.tpl_buf.headline),
+            SettingsInputId::TplDescription => Some(&mut self.tpl_buf.description),
+            SettingsInputId::TplEvent => Some(&mut self.tpl_buf.event),
+            SettingsInputId::TplInstructions => Some(&mut self.tpl_buf.instructions),
+            SettingsInputId::TplJobId => Some(&mut self.tpl_buf.job_id),
+            SettingsInputId::TplAddKeyword => Some(&mut self.tpl_buf.add_keyword),
+            SettingsInputId::TplAddPerson => Some(&mut self.tpl_buf.add_person),
+            SettingsInputId::TplCreators => Some(&mut self.tpl_buf.creators),
+            SettingsInputId::TplCopyright => Some(&mut self.tpl_buf.copyright),
+            SettingsInputId::TplRights => Some(&mut self.tpl_buf.rights_usage_terms),
+            SettingsInputId::TplCredit => Some(&mut self.tpl_buf.credit),
+            SettingsInputId::TplSource => Some(&mut self.tpl_buf.source),
+            SettingsInputId::TplCaptionWriter => Some(&mut self.tpl_buf.caption_writer),
+            SettingsInputId::TplCreatorJobTitle => Some(&mut self.tpl_buf.creator_job_title),
+            SettingsInputId::TplLocCreatedSubloc => Some(&mut self.tpl_buf.loc_created_subloc),
+            SettingsInputId::TplLocCreatedCity => Some(&mut self.tpl_buf.loc_created_city),
+            SettingsInputId::TplLocCreatedState => Some(&mut self.tpl_buf.loc_created_state),
+            SettingsInputId::TplLocCreatedCountry => Some(&mut self.tpl_buf.loc_created_country),
+            SettingsInputId::TplLocCreatedCode => Some(&mut self.tpl_buf.loc_created_code),
+            SettingsInputId::TplLocShownSubloc => Some(&mut self.tpl_buf.loc_shown_subloc),
+            SettingsInputId::TplLocShownCity => Some(&mut self.tpl_buf.loc_shown_city),
+            SettingsInputId::TplLocShownState => Some(&mut self.tpl_buf.loc_shown_state),
+            SettingsInputId::TplLocShownCountry => Some(&mut self.tpl_buf.loc_shown_country),
+            SettingsInputId::TplLocShownCode => Some(&mut self.tpl_buf.loc_shown_code),
+            SettingsInputId::TplGpsLat => Some(&mut self.tpl_buf.gps_lat),
+            SettingsInputId::TplGpsLon => Some(&mut self.tpl_buf.gps_lon),
+            SettingsInputId::TplGeoSearch => Some(&mut self.tpl_buf.geo_search),
+            SettingsInputId::KwNewListName => Some(&mut self.kw_new_list_buf),
+            SettingsInputId::KwNewCategory => Some(&mut self.kw_new_cat_buf),
+            SettingsInputId::KwNewTag => Some(&mut self.kw_new_tag_buf),
+            SettingsInputId::KwSearch => Some(&mut self.kw_search_buf),
+            SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
+            SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
+            SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
+        }
+    }
+
+    fn is_template_field(id: SettingsInputId) -> bool {
+        matches!(
+            id,
+            SettingsInputId::TplName
+                | SettingsInputId::TplHeadline
+                | SettingsInputId::TplDescription
+                | SettingsInputId::TplEvent
+                | SettingsInputId::TplInstructions
+                | SettingsInputId::TplJobId
+                | SettingsInputId::TplCreators
+                | SettingsInputId::TplCopyright
+                | SettingsInputId::TplRights
+                | SettingsInputId::TplCredit
+                | SettingsInputId::TplSource
+                | SettingsInputId::TplCaptionWriter
+                | SettingsInputId::TplCreatorJobTitle
+                | SettingsInputId::TplLocCreatedSubloc
+                | SettingsInputId::TplLocCreatedCity
+                | SettingsInputId::TplLocCreatedState
+                | SettingsInputId::TplLocCreatedCountry
+                | SettingsInputId::TplLocCreatedCode
+                | SettingsInputId::TplLocShownSubloc
+                | SettingsInputId::TplLocShownCity
+                | SettingsInputId::TplLocShownState
+                | SettingsInputId::TplLocShownCountry
+                | SettingsInputId::TplLocShownCode
+                | SettingsInputId::TplGpsLat
+                | SettingsInputId::TplGpsLon
+        )
+    }
+
+    fn is_default_meta_field(id: SettingsInputId) -> bool {
+        matches!(
+            id,
+            SettingsInputId::DefaultCreator
+                | SettingsInputId::DefaultCopyright
+                | SettingsInputId::DefaultCredit
+                | SettingsInputId::DefaultSource
+                | SettingsInputId::DefaultRights
+                | SettingsInputId::DefaultCaptionWriter
+        )
+    }
+
+    fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
+        let key = event.keystroke.key.as_str();
+
+        // Live keystroke recording mode for custom command rebinding
+        if let Some(cmd_id) = self.kb_recording_cmd.clone() {
+            if key == "escape" {
+                self.kb_recording_cmd = None;
+                self.set_banner(true, "Cancelled shortcut recording");
+                cx.notify();
+                return;
+            }
+            // Ignore bare modifier keys while user prepares chord
+            if matches!(
+                key,
+                "shift" | "control" | "alt" | "platform" | "super" | "meta" | "capslock"
+            ) {
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            let primary_mod = event.keystroke.modifiers.platform;
+            #[cfg(not(target_os = "macos"))]
+            let primary_mod = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+            #[cfg(target_os = "macos")]
+            let ctrl_mod = event.keystroke.modifiers.control;
+            #[cfg(not(target_os = "macos"))]
+            let ctrl_mod = false;
+
+            let chord = KeyChord::new(
+                key,
+                primary_mod,
+                ctrl_mod,
+                event.keystroke.modifiers.shift,
+                event.keystroke.modifiers.alt,
+            );
+            let mut prof = self.app.read(cx).shortcut_profile.clone();
+            match prof.set_command_binding(&cmd_id, chord.clone()) {
+                Ok(()) => {
+                    save_shortcut_profile(&prof);
+                    self.app.update(cx, |a, cx| {
+                        a.shortcut_profile = prof;
+                        cx.notify();
+                    });
+                    self.kb_selected_key = Some(chord.key.clone());
+                    self.kb_mods = ShortcutModifiers {
+                        primary: chord.primary,
+                        control: chord.control,
+                        shift: chord.shift,
+                        alt: chord.alt,
+                    };
+                    self.set_banner(
+                        true,
+                        format!("Bound '{cmd_id}' to {}", chord.display_label()),
+                    );
+                }
+                Err(msg) => {
+                    self.set_banner(false, msg);
+                }
+            }
+            self.kb_recording_cmd = None;
+            cx.notify();
+            return;
+        }
+
+        // Cmd/Ctrl+W closes Settings window cleanly
+        if cmd && key.eq_ignore_ascii_case("w") {
+            window.remove_window();
+            return;
+        }
+
+        if let Some(field) = self.active_input {
+            let clip = cx.read_from_clipboard().and_then(|c| c.text());
+            let mut pending_clip = None;
+            let action = if let Some(buf) = self.buffer_mut(field) {
+                buf.handle_key(event, clip, |item| pending_clip = Some(item))
+            } else {
+                TextKeyAction::Ignored
+            };
+            if let Some(item) = pending_clip {
+                cx.write_to_clipboard(item);
+            }
+            match action {
+                TextKeyAction::Changed => {
+                    if Self::is_template_field(field) {
+                        self.commit_template_buffers(cx);
+                    } else if Self::is_default_meta_field(field) {
+                        self.commit_metadata_defaults(cx);
+                    }
+                    cx.notify();
+                }
+                TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
+                    self.handle_submit(field, cx);
+                    cx.notify();
+                }
+                TextKeyAction::Cancel => {
+                    self.active_input = None;
+                    cx.notify();
+                }
+                TextKeyAction::Tab(_) => {
+                    self.active_input = None;
+                    cx.notify();
+                }
+                TextKeyAction::Ignored => {}
+            }
+            return;
+        }
+
+        if key == "escape" {
+            window.remove_window();
+        }
+    }
+
+    fn handle_submit(&mut self, field: SettingsInputId, cx: &mut Context<Self>) {
+        match field {
+            SettingsInputId::NewVarKey | SettingsInputId::NewVarValue => {
+                let k = self.new_var_key_buf.value.trim().to_string();
+                let v = self.new_var_val_buf.value.trim().to_string();
+                if !k.is_empty() && !v.is_empty() {
+                    self.app.update(cx, |app, cx| {
+                        app.custom_vars.insert(k.clone(), v.clone());
+                        save_custom_variables(&app.custom_vars);
+                        cx.notify();
+                    });
+                    self.new_var_key_buf.clear();
+                    self.new_var_val_buf.clear();
+                    self.set_banner(true, format!("Saved custom variable {{{k}}} = {v}"));
+                }
+            }
+            SettingsInputId::TplGeoSearch => {
+                let q = self.tpl_buf.geo_search.value.clone();
+                self.geocode_template_location(Some(q), cx);
+            }
+            SettingsInputId::TplAddKeyword => {
+                let tag = self.tpl_buf.add_keyword.value.trim().to_string();
+                if !tag.is_empty() {
+                    let idx = self.selected_template_index;
+                    self.app.update(cx, |app, cx| {
+                        if let Some(tpl) = app.templates.get_mut(idx) {
+                            for part in tag.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if !tpl
+                                    .keywords
+                                    .iter()
+                                    .any(|k| k.eq_ignore_ascii_case(part))
+                                {
+                                    tpl.keywords.push(part.to_string());
+                                }
+                            }
+                            save_templates(&app.templates);
+                            cx.notify();
+                        }
+                    });
+                    self.tpl_buf.add_keyword.clear();
+                }
+            }
+            SettingsInputId::TplAddPerson => {
+                let person = self.tpl_buf.add_person.value.trim().to_string();
+                if !person.is_empty() {
+                    let idx = self.selected_template_index;
+                    self.app.update(cx, |app, cx| {
+                        if let Some(tpl) = app.templates.get_mut(idx) {
+                            for part in person.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if !tpl
+                                    .person_shown
+                                    .iter()
+                                    .any(|p| p.eq_ignore_ascii_case(part))
+                                {
+                                    tpl.person_shown.push(part.to_string());
+                                }
+                            }
+                            save_templates(&app.templates);
+                            cx.notify();
+                        }
+                    });
+                    self.tpl_buf.add_person.clear();
+                }
+            }
+            SettingsInputId::KwNewListName => {
+                let name = self.kw_new_list_buf.value.trim().to_string();
+                if !name.is_empty() {
+                    let slug: String = name
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() {
+                                c.to_ascii_lowercase()
+                            } else {
+                                '-'
+                            }
+                        })
+                        .collect();
+                    let new_idx = self.app.update(cx, |app, cx| {
+                        app.structured_keyword_lists.push(StructuredKeywordList {
+                            id: format!("custom-{}", slug.trim_matches('-')),
+                            name: name.clone(),
+                            enabled: true,
+                            source_format: "custom".to_string(),
+                            nodes: Vec::new(),
+                        });
+                        save_structured_keyword_lists(&app.structured_keyword_lists);
+                        cx.notify();
+                        app.structured_keyword_lists.len().saturating_sub(1)
+                    });
+                    self.selected_kw_list_index = new_idx;
+                    self.kw_new_list_buf.clear();
+                    self.set_banner(true, format!("Created structured keyword list '{name}'"));
+                }
+            }
+            SettingsInputId::KwNewCategory | SettingsInputId::KwNewTag => {
+                let cat_name = self.kw_new_cat_buf.value.trim().to_string();
+                let tag_name = self.kw_new_tag_buf.value.trim().to_string();
+                let list_idx = self.selected_kw_list_index;
+                if !cat_name.is_empty() || !tag_name.is_empty() {
+                    self.app.update(cx, |app, cx| {
+                        if let Some(list) = app.structured_keyword_lists.get_mut(list_idx) {
+                            if !cat_name.is_empty() {
+                                if let Some(cat_node) = list
+                                    .nodes
+                                    .iter_mut()
+                                    .find(|n| n.name.eq_ignore_ascii_case(&cat_name))
+                                {
+                                    if !tag_name.is_empty()
+                                        && !cat_node
+                                            .children
+                                            .iter()
+                                            .any(|c| c.name.eq_ignore_ascii_case(&tag_name))
+                                    {
+                                        cat_node.children.push(StructuredKeywordNode {
+                                            name: tag_name.clone(),
+                                            ..Default::default()
+                                        });
+                                    }
+                                } else {
+                                    let mut node = StructuredKeywordNode {
+                                        name: cat_name.clone(),
+                                        non_exportable: false,
+                                        synonyms: Vec::new(),
+                                        children: Vec::new(),
+                                    };
+                                    if !tag_name.is_empty() {
+                                        node.children.push(StructuredKeywordNode {
+                                            name: tag_name.clone(),
+                                            ..Default::default()
+                                        });
+                                    }
+                                    list.nodes.push(node);
+                                }
+                            } else if !tag_name.is_empty() {
+                                list.nodes.push(StructuredKeywordNode {
+                                    name: tag_name.clone(),
+                                    ..Default::default()
+                                });
+                            }
+                            save_structured_keyword_lists(&app.structured_keyword_lists);
+                            cx.notify();
+                        }
+                    });
+                    self.kw_new_tag_buf.clear();
+                    self.set_banner(true, "Added structured keyword entry");
+                }
+            }
+            SettingsInputId::RenameKnownPerson(pid) => {
+                let new_name = self.known_rename_buf.value.trim().to_string();
+                if !new_name.is_empty() {
+                    self.app.update(cx, |app, cx| {
+                        if app.known_people.rename_person(pid, &new_name) {
+                            app.known_people.save();
+                            cx.notify();
+                        }
+                    });
+                    self.set_banner(true, format!("Renamed Known Person to '{new_name}'"));
+                }
+                self.active_input = None;
+            }
+            _ => {
+                if Self::is_template_field(field) {
+                    self.commit_template_buffers(cx);
+                } else if Self::is_default_meta_field(field) {
+                    self.commit_metadata_defaults(cx);
+                }
+                self.active_input = None;
+            }
+        }
+    }
+
+    fn insert_var_into_template(&mut self, token: &str, cx: &mut Context<Self>) {
+        let target = match self.active_input {
+            Some(id) if Self::is_template_field(id) => id,
+            _ => self.last_tpl_var_target,
+        };
+        if let Some(buf) = self.buffer_mut(target) {
+            buf.insert_str(token);
+        }
+        self.active_input = Some(target);
+        self.commit_template_buffers(cx);
+        cx.notify();
+    }
+
+    // -----------------------------------------------------------------------
+    // File Dialog Actions (Structured Keywords, Structured Metadata, Backups)
+    // -----------------------------------------------------------------------
+
+    fn pick_structured_keyword_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Import Photo Mechanic / Lightroom Structured Keywords (.txt or .json)".into()),
+        });
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                let mut imported_lists = Vec::new();
+                let mut last_err = None;
+                for p in paths {
+                    match import_structured_keyword_file(&p) {
+                        Ok(lists) => imported_lists.extend(lists),
+                        Err(e) => last_err = Some(format!("{}: {e}", path_file_name(&p))),
+                    }
+                }
+                if !imported_lists.is_empty() {
+                    let count = imported_lists.len();
+                    let nodes: usize = imported_lists.iter().map(|l| l.count_nodes()).sum();
+                    let new_idx = app_handle.update(cx, |app, cx| {
+                        for list in imported_lists {
+                            if let Some(existing) = app
+                                .structured_keyword_lists
+                                .iter_mut()
+                                .find(|l| l.name.eq_ignore_ascii_case(&list.name))
+                            {
+                                *existing = list;
+                            } else {
+                                app.structured_keyword_lists.push(list);
+                            }
+                        }
+                        save_structured_keyword_lists(&app.structured_keyword_lists);
+                        app.status_message = format!(
+                            "Imported {count} structured keyword list(s) ({nodes} nodes)"
+                        );
+                        cx.notify();
+                        app.structured_keyword_lists.len().saturating_sub(1)
+                    });
+                    let _ = this.update(cx, |win, cx| {
+                        win.selected_kw_list_index = new_idx;
+                        win.set_banner(
+                            true,
+                            format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
+                        );
+                        cx.notify();
+                    });
+                } else if let Some(err) = last_err {
+                    let _ = this.update(cx, |win, cx| {
+                        win.set_banner(false, format!("Keyword import failed: {err}"));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn export_selected_keyword_list(&mut self, cx: &mut Context<Self>) {
+        let list_opt = self
+            .app
+            .read(cx)
+            .structured_keyword_lists
+            .get(self.selected_kw_list_index)
+            .cloned();
+        let Some(list) = list_opt else { return };
+        let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let suggested = format!("{}.txt", list.name.replace(' ', "_"));
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                let text = export_structured_keywords_text(&list);
+                let res = std::fs::write(&path, text);
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(()) => win.set_banner(
+                            true,
+                            format!("Exported '{}' to {}", list.name, path_file_name(&path)),
+                        ),
+                        Err(e) => win.set_banner(false, format!("Export failed: {e}")),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pick_lightroom_catalog_file(&mut self, cx: &mut Context<Self>) {
+        if self.lr_busy {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Lightroom Classic Catalog (.lrcat)".into()),
+        });
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let cur_dir = app_handle.read_with(cx, |app, _| app.current_dir_snapshot());
+                let _ = this.update(cx, |win, cx| {
+                    win.lr_busy = true;
+                    win.lr_last_report = None;
+                    win.lr_status_detail = format!("Reading {}…", path_file_name(&path));
+                    cx.notify();
+                });
+
+                let read_res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let catalog = read_lightroom_catalog(&path)?;
+                        let preview = build_lightroom_preview(&catalog, cur_dir.as_deref());
+                        Ok::<(LightroomCatalog, LightroomPreviewStats), anyhow::Error>((
+                            catalog, preview,
+                        ))
+                    })
+                    .await;
+
+                let _ = this.update(cx, |win, cx| {
+                    win.lr_busy = false;
+                    win.lr_status_detail.clear();
+                    match read_res {
+                        Ok((catalog, preview)) => {
+                            let msg = format!(
+                                "Loaded {} — {} photo(s) on disk ({} missing), {} keyword terms",
+                                preview.catalog_name,
+                                preview.matched_on_disk,
+                                preview.missing_on_disk,
+                                preview.keyword_tree_nodes
+                            );
+                            win.lr_catalog = Some(catalog);
+                            win.lr_preview = Some(preview);
+                            win.set_banner(true, msg);
+                        }
+                        Err(err) => {
+                            win.set_banner(false, format!("Could not read Lightroom catalog: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_lightroom_catalog_import(&mut self, cx: &mut Context<Self>) {
+        if self.lr_busy {
+            return;
+        }
+        let Some(catalog) = self.lr_catalog.clone() else {
+            return;
+        };
+        let opts = self.lr_options.clone();
+        let cur_dir = self.app.read(cx).current_dir_snapshot();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.lr_cancel = Arc::clone(&cancel);
+        self.lr_busy = true;
+        self.lr_last_report = None;
+        self.lr_status_detail = format!("Importing {}…", catalog.catalog_name);
+        cx.notify();
+
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            let cat_bg = catalog.clone();
+            let opts_bg = opts.clone();
+            let dir_bg = cur_dir.clone();
+            let mut report = cx
+                .background_executor()
+                .spawn(async move {
+                    apply_lightroom_catalog(&cat_bg, &opts_bg, dir_bg.as_deref(), &cancel)
+                })
+                .await;
+
+            let _ = app_handle.update(cx, |app, cx| {
+                app.finalize_lightroom_import(&catalog, &opts, &mut report, cx);
+            });
+
+            let _ = this.update(cx, |win, cx| {
+                win.lr_busy = false;
+                win.lr_status_detail.clear();
+                let banner = if report.cancelled {
+                    format!(
+                        "Lightroom import cancelled — {} photo(s) updated before stop",
+                        report.photos_updated
+                    )
+                } else {
+                    format!(
+                        "Lightroom import complete: {} updated, {} unchanged, {} keyword terms, {} favorite(s) added",
+                        report.photos_updated,
+                        report.photos_skipped_unchanged,
+                        report.keyword_nodes_imported,
+                        report.favorites_added
+                    )
+                };
+                win.set_banner(report.photos_failed == 0 && !report.cancelled, banner);
+                win.lr_last_report = Some(report);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_lightroom_import(&mut self, cx: &mut Context<Self>) {
+        self.lr_cancel.store(true, Ordering::Relaxed);
+        self.lr_status_detail = "Cancelling Lightroom import…".to_string();
+        cx.notify();
+    }
+
+    fn pick_structured_metadata_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Structured Metadata File (CSV, TSV, or JSON)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let parsed = parse_structured_metadata_file(&path);
+                let _ = this.update(cx, |win, cx| {
+                    match parsed {
+                        Ok(batch) => {
+                            let rows = batch.rows.len();
+                            let fmt = batch.format_label.clone();
+                            win.import_batch = Some(batch);
+                            win.refresh_import_preview(cx);
+                            let matched = win.import_preview.matched.len();
+                            win.set_banner(
+                                true,
+                                format!("Loaded {rows} rows ({fmt}) — {matched} photo(s) matched in current folder"),
+                            );
+                        }
+                        Err(e) => {
+                            win.set_banner(false, format!("Could not parse metadata file: {e}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_structured_metadata_import(&mut self, cx: &mut Context<Self>) {
+        let Some(batch) = self.import_batch.clone() else {
+            return;
+        };
+        let preview = self.import_preview.clone();
+        let mode = self.import_merge_mode;
+        if preview.matched.is_empty() {
+            self.set_banner(false, "No matching photos in the currently open folder.");
+            cx.notify();
+            return;
+        }
+        let updated = self.app.update(cx, |app, cx| {
+            app.apply_structured_metadata_batch(&batch, &preview, mode, cx)
+        });
+        self.set_banner(
+            true,
+            format!("Imported structured metadata and saved IPTC/XMP for {updated} photo(s)"),
+        );
+        cx.notify();
+    }
+
+    fn pick_pm_code_replacements_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import Photo Mechanic Code Replacement File (.txt)".into()),
+        });
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let res = std::fs::read_to_string(&path).map(|t| parse_pm_code_replacements(&t));
+                match res {
+                    Ok(map) if !map.is_empty() => {
+                        let count = map.len();
+                        let _ = app_handle.update(cx, |app, cx| {
+                            for (k, v) in map {
+                                app.custom_vars.insert(k, v);
+                            }
+                            save_custom_variables(&app.custom_vars);
+                            app.status_message =
+                                format!("Imported {count} Photo Mechanic code replacement(s)");
+                            cx.notify();
+                        });
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(
+                                true,
+                                format!("Imported {count} code replacement(s) into Custom Variables"),
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Ok(_) => {
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(
+                                false,
+                                "No tab-separated code\\tvalue entries found in file",
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(false, format!("Failed to read file: {e}"));
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn export_full_backup(&mut self, cx: &mut Context<Self>) {
+        let bundle = self.app.read(cx).build_app_backup_bundle();
+        let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&dir, Some("aagedal-photo-agent.apabackup.json"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                let res = export_app_backup(&path, &bundle);
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(()) => win.set_banner(
+                            true,
+                            format!("Exported complete library backup to {}", path_file_name(&path)),
+                        ),
+                        Err(e) => win.set_banner(false, format!("Backup export failed: {e}")),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn import_full_backup(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Restore Complete Library Backup (.apabackup.json)".into()),
+        });
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                match import_app_backup(&path) {
+                    Ok(bundle) => {
+                        let tpl_n = bundle.templates.len();
+                        let kw_n = bundle.structured_keyword_lists.len();
+                        let people_n = bundle.known_people.people.len();
+                        let _ = app_handle.update(cx, |app, cx| {
+                            app.restore_app_backup_bundle(bundle, cx);
+                        });
+                        let _ = this.update(cx, |win, cx| {
+                            win.sync_selected_template_into_buffers(cx);
+                            win.set_banner(
+                                true,
+                                format!("Restored backup: {tpl_n} templates, {kw_n} keyword lists, {people_n} known people"),
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(false, format!("Backup restore failed: {e}"));
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    // -----------------------------------------------------------------------
+    // Shared SwiftUI-Style Form Primitives
+    // -----------------------------------------------------------------------
+
+    fn render_input(
+        &self,
+        id: SettingsInputId,
+        buf: &TextFieldBuffer,
+        placeholder: &'static str,
+        multiline: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.active_input == Some(id);
+        let empty = buf.value.is_empty();
+        div()
+            .id(ElementId::Name(SharedString::from(format!("set-in-{id:?}"))))
+            .w_full()
+            .min_h(if multiline { px(68.0) } else { px(28.0) })
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(BG_INPUT))
+            .border_1()
+            .border_color(if focused {
+                rgb(ACCENT_BLUE)
+            } else {
+                rgb(BORDER_HAIRLINE)
+            })
+            .hover(|s| {
+                s.border_color(if focused {
+                    rgb(ACCENT_BLUE)
+                } else {
+                    rgb(BORDER_STRONG)
+                })
+            })
+            .cursor_text()
+            .text_xs()
+            .text_color(if empty && !focused {
+                rgb(TEXT_MUTED)
+            } else {
+                rgb(TEXT_PRIMARY)
+            })
+            .overflow_hidden()
+            .when(!multiline, |d| d.flex().items_center().whitespace_nowrap())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |win, _, _, cx| {
+                    win.active_input = Some(id);
+                    if Self::is_template_field(id) {
+                        win.last_tpl_var_target = id;
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(if empty && !focused {
+                placeholder.to_string()
+            } else {
+                buf.display_with_caret(focused)
+            })
+    }
+
+    fn render_toggle_row(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        subtitle: &'static str,
+        checked: bool,
+        on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(subtitle),
+                    ),
+            )
+            // macOS-style sliding toggle pill
+            .child(
+                div()
+                    .id(id)
+                    .w(px(36.0))
+                    .h(px(20.0))
+                    .rounded_full()
+                    .p(px(2.0))
+                    .flex()
+                    .items_center()
+                    .when(checked, |d| d.justify_end())
+                    .when(!checked, |d| d.justify_start())
+                    .bg(if checked {
+                        rgb(ACCENT_BLUE)
+                    } else {
+                        rgb(0x3a3a44)
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |win, _, _, cx| {
+                        on_toggle(win, cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .size(px(16.0))
+                            .rounded_full()
+                            .bg(rgb(0xffffff)),
+                    ),
+            )
+    }
+
+    fn render_group_card(&self, title: &'static str) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .px_1()
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(title),
+            )
+    }
+
+    fn card_body() -> gpui::Div {
+        div()
+            .w_full()
+            .px_3p5()
+            .py_2()
+            .rounded_lg()
+            .bg(rgb(BG_GROUP))
+            .border_1()
+            .border_color(rgb(BORDER_HAIRLINE))
+            .flex()
+            .flex_col()
+    }
+
+    fn hairline() -> gpui::Div {
+        div().w_full().h(px(1.0)).bg(rgb(BORDER_HAIRLINE))
+    }
+
+    // -----------------------------------------------------------------------
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        let top_inset = 36.0_f32;
+        #[cfg(not(target_os = "macos"))]
+        let top_inset = 14.0_f32;
+
+        let start_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut App| {
+            if ev.click_count >= 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+        };
+
+        div()
+            .id("settings-window-root")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .bg(rgb(BG_WINDOW))
+            .text_color(rgb(TEXT_PRIMARY))
+            .flex()
+            .overflow_hidden()
+            .on_key_down(cx.listener(Self::handle_key_down))
+            // Left macOS NavigationSplitView Sidebar
+            .child(
+                div()
+                    .w(px(210.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_r_1()
+                    .border_color(rgb(BORDER_HAIRLINE))
+                    .flex()
+                    .flex_col()
+                    // Draggable traffic-light top zone
+                    .child(
+                        div()
+                            .h(px(top_inset))
+                            .w_full()
+                            .flex_shrink_0()
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, start_drag),
+                    )
+                    .child(
+                        div()
+                            .px_3p5()
+                            .pb_2()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("SETTINGS"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .px_2p5()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .children(SettingsTab::ALL.into_iter().map(|tab| {
+                                let active = self.active_tab == tab;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "set-tab-{tab:?}"
+                                    ))))
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BG_SIDEBAR)
+                                    })
+                                    .hover(|s| {
+                                        s.bg(if active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(0x27272e)
+                                        })
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.select_tab(tab, cx);
+                                    }))
+                                    .child(icons::icon(
+                                        tab.icon(),
+                                        15.0,
+                                        if active { 0xffffff } else { TEXT_SECONDARY },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if active {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
+                                            })
+                                            .text_color(if active {
+                                                rgb(0xffffff)
+                                            } else {
+                                                rgb(TEXT_PRIMARY)
+                                            })
+                                            .child(tab.label()),
+                                    )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px_3p5()
+                            .py_2p5()
+                            .border_t_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Aagedal Photo Agent · Rust"),
+                    ),
+            )
+            // Right Detail Area
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    // Draggable Detail Header
+                    .child(
+                        div()
+                            .h(px(58.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .px_6()
+                            .border_b_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .bg(rgb(0x1b1b1f))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, start_drag)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(self.active_tab.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(self.active_tab.subtitle()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-close-settings-win")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_HAIRLINE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|_, _, window, _| {
+                                        window.remove_window();
+                                    }))
+                                    .child("Done"),
+                            ),
+                    )
+                    // Optional feedback toast banner
+                    .when_some(self.banner_message.clone(), |col, (ok, msg)| {
+                        col.child(
+                            div()
+                                .mx_6()
+                                .mt_3()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(if ok { rgb(0x183024) } else { rgb(0x3a1c22) })
+                                .border_1()
+                                .border_color(if ok { rgb(ACCENT_GREEN) } else { rgb(ACCENT_RED) })
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(if ok { rgb(0x86efac) } else { rgb(0xfca5a5) })
+                                        .child(msg),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-dismiss-set-banner")
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|win, _, _, cx| {
+                                            win.banner_message = None;
+                                            cx.notify();
+                                        }))
+                                        .child("✕"),
+                                ),
+                        )
+                    })
+                    // Scrollable Content Pane
+                    .child(
+                        div()
+                            .id("settings-scroll-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_6()
+                            .py_5()
+                            .child(match self.active_tab {
+                                SettingsTab::General => {
+                                    self.render_general_tab(cx).into_any_element()
+                                }
+                                SettingsTab::Metadata => {
+                                    self.render_metadata_tab(cx).into_any_element()
+                                }
+                                SettingsTab::Templates => {
+                                    self.render_templates_tab(cx).into_any_element()
+                                }
+                                SettingsTab::Keywords => {
+                                    self.render_keywords_tab(cx).into_any_element()
+                                }
+                                SettingsTab::Faces => self.render_faces_tab(cx).into_any_element(),
+                                SettingsTab::StructuredImport => {
+                                    self.render_structured_import_tab(cx).into_any_element()
+                                }
+                                SettingsTab::Shortcuts => {
+                                    self.render_shortcuts_tab(cx).into_any_element()
+                                }
+                            }),
+                    ),
+            )
+    }
+}

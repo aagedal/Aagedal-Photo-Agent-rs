@@ -1,0 +1,1089 @@
+use super::*;
+
+impl PhotoApp {
+    // -------------------------------------------------------------------------
+    // Editor pipeline (RAW linear development, sliders, XMP save, export)
+    // -------------------------------------------------------------------------
+
+    pub(super) fn open_in_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.photos.get(index).cloned() else {
+            return;
+        };
+        if is_view_only_path(&entry.path) {
+            self.status_message = format!(
+                "{} is view-only (PSD/PSB) — open in Loupe (Space) to inspect",
+                entry.file_name
+            );
+            cx.notify();
+            return;
+        }
+        self.selected_indices.clear();
+        self.selected_indices.insert(index);
+        self.primary_index = Some(index);
+        self.set_main_view_mode(ViewMode::Edit);
+        self.show_before = false;
+        self.active_input = None;
+        self.selected_layer_id = None;
+        self.brush_painting = false;
+        self.layer_canvas_dragging = false;
+        self.layer_drag_start = None;
+        self.edit_cursor_local = None;
+
+        if self.editing_path.as_ref() == Some(&entry.path) && self.working.is_some() {
+            self.reprocess_preview(window, cx);
+            return;
+        }
+
+        self.editing_path = Some(entry.path.clone());
+        self.working = None;
+        self.working_proxy_960 = None;
+        self.edit_base_cache = None;
+        self.edit_load_gen += 1;
+        let generation = self.edit_load_gen;
+        self.is_developing_raw = entry.is_raw;
+        self.activity_text = format!("Developing {}...", entry.file_name);
+        self.status_message = if entry.is_raw {
+            format!("Opening {} — developing linear RAW...", entry.file_name)
+        } else {
+            format!("Loading {}...", entry.file_name)
+        };
+        cx.notify();
+
+        let decoder = self.decoder.clone();
+        let path = entry.path.clone();
+        let is_raw = entry.is_raw;
+
+        cx.spawn_in(window, async move |this, cx| {
+            if is_raw {
+                let dec_fast = decoder.clone();
+                let p_fast = path.clone();
+                let fast_res = cx
+                    .background_executor()
+                    .spawn(async move { dec_fast.load_fast_preview(&p_fast, 1600) })
+                    .await;
+
+                if let Ok(fast_working) = fast_res {
+                    let keep = this
+                        .update_in(cx, |app, window, cx| {
+                            if app.edit_load_gen != generation {
+                                return false;
+                            }
+                            let proxy_960 = (fast_working.linear.width.max(fast_working.linear.height) > 960)
+                                .then(|| fast_working.linear.downscale_max_edge(960));
+                            app.working = Some(fast_working);
+                            app.working_proxy_960 = proxy_960;
+                            app.edit_base_cache = None;
+                            app.reprocess_preview(window, cx);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        return;
+                    }
+                }
+            }
+
+            let dec_full = decoder.clone();
+            let p_full = path.clone();
+            let full_res = cx
+                .background_executor()
+                .spawn(async move { dec_full.load_linear_working(&p_full, WORKING_MAX_EDGE) })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.edit_load_gen != generation {
+                    return;
+                }
+                app.is_developing_raw = false;
+                app.activity_text = "Idle".to_string();
+                match full_res {
+                    Ok(decoded) => {
+                        if let Some(tech) = app.technical_map.get_mut(&entry.path) {
+                            tech.width = decoded.meta.orig_width;
+                            tech.height = decoded.meta.orig_height;
+                            if tech.camera.is_none() {
+                                tech.camera = decoded.meta.camera.clone();
+                            }
+                            if tech.lens.is_none() {
+                                tech.lens = decoded.meta.lens.clone();
+                            }
+                        }
+                        let is_hdr_source = decoded.meta.is_hdr;
+                        app.status_message = format!(
+                            "Developed {} ({}×{} linear{}) in {:.0} ms",
+                            entry.file_name,
+                            decoded.linear.width,
+                            decoded.linear.height,
+                            if is_hdr_source { " HDR" } else { " proxy" },
+                            decoded.total_ms
+                        );
+                        // Auto-enable HDR editing when opening an HDR image with no prior edits
+                        if is_hdr_source {
+                            let ed = app.edits.entry(entry.path.clone()).or_default();
+                            if !ed.hdr_enabled && ed.is_identity() {
+                                ed.hdr_enabled = true;
+                            }
+                            if app.scope_scale == ScopeScale::Sdr {
+                                app.scope_scale = ScopeScale::HdrStops;
+                            }
+                        }
+                        let proxy_960 = (decoded.linear.width.max(decoded.linear.height) > 960)
+                            .then(|| decoded.linear.downscale_max_edge(960));
+                        app.working = Some(decoded);
+                        app.working_proxy_960 = proxy_960;
+                        app.edit_base_cache = None;
+                        app.reprocess_preview(window, cx);
+                    }
+                    Err(err) => {
+                        app.status_message = format!("Decode error: {err}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn current_edits(&self) -> EditSettings {
+        self.editing_path
+            .as_ref()
+            .and_then(|p| self.edits.get(p).cloned())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn push_edit_undo(&mut self, path: &PathBuf, prev: EditSettings) {
+        let stack = self.edit_undo_stack.entry(path.clone()).or_default();
+        if stack.last() != Some(&prev) {
+            stack.push(prev);
+            if stack.len() > 64 {
+                stack.remove(0);
+            }
+        }
+        self.edit_redo_stack.remove(path);
+    }
+
+    pub(super) fn validate_selected_layer_id(&mut self) {
+        if let Some(lid) = self.selected_layer_id {
+            let exists = self
+                .current_edits()
+                .layers
+                .iter()
+                .any(|l| l.id == lid);
+            if !exists {
+                self.selected_layer_id = None;
+                self.brush_painting = false;
+            }
+        }
+    }
+
+    pub(super) fn undo_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        let Some(prev) = self
+            .edit_undo_stack
+            .get_mut(&path)
+            .and_then(|stack| stack.pop())
+        else {
+            self.status_message = "Nothing to undo in Edit mode".to_string();
+            cx.notify();
+            return;
+        };
+        let cur = self.edits.get(&path).cloned().unwrap_or_default();
+        self.edit_redo_stack
+            .entry(path.clone())
+            .or_default()
+            .push(cur);
+        self.edits.insert(path.clone(), prev);
+        self.validate_selected_layer_id();
+        self.persist_current_edits_to_xmp();
+        self.invalidate_preview_cache(&path, window);
+        self.reprocess_preview(window, cx);
+        self.status_message = "Undid edit adjustment".to_string();
+    }
+
+    pub(super) fn redo_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        let Some(next) = self
+            .edit_redo_stack
+            .get_mut(&path)
+            .and_then(|stack| stack.pop())
+        else {
+            self.status_message = "Nothing to redo".to_string();
+            cx.notify();
+            return;
+        };
+        let cur = self.edits.get(&path).cloned().unwrap_or_default();
+        self.edit_undo_stack
+            .entry(path.clone())
+            .or_default()
+            .push(cur);
+        self.edits.insert(path.clone(), next);
+        self.validate_selected_layer_id();
+        self.persist_current_edits_to_xmp();
+        self.invalidate_preview_cache(&path, window);
+        self.reprocess_preview(window, cx);
+        self.status_message = "Redid edit adjustment".to_string();
+    }
+
+    pub(super) fn update_current_edits(
+        &mut self,
+        mutate: impl FnOnce(&mut EditSettings),
+        persist_xmp: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        let prev = self.edits.get(&path).cloned().unwrap_or_default();
+        if persist_xmp && self.active_drag.is_none() {
+            self.push_edit_undo(&path, prev);
+        }
+        let entry = self.edits.entry(path.clone()).or_default();
+        mutate(entry);
+        if persist_xmp {
+            self.persist_current_edits_to_xmp();
+            self.invalidate_preview_cache(&path, window);
+        }
+        self.show_before = false;
+        self.reprocess_preview(window, cx);
+    }
+
+    pub(super) fn rotate_selection(&mut self, quarter_turns_delta: u8, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit && self.editing_path.is_some() {
+            self.update_current_edits(
+                |s| {
+                    s.rotation_quarter_turns =
+                        (s.rotation_quarter_turns + quarter_turns_delta) % 4;
+                },
+                true,
+                window,
+                cx,
+            );
+            self.status_message = "Rotated photo 90° (saved to XMP)".to_string();
+            return;
+        }
+
+        let targets: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices.iter().copied().collect()
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let count = targets.len();
+        for idx in &targets {
+            if let Some(entry) = self.photos.get(*idx) {
+                let path = entry.path.clone();
+                let ed = self.edits.entry(path.clone()).or_default();
+                ed.rotation_quarter_turns = (ed.rotation_quarter_turns + quarter_turns_delta) % 4;
+                let ed_copy = ed.clone();
+                let meta_clone = self.metadata_map.entry(path.clone()).or_default().clone();
+                self.enqueue_metadata_write(path.clone(), meta_clone, Some(ed_copy));
+                self.invalidate_preview_cache(&path, window);
+            }
+        }
+        if matches!(self.mode, ViewMode::Loupe | ViewMode::Compare | ViewMode::Caption)
+            && let Some(idx) = self.primary_index
+        {
+            self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+        }
+        self.status_message = format!("Rotated {count} photo(s) 90° (saved to XMP)");
+        cx.notify();
+    }
+
+    pub(super) fn apply_auto_tone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(working) = &self.working else {
+            return;
+        };
+        let face_boxes: Vec<(f32, f32, f32, f32)> = self
+            .editing_path
+            .as_ref()
+            .and_then(|p| p.file_name().and_then(|s| s.to_str()))
+            .map(|fname| {
+                self.face_db
+                    .detections
+                    .iter()
+                    .filter(|d| d.photo_name == fname)
+                    .map(|d| (d.bbox.x, d.bbox.y, d.bbox.w, d.bbox.h))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let draft = working
+            .linear
+            .compute_auto_draft(self.current_edits(), &face_boxes);
+        if let Some(path) = self.editing_path.clone() {
+            if draft.is_unsure {
+                self.auto_draft_unsure.insert(path);
+            } else {
+                self.auto_draft_unsure.remove(&path);
+            }
+        }
+        let msg = draft.summary;
+        self.update_current_edits(|s| *s = draft.settings, true, window, cx);
+        self.status_message = msg;
+    }
+
+    /// Queue selected photos (or explicit paths, e.g. post-import) into the appendable background
+    /// face-aware Auto Draft batch worker. Calling while already running appends new photos live.
+    pub(super) fn enqueue_auto_draft_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        chain_face_scan_after: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        if let Ok(mut q) = self.auto_draft_queue.lock() {
+            for p in paths {
+                if !q.contains(&p) {
+                    q.push_back(p);
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 {
+            return;
+        }
+        self.auto_draft_total += added;
+
+        if self.is_running_auto_draft {
+            self.status_message = format!("Appended {added} photo(s) to running Auto Draft queue");
+            self.log_activity(self.status_message.clone(), false);
+            cx.notify();
+            return;
+        }
+
+        self.is_running_auto_draft = true;
+        self.auto_draft_cancel.store(false, Ordering::Relaxed);
+        self.auto_draft_done = 0;
+        self.auto_draft_total = added;
+        self.activity_text = format!("Auto Draft: 0/{added} photos...");
+        self.status_message = format!("Running Auto Draft across {added} photo(s)...");
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+
+        let queue = Arc::clone(&self.auto_draft_queue);
+        let cancel = Arc::clone(&self.auto_draft_cancel);
+        let decoder = self.decoder.clone();
+        let xmp_baselines = Arc::clone(&self.xmp_baselines);
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut processed = 0usize;
+            let mut unsure_count = 0usize;
+            let mut failed = 0usize;
+            let mut cancelled = false;
+
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    if let Ok(mut q) = queue.lock() {
+                        q.clear();
+                    }
+                    break;
+                }
+                let next_path = queue.lock().ok().and_then(|mut q| q.pop_front());
+                let Some(path) = next_path else {
+                    break;
+                };
+
+                // Pull cached edits, metadata, and face detections if loaded in UI
+                let mut snapshot: Option<(EditSettings, PhotoMetadata, Vec<(f32, f32, f32, f32)>)> =
+                    None;
+                let _ = this.update_in(cx, |app, _window, _cx| {
+                    let base_ed = app.edits.get(&path).cloned().unwrap_or_default();
+                    let meta = app.metadata_map.get(&path).cloned().unwrap_or_default();
+                    let faces = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|fname| {
+                            app.face_db
+                                .detections
+                                .iter()
+                                .filter(|d| d.photo_name == fname)
+                                .map(|d| (d.bbox.x, d.bbox.y, d.bbox.w, d.bbox.h))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    snapshot = Some((base_ed, meta, faces));
+                });
+
+                let (base_ed, meta_snap, cached_faces) =
+                    snapshot.unwrap_or_else(|| (EditSettings::default(), PhotoMetadata::default(), Vec::new()));
+                let dec = decoder.clone();
+                let path_bg = path.clone();
+                let xmp_bg = Arc::clone(&xmp_baselines);
+
+                let item_res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let working = dec.load_linear_working(&path_bg, 1280)?;
+                        let face_boxes = if !cached_faces.is_empty() {
+                            cached_faces
+                        } else if let Ok(dyn_img) = dec.load_preview_dynamic(&path_bg, 1280) {
+                            detect_faces_in_image(&dyn_img)
+                                .into_iter()
+                                .map(|(b, _, _)| (b.x, b.y, b.w, b.h))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let draft = working.linear.compute_auto_draft(base_ed, &face_boxes);
+                        let meta_to_write = if meta_snap.has_descriptive_content()
+                            || meta_snap.rating > 0
+                            || meta_snap.color_label != ColorLabel::None
+                        {
+                            meta_snap
+                        } else {
+                            read_metadata(&path_bg).metadata
+                        };
+                        write_metadata(&path_bg, &meta_to_write, Some(&draft.settings))?;
+                        if let Ok(mut map) = xmp_bg.lock() {
+                            map.insert(path_bg.clone(), sidecar_xmp_revision(&path_bg));
+                        }
+                        Ok::<_, anyhow::Error>(draft)
+                    })
+                    .await;
+
+                processed += 1;
+                match item_res {
+                    Ok(draft) => {
+                        if draft.is_unsure {
+                            unsure_count += 1;
+                        }
+                        let _ = this.update_in(cx, |app, window, cx| {
+                            app.auto_draft_done = processed;
+                            app.activity_text =
+                                format!("Auto Draft: {processed}/{} photos...", app.auto_draft_total);
+                            app.edits.insert(path.clone(), draft.settings.clone());
+                            if draft.is_unsure {
+                                app.auto_draft_unsure.insert(path.clone());
+                            } else {
+                                app.auto_draft_unsure.remove(&path);
+                            }
+                            app.invalidate_preview_cache(&path, window);
+                            if app.editing_path.as_ref() == Some(&path) && app.mode == ViewMode::Edit
+                            {
+                                app.reprocess_preview(window, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    Err(_) => {
+                        failed += 1;
+                        let _ = this.update_in(cx, |app, _window, cx| {
+                            app.auto_draft_done = processed;
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.is_running_auto_draft = false;
+                app.activity_text = "Idle".to_string();
+                let msg = if cancelled {
+                    format!("Auto Draft cancelled after {processed} photo(s) ({unsure_count} flagged, {failed} failed)")
+                } else if unsure_count > 0 || failed > 0 {
+                    format!(
+                        "Auto Draft complete: {processed} photo(s) ({unsure_count} flagged for review, {failed} failed)"
+                    )
+                } else {
+                    format!("Auto Draft complete: {processed} photo(s)")
+                };
+                app.status_message = msg.clone();
+                app.log_activity(msg, failed > 0);
+                if !cancelled && chain_face_scan_after {
+                    app.scan_faces_in_folder(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn export_all_versions_for_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_export_preset_from_inputs();
+        let indices: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices.iter().copied().collect()
+        };
+        if indices.is_empty() {
+            self.status_message = "Select at least one photo to export versions".to_string();
+            cx.notify();
+            return;
+        }
+        let default_dir = self
+            .current_dir
+            .clone()
+            .unwrap_or_else(|| dirs::picture_dir().unwrap_or_else(|| PathBuf::from(".")))
+            .join("Exports");
+        let jobs: Vec<_> = indices
+            .into_iter()
+            .filter_map(|i| self.photos.get(i))
+            .map(|e| {
+                (
+                    e.path.clone(),
+                    self.edits.get(&e.path).cloned().unwrap_or_default(),
+                    self.metadata_map.get(&e.path).cloned().unwrap_or_default(),
+                    self.technical_map.get(&e.path).cloned().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let decoder = self.decoder.clone();
+        let preset = self.export_preset.clone();
+        let custom_vars = self.custom_vars.clone();
+
+        self.activity_text = format!("Exporting all named versions ({} photo(s))...", jobs.len());
+        self.status_message = self.activity_text.clone();
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut total_files = 0usize;
+                    let mut failed = 0usize;
+                    for (idx, (path, edits, meta, tech)) in jobs.into_iter().enumerate() {
+                        match export_all_named_versions(
+                            &*decoder,
+                            &path,
+                            &default_dir,
+                            &edits,
+                            &meta,
+                            &tech,
+                            &custom_vars,
+                            idx + 1,
+                            &preset,
+                        ) {
+                            Ok(files) => total_files += files.len(),
+                            Err(_) => failed += 1,
+                        }
+                    }
+                    (default_dir, total_files, failed)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, _window, cx| {
+                let (out_dir, total_files, failed) = res;
+                app.activity_text = "Idle".to_string();
+                app.status_message = if failed == 0 {
+                    format!(
+                        "Exported {total_files} version file(s) to {}",
+                        out_dir.display()
+                    )
+                } else {
+                    format!(
+                        "Exported {total_files} version file(s) ({failed} photo(s) failed)"
+                    )
+                };
+                app.log_activity(app.status_message.clone(), failed > 0);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_crop_preset(&mut self, preset: CropPreset, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(working) = &self.working else {
+            return;
+        };
+        let cur = self.current_edits();
+        let (rw, rh) = if cur.rotation_quarter_turns % 2 == 1 {
+            (working.linear.height, working.linear.width)
+        } else {
+            (working.linear.width, working.linear.height)
+        };
+        let rect = match preset.aspect_ratio() {
+            Some(ratio) => CropRect::centered_for_aspect(rw, rh, ratio),
+            None => CropRect::default(),
+        };
+        self.update_current_edits(|s| s.crop = rect, true, window, cx);
+        self.status_message = format!("Applied {} crop (saved to XMP)", preset.label());
+    }
+
+    pub(super) fn copy_edits_from_selection(&mut self, cx: &mut Context<Self>) {
+        let path = self.editing_path.clone().or_else(|| {
+            self.primary_index
+                .and_then(|i| self.photos.get(i))
+                .map(|e| e.path.clone())
+        });
+        if let Some(p) = path {
+            let ed = self.edits.get(&p).cloned().unwrap_or_default();
+            self.copied_edits = Some(ed);
+            self.status_message = "Copied edit adjustments (Cmd/Ctrl+Shift+V to paste)".to_string();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn paste_edits_to_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(copied) = self.copied_edits.clone() else {
+            self.status_message = "No copied edits — press Cmd/Ctrl+Shift+C first".to_string();
+            cx.notify();
+            return;
+        };
+        let mask = self.selective_edit_mask;
+        if self.mode == ViewMode::Edit && self.editing_path.is_some() {
+            self.update_current_edits(
+                |s| s.apply_selective(&copied, mask),
+                true,
+                window,
+                cx,
+            );
+            self.validate_selected_layer_id();
+            self.status_message = "Pasted edit adjustments and saved to XMP".to_string();
+            return;
+        }
+        let targets: Vec<usize> = self.selected_indices.iter().copied().collect();
+        if targets.is_empty() {
+            return;
+        }
+        let count = targets.len();
+        for idx in targets {
+            if let Some(entry) = self.photos.get(idx) {
+                let path = entry.path.clone();
+                let prev = self.edits.get(&path).cloned().unwrap_or_default();
+                self.push_edit_undo(&path, prev.clone());
+                let mut merged = prev;
+                merged.apply_selective(&copied, mask);
+                self.edits.insert(path.clone(), merged.clone());
+                let meta_clone = self.metadata_map.entry(path.clone()).or_default().clone();
+                self.enqueue_metadata_write(path.clone(), meta_clone, Some(merged));
+                self.invalidate_preview_cache(&path, window);
+            }
+        }
+        if matches!(self.mode, ViewMode::Loupe | ViewMode::Compare | ViewMode::Caption)
+            && let Some(idx) = self.primary_index
+        {
+            self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+        }
+        self.status_message = format!("Pasted edit adjustments onto {count} photo(s) (saved to XMP)");
+        cx.notify();
+    }
+
+    pub(super) fn persist_current_edits_to_xmp(&mut self) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        let settings = self.edits.get(&path).cloned().unwrap_or_default();
+        let meta_clone = self.metadata_map.entry(path.clone()).or_default().clone();
+        if should_skip_empty_new_sidecar(&path, &meta_clone, Some(&settings)) {
+            return;
+        }
+        self.enqueue_metadata_write(path, meta_clone, Some(settings));
+    }
+
+    pub(super) fn reset_current_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit
+            && let Some(path) = self.editing_path.clone()
+        {
+            self.selected_layer_id = None;
+            self.brush_painting = false;
+            self.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
+            // Clean up any legacy .edits.json sidecar if present
+            let legacy = EditSettings::sidecar_path(&path);
+            if legacy.is_file() {
+                let _ = std::fs::remove_file(&legacy);
+            }
+            self.status_message = "Reset edits to default".to_string();
+        }
+    }
+
+    /// Flush edits synchronously (called on Quit so the last edit is guaranteed written before exit).
+    pub(super) fn flush_current_edits_sync(&self) {
+        if let Some(path) = &self.editing_path {
+            let settings = self.edits.get(path).cloned().unwrap_or_default();
+            let meta = self.metadata_map.get(path).cloned().unwrap_or_default();
+            if should_skip_empty_new_sidecar(path, &meta, Some(&settings)) {
+                return;
+            }
+            if let Err(err) = write_metadata(path, &meta, Some(&settings)) {
+                eprintln!("[apa-meta-writer] Flush on quit failed ({}): {err}", path.display());
+            } else if let Ok(mut map) = self.xmp_baselines.lock() {
+                map.insert(path.clone(), sidecar_xmp_revision(path));
+            }
+        }
+    }
+
+    pub(super) fn current_meta_write_error(&self) -> Option<String> {
+        self.meta_write_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    pub(super) fn clear_meta_write_error(&self) {
+        if let Ok(mut g) = self.meta_write_error.lock() {
+            *g = None;
+        }
+    }
+
+    pub(super) fn paste_copied_metadata_to_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.copied_metadata.clone() else {
+            self.status_message = "No copied metadata — press Cmd/Ctrl+C first".to_string();
+            cx.notify();
+            return;
+        };
+        self.form.load_from(&m);
+        self.form.dirty = true;
+        // Mark all non-empty copied fields as touched so multi-select paste writes every copied field cleanly
+        if !m.headline.is_empty() {
+            self.form.touched.insert(InputFieldId::Headline);
+        }
+        if !m.title.is_empty() {
+            self.form.touched.insert(InputFieldId::Title);
+        }
+        if !m.description.is_empty() {
+            self.form.touched.insert(InputFieldId::Description);
+        }
+        if !m.extended_description.is_empty() {
+            self.form.touched.insert(InputFieldId::ExtendedDescription);
+        }
+        if m.date_created.as_deref().is_some_and(|s| !s.is_empty()) {
+            self.form.touched.insert(InputFieldId::DateCreated);
+        }
+        if m.urgency.is_some() {
+            self.form.touched.insert(InputFieldId::Urgency);
+        }
+        if !m.copyright.is_empty() {
+            self.form.touched.insert(InputFieldId::Copyright);
+        }
+        if !m.creators.is_empty() {
+            self.form.touched.insert(InputFieldId::Creator);
+        }
+        if !m.rights_usage_terms.is_empty() {
+            self.form.touched.insert(InputFieldId::RightsUsageTerms);
+        }
+        if !m.web_statement.is_empty() {
+            self.form.touched.insert(InputFieldId::WebStatement);
+        }
+        if !m.credit.is_empty() {
+            self.form.touched.insert(InputFieldId::Credit);
+        }
+        if !m.source.is_empty() {
+            self.form.touched.insert(InputFieldId::Source);
+        }
+        if !m.event.is_empty() {
+            self.form.touched.insert(InputFieldId::Event);
+        }
+        if !m.instructions.is_empty() {
+            self.form.touched.insert(InputFieldId::Instructions);
+        }
+        if !m.job_id.is_empty() {
+            self.form.touched.insert(InputFieldId::JobId);
+        }
+        if !m.caption_writer.is_empty() {
+            self.form.touched.insert(InputFieldId::CaptionWriter);
+        }
+        if !m.creator_job_title.is_empty() {
+            self.form.touched.insert(InputFieldId::CreatorJobTitle);
+        }
+        if !m.organisation_in_image.is_empty() {
+            self.form.touched.insert(InputFieldId::OrganisationInImage);
+        }
+        if !m.digital_image_guid.is_empty() {
+            self.form.touched.insert(InputFieldId::DigitalImageGuid);
+        }
+        if !m.image_supplier_image_id.is_empty() {
+            self.form.touched.insert(InputFieldId::ImageSupplierImageId);
+        }
+        if !m.contact.email.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactEmail);
+        }
+        if !m.contact.phone.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactPhone);
+        }
+        if !m.contact.website.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactWebsite);
+        }
+        if !m.contact.city.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactCity);
+        }
+        if !m.contact.country.is_empty() {
+            self.form.touched.insert(InputFieldId::ContactCountry);
+        }
+        if !m.location_created.sublocation.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedSublocation);
+        }
+        if !m.location_created.city.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCity);
+        }
+        if !m.location_created.state.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedState);
+        }
+        if !m.location_created.country.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCountry);
+        }
+        if !m.location_created.country_code.is_empty() {
+            self.form.touched.insert(InputFieldId::LocCreatedCountryCode);
+        }
+        if !m.location_shown.sublocation.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownSublocation);
+        }
+        if !m.location_shown.city.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCity);
+        }
+        if !m.location_shown.state.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownState);
+        }
+        if !m.location_shown.country.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCountry);
+        }
+        if !m.location_shown.country_code.is_empty() {
+            self.form.touched.insert(InputFieldId::LocShownCountryCode);
+        }
+        if m.gps_latitude.is_some() && m.gps_longitude.is_some() {
+            self.form.touched.insert(InputFieldId::GpsLat);
+            self.form.touched.insert(InputFieldId::GpsLon);
+        }
+        self.form.added_keywords = m.keywords.clone();
+        self.form.added_persons = m.person_shown.clone();
+        self.form.touched_digital_source = m.digital_source_type != DigitalSourceType::None;
+        self.apply_form_to_selection(false, cx);
+    }
+
+    pub(super) fn reprocess_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(working) = &self.working else {
+            return;
+        };
+        let settings = if self.show_before {
+            EditSettings::default()
+        } else {
+            self.current_edits()
+        };
+
+        let start = Instant::now();
+        let overlay_id = if self.show_before {
+            None
+        } else if let Some(lid) = self.selected_layer_id {
+            let needs_auto_highlight = settings
+                .layers
+                .iter()
+                .find(|l| l.id == lid)
+                .is_some_and(|l| !l.has_visible_effect());
+            if self.show_mask_overlay || needs_auto_highlight {
+                Some(lid)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // When interactively adjusting crop, show uncropped frame so the user sees the full canvas!
+        let apply_crop = !self.show_crop_panel;
+        // During active slider/curve/crop drags, use a fast 960px proxy for 60fps feedback;
+        // on release, render full working resolution cleanly.
+        let interactive_drag = self.active_drag.is_some()
+            || self.tone_curve_drag.is_some()
+            || self.crop_drag_kind.is_some();
+
+        let source_lin: &LinearImage = if interactive_drag {
+            self.working_proxy_960
+                .as_ref()
+                .unwrap_or(&working.linear)
+        } else {
+            &working.linear
+        };
+
+        let has_linear_mask_tonal = settings
+            .layers
+            .iter()
+            .any(|l| l.enabled && l.has_tonal_adjustments());
+
+        let use_linear_hdr_pipeline = settings.hdr_enabled
+            || self.scope_scale != ScopeScale::Sdr
+            || has_linear_mask_tonal
+            || !apply_crop
+            || interactive_drag
+            || self.show_clipping_overlay
+            || self.gamut_proof_target != GamutProofTarget::Off;
+
+        let (w, h, mut bgra, edited_linear_opt) = if use_linear_hdr_pipeline {
+            let (w, h, mut bgra, lin) = source_lin.render_with_linear_output(
+                &settings,
+                overlay_id,
+                self.show_clipping_overlay && !self.show_before,
+                apply_crop,
+                self.hdr_visualize_headroom && !self.show_before,
+            );
+            if self.gamut_proof_target != GamutProofTarget::Off && !self.show_before {
+                self.gamut_oob_pct =
+                    apply_gamut_soft_proof_bgra(&mut bgra, &lin.pixels, self.gamut_proof_target);
+            } else {
+                self.gamut_oob_pct = 0.0;
+            }
+            (w, h, bgra, Some(lin))
+        } else {
+            self.gamut_oob_pct = 0.0;
+            // Fast cached global base path for painting/anonymizer brush strokes at full working res
+            let mut global_key = settings.clone();
+            global_key.layers.clear();
+            global_key.redactions.clear();
+
+            let cache_hit = self
+                .edit_base_cache
+                .as_ref()
+                .is_some_and(|c| c.path == self.editing_path && c.global_key == global_key);
+
+            let (bw, bh, mut b) = if cache_hit {
+                let c = self.edit_base_cache.as_ref().unwrap();
+                (c.width, c.height, c.bgra.clone())
+            } else {
+                let (bw, bh, base_bgra) = source_lin.render_base_bgra8_rotated(&global_key);
+                self.edit_base_cache = Some(EditBaseCache {
+                    path: self.editing_path.clone(),
+                    global_key,
+                    width: bw,
+                    height: bh,
+                    bgra: base_bgra.clone(),
+                });
+                (bw, bh, base_bgra)
+            };
+            apply_post_layers_bgra(&mut b, bw, bh, &settings, overlay_id);
+            (bw, bh, b, None)
+        };
+
+        // Split-screen Before / After wipe compositing (left side = Original, right side = Edited)
+        if self.show_before_split && !self.show_before {
+            let mut geom_only = EditSettings::default();
+            geom_only.rotation_quarter_turns = settings.rotation_quarter_turns;
+            geom_only.straighten_degrees = settings.straighten_degrees;
+            geom_only.flip_horizontal = settings.flip_horizontal;
+            geom_only.flip_vertical = settings.flip_vertical;
+            if apply_crop {
+                geom_only.crop = settings.crop;
+            }
+            let (bw, bh, orig_bgra) = source_lin.render_bgra8_full_options(
+                &geom_only,
+                None,
+                false,
+                apply_crop,
+            );
+            if bw == w && bh == h && orig_bgra.len() == bgra.len() {
+                let split_col = ((self.before_split_x.clamp(0.05, 0.95)) * w as f32).round() as usize;
+                let stride = w as usize * 4;
+                for y in 0..h as usize {
+                    let row = y * stride;
+                    let copy_bytes = (split_col * 4).min(stride);
+                    bgra[row..row + copy_bytes].copy_from_slice(&orig_bgra[row..row + copy_bytes]);
+                    // Crisp 2px white divider line
+                    for dx in 0..2 {
+                        let lx = (split_col + dx).min(w as usize - 1);
+                        let o = row + lx * 4;
+                        bgra[o] = 240;
+                        bgra[o + 1] = 240;
+                        bgra[o + 2] = 240;
+                    }
+                }
+            }
+        }
+
+        // Update scopes & HDR telemetry live on every adjustment frame (including active drags).
+        if let Some(ref lin) = edited_linear_opt {
+            self.update_scope_image_from_linear(lin, settings.hdr_headroom_stops, window);
+        } else {
+            self.update_scope_image(&bgra, w, h, window);
+        }
+        self.rendered_hdr_linear = if settings.hdr_enabled && !self.show_before {
+            edited_linear_opt.map(Arc::new)
+        } else {
+            None
+        };
+        let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+        if let Some(render_img) = bgra8_to_render_image(w, h, bgra)
+            && let Some(old) = self.rendered_preview.replace(Arc::new(render_img))
+        {
+            let _ = window.drop_image(old);
+        }
+        self.last_edit_ms = elapsed_ms;
+        cx.notify();
+    }
+
+    pub(super) fn apply_wb_eyedropper_at(
+        &mut self,
+        vx: f32,
+        vy: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(working) = &self.working else {
+            return;
+        };
+        let cur = self.current_edits();
+        let apply_crop = !self.show_crop_panel;
+        let geom = working.linear.apply_geometry(&cur, apply_crop);
+        let (r, g, b) = geom.sample_linear_rgb(vx, vy);
+        let (temp, tint) = compute_wb_from_neutral_rgb(r, g, b);
+        self.wb_eyedropper_active = false;
+        self.update_current_edits(
+            |s| {
+                s.temperature = temp;
+                s.tint = tint;
+            },
+            true,
+            window,
+            cx,
+        );
+        self.status_message = format!("WB Eyedropper sampled neutral: Temp {temp:+.0}, Tint {tint:+.0}");
+    }
+
+    pub(super) fn move_selected_layer(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        self.update_current_edits(
+            |s| {
+                if let Some(pos) = s.layers.iter().position(|l| l.id == lid) {
+                    let target = (pos as isize + delta).clamp(0, s.layers.len() as isize - 1) as usize;
+                    if target != pos {
+                        let item = s.layers.remove(pos);
+                        s.layers.insert(target, item);
+                    }
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn duplicate_selected_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        let mut new_id = None;
+        self.update_current_edits(
+            |s| {
+                if let Some(pos) = s.layers.iter().position(|l| l.id == lid) {
+                    let mut dup = s.layers[pos].clone();
+                    let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                    dup.id = next_id;
+                    dup.name = format!("{} Copy", dup.name);
+                    new_id = Some(next_id);
+                    s.layers.insert(pos + 1, dup);
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+        if let Some(id) = new_id {
+            self.selected_layer_id = Some(id);
+            self.status_message = "Duplicated mask layer".to_string();
+            cx.notify();
+        }
+    }
+
+
+}

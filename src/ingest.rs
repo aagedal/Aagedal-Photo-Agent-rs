@@ -187,6 +187,7 @@ pub fn resolve_ingest_dest_dir_for_photo(
 
 /// Resolve the preview destination directory using a real sample photo's EXIF/metadata when available
 /// (falling back to empty metadata if no sample photo has been scanned yet).
+#[allow(dead_code)]
 pub fn resolve_ingest_dest_dir_with_sample(
     config: &IngestConfig,
     sample_photo: Option<&Path>,

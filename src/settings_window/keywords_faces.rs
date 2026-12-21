@@ -1,0 +1,1040 @@
+use super::*;
+
+impl SettingsWindow {
+    // -----------------------------------------------------------------------
+
+    pub(super) fn render_keywords_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (lists, inc_parents, inc_syns) = {
+            let a = self.app.read(cx);
+            (
+                a.structured_keyword_lists.clone(),
+                a.include_parent_keyword,
+                a.include_keyword_synonyms,
+            )
+        };
+        let active_idx = if lists.is_empty() {
+            0
+        } else {
+            self.selected_kw_list_index.min(lists.len() - 1)
+        };
+        let active_list = lists.get(active_idx).cloned();
+        let q = self.kw_search_buf.value.trim().to_ascii_lowercase();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            // Tagging behavior toggles
+            .child(
+                self.render_group_card("Structured Keyword Behavior").child(
+                    Self::card_body()
+                        .child(self.render_toggle_row(
+                            "set-kw-parents",
+                            "Include Exportable Parent Categories",
+                            "Automatically include parent terms along the branch (skipping [Non-Exportable] headers)",
+                            inc_parents,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.include_parent_keyword = !a.include_parent_keyword;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-kw-syns",
+                            "Include {Synonyms} When Applying Keywords",
+                            "Also write Photo Mechanic / Lightroom {synonym} terms to IPTC dc:subject",
+                            inc_syns,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.include_keyword_synonyms = !a.include_keyword_synonyms;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        )),
+                ),
+            )
+            // Master-detail keyword lists
+            .child(
+                div()
+                    .flex()
+                    .gap_3p5()
+                    // Left: Lists
+                    .child(
+                        div()
+                            .w(px(236.0))
+                            .flex_shrink_0()
+                            .rounded_lg()
+                            .bg(rgb(BG_GROUP))
+                            .border_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .p_2p5()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Keyword Lists"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("set-kw-import-btn")
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_md()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2563eb)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.pick_structured_keyword_file(cx);
+                                            }))
+                                            .child("Import .txt / .json"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::KwNewListName,
+                                        &self.kw_new_list_buf,
+                                        "New list name (Enter)…",
+                                        false,
+                                        cx,
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .children(lists.iter().enumerate().map(|(i, list)| {
+                                        let sel = i == active_idx;
+                                        let enabled = list.enabled;
+                                        let count = list.count_nodes();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "kw-list-row-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(if sel { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_GROUP) })
+                                            .border_1()
+                                            .border_color(if sel { rgb(ACCENT_BLUE) } else { rgb(BG_GROUP) })
+                                            .hover(|s| s.bg(if sel { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_CARD) }))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                win.selected_kw_list_index = i;
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(if enabled { rgb(TEXT_PRIMARY) } else { rgb(TEXT_MUTED) })
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .child(list.name.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!("{count} terms · {}", list.source_format)),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "kw-list-en-{i}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_full()
+                                                    .bg(if enabled { rgb(0x1f3b2c) } else { rgb(BG_CARD) })
+                                                    .text_size(px(9.5))
+                                                    .text_color(if enabled { rgb(0x86efac) } else { rgb(TEXT_MUTED) })
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        win.app.update(cx, |a, cx| {
+                                                            if let Some(l) = a.structured_keyword_lists.get_mut(i) {
+                                                                l.enabled = !l.enabled;
+                                                                save_structured_keyword_lists(&a.structured_keyword_lists);
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    }))
+                                                    .child(if enabled { "ON" } else { "OFF" }),
+                                            )
+                                    })),
+                            ),
+                    )
+                    // Right: Tree Preview & Add Entry
+                    .child(if let Some(list) = active_list {
+                        let entries: Vec<_> = list
+                            .flatten()
+                            .into_iter()
+                            .filter(|e| {
+                                q.is_empty()
+                                    || e.name.to_ascii_lowercase().contains(&q)
+                                    || e.synonyms
+                                        .iter()
+                                        .any(|s| s.to_ascii_lowercase().contains(&q))
+                            })
+                            .take(180)
+                            .collect();
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .rounded_lg()
+                            .bg(rgb(BG_GROUP))
+                            .border_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(list.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .id("kw-export-pm")
+                                                    .px_2()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|win, _, _, cx| {
+                                                        win.export_selected_keyword_list(cx);
+                                                    }))
+                                                    .child("Export PM .txt"),
+                                            )
+                                            .when(lists.len() > 1, |r| {
+                                                r.child(
+                                                    div()
+                                                        .id("kw-del-list")
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x361d22))
+                                                        .hover(|s| s.bg(rgb(0x4c222a)))
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(0xfca5a5))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                                            win.app.update(cx, |a, cx| {
+                                                                if active_idx < a.structured_keyword_lists.len()
+                                                                    && a.structured_keyword_lists.len() > 1
+                                                                {
+                                                                    a.structured_keyword_lists.remove(active_idx);
+                                                                    save_structured_keyword_lists(&a.structured_keyword_lists);
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                            win.selected_kw_list_index = active_idx.saturating_sub(1);
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Delete"),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1p5()
+                                    .child(div().w(px(140.0)).child(self.render_input(
+                                        SettingsInputId::KwNewCategory,
+                                        &self.kw_new_cat_buf,
+                                        "Parent category",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::KwNewTag,
+                                        &self.kw_new_tag_buf,
+                                        "Child keyword (Enter to add)",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(
+                                        div()
+                                            .id("kw-add-node-btn")
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_HAIRLINE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.handle_submit(SettingsInputId::KwNewTag, cx);
+                                                cx.notify();
+                                            }))
+                                            .child("+ Add"),
+                                    ),
+                            )
+                            .child(self.render_input(
+                                SettingsInputId::KwSearch,
+                                &self.kw_search_buf,
+                                "Search terms or synonyms in this list…",
+                                false,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .id("kw-tree-preview")
+                                    .max_h(px(300.0))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .children(entries.into_iter().map(|entry| {
+                                        let indent = (entry.depth as f32) * 16.0;
+                                        div()
+                                            .pl(px(6.0 + indent))
+                                            .pr_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(if entry.non_exportable {
+                                                rgb(0x1f2026)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(if entry.non_exportable {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::NORMAL
+                                                            })
+                                                            .text_color(if entry.non_exportable {
+                                                                rgb(TEXT_SECONDARY)
+                                                            } else {
+                                                                rgb(TEXT_PRIMARY)
+                                                            })
+                                                            .child(if entry.non_exportable {
+                                                                format!("[{}]", entry.name)
+                                                            } else {
+                                                                entry.name
+                                                            }),
+                                                    )
+                                                    .when(!entry.synonyms.is_empty(), |r| {
+                                                        r.child(
+                                                            div()
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(0x93c5fd))
+                                                                .child(format!(
+                                                                    "{{{}}}",
+                                                                    entry.synonyms.join(", ")
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(entry.non_exportable, |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child("category"),
+                                                )
+                                            })
+                                    })),
+                            )
+                            .into_any_element()
+                    } else {
+                        div().flex_1().into_any_element()
+                    }),
+            )
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 5: Faces & Known People Library
+    // -----------------------------------------------------------------------
+
+    pub(super) fn render_faces_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (
+            threshold,
+            auto_match,
+            show_boxes,
+            tiled_detection,
+            downloading_models,
+            dl_status,
+            people,
+            named_in_folder,
+        ) = {
+            let a = self.app.read(cx);
+            let named_cnt = a
+                .face_db
+                .clusters
+                .iter()
+                .filter(|c| !c.ignored && c.name.is_some())
+                .count();
+            (
+                a.face_similarity_threshold,
+                a.auto_match_known_people,
+                a.show_face_boxes,
+                a.face_tiled_detection,
+                a.is_downloading_face_models,
+                a.face_model_download_status.clone(),
+                a.known_people.people.clone(),
+                named_cnt,
+            )
+        };
+        let neural_status = self.neural_face_status;
+        let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_installed);
+
+        let q = self.known_search_buf.value.trim().to_ascii_lowercase();
+        let filtered_people: Vec<_> = people
+            .into_iter()
+            .filter(|p| q.is_empty() || p.name.to_ascii_lowercase().contains(&q))
+            .collect();
+
+        let model_row = |id_prefix: &'static str,
+                         title: &'static str,
+                         subtitle: String,
+                         installed: bool,
+                         kind: FaceModelKind,
+                         cx: &mut Context<Self>| {
+            div()
+                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(if installed {
+                                            rgb(0x163826)
+                                        } else {
+                                            rgb(0x3a2a16)
+                                        })
+                                        .text_size(px(10.0))
+                                        .text_color(if installed {
+                                            rgb(0x86efac)
+                                        } else {
+                                            rgb(0xfcd34d)
+                                        })
+                                        .child(if installed {
+                                            "Installed ✓"
+                                        } else {
+                                            "Not Installed"
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(subtitle),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .when(!installed, |row| {
+                            row.child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "{id_prefix}-dl"
+                                    ))))
+                                    .px_2p5()
+                                    .py(px(4.0))
+                                    .rounded_sm()
+                                    .bg(if downloading_models {
+                                        rgb(BG_CARD)
+                                    } else {
+                                        rgb(ACCENT_BLUE)
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, window, cx| {
+                                        win.app.update(cx, |a, cx| {
+                                            a.download_face_models(Some(kind), window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child("Download"),
+                            )
+                        })
+                        .when(installed, |row| {
+                            row.child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "{id_prefix}-rm"
+                                    ))))
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(0x452227)))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.app.update(cx, |a, cx| {
+                                            a.remove_face_model(kind, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child("Remove"),
+                            )
+                        }),
+                )
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                self.render_group_card("Neural Face Recognition Models (ONNX Runtime)")
+                    .child(
+                        Self::card_body()
+                            .child(
+                                div()
+                                    .py_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!(
+                                                        "Detector: {}  •  Recognizer: {}",
+                                                        neural_status.detector_label(),
+                                                        neural_status.recognizer_label()
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!(
+                                                        "Models folder: {} (Apache-2.0, SHA-256 verified, runs 100% offline)",
+                                                        models_dir().display()
+                                                    )),
+                                            ),
+                                    )
+                                    .child(if downloading_models {
+                                        div()
+                                            .id("face-models-cancel")
+                                            .px_2p5()
+                                            .py(px(4.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x4a2026))
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(0xfca5a5))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.cancel_face_model_download(cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child("Cancel")
+                                            .into_any_element()
+                                    } else if !(neural_status.scrfd_installed
+                                        && neural_status.auraface_installed)
+                                    {
+                                        div()
+                                            .id("face-models-download-all")
+                                            .px_2p5()
+                                            .py(px(4.0))
+                                            .rounded_sm()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, window, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.download_face_models(None, window, cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child("Download Both (~278 MB)")
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0x86efac))
+                                            .child("All Neural Models Ready ✓")
+                                            .into_any_element()
+                                    }),
+                            )
+                            .when_some(dl_status, |body, msg| {
+                                body.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_INPUT))
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(msg),
+                                )
+                            })
+                            .child(Self::hairline())
+                            .child(model_row(
+                                "scrfd",
+                                SCRFD_10G_SPEC.display_name,
+                                format!(
+                                    "~{} MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks",
+                                    SCRFD_10G_SPEC.approx_mb
+                                ),
+                                neural_status.scrfd_installed,
+                                FaceModelKind::Scrfd10gDetector,
+                                cx,
+                            ))
+                            .child(Self::hairline())
+                            .child(model_row(
+                                "auraface",
+                                AURAFACE_SPEC.display_name,
+                                format!(
+                                    "~{} MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
+                                    AURAFACE_SPEC.approx_mb
+                                ),
+                                neural_status.auraface_installed,
+                                FaceModelKind::AuraFaceRecognizer,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                self.render_group_card("Face Detection & Clustering").child(
+                    Self::card_body()
+                        .child(
+                            div()
+                                .py_2()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(format!(
+                                                    "Grouping Similarity Threshold ({:.0}%{})",
+                                                    eff_thr * 100.0,
+                                                    if neural_status.auraface_installed {
+                                                        " ArcFace"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Higher values split more cautiously; lower values merge more aggressively."),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .children(
+                                            (if neural_status.auraface_installed {
+                                                [
+                                                    ("Loose 24%", 0.24f32),
+                                                    ("Balanced 30%", 0.30),
+                                                    ("Strict 38%", 0.38),
+                                                ]
+                                            } else {
+                                                [
+                                                    ("Loose 72%", 0.72f32),
+                                                    ("Balanced 80%", 0.80),
+                                                    ("Strict 88%", 0.88),
+                                                ]
+                                            })
+                                            .into_iter()
+                                            .map(|(lbl, val)| {
+                                                let active = (eff_thr - val).abs() < 0.025;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "face-thr-{lbl}"
+                                                    ))))
+                                                    .px_2()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                                                    .text_size(px(10.5))
+                                                    .text_color(if active { rgb(0xffffff) } else { rgb(TEXT_SECONDARY) })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.app.update(cx, |a, cx| {
+                                                            a.face_similarity_threshold = val;
+                                                            a.save_workspace_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child(lbl)
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("face-recluster-now")
+                                                .ml_1()
+                                                .px_2p5()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE_DIM))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_BLUE))
+                                                .hover(|s| s.bg(rgb(0x28416e)))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(0xdbeafe))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, _, cx| {
+                                                    let n = win.app.update(cx, |a, cx| {
+                                                        a.recluster_unnamed_faces(cx)
+                                                    });
+                                                    win.set_banner(
+                                                        true,
+                                                        format!("Re-clustered unnamed faces into {n} group(s)"),
+                                                    );
+                                                    cx.notify();
+                                                }))
+                                                .child("Re-cluster Unnamed"),
+                                        ),
+                                ),
+                        )
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-face-tiled",
+                            "Thorough Tiled Detection (Group Shots — 4096 px)",
+                            "Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces",
+                            tiled_detection,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.face_tiled_detection = !a.face_tiled_detection;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-auto-match-kp",
+                            "Auto-Match Known People After Scanning",
+                            "Automatically recognize and name faces that match your global Known People library",
+                            auto_match,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.auto_match_known_people = !a.auto_match_known_people;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-show-face-boxes",
+                            "Show Face Bounding Boxes in Loupe",
+                            "Overlay detected face rectangles and person labels when previewing full-screen",
+                            show_boxes,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.show_face_boxes = !a.show_face_boxes;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        )),
+                ),
+            )
+            // Global Known People Library
+            .child(
+                self.render_group_card("Global Known People Library").child(
+                    Self::card_body()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().w(px(240.0)).child(self.render_input(
+                                    SettingsInputId::KnownPeopleSearch,
+                                    &self.known_search_buf,
+                                    "Search known people…",
+                                    false,
+                                    cx,
+                                )))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("kp-save-all-folder")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_HAIRLINE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, _, cx| {
+                                                    let saved = win.app.update(cx, |a, cx| {
+                                                        a.save_all_named_clusters_to_known_people(cx)
+                                                    });
+                                                    win.set_banner(
+                                                        true,
+                                                        format!("Saved {saved} named person(s) into Known People library"),
+                                                    );
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("Save {named_in_folder} Folder Named")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("kp-match-folder-now")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .hover(|s| s.bg(rgb(0x2563eb)))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, _, cx| {
+                                                    let matched = win.app.update(cx, |a, cx| {
+                                                        a.match_folder_against_known_people(cx)
+                                                    });
+                                                    win.set_banner(
+                                                        true,
+                                                        format!("Auto-matched {matched} face group(s) in current folder"),
+                                                    );
+                                                    cx.notify();
+                                                }))
+                                                .child("Match Folder Now"),
+                                        ),
+                                ),
+                        )
+                        .child(if filtered_people.is_empty() {
+                            div()
+                                .py_6()
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("No saved Known People yet. Name face groups in any shoot and click 'Save Folder Named' or bookmark a group in Face Groups View.")
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(filtered_people.into_iter().map(|person| {
+                                    let pid = person.id;
+                                    let is_renaming = self.active_input
+                                        == Some(SettingsInputId::RenameKnownPerson(pid));
+                                    let name_seed = person.name.clone();
+                                    div()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(rgb(BG_CARD))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(if is_renaming {
+                                            div().w(px(260.0)).child(self.render_input(
+                                                SettingsInputId::RenameKnownPerson(pid),
+                                                &self.known_rename_buf,
+                                                "Person name (Enter)",
+                                                false,
+                                                cx,
+                                            ))
+                                        } else {
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(person.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(BG_GROUP))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(format!(
+                                                            "{} sample(s)",
+                                                            person.sample_count
+                                                        )),
+                                                )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("kp-ren-{pid}"),
+                                                        )))
+                                                        .px_2()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_GROUP))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                                            win.known_rename_buf.set_value(name_seed.clone());
+                                                            win.active_input = Some(
+                                                                SettingsInputId::RenameKnownPerson(pid),
+                                                            );
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Rename"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("kp-del-{pid}"),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .hover(|s| s.text_color(rgb(ACCENT_RED)))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                                            win.app.update(cx, |a, cx| {
+                                                                a.known_people.delete_person(pid);
+                                                                a.known_people.save();
+                                                                cx.notify();
+                                                            });
+                                                        }))
+                                                        .child("×"),
+                                                ),
+                                        )
+                                }))
+                                .into_any_element()
+                        }),
+                ),
+            )
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 6: Structured Metadata Import (CSV/TSV/JSON) + PM Code Replacements + Backup
+
+}

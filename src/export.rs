@@ -1,5 +1,5 @@
 use crate::decoder::PhotoDecoder;
-use crate::edits::{EditSettings, ToneMappingMode, agx_tonemap_linear};
+use crate::edits::{EditSettings, LinearImage, ToneMappingMode, agx_tonemap_linear};
 pub use crate::metadata::icc::ExportColorSpace;
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::rename::sanitize_filename_stem;
@@ -9,9 +9,11 @@ use crate::templates::{
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ExportBitDepth {
@@ -308,6 +310,8 @@ pub fn export_all_named_versions(
         return Ok(vec![out_path]);
     }
 
+    // Decode the full-res linear source ONCE and reuse across all named versions
+    let full = decoder.load_linear_full(src_path)?;
     let mut exported = Vec::with_capacity(settings.versions.len());
     for (idx, ver) in settings.versions.iter().enumerate() {
         let ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
@@ -319,8 +323,8 @@ pub fn export_all_named_versions(
             slug
         };
         let out_path = out_dir.join(format!("{base_stem}_{suffix}.{ext}"));
-        export_single_photo(
-            decoder,
+        export_single_photo_from_linear(
+            &full,
             src_path,
             &out_path,
             &ver_settings,
@@ -347,10 +351,34 @@ pub fn export_single_photo(
     sequence_index: usize,
     preset: &ExportPreset,
 ) -> Result<(u32, u32)> {
+    let full = decoder.load_linear_full(src_path)?;
+    export_single_photo_from_linear(
+        &full,
+        src_path,
+        out_path,
+        settings,
+        meta,
+        tech,
+        custom_vars,
+        sequence_index,
+        preset,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_single_photo_from_linear(
+    full: &LinearImage,
+    src_path: &Path,
+    out_path: &Path,
+    settings: &EditSettings,
+    meta: &PhotoMetadata,
+    tech: &TechnicalMeta,
+    custom_vars: &BTreeMap<String, String>,
+    sequence_index: usize,
+    preset: &ExportPreset,
+) -> Result<(u32, u32)> {
     let mut resolved_meta = meta.clone();
     resolve_metadata_in_place(&mut resolved_meta, src_path, tech, custom_vars, sequence_index);
-
-    let full = decoder.load_linear_full(src_path)?;
 
     // Determine effective output format & whether true 16-bit archival encoding is active
     let ext_override = out_path
@@ -413,32 +441,37 @@ pub fn export_single_photo(
     let (final_w, final_h, encoded_img_8, encoded_img_16) = if use_16bit {
         let mut img16: ImageBuffer<Rgb<u16>, Vec<u16>> = if !has_redactions && !has_post_srgb_effects
         {
-            // True end-to-end float32 linear -> target gamut 16-bit encoding (zero 8-bit banding!)
-            let (w, h, _bgra, mut lin) =
-                full.render_with_linear_output(settings, None, false, true, false);
-            // Apply SDR tone-mapping operator (AgX or soft-clip) in float32 linear space
+            // True end-to-end float32 linear -> target gamut 16-bit encoding (zero 8-bit banding,
+            // zero wasted BGRA display buffer!)
+            let mut lin = full.render_linear_only(settings, true);
+            let (w, h) = (lin.width, lin.height);
+            // Apply SDR tone-mapping operator (AgX or soft-clip) in float32 linear space in parallel
             let apply_agx = settings.tone_mapping == ToneMappingMode::AgX;
             let apply_soft = settings.has_tonal_or_color_edits();
-            for px in lin.pixels.chunks_exact_mut(3) {
-                let (mut r, mut g, mut b) = (px[0].max(0.0), px[1].max(0.0), px[2].max(0.0));
-                if apply_agx {
-                    (r, g, b) = agx_tonemap_linear(r, g, b);
-                } else if apply_soft && (r > 0.96 || g > 0.96 || b > 0.96) {
-                    let sc = |x: f32| {
-                        if x <= 0.96 {
-                            x
-                        } else {
-                            let d = x - 0.96;
-                            0.96 + 0.04 * (d / (0.04 + d))
+            if apply_agx || apply_soft {
+                lin.pixels.par_chunks_mut(4096 * 3).for_each(|chunk| {
+                    for px in chunk.as_chunks_mut::<3>().0 {
+                        let (mut r, mut g, mut b) = (px[0].max(0.0), px[1].max(0.0), px[2].max(0.0));
+                        if apply_agx {
+                            (r, g, b) = agx_tonemap_linear(r, g, b);
+                        } else if r > 0.96 || g > 0.96 || b > 0.96 {
+                            let sc = |x: f32| {
+                                if x <= 0.96 {
+                                    x
+                                } else {
+                                    let d = x - 0.96;
+                                    0.96 + 0.04 * (d / (0.04 + d))
+                                }
+                            };
+                            r = sc(r);
+                            g = sc(g);
+                            b = sc(b);
                         }
-                    };
-                    r = sc(r);
-                    g = sc(g);
-                    b = sc(b);
-                }
-                px[0] = r;
-                px[1] = g;
-                px[2] = b;
+                        px[0] = r;
+                        px[1] = g;
+                        px[2] = b;
+                    }
+                });
             }
             let rgb16 = crate::metadata::icc::convert_linear_srgb_to_export_rgb16(
                 &lin.pixels,
@@ -450,7 +483,7 @@ pub fn export_single_photo(
             // Preserve all post-sRGB detail/film/privacy redactions faithfully, then promote to 16-bit
             let (w, h, mut rgb8) = full.render_rgb8_rotated(settings);
             crate::metadata::icc::convert_srgb8_to_export_color_space(&mut rgb8, preset.color_space);
-            let rgb16: Vec<u16> = rgb8.into_iter().map(|v| (v as u16) * 257).collect();
+            let rgb16: Vec<u16> = rgb8.par_iter().map(|&v| (v as u16) * 257).collect();
             ImageBuffer::from_raw(w, h, rgb16)
                 .ok_or_else(|| anyhow!("construct 16-bit export RGB buffer"))?
         };
@@ -898,6 +931,24 @@ pub fn apply_text_watermark_u16(
     }
 }
 
+fn load_export_logo_cached(logo_path: &Path) -> Option<Arc<DynamicImage>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<DynamicImage>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(img) = guard.get(logo_path)
+    {
+        return Some(img.clone());
+    }
+    let loaded = Arc::new(image::open(logo_path).ok()?);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 16 {
+            guard.clear();
+        }
+        guard.insert(logo_path.to_path_buf(), loaded.clone());
+    }
+    Some(loaded)
+}
+
 /// Composite an alpha-transparent PNG/RGBA logo watermark onto an 8-bit RGB image.
 pub fn apply_image_watermark(
     img: &mut RgbImage,
@@ -906,7 +957,7 @@ pub fn apply_image_watermark(
     opacity: f32,
     scale_frac: f32,
 ) {
-    let Ok(logo_dyn) = image::open(logo_path) else {
+    let Some(logo_dyn) = load_export_logo_cached(logo_path) else {
         return;
     };
     let (iw, ih) = img.dimensions();
@@ -960,7 +1011,7 @@ pub fn apply_image_watermark_u16(
     opacity: f32,
     scale_frac: f32,
 ) {
-    let Ok(logo_dyn) = image::open(logo_path) else {
+    let Some(logo_dyn) = load_export_logo_cached(logo_path) else {
         return;
     };
     let (iw, ih) = img.dimensions();
@@ -1291,26 +1342,34 @@ fn html_escape(s: &str) -> String {
 
 fn base64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    let (chunks, rem) = bytes.as_chunks::<3>();
+    for &[b0, b1, b2] in chunks {
+        let triple = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+        out.push(TABLE[(triple & 0x3F) as usize]);
     }
-    out
+    match rem {
+        [b0] => {
+            let triple = (*b0 as u32) << 16;
+            out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+            out.push(b'=');
+            out.push(b'=');
+        }
+        [b0, b1] => {
+            let triple = ((*b0 as u32) << 16) | ((*b1 as u32) << 8);
+            out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+            out.push(b'=');
+        }
+        _ => {}
+    }
+    // SAFETY: TABLE and '=' are strictly ASCII.
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Export a self-contained dark-mode HTML Contact Sheet with embedded JPEG thumbnails,
@@ -1321,108 +1380,114 @@ pub fn export_html_contact_sheet(
     title: &str,
     items: &[ReportPhotoItem],
 ) -> Result<usize> {
-    let mut cards = String::new();
-    for item in items {
-        let data_uri = {
-            let rgb_opt = if !item.edits.is_identity() {
-                decoder.load_fast_preview(&item.path, 480).ok().and_then(|w| {
-                    let (rw, rh, rgb8) = w.linear.render_rgb8_rotated(&item.edits);
-                    RgbImage::from_raw(rw, rh, rgb8)
+    let cards: String = items
+        .par_iter()
+        .map(|item| {
+            let data_uri = {
+                let rgb_opt = if !item.edits.is_identity() {
+                    decoder.load_fast_preview(&item.path, 480).ok().and_then(|w| {
+                        let (rw, rh, rgb8) = w.linear.render_rgb8_rotated(&item.edits);
+                        RgbImage::from_raw(rw, rh, rgb8)
+                    })
+                } else {
+                    decoder
+                        .load_preview_dynamic(&item.path, 480)
+                        .ok()
+                        .map(|d| d.to_rgb8())
+                };
+                rgb_opt.and_then(|rgb| {
+                    let mut jpg = Vec::new();
+                    let mut enc = JpegEncoder::new_with_quality(&mut jpg, 80);
+                    enc.encode(
+                        rgb.as_raw(),
+                        rgb.width(),
+                        rgb.height(),
+                        image::ExtendedColorType::Rgb8,
+                    )
+                    .ok()?;
+                    Some(format!("data:image/jpeg;base64,{}", base64_encode(&jpg)))
                 })
+            }
+            .unwrap_or_default();
+
+            let m = &item.metadata;
+            let t = &item.technical;
+            let stars = if m.rating > 0 {
+                "★".repeat(m.rating as usize)
             } else {
-                decoder
-                    .load_preview_dynamic(&item.path, 480)
-                    .ok()
-                    .map(|d| d.to_rgb8())
+                String::new()
             };
-            rgb_opt.and_then(|rgb| {
-                let mut jpg = Vec::new();
-                let mut enc = JpegEncoder::new_with_quality(&mut jpg, 80);
-                enc.encode(
-                    rgb.as_raw(),
-                    rgb.width(),
-                    rgb.height(),
-                    image::ExtendedColorType::Rgb8,
+            let color_dot = if m.color_label != crate::metadata::ColorLabel::None {
+                format!(
+                    "<span class=\"dot\" style=\"background:#{:06x}\" title=\"{}\"></span>",
+                    m.color_label.rgb_hex(),
+                    html_escape(m.color_label.display_name())
                 )
-                .ok()?;
-                Some(format!("data:image/jpeg;base64,{}", base64_encode(&jpg)))
-            })
-        }
-        .unwrap_or_default();
-
-        let m = &item.metadata;
-        let t = &item.technical;
-        let stars = if m.rating > 0 {
-            "★".repeat(m.rating as usize)
-        } else {
-            String::new()
-        };
-        let color_dot = if m.color_label != crate::metadata::ColorLabel::None {
-            format!(
-                "<span class=\"dot\" style=\"background:#{:06x}\" title=\"{}\"></span>",
-                m.color_label.rgb_hex(),
-                html_escape(m.color_label.display_name())
-            )
-        } else {
-            String::new()
-        };
-        let exif_parts: Vec<String> = [
-            t.camera.clone(),
-            t.lens.clone(),
-            t.focal_length.clone(),
-            t.aperture.clone(),
-            t.shutter.clone(),
-            t.iso.map(|i| format!("ISO {i}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let exif_line = exif_parts.join(" · ");
-        let persons_line = if m.person_shown.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "<div class=\"meta\"><strong>People:</strong> {}</div>",
-                html_escape(&m.person_shown.join(", "))
-            )
-        };
-        let kw_line = if m.keywords.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "<div class=\"meta\"><strong>Keywords:</strong> {}</div>",
-                html_escape(&m.keywords.join(", "))
-            )
-        };
-        let headline_html = if m.headline.trim().is_empty() {
-            String::new()
-        } else {
-            format!("<div class=\"headline\">{}</div>", html_escape(&m.headline))
-        };
-        let caption_html = if m.description.trim().is_empty() {
-            String::new()
-        } else {
-            format!("<div class=\"caption\">{}</div>", html_escape(&m.description))
-        };
-
-        cards.push_str(&format!(
-            "<article class=\"card\">\
-                <div class=\"thumb\">{}</div>\
-                <div class=\"body\">\
-                    <div class=\"row\"><span class=\"fname\">{}</span><span class=\"badges\">{color_dot}<span class=\"stars\">{stars}</span></span></div>\
-                    {headline_html}{caption_html}{persons_line}{kw_line}\
-                    <div class=\"exif\">{}</div>\
-                </div>\
-            </article>\n",
-            if data_uri.is_empty() {
-                "<div class=\"missing\">Preview unavailable</div>".to_string()
             } else {
-                format!("<img src=\"{data_uri}\" alt=\"{}\" loading=\"lazy\"/>", html_escape(&item.file_name))
-            },
-            html_escape(&item.file_name),
-            html_escape(&exif_line),
-        ));
-    }
+                String::new()
+            };
+            let exif_parts: Vec<String> = [
+                t.camera.clone(),
+                t.lens.clone(),
+                t.focal_length.clone(),
+                t.aperture.clone(),
+                t.shutter.clone(),
+                t.iso.map(|i| format!("ISO {i}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let exif_line = exif_parts.join(" · ");
+            let persons_line = if m.person_shown.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<div class=\"meta\"><strong>People:</strong> {}</div>",
+                    html_escape(&m.person_shown.join(", "))
+                )
+            };
+            let kw_line = if m.keywords.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<div class=\"meta\"><strong>Keywords:</strong> {}</div>",
+                    html_escape(&m.keywords.join(", "))
+                )
+            };
+            let headline_html = if m.headline.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<div class=\"headline\">{}</div>", html_escape(&m.headline))
+            };
+            let caption_html = if m.description.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<div class=\"caption\">{}</div>", html_escape(&m.description))
+            };
+
+            format!(
+                "<article class=\"card\">\
+                    <div class=\"thumb\">{}</div>\
+                    <div class=\"body\">\
+                        <div class=\"row\"><span class=\"fname\">{}</span><span class=\"badges\">{color_dot}<span class=\"stars\">{stars}</span></span></div>\
+                        {headline_html}{caption_html}{persons_line}{kw_line}\
+                        <div class=\"exif\">{}</div>\
+                    </div>\
+                </article>\n",
+                if data_uri.is_empty() {
+                    "<div class=\"missing\">Preview unavailable</div>".to_string()
+                } else {
+                    format!(
+                        "<img src=\"{data_uri}\" alt=\"{}\" loading=\"lazy\"/>",
+                        html_escape(&item.file_name)
+                    )
+                },
+                html_escape(&item.file_name),
+                html_escape(&exif_line),
+            )
+        })
+        .collect::<Vec<String>>()
+        .concat();
 
     let generated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let html = format!(

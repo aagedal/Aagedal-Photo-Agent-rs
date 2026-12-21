@@ -3,6 +3,7 @@
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 /// Target RGB color space for rendered photo exports (matching SwiftUI ColorSync options).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -50,6 +51,120 @@ impl ExportColorSpace {
     }
 }
 
+fn srgb_u8_to_lin_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0.0f32; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let s = i as f32 / 255.0;
+            *slot = if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        table
+    })
+}
+
+#[inline(always)]
+fn eval_export_oetf(c: f32, target: ExportColorSpace) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    match target {
+        ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
+            if c <= 0.0031308 {
+                12.92 * c
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
+        }
+        ExportColorSpace::AdobeRgb => c.powf(256.0 / 563.0),
+        ExportColorSpace::Rec2020 => {
+            const ALPHA: f32 = 1.099_296_8;
+            const BETA: f32 = 0.018_053_968;
+            if c < BETA {
+                4.5 * c
+            } else {
+                ALPHA * c.powf(0.45) - (ALPHA - 1.0)
+            }
+        }
+    }
+}
+
+struct ExportTransferLut {
+    shadow_u8: [u8; 513],
+    main_u8: [u8; 4097],
+    main_f32: [f32; 8193],
+}
+
+impl ExportTransferLut {
+    fn build(target: ExportColorSpace) -> Self {
+        let mut shadow_u8 = [0u8; 513];
+        for (i, slot) in shadow_u8.iter_mut().enumerate() {
+            let c = (i as f32) * (0.02 / 512.0);
+            *slot = (eval_export_oetf(c, target).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+        let mut main_u8 = [0u8; 4097];
+        for (i, slot) in main_u8.iter_mut().enumerate() {
+            let c = (i as f32) / 4096.0;
+            *slot = (eval_export_oetf(c, target).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+        let mut main_f32 = [0.0f32; 8193];
+        for (i, slot) in main_f32.iter_mut().enumerate() {
+            let c = (i as f32) / 8192.0;
+            *slot = eval_export_oetf(c, target).clamp(0.0, 1.0);
+        }
+        Self {
+            shadow_u8,
+            main_u8,
+            main_f32,
+        }
+    }
+
+    #[inline(always)]
+    fn encode_u8(&self, lin: f32) -> u8 {
+        let c = lin.clamp(0.0, 1.0);
+        if c < 0.02 {
+            let idx = (c * (512.0 / 0.02) + 0.5) as usize;
+            self.shadow_u8[idx.min(512)]
+        } else {
+            let idx = (c * 4096.0 + 0.5) as usize;
+            self.main_u8[idx.min(4096)]
+        }
+    }
+
+    #[inline(always)]
+    fn encode_u16(&self, lin: f32, target: ExportColorSpace) -> u16 {
+        let c = lin.clamp(0.0, 1.0);
+        let enc = if c < 0.005 {
+            eval_export_oetf(c, target)
+        } else {
+            let pos = c * 8192.0;
+            let i0 = (pos as usize).min(8191);
+            let f = pos - i0 as f32;
+            self.main_f32[i0] + (self.main_f32[i0 + 1] - self.main_f32[i0]) * f
+        };
+        (enc.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16
+    }
+}
+
+fn export_transfer_lut(target: ExportColorSpace) -> &'static ExportTransferLut {
+    static SRGB: OnceLock<ExportTransferLut> = OnceLock::new();
+    static ADOBE: OnceLock<ExportTransferLut> = OnceLock::new();
+    static REC2020: OnceLock<ExportTransferLut> = OnceLock::new();
+    match target {
+        ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
+            SRGB.get_or_init(|| ExportTransferLut::build(ExportColorSpace::Srgb))
+        }
+        ExportColorSpace::AdobeRgb => {
+            ADOBE.get_or_init(|| ExportTransferLut::build(ExportColorSpace::AdobeRgb))
+        }
+        ExportColorSpace::Rec2020 => {
+            REC2020.get_or_init(|| ExportTransferLut::build(ExportColorSpace::Rec2020))
+        }
+    }
+}
+
 /// Convert an 8-bit sRGB RGB buffer in-place into `target` color space primaries + transfer curve.
 ///
 /// Neutral grays remain strictly neutral, and saturated colors are matrix-adapted in linear D65
@@ -59,72 +174,40 @@ pub fn convert_srgb8_to_export_color_space(rgb8: &mut [u8], target: ExportColorS
         return;
     }
 
-    // Precompute exact 256-entry sRGB8 -> linear f32 LUT
-    let mut srgb_to_lin = [0.0f32; 256];
-    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
-        let s = i as f32 / 255.0;
-        *slot = if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        };
-    }
+    let srgb_to_lin = srgb_u8_to_lin_lut();
+    let lut = export_transfer_lut(target);
 
     // Exact D65 linear sRGB -> linear target primaries 3x3 matrices (row sums = 1.0)
     let m: [[f32; 3]; 3] = match target {
         ExportColorSpace::Srgb => unreachable!(),
         ExportColorSpace::DisplayP3 => [
-            [0.8224620, 0.1775380, 0.0000000],
-            [0.0331942, 0.9668058, 0.0000000],
-            [0.0170826, 0.0723974, 0.9105200],
+            [0.822_462, 0.177_538, 0.0],
+            [0.033_194_2, 0.966_805_8, 0.0],
+            [0.017_082_6, 0.072_397_4, 0.910_52],
         ],
         ExportColorSpace::AdobeRgb => [
-            [0.7151687, 0.2848313, 0.0000000],
-            [0.0000000, 1.0000000, 0.0000000],
-            [0.0000000, 0.0411695, 0.9588305],
+            [0.715_168_7, 0.284_831_3, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.041_169_5, 0.958_830_5],
         ],
         ExportColorSpace::Rec2020 => [
-            [0.6274039, 0.3292830, 0.0433131],
-            [0.0690973, 0.9195404, 0.0113623],
-            [0.0163914, 0.0880133, 0.8955953],
+            [0.627_403_9, 0.329_283, 0.043_313_1],
+            [0.069_097_3, 0.919_540_4, 0.011_362_3],
+            [0.016_391_4, 0.088_013_3, 0.895_595_3],
         ],
-    };
-
-    let encode_channel = move |lin: f32| -> u8 {
-        let c = lin.clamp(0.0, 1.0);
-        let enc = match target {
-            ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
-                if c <= 0.0031308 {
-                    12.92 * c
-                } else {
-                    1.055 * c.powf(1.0 / 2.4) - 0.055
-                }
-            }
-            ExportColorSpace::AdobeRgb => c.powf(256.0 / 563.0),
-            ExportColorSpace::Rec2020 => {
-                const ALPHA: f32 = 1.099_296_8;
-                const BETA: f32 = 0.018_053_968;
-                if c < BETA {
-                    4.5 * c
-                } else {
-                    ALPHA * c.powf(0.45) - (ALPHA - 1.0)
-                }
-            }
-        };
-        (enc.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
     };
 
     rgb8.par_chunks_mut(4096 * 3).for_each(|chunk| {
-        for px in chunk.chunks_exact_mut(3) {
+        for px in chunk.as_chunks_mut::<3>().0 {
             let lr = srgb_to_lin[px[0] as usize];
             let lg = srgb_to_lin[px[1] as usize];
             let lb = srgb_to_lin[px[2] as usize];
             let tr = m[0][0] * lr + m[0][1] * lg + m[0][2] * lb;
             let tg = m[1][0] * lr + m[1][1] * lg + m[1][2] * lb;
             let tb = m[2][0] * lr + m[2][1] * lg + m[2][2] * lb;
-            px[0] = encode_channel(tr);
-            px[1] = encode_channel(tg);
-            px[2] = encode_channel(tb);
+            px[0] = lut.encode_u8(tr);
+            px[1] = lut.encode_u8(tg);
+            px[2] = lut.encode_u8(tb);
         }
     });
 }
@@ -135,6 +218,7 @@ pub fn convert_linear_srgb_to_export_rgb16(
     lin_rgb: &[f32],
     target: ExportColorSpace,
 ) -> Vec<u16> {
+    let lut = export_transfer_lut(target);
     let m: [[f32; 3]; 3] = match target {
         ExportColorSpace::Srgb => [
             [1.0, 0.0, 0.0],
@@ -142,58 +226,39 @@ pub fn convert_linear_srgb_to_export_rgb16(
             [0.0, 0.0, 1.0],
         ],
         ExportColorSpace::DisplayP3 => [
-            [0.8224620, 0.1775380, 0.0000000],
-            [0.0331942, 0.9668058, 0.0000000],
-            [0.0170826, 0.0723974, 0.9105200],
+            [0.822_462, 0.177_538, 0.0],
+            [0.033_194_2, 0.966_805_8, 0.0],
+            [0.017_082_6, 0.072_397_4, 0.910_52],
         ],
         ExportColorSpace::AdobeRgb => [
-            [0.7151687, 0.2848313, 0.0000000],
-            [0.0000000, 1.0000000, 0.0000000],
-            [0.0000000, 0.0411695, 0.9588305],
+            [0.715_168_7, 0.284_831_3, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.041_169_5, 0.958_830_5],
         ],
         ExportColorSpace::Rec2020 => [
-            [0.6274039, 0.3292830, 0.0433131],
-            [0.0690973, 0.9195404, 0.0113623],
-            [0.0163914, 0.0880133, 0.8955953],
+            [0.627_403_9, 0.329_283, 0.043_313_1],
+            [0.069_097_3, 0.919_540_4, 0.011_362_3],
+            [0.016_391_4, 0.088_013_3, 0.895_595_3],
         ],
-    };
-
-    let encode_u16 = move |lin: f32| -> u16 {
-        let c = lin.clamp(0.0, 1.0);
-        let enc = match target {
-            ExportColorSpace::Srgb | ExportColorSpace::DisplayP3 => {
-                if c <= 0.0031308 {
-                    12.92 * c
-                } else {
-                    1.055 * c.powf(1.0 / 2.4) - 0.055
-                }
-            }
-            ExportColorSpace::AdobeRgb => c.powf(256.0 / 563.0),
-            ExportColorSpace::Rec2020 => {
-                const ALPHA: f32 = 1.099_296_8;
-                const BETA: f32 = 0.018_053_968;
-                if c < BETA {
-                    4.5 * c
-                } else {
-                    ALPHA * c.powf(0.45) - (ALPHA - 1.0)
-                }
-            }
-        };
-        (enc.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16
     };
 
     let mut out = vec![0u16; lin_rgb.len()];
     out.par_chunks_mut(4096 * 3)
         .zip(lin_rgb.par_chunks(4096 * 3))
         .for_each(|(dst_chunk, src_chunk)| {
-            for (dst, src) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+            for (dst, src) in dst_chunk
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(src_chunk.as_chunks::<3>().0.iter())
+            {
                 let (lr, lg, lb) = (src[0].max(0.0), src[1].max(0.0), src[2].max(0.0));
                 let tr = m[0][0] * lr + m[0][1] * lg + m[0][2] * lb;
                 let tg = m[1][0] * lr + m[1][1] * lg + m[1][2] * lb;
                 let tb = m[2][0] * lr + m[2][1] * lg + m[2][2] * lb;
-                dst[0] = encode_u16(tr);
-                dst[1] = encode_u16(tg);
-                dst[2] = encode_u16(tb);
+                dst[0] = lut.encode_u16(tr, target);
+                dst[1] = lut.encode_u16(tg, target);
+                dst[2] = lut.encode_u16(tb, target);
             }
         });
     out

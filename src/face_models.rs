@@ -1,7 +1,7 @@
 use crate::ingest::sha256_file;
 use crate::templates::app_config_dir;
 use anyhow::{Context, Result, anyhow};
-use image::{DynamicImage, RgbImage};
+use image::RgbImage;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -380,23 +380,22 @@ fn get_or_load_session(kind: FaceModelKind) -> Option<SharedSession> {
 
 const SCRFD_INPUT_SIZE: usize = 640;
 
-/// Run SCRFD-10G neural face detection on `img` if the model is installed.
+/// Run SCRFD-10G neural face detection on an already-converted `RgbImage` if the model is installed.
 /// Returns `Some(detections)` when SCRFD ran (including empty vec if no faces), or `None` if
 /// SCRFD is not installed or failed to run.
-pub fn detect_faces_scrfd(
-    img: &DynamicImage,
+pub fn detect_faces_scrfd_rgb(
+    rgb: &RgbImage,
     min_confidence: f32,
     tiled: bool,
 ) -> Option<Vec<RawFaceDetection>> {
     let session = get_or_load_session(FaceModelKind::Scrfd10gDetector)?;
-    let rgb = img.to_rgb8();
     let (iw, ih) = rgb.dimensions();
     if iw < 16 || ih < 16 {
         return Some(Vec::new());
     }
 
     // Whole-image pass first (best-centered detections win NMS ties)
-    let mut merged = run_scrfd_on_rgb(&session, &rgb, min_confidence).ok()?;
+    let mut merged = run_scrfd_on_rgb(&session, rgb, min_confidence).ok()?;
 
     if tiled && iw.max(ih) >= 1000 {
         for (tx0, ty0, tw, th) in tile_regions_3x2() {
@@ -404,7 +403,7 @@ pub fn detect_faces_scrfd(
             let py0 = (ty0 * ih as f32).floor() as u32;
             let pw = ((tw * iw as f32).ceil() as u32).clamp(32, iw - px0);
             let ph = ((th * ih as f32).ceil() as u32).clamp(32, ih - py0);
-            let tile = image::imageops::crop_imm(&rgb, px0, py0, pw, ph).to_image();
+            let tile = image::imageops::crop_imm(rgb, px0, py0, pw, ph).to_image();
             if let Ok(tile_dets) = run_scrfd_on_rgb(&session, &tile, min_confidence) {
                 for d in tile_dets {
                     // Map tile-normalized coords back to full-image normalized coords
@@ -484,10 +483,10 @@ fn run_scrfd_on_rgb(
         .run(ort::inputs![tensor])
         .map_err(|e| anyhow!("SCRFD inference failed: {e}"))?;
 
-    // Collect outputs grouped by (anchor_count, feature_dim)
-    let mut stride_scores: [Option<Vec<f32>>; 3] = [None, None, None];
-    let mut stride_bboxes: [Option<Vec<f32>>; 3] = [None, None, None];
-    let mut stride_kps: [Option<Vec<f32>>; 3] = [None, None, None];
+    // Collect borrowed output slices grouped by (anchor_count, feature_dim) — zero extra copies
+    let mut stride_scores: [Option<&[f32]>; 3] = [None; 3];
+    let mut stride_bboxes: [Option<&[f32]>; 3] = [None; 3];
+    let mut stride_kps: [Option<&[f32]>; 3] = [None; 3];
 
     let strides: [usize; 3] = [8, 16, 32];
     let expected_anchors: [usize; 3] = [
@@ -500,16 +499,14 @@ fn run_scrfd_on_rgb(
         let Ok((shape, slice)) = outputs[i].try_extract_tensor::<f32>() else {
             continue;
         };
-        let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
-        let total = slice.len();
-        let last_dim = *dims.last().unwrap_or(&1);
-        let anchor_cnt = total / last_dim.max(1);
+        let last_dim = shape.last().copied().unwrap_or(1).max(1) as usize;
+        let anchor_cnt = slice.len() / last_dim;
 
         if let Some(s_idx) = expected_anchors.iter().position(|&a| a == anchor_cnt) {
             match last_dim {
-                1 => stride_scores[s_idx] = Some(slice.to_vec()),
-                4 => stride_bboxes[s_idx] = Some(slice.to_vec()),
-                10 => stride_kps[s_idx] = Some(slice.to_vec()),
+                1 => stride_scores[s_idx] = Some(slice),
+                4 => stride_bboxes[s_idx] = Some(slice),
+                10 => stride_kps[s_idx] = Some(slice),
                 _ => {}
             }
         }
@@ -527,10 +524,10 @@ fn run_scrfd_on_rgb(
 
     let mut dets = Vec::new();
     for s_idx in 0..3 {
-        let (Some(scores), Some(bboxes)) = (&stride_scores[s_idx], &stride_bboxes[s_idx]) else {
+        let (Some(scores), Some(bboxes)) = (stride_scores[s_idx], stride_bboxes[s_idx]) else {
             continue;
         };
-        let kps_opt = stride_kps[s_idx].as_deref();
+        let kps_opt = stride_kps[s_idx];
         let decoded = decode_scrfd_stride(
             strides[s_idx],
             SCRFD_INPUT_SIZE,

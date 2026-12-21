@@ -2290,9 +2290,24 @@ pub fn render_hdr_scope_bgra8(
         for x in 0..sw {
             let idx = y * sw + x;
             let o = idx * 4;
-            let mut r = ((accum_r[idx] as f32).ln_1p() * gain).min(255.0) as u8;
-            let mut g = ((accum_g[idx] as f32).ln_1p() * gain).min(255.0) as u8;
-            let mut b = ((accum_b[idx] as f32).ln_1p() * gain).min(255.0) as u8;
+            let ar = accum_r[idx];
+            let ag = accum_g[idx];
+            let ab = accum_b[idx];
+            let mut r = if ar > 0 {
+                ((ar as f32).ln_1p() * gain).min(255.0) as u8
+            } else {
+                0
+            };
+            let mut g = if ag > 0 {
+                ((ag as f32).ln_1p() * gain).min(255.0) as u8
+            } else {
+                0
+            };
+            let mut b = if ab > 0 {
+                ((ab as f32).ln_1p() * gain).min(255.0) as u8
+            } else {
+                0
+            };
 
             // Give HDR headroom traces (> 203 nits) a crisp bright cyan/gold boost so they pop
             if scale != ScopeScale::Sdr && accum_hdr[idx] > 0 {
@@ -2681,14 +2696,14 @@ impl LinearImage {
     }
 
     pub fn from_srgb_rgb16(width: u32, height: u32, rgb16: &[u16]) -> Self {
-        let inv = 1.0 / 65535.0;
+        let lut = srgb_u16_to_linear_lut();
         let mut pixels = vec![0.0f32; rgb16.len()];
         pixels
             .par_chunks_mut(4096 * 3)
             .zip(rgb16.par_chunks(4096 * 3))
             .for_each(|(dst, src)| {
                 for (d, &s) in dst.iter_mut().zip(src.iter()) {
-                    *d = srgb_to_linear((s as f32) * inv);
+                    *d = lut[s as usize];
                 }
             });
         Self {
@@ -3349,17 +3364,19 @@ impl LinearImage {
         self.render_bgra8_full_options(settings, overlay_layer_id, false, true)
     }
 
-    /// Full-control render supporting optional ruby-lith mask overlay, highlight/shadow clipping indicators,
-    /// toggling crop application, and optional HDR headroom false-color visualization — returning BOTH the
-    /// display BGRA8 and the unclamped float32 edited `LinearImage` (for true HDR scopes & telemetry).
-    pub fn render_with_linear_output(
+    /// Compute the unclamped float32 edited linear buffer (global + linear mask layers + vignette +
+    /// HDR-safe curves + HDR peak roll-off), without allocating or encoding a BGRA8 display buffer.
+    /// Used directly by 16-bit archival exports and shared with `render_with_linear_output`.
+    pub fn render_linear_only(&self, settings: &EditSettings, apply_crop: bool) -> LinearImage {
+        let (width, height, _, _, lin_buf) = self.render_linear_pipeline(settings, apply_crop);
+        LinearImage::new(width, height, lin_buf)
+    }
+
+    fn render_linear_pipeline(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
-        show_clipping: bool,
         apply_crop: bool,
-        hdr_visualize_headroom: bool,
-    ) -> (u32, u32, Vec<u8>, LinearImage) {
+    ) -> (u32, u32, PrecomputedParams, Vec<MaskLayer>, Vec<f32>) {
         let src_img = self.apply_geometry(settings, apply_crop);
         let w = src_img.width as usize;
         let h = src_img.height as usize;
@@ -3418,7 +3435,7 @@ impl LinearImage {
         }
 
         // 3. Apply linear vignette + HDR-extended tone curves directly in linear float32 space
-        //    so the returned `LinearImage` reflects the true edited HDR signal for HDR scopes!
+        //    using precomputed 1D LUTs (zero per-pixel spline solves or powf!).
         let has_vignette = settings.vignette_amount.abs() > 0.25;
         let has_any_curve =
             params.has_rgb_curve || params.has_r_curve || params.has_g_curve || params.has_b_curve;
@@ -3431,6 +3448,22 @@ impl LinearImage {
             let vig_feather = (settings.vignette_feather / 100.0).clamp(0.05, 1.0);
             let inv_w = if w > 1 { 1.0 / (w as f32 - 1.0) } else { 0.0 };
             let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
+
+            let rgb_lut = has_any_curve.then(|| {
+                let r_lut = LinearCurveLut::build_composed(
+                    params.has_rgb_curve.then_some(&settings.tone_curve),
+                    params.has_r_curve.then_some(&settings.tone_curve_r),
+                );
+                let g_lut = LinearCurveLut::build_composed(
+                    params.has_rgb_curve.then_some(&settings.tone_curve),
+                    params.has_g_curve.then_some(&settings.tone_curve_g),
+                );
+                let b_lut = LinearCurveLut::build_composed(
+                    params.has_rgb_curve.then_some(&settings.tone_curve),
+                    params.has_b_curve.then_some(&settings.tone_curve_b),
+                );
+                (r_lut, g_lut, b_lut)
+            });
 
             lin_buf
                 .par_chunks_mut(w * 3)
@@ -3449,19 +3482,10 @@ impl LinearImage {
                             g *= vm;
                             b *= vm;
                         }
-                        if has_any_curve {
-                            r = apply_linear_curve_hdr_safe(r, &settings.tone_curve, params.has_rgb_curve);
-                            g = apply_linear_curve_hdr_safe(g, &settings.tone_curve, params.has_rgb_curve);
-                            b = apply_linear_curve_hdr_safe(b, &settings.tone_curve, params.has_rgb_curve);
-                            if params.has_r_curve {
-                                r = apply_linear_curve_hdr_safe(r, &settings.tone_curve_r, true);
-                            }
-                            if params.has_g_curve {
-                                g = apply_linear_curve_hdr_safe(g, &settings.tone_curve_g, true);
-                            }
-                            if params.has_b_curve {
-                                b = apply_linear_curve_hdr_safe(b, &settings.tone_curve_b, true);
-                            }
+                        if let Some((ref rl, ref gl, ref bl)) = rgb_lut {
+                            r = rl.eval(r);
+                            g = gl.eval(g);
+                            b = bl.eval(b);
                         }
                         if hdr_mode {
                             // Soft roll-off ONLY near the user's HDR peak headroom (never at 1.0!)
@@ -3482,6 +3506,27 @@ impl LinearImage {
                     }
                 });
         }
+
+        (src_img.width, src_img.height, params, projected_layers, lin_buf)
+    }
+
+    /// Full-control render supporting optional ruby-lith mask overlay, highlight/shadow clipping indicators,
+    /// toggling crop application, and optional HDR headroom false-color visualization — returning BOTH the
+    /// display BGRA8 and the unclamped float32 edited `LinearImage` (for true HDR scopes & telemetry).
+    pub fn render_with_linear_output(
+        &self,
+        settings: &EditSettings,
+        overlay_layer_id: Option<u64>,
+        show_clipping: bool,
+        apply_crop: bool,
+        hdr_visualize_headroom: bool,
+    ) -> (u32, u32, Vec<u8>, LinearImage) {
+        let (out_w, out_h, params, projected_layers, lin_buf) =
+            self.render_linear_pipeline(settings, apply_crop);
+        let w = out_w as usize;
+        let h = out_h as usize;
+        let hdr_peak = settings.hdr_peak_linear();
+        let hdr_mode = settings.hdr_enabled;
 
         // 4. Encode display BGRA8 (HDR false-color headroom, HDR tone-mapped SDR preview, or SDR)
         let mut bgra = encode_linear_to_display_bgra(
@@ -3527,10 +3572,10 @@ impl LinearImage {
         }
 
         (
-            src_img.width,
-            src_img.height,
+            out_w,
+            out_h,
             bgra,
-            LinearImage::new(src_img.width, src_img.height, lin_buf),
+            LinearImage::new(out_w, out_h, lin_buf),
         )
     }
 
@@ -3564,11 +3609,14 @@ impl LinearImage {
             src_img.render_with_linear_masks_bgra8(settings, apply_crop, overlay_layer_id)
         } else {
             let mut b = src_img.render_base_bgra8_only(settings);
-            let mut effective = settings.clone();
-            if !apply_crop {
-                effective.crop = CropRect::default();
-            }
-            apply_post_layers_bgra(&mut b, src_img.width, src_img.height, &effective, overlay_layer_id);
+            apply_post_layers_bgra_with_crop(
+                &mut b,
+                src_img.width,
+                src_img.height,
+                settings,
+                overlay_layer_id,
+                apply_crop,
+            );
             b
         };
 
@@ -4106,6 +4154,7 @@ fn apply_chroma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, streng
 
 /// Classic Edge-Preserving Luminance Noise Reduction: 5×5 bilateral filter on BT.709 Y luminance
 /// that smooths flat shadow/midtone grain while keeping crisp structural edges sharp.
+/// Uses a 4 KB range-weight LUT (zero per-pixel `exp()`) and fuses write-back into `bgra` in one pass.
 fn apply_luma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, strength: f32) {
     if w < 5 || h < 5 || strength <= 0.5 {
         return;
@@ -4125,9 +4174,16 @@ fn apply_luma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, strength
             }
         });
 
-    // Range sigma scales from ~7 to ~32 gray levels so real edges (>40 delta) stay untouched
+    // Range sigma scales from ~7 to ~32 gray levels so real edges (>40 delta) stay untouched.
+    // Precompute a 1025-entry range LUT at 0.25 gray-level spacing (4 KB, L1-resident).
     let sigma_r = 7.0 + s * 25.0;
     let inv_2_sigma_r2 = 1.0 / (2.0 * sigma_r * sigma_r);
+    let mut range_lut = [0.0f32; 1025];
+    for (i, slot) in range_lut.iter_mut().enumerate() {
+        let d = i as f32 * 0.25;
+        *slot = (-d * d * inv_2_sigma_r2).exp();
+    }
+
     const SPATIAL: [[f32; 5]; 5] = [
         [0.0625, 0.25, 0.375, 0.25, 0.0625],
         [0.25, 0.6065, 0.7788, 0.6065, 0.25],
@@ -4136,44 +4192,68 @@ fn apply_luma_noise_reduction_bgra(bgra: &mut [u8], w: usize, h: usize, strength
         [0.0625, 0.25, 0.375, 0.25, 0.0625],
     ];
 
-    let mut y_clean = vec![0.0f32; n];
-    y_clean
-        .par_chunks_mut(w)
-        .enumerate()
-        .for_each(|(py, dst_row)| {
-            for px in 0..w {
-                let center = y_plane[py * w + px];
-                let mut sum = 0.0f32;
-                let mut wsum = 0.0f32;
-                for (ky, spatial_row) in SPATIAL.iter().enumerate() {
-                    let sy = (py as isize + ky as isize - 2).clamp(0, h as isize - 1) as usize;
-                    let row_off = sy * w;
-                    for (kx, &sw) in spatial_row.iter().enumerate() {
-                        let sx = (px as isize + kx as isize - 2).clamp(0, w as isize - 1) as usize;
-                        let v = y_plane[row_off + sx];
-                        let d = v - center;
-                        let rw = (-d * d * inv_2_sigma_r2).exp();
-                        let wt = sw * rw;
-                        sum += v * wt;
-                        wsum += wt;
-                    }
-                }
-                let filtered = if wsum > 1e-5 { sum / wsum } else { center };
-                dst_row[px] = center * (1.0 - s) + filtered * s;
-            }
-        });
-
     bgra.par_chunks_mut(w * 4)
         .enumerate()
-        .for_each(|(row_y, dst)| {
-            let row_off = row_y * w;
-            for x in 0..w {
-                let idx = row_off + x;
-                let delta = y_clean[idx] - y_plane[idx];
+        .for_each(|(py, dst)| {
+            let row_off = py * w;
+            let y_interior = py >= 2 && py + 2 < h;
+            let row_offsets: [usize; 5] = if y_interior {
+                [
+                    (py - 2) * w,
+                    (py - 1) * w,
+                    row_off,
+                    (py + 1) * w,
+                    (py + 2) * w,
+                ]
+            } else {
+                let h_max = h as isize - 1;
+                [
+                    (py as isize - 2).clamp(0, h_max) as usize * w,
+                    (py as isize - 1).clamp(0, h_max) as usize * w,
+                    row_off,
+                    (py as isize + 1).clamp(0, h_max) as usize * w,
+                    (py as isize + 2).clamp(0, h_max) as usize * w,
+                ]
+            };
+
+            for px in 0..w {
+                let center = y_plane[row_off + px];
+                let mut sum = 0.0f32;
+                let mut wsum = 0.0f32;
+
+                if px >= 2 && px + 2 < w {
+                    let x0 = px - 2;
+                    for (ky, spatial_row) in SPATIAL.iter().enumerate() {
+                        let r = &y_plane[row_offsets[ky] + x0..row_offsets[ky] + x0 + 5];
+                        for kx in 0..5 {
+                            let v = r[kx];
+                            let idx = ((v - center).abs() * 4.0) as usize;
+                            let wt = spatial_row[kx] * range_lut[idx.min(1024)];
+                            sum += v * wt;
+                            wsum += wt;
+                        }
+                    }
+                } else {
+                    let w_max = w as isize - 1;
+                    for (ky, spatial_row) in SPATIAL.iter().enumerate() {
+                        let ro = row_offsets[ky];
+                        for (kx, &sw) in spatial_row.iter().enumerate() {
+                            let sx = (px as isize + kx as isize - 2).clamp(0, w_max) as usize;
+                            let v = y_plane[ro + sx];
+                            let idx = ((v - center).abs() * 4.0) as usize;
+                            let wt = sw * range_lut[idx.min(1024)];
+                            sum += v * wt;
+                            wsum += wt;
+                        }
+                    }
+                }
+
+                let filtered = if wsum > 1e-5 { sum / wsum } else { center };
+                let delta = (filtered - center) * s;
                 if delta.abs() < 1e-4 {
                     continue;
                 }
-                let o = x * 4;
+                let o = px * 4;
                 dst[o] = (dst[o] as f32 + delta).round().clamp(0.0, 255.0) as u8;
                 dst[o + 1] = (dst[o + 1] as f32 + delta).round().clamp(0.0, 255.0) as u8;
                 dst[o + 2] = (dst[o + 2] as f32 + delta).round().clamp(0.0, 255.0) as u8;
@@ -4211,26 +4291,68 @@ fn box_blur_horizontal_f32(src: &[f32], dst: &mut [f32], w: usize, h: usize, rad
         });
 }
 
+/// Zero-transpose, cache-friendly Rayon horizontal-band vertical sliding-window box blur (`f32`).
+fn box_blur_vertical_f32(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
+    if w == 0 || h == 0 || radius == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let r = radius.min(h.saturating_sub(1));
+    let threads = rayon::current_num_threads().max(1);
+    let band_h = h.div_ceil(threads * 2).max((2 * r + 1).max(64));
+
+    dst.par_chunks_mut(band_h * w)
+        .enumerate()
+        .for_each(|(band_idx, band_dst)| {
+            let y0 = band_idx * band_h;
+            let bh = band_dst.len() / w;
+            let mut sums = vec![0.0f32; w];
+
+            let init_lo = y0.saturating_sub(r);
+            let init_hi = (y0 + r).min(h - 1);
+            for sy in init_lo..=init_hi {
+                let s_row = &src[sy * w..(sy + 1) * w];
+                for (acc, &v) in sums.iter_mut().zip(s_row.iter()) {
+                    *acc += v;
+                }
+            }
+            let mut cnt = (init_hi - init_lo + 1) as f32;
+
+            for by in 0..bh {
+                let y = y0 + by;
+                let inv_cnt = 1.0 / cnt;
+                let d_row = &mut band_dst[by * w..(by + 1) * w];
+                for (d, &s) in d_row.iter_mut().zip(sums.iter()) {
+                    *d = s * inv_cnt;
+                }
+                let add_y = y + r + 1;
+                if add_y < h {
+                    let s_row = &src[add_y * w..(add_y + 1) * w];
+                    for (acc, &v) in sums.iter_mut().zip(s_row.iter()) {
+                        *acc += v;
+                    }
+                    cnt += 1.0;
+                }
+                if y >= r {
+                    let rem_y = y - r;
+                    let s_row = &src[rem_y * w..(rem_y + 1) * w];
+                    for (acc, &v) in sums.iter_mut().zip(s_row.iter()) {
+                        *acc -= v;
+                    }
+                    cnt -= 1.0;
+                }
+            }
+        });
+}
+
 fn fast_box_blur_f32(buf: &mut [f32], w: usize, h: usize, radius: usize, passes: usize) {
     if w < 2 || h < 2 || radius == 0 {
         return;
     }
     let mut tmp = vec![0.0f32; w * h];
-    let mut trans_a = vec![0.0f32; w * h];
-    let mut trans_b = vec![0.0f32; w * h];
     for _ in 0..passes {
         box_blur_horizontal_f32(buf, &mut tmp, w, h, radius);
-        trans_a.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
-            for y in 0..h {
-                col[y] = tmp[y * w + x];
-            }
-        });
-        box_blur_horizontal_f32(&trans_a, &mut trans_b, h, w, radius);
-        buf.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                row[x] = trans_b[x * h + y];
-            }
-        });
+        box_blur_vertical_f32(&tmp, buf, w, h, radius);
     }
 }
 
@@ -4340,20 +4462,48 @@ pub fn apply_gamut_soft_proof_bgra(
     }
 }
 
-/// Apply an sRGB-domain 5-point tone curve to a linear float channel while smoothly extending
-/// values `> 1.0` so HDR highlight headroom is preserved without clamping.
-#[inline(always)]
-fn apply_linear_curve_hdr_safe(v: f32, curve: &[f32; 5], enabled: bool) -> f32 {
-    if !enabled {
-        return v;
+/// Precomputed 1D linear-space tone curve LUT (4097 entries over `[0, 1]` + scalar HDR slope
+/// above `1.0`), eliminating per-pixel `powf()` and Fritsch-Carlson spline solving.
+struct LinearCurveLut {
+    table: Box<[f32; 4097]>,
+    white_end: f32,
+}
+
+impl LinearCurveLut {
+    fn build_composed(rgb_curve: Option<&[f32; 5]>, ch_curve: Option<&[f32; 5]>) -> Self {
+        let mut table = Box::new([0.0f32; 4097]);
+        for (i, slot) in table.iter_mut().enumerate() {
+            let mut v = (i as f32) / 4096.0;
+            if let Some(c) = rgb_curve {
+                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+            }
+            if let Some(c) = ch_curve {
+                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+            }
+            *slot = v;
+        }
+        let mut white_end = 1.0f32;
+        if let Some(c) = rgb_curve {
+            white_end *= srgb_to_linear(eval_tone_curve(c, 1.0)).max(0.05);
+        }
+        if let Some(c) = ch_curve {
+            white_end *= srgb_to_linear(eval_tone_curve(c, 1.0)).max(0.05);
+        }
+        Self { table, white_end }
     }
-    if v <= 1.0 {
-        let s = linear_to_srgb_exact(v.max(0.0));
-        srgb_to_linear(eval_tone_curve(curve, s))
-    } else {
-        // Preserve HDR highlights smoothly above the white point
-        let w_end = srgb_to_linear(eval_tone_curve(curve, 1.0)).max(0.05);
-        w_end * v
+
+    #[inline(always)]
+    fn eval(&self, v: f32) -> f32 {
+        if v <= 0.0 {
+            self.table[0]
+        } else if v <= 1.0 {
+            let pos = v * 4096.0;
+            let i0 = (pos as usize).min(4095);
+            let f = pos - i0 as f32;
+            self.table[i0] + (self.table[i0 + 1] - self.table[i0]) * f
+        } else {
+            self.white_end * v
+        }
     }
 }
 
@@ -4479,7 +4629,18 @@ pub fn apply_post_layers_bgra(
     settings: &EditSettings,
     overlay_layer_id: Option<u64>,
 ) {
-    let cropped = !settings.crop.is_full();
+    apply_post_layers_bgra_with_crop(bgra, w, h, settings, overlay_layer_id, true);
+}
+
+fn apply_post_layers_bgra_with_crop(
+    bgra: &mut [u8],
+    w: u32,
+    h: u32,
+    settings: &EditSettings,
+    overlay_layer_id: Option<u64>,
+    apply_crop: bool,
+) {
+    let cropped = apply_crop && !settings.crop.is_full();
     if !settings.layers.is_empty() {
         if cropped {
             let projected: Vec<MaskLayer> = settings
@@ -4516,6 +4677,7 @@ pub fn apply_post_layers_bgra(
 }
 
 /// O(1)-per-pixel sliding-window horizontal box blur parallelized across rows with Rayon.
+/// Uses exact 32-bit fixed-point reciprocal multiplication instead of integer division.
 fn box_blur_horizontal_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
     if w == 0 || h == 0 || radius == 0 {
         dst.copy_from_slice(src);
@@ -4526,7 +4688,6 @@ fn box_blur_horizontal_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radi
     dst.par_chunks_mut(stride)
         .zip(src.par_chunks(stride))
         .for_each(|(d_row, s_row)| {
-            // Initialize sliding sum for x = 0 over [0..=r]
             let mut sb: u32 = 0;
             let mut sg: u32 = 0;
             let mut sr: u32 = 0;
@@ -4540,13 +4701,13 @@ fn box_blur_horizontal_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radi
             let mut cnt = init_end as u32;
 
             for x in 0..w {
+                let recip = (1u64 << 32).div_ceil(cnt as u64);
                 let o = x * 4;
-                d_row[o] = (sb / cnt) as u8;
-                d_row[o + 1] = (sg / cnt) as u8;
-                d_row[o + 2] = (sr / cnt) as u8;
+                d_row[o] = ((sb as u64 * recip) >> 32) as u8;
+                d_row[o + 1] = ((sg as u64 * recip) >> 32) as u8;
+                d_row[o + 2] = ((sr as u64 * recip) >> 32) as u8;
                 d_row[o + 3] = 255;
 
-                // Advance window to x + 1
                 let add_x = x + r + 1;
                 if add_x < w {
                     let ao = add_x * 4;
@@ -4567,44 +4728,80 @@ fn box_blur_horizontal_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radi
         });
 }
 
-/// Fast 2-pass separable O(1)-per-pixel Rayon box blur on a BGRA8 buffer.
+/// Zero-transpose, cache-friendly Rayon horizontal-band vertical sliding-window box blur (`BGRA8`).
+fn box_blur_vertical_bgra(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    if w == 0 || h == 0 || radius == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let stride = w * 4;
+    let r = radius.min(h.saturating_sub(1));
+    let threads = rayon::current_num_threads().max(1);
+    let band_h = h.div_ceil(threads * 2).max((2 * r + 1).max(64));
+
+    dst.par_chunks_mut(band_h * stride)
+        .enumerate()
+        .for_each(|(band_idx, band_dst)| {
+            let y0 = band_idx * band_h;
+            let bh = band_dst.len() / stride;
+            let mut sums = vec![[0u32; 3]; w];
+
+            let init_lo = y0.saturating_sub(r);
+            let init_hi = (y0 + r).min(h - 1);
+            for sy in init_lo..=init_hi {
+                let s_row = &src[sy * stride..(sy + 1) * stride];
+                for (acc, px) in sums.iter_mut().zip(s_row.as_chunks::<4>().0.iter()) {
+                    acc[0] += px[0] as u32;
+                    acc[1] += px[1] as u32;
+                    acc[2] += px[2] as u32;
+                }
+            }
+            let mut cnt = (init_hi - init_lo + 1) as u32;
+
+            for by in 0..bh {
+                let y = y0 + by;
+                let recip = (1u64 << 32).div_ceil(cnt as u64);
+                let d_row = &mut band_dst[by * stride..(by + 1) * stride];
+                for (d, acc) in d_row.as_chunks_mut::<4>().0.iter_mut().zip(sums.iter()) {
+                    d[0] = ((acc[0] as u64 * recip) >> 32) as u8;
+                    d[1] = ((acc[1] as u64 * recip) >> 32) as u8;
+                    d[2] = ((acc[2] as u64 * recip) >> 32) as u8;
+                    d[3] = 255;
+                }
+
+                let add_y = y + r + 1;
+                if add_y < h {
+                    let s_row = &src[add_y * stride..(add_y + 1) * stride];
+                    for (acc, px) in sums.iter_mut().zip(s_row.as_chunks::<4>().0.iter()) {
+                        acc[0] += px[0] as u32;
+                        acc[1] += px[1] as u32;
+                        acc[2] += px[2] as u32;
+                    }
+                    cnt += 1;
+                }
+                if y >= r {
+                    let rem_y = y - r;
+                    let s_row = &src[rem_y * stride..(rem_y + 1) * stride];
+                    for (acc, px) in sums.iter_mut().zip(s_row.as_chunks::<4>().0.iter()) {
+                        acc[0] -= px[0] as u32;
+                        acc[1] -= px[1] as u32;
+                        acc[2] -= px[2] as u32;
+                    }
+                    cnt -= 1;
+                }
+            }
+        });
+}
+
+/// Fast separable O(1)-per-pixel Rayon box blur on a BGRA8 buffer (1 temp buffer, zero transposes).
 fn fast_box_blur_bgra(buf: &mut [u8], w: usize, h: usize, radius: usize, passes: usize) {
     if w < 2 || h < 2 || radius == 0 {
         return;
     }
     let mut tmp = vec![0u8; w * h * 4];
-    let mut trans_a = vec![0u8; w * h * 4];
-    let mut trans_b = vec![0u8; w * h * 4];
-
     for _ in 0..passes {
-        // Horizontal blur: buf -> tmp
         box_blur_horizontal_bgra(buf, &mut tmp, w, h, radius);
-
-        // Transpose tmp (w x h) -> trans_a (h x w) so vertical blur is contiguous L1 + Rayon
-        trans_a
-            .par_chunks_mut(h * 4)
-            .enumerate()
-            .for_each(|(x, col_dst)| {
-                for y in 0..h {
-                    let s = (y * w + x) * 4;
-                    let d = y * 4;
-                    col_dst[d..d + 4].copy_from_slice(&tmp[s..s + 4]);
-                }
-            });
-
-        // Vertical blur (horizontal on transposed): trans_a -> trans_b
-        box_blur_horizontal_bgra(&trans_a, &mut trans_b, h, w, radius);
-
-        // Transpose back trans_b (h x w) -> buf (w x h)
-        buf.par_chunks_mut(w * 4)
-            .enumerate()
-            .for_each(|(y, row_dst)| {
-                for x in 0..w {
-                    let s = (x * h + y) * 4;
-                    let d = x * 4;
-                    row_dst[d..d + 4].copy_from_slice(&trans_b[s..s + 4]);
-                }
-            });
+        box_blur_vertical_bgra(&tmp, buf, w, h, radius);
     }
 }
 
@@ -5121,29 +5318,44 @@ fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[Reda
                 // Strength-scaled cell size (proportionally scales to full-res exports without small cap)
                 let base_cell = (min_dim as f32 * (0.04 + 0.14 * reg.strength)).round() as usize;
                 let cell = base_cell.max(4);
-                let mut cell_sums: std::collections::HashMap<(i32, i32), (u64, u64, u64, u64)> =
-                    std::collections::HashMap::new();
+                let s = cell as f32;
+                let inv_s = 1.0 / s;
+                let row_h = (s * 0.866).max(2.0);
+                let inv_row_h = 1.0 / row_h;
 
-                let cell_id = |px_x: usize, px_y: usize| -> (i32, i32) {
+                // Flat 2D cell grid instead of per-pixel HashMap hashing
+                let (grid_cols, grid_rows) = match reg.mosaic_shape {
+                    MosaicShape::Square => (rw.div_ceil(cell) + 1, rh.div_ceil(cell) + 1),
+                    MosaicShape::Hexagon => (
+                        ((rw as f32 + s * 0.5) * inv_s).ceil() as usize + 2,
+                        (rh as f32 * inv_row_h).ceil() as usize + 2,
+                    ),
+                    MosaicShape::Triangle => ((rw.div_ceil(cell) + 1) * 2 + 2, rh.div_ceil(cell) + 1),
+                };
+                let mut cell_sums = vec![(0u64, 0u64, 0u64, 0u64); grid_cols * grid_rows];
+
+                let cell_id = |px_x: usize, px_y: usize| -> (usize, usize) {
                     let lx = (px_x - x0) as f32;
                     let ly = (px_y - y0) as f32;
-                    let s = cell as f32;
                     match reg.mosaic_shape {
-                        MosaicShape::Square => ((lx / s).floor() as i32, (ly / s).floor() as i32),
+                        MosaicShape::Square => ((lx * inv_s) as usize, (ly * inv_s) as usize),
                         MosaicShape::Hexagon => {
-                            let row_h = (s * 0.866).max(2.0);
-                            let ry = (ly / row_h).floor() as i32;
+                            let ry = (ly * inv_row_h) as usize;
                             let offset = if ry & 1 != 0 { s * 0.5 } else { 0.0 };
-                            let rx = ((lx + offset) / s).floor() as i32;
+                            let rx = ((lx + offset) * inv_s) as usize;
                             (rx, ry)
                         }
                         MosaicShape::Triangle => {
-                            let cx = (lx / s).floor() as i32;
-                            let cy = (ly / s).floor() as i32;
-                            let fx = (lx / s) - cx as f32;
-                            let fy = (ly / s) - cy as f32;
-                            let upper = if (cx + cy) & 1 == 0 { fx + fy > 1.0 } else { fx > fy };
-                            (cx * 2 + if upper { 1 } else { 0 }, cy)
+                            let cx = (lx * inv_s) as usize;
+                            let cy = (ly * inv_s) as usize;
+                            let fx = (lx * inv_s) - cx as f32;
+                            let fy = (ly * inv_s) - cy as f32;
+                            let upper = if (cx + cy) & 1 == 0 {
+                                fx + fy > 1.0
+                            } else {
+                                fx > fy
+                            };
+                            (cx * 2 + usize::from(upper), cy)
                         }
                     }
                 };
@@ -5151,9 +5363,10 @@ fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[Reda
                 for y in y0..y1 {
                     let row = y * stride;
                     for x in x0..x1 {
-                        let cid = cell_id(x, y);
+                        let (cx, cy) = cell_id(x, y);
+                        let gidx = cy * grid_cols + cx;
                         let o = row + x * 4;
-                        let entry = cell_sums.entry(cid).or_insert((0, 0, 0, 0));
+                        let entry = &mut cell_sums[gidx];
                         entry.0 += bgra[o] as u64;
                         entry.1 += bgra[o + 1] as u64;
                         entry.2 += bgra[o + 2] as u64;
@@ -5161,36 +5374,46 @@ fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[Reda
                     }
                 }
 
-                let mut cell_colors: std::collections::HashMap<(i32, i32), (u8, u8, u8)> =
-                    std::collections::HashMap::with_capacity(cell_sums.len());
-                for (cid, (sb, sg, sr, cnt)) in cell_sums {
-                    let mut fb = (sb / cnt.max(1)) as f32;
-                    let mut fg = (sg / cnt.max(1)) as f32;
-                    let mut fr = (sr / cnt.max(1)) as f32;
-                    if reg.desaturate {
-                        let luma = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
-                        fr = luma;
-                        fg = luma;
-                        fb = luma;
+                let mut cell_colors = vec![(0u8, 0u8, 0u8); grid_cols * grid_rows];
+                for cy in 0..grid_rows {
+                    let row_base = cy * grid_cols;
+                    for cx in 0..grid_cols {
+                        let (sb, sg, sr, cnt) = cell_sums[row_base + cx];
+                        if cnt == 0 {
+                            continue;
+                        }
+                        let mut fb = (sb / cnt) as f32;
+                        let mut fg = (sg / cnt) as f32;
+                        let mut fr = (sr / cnt) as f32;
+                        if reg.desaturate {
+                            let luma = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
+                            fr = luma;
+                            fg = luma;
+                            fb = luma;
+                        }
+                        if reg.color_noise > 0.01 {
+                            let amp = reg.color_noise * 55.0;
+                            fr = (fr + redact_cell_hash(cx as i32, cy as i32, reg.seed, 1) * amp)
+                                .clamp(0.0, 255.0);
+                            fg = (fg + redact_cell_hash(cx as i32, cy as i32, reg.seed, 2) * amp)
+                                .clamp(0.0, 255.0);
+                            fb = (fb + redact_cell_hash(cx as i32, cy as i32, reg.seed, 3) * amp)
+                                .clamp(0.0, 255.0);
+                        }
+                        cell_colors[row_base + cx] =
+                            (fb.round() as u8, fg.round() as u8, fr.round() as u8);
                     }
-                    if reg.color_noise > 0.01 {
-                        let amp = reg.color_noise * 55.0;
-                        fr = (fr + redact_cell_hash(cid.0, cid.1, reg.seed, 1) * amp).clamp(0.0, 255.0);
-                        fg = (fg + redact_cell_hash(cid.0, cid.1, reg.seed, 2) * amp).clamp(0.0, 255.0);
-                        fb = (fb + redact_cell_hash(cid.0, cid.1, reg.seed, 3) * amp).clamp(0.0, 255.0);
-                    }
-                    cell_colors.insert(cid, (fb.round() as u8, fg.round() as u8, fr.round() as u8));
                 }
 
                 for y in y0..y1 {
                     let row = y * stride;
                     for x in x0..x1 {
-                        if let Some(&(ab, ag, ar)) = cell_colors.get(&cell_id(x, y)) {
-                            let o = row + x * 4;
-                            bgra[o] = ab;
-                            bgra[o + 1] = ag;
-                            bgra[o + 2] = ar;
-                        }
+                        let (cx, cy) = cell_id(x, y);
+                        let (ab, ag, ar) = cell_colors[cy * grid_cols + cx];
+                        let o = row + x * 4;
+                        bgra[o] = ab;
+                        bgra[o + 1] = ag;
+                        bgra[o + 2] = ar;
                     }
                 }
 
@@ -5259,15 +5482,20 @@ fn apply_multiscale_clarity_bgra(bgra: &mut [u8], w: usize, h: usize, clarity: f
     fast_box_blur_bgra(&mut blurred, w, h, radius, 2);
 
     let amount = (clarity / 100.0) * 0.65;
+    // Precompute midtone bell gain LUT over integer luma 0..=255 (zero per-pixel powf)
+    let mut gain_lut = [0.0f32; 256];
+    for (i, slot) in gain_lut.iter_mut().enumerate() {
+        let luma = i as f32 / 255.0;
+        *slot = amount * (4.0 * luma * (1.0 - luma)).powf(0.8);
+    }
+
     bgra.par_chunks_mut(4096 * 4)
         .zip(blurred.par_chunks(4096 * 4))
         .for_each(|(dst_chunk, blur_chunk)| {
             for (d, b) in dst_chunk.chunks_exact_mut(4).zip(blur_chunk.chunks_exact(4)) {
-                let luma = (0.2126 * d[2] as f32 + 0.7152 * d[1] as f32 + 0.0722 * d[0] as f32)
-                    / 255.0;
-                // Midtone bell curve protects deep blacks and specular highlights from halos
-                let mid_w = (4.0 * luma * (1.0 - luma)).powf(0.8);
-                let gain = amount * mid_w;
+                let luma_i = ((54u32 * d[2] as u32 + 183u32 * d[1] as u32 + 19u32 * d[0] as u32)
+                    >> 8) as usize;
+                let gain = gain_lut[luma_i];
                 for ch in 0..3 {
                     let cur = d[ch] as f32;
                     let low = b[ch] as f32;
@@ -5642,8 +5870,40 @@ pub fn agx_tonemap_linear(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let ob = (-0.0529716355144438 * cr - 0.0980434501171241 * cg + 1.15107367264116 * cb)
         .clamp(0.0, 1.0);
 
-    // Convert back to linear light so downstream vignette / sRGB LUT / curve passes stay consistent
-    (or.powf(2.2), og.powf(2.2), ob.powf(2.2))
+    // Convert back to linear light via 4096-entry gamma-2.2 LUT (zero per-pixel powf)
+    let lut = pow22_lut();
+    (eval_unit_lut(lut, or), eval_unit_lut(lut, og), eval_unit_lut(lut, ob))
+}
+
+fn pow22_lut() -> &'static [f32; 4097] {
+    static LUT: OnceLock<[f32; 4097]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut t = [0.0f32; 4097];
+        for (i, slot) in t.iter_mut().enumerate() {
+            *slot = (i as f32 / 4096.0).powf(2.2);
+        }
+        t
+    })
+}
+
+fn pow12_lut() -> &'static [f32; 1025] {
+    static LUT: OnceLock<[f32; 1025]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut t = [0.0f32; 1025];
+        for (i, slot) in t.iter_mut().enumerate() {
+            *slot = (i as f32 / 1024.0).powf(1.2);
+        }
+        t
+    })
+}
+
+#[inline(always)]
+fn eval_unit_lut<const N: usize>(lut: &[f32; N], x: f32) -> f32 {
+    let max_idx = N - 1;
+    let pos = x.clamp(0.0, 1.0) * (max_idx as f32);
+    let i0 = (pos as usize).min(max_idx - 1);
+    let f = pos - i0 as f32;
+    lut[i0] + (lut[i0 + 1] - lut[i0]) * f
 }
 
 #[derive(Clone, Copy)]
@@ -5939,18 +6199,18 @@ fn process_pixel_unclipped(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f3
 
         if p.shadows != 0.0 {
             let shadow_w = (1.0 - (luma / 0.35).min(1.0)).powi(2);
-            target_luma *= 2.0f32.powf(p.shadows * 1.4 * shadow_w);
+            target_luma *= (p.shadows * 1.4 * shadow_w).exp2();
         }
 
         if p.highlights != 0.0 {
             let hi_t = ((luma - 0.20) / 0.80).clamp(0.0, 1.5);
             let hi_w = hi_t * hi_t / (1.0 + hi_t * hi_t);
-            target_luma *= 2.0f32.powf(p.highlights * 1.5 * hi_w);
+            target_luma *= (p.highlights * 1.5 * hi_w).exp2();
         }
 
         if p.whites != 0.0 {
             let w_t = ((luma - 0.50) / 0.50).clamp(0.0, 1.5);
-            target_luma *= 2.0f32.powf(p.whites * 0.9 * w_t * w_t);
+            target_luma *= (p.whites * 0.9 * w_t * w_t).exp2();
         }
 
         if (p.contrast_factor - 1.0).abs() > 1e-4 {
@@ -5973,7 +6233,7 @@ fn process_pixel_unclipped(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f3
                 let chroma_w = (s * 2.5).clamp(0.0, 1.0);
                 let nh = (h + (dh / 100.0) * 35.0).rem_euclid(360.0);
                 let ns = (s * (1.0 + (ds / 100.0))).clamp(0.0, 1.0);
-                let lum_mult = 2.0f32.powf((dl / 100.0) * 0.95 * chroma_w);
+                let lum_mult = ((dl / 100.0) * 0.95 * chroma_w).exp2();
                 let (hr, hg, hb) = hsv_to_rgb(nh, ns, v * lum_mult);
                 r = hr;
                 g = hg;
@@ -6013,7 +6273,7 @@ fn process_pixel_unclipped(r: f32, g: f32, b: f32, p: &PrecomputedParams) -> (f3
         if p.has_split_toning {
             let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.5);
             let pivot = (0.22 + p.split_balance * 0.16).clamp(0.04, 0.55);
-            let hi_w = ((luma / (pivot * 2.0)).clamp(0.0, 1.0)).powf(1.2);
+            let hi_w = eval_unit_lut(pow12_lut(), (luma / (pivot * 2.0)).clamp(0.0, 1.0));
             let sh_w = 1.0 - hi_w;
             let sh_amt = p.split_sh_sat * sh_w * 0.35;
             let hi_amt = p.split_hi_sat * hi_w * 0.35;
@@ -6095,6 +6355,32 @@ fn srgb_u8_to_linear_lut() -> &'static [f32; 256] {
     })
 }
 
+fn srgb_u16_to_linear_lut() -> &'static [f32; 65536] {
+    static LUT: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = Box::new([0.0f32; 65536]);
+        let inv = 1.0 / 65535.0;
+        for (i, slot) in table.iter_mut().enumerate() {
+            *slot = srgb_to_linear((i as f32) * inv);
+        }
+        table
+    })
+}
+
+fn linear_to_srgb_shadow_lut() -> &'static [u8; 513] {
+    static LUT: OnceLock<[u8; 513]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; 513];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let lin = (i as f32) * (0.02 / 512.0);
+            *slot = (linear_to_srgb_exact(lin) * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+        table
+    })
+}
+
 fn linear_to_srgb_lut() -> &'static [u8; SRGB_LUT_SIZE + 1] {
     static LUT: OnceLock<[u8; SRGB_LUT_SIZE + 1]> = OnceLock::new();
     LUT.get_or_init(|| {
@@ -6109,17 +6395,17 @@ fn linear_to_srgb_lut() -> &'static [u8; SRGB_LUT_SIZE + 1] {
     })
 }
 
-/// Accurate & fast linear -> sRGB8 conversion: exact formula in deep shadows (`< 0.02`) where
-/// slope is steep (preventing 1-LSB banding), fast 4096-LUT above 0.02.
+/// Accurate & fast linear -> sRGB8 conversion: high-resolution 512-entry shadow LUT in `< 0.02`
+/// (step 0.000039, <0.1 LSB error, zero `powf`) and 4096-entry LUT above `0.02`.
 #[inline(always)]
 fn linear_to_srgb_u8(linear: f32) -> u8 {
     let c = linear.clamp(0.0, 1.0);
     if c < 0.02 {
-        (linear_to_srgb_exact(c) * 255.0).round().clamp(0.0, 255.0) as u8
+        let idx = (c * (512.0 / 0.02) + 0.5) as usize;
+        linear_to_srgb_shadow_lut()[idx.min(512)]
     } else {
-        let lut = linear_to_srgb_lut();
-        let idx = (c * (SRGB_LUT_SIZE as f32)).round() as usize;
-        lut[idx.min(SRGB_LUT_SIZE)]
+        let idx = (c * (SRGB_LUT_SIZE as f32) + 0.5) as usize;
+        linear_to_srgb_lut()[idx.min(SRGB_LUT_SIZE)]
     }
 }
 
@@ -6861,5 +7147,65 @@ mod tests {
         assert!(max_center_r > 200, "watermark layer should render bright text in center");
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn fast_box_blur_and_bilateral_nr_preserve_constants_and_smooth_noise() {
+        // Constant buffer must remain bit-exact after multi-pass separable box blur
+        let (w, h) = (96usize, 80usize);
+        let mut const_bgra = vec![0u8; w * h * 4];
+        for px in const_bgra.as_chunks_mut::<4>().0 {
+            *px = [37, 149, 213, 255];
+        }
+        fast_box_blur_bgra(&mut const_bgra, w, h, 7, 2);
+        for px in const_bgra.as_chunks::<4>().0 {
+            assert_eq!(*px, [37, 149, 213, 255]);
+        }
+
+        // Bilateral luma NR should reduce checkerboard grain on a flat half while keeping a step edge sharp
+        let mut noisy = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let base: i32 = if x < w / 2 { 60 } else { 210 };
+                let grain: i32 = if (x + y) % 2 == 0 { 8 } else { -8 };
+                let v = (base + grain).clamp(0, 255) as u8;
+                let o = (y * w + x) * 4;
+                noisy[o] = v;
+                noisy[o + 1] = v;
+                noisy[o + 2] = v;
+                noisy[o + 3] = 255;
+            }
+        }
+        apply_luma_noise_reduction_bgra(&mut noisy, w, h, 85.0);
+        // Interior flat region variance must shrink dramatically
+        let left_a = noisy[(40 * w + 20) * 4] as i32;
+        let left_b = noisy[(40 * w + 21) * 4] as i32;
+        assert!(
+            (left_a - left_b).abs() <= 4,
+            "bilateral NR should smooth flat grain (got {left_a} vs {left_b})"
+        );
+        // Step edge contrast across x = w/2 must stay crisp
+        let edge_left = noisy[(40 * w + (w / 2 - 2)) * 4] as i32;
+        let edge_right = noisy[(40 * w + (w / 2 + 2)) * 4] as i32;
+        assert!(
+            edge_right - edge_left > 120,
+            "bilateral NR must preserve strong edges (got {edge_left} vs {edge_right})"
+        );
+
+        // LinearCurveLut must closely match exact eval_tone_curve
+        let curve = [0.02, 0.20, 0.58, 0.84, 0.98];
+        let lut = LinearCurveLut::build_composed(Some(&curve), None);
+        for step in 0..=20 {
+            let v = step as f32 * 0.05;
+            let expected = srgb_to_linear(eval_tone_curve(&curve, linear_to_srgb_exact(v)));
+            let got = lut.eval(v);
+            assert!(
+                (got - expected).abs() < 5e-4,
+                "LinearCurveLut mismatch at {v}: expected {expected}, got {got}"
+            );
+        }
+        // HDR extension > 1.0 scales smoothly by white_end
+        let expected_hdr = srgb_to_linear(eval_tone_curve(&curve, 1.0)).max(0.05) * 2.5;
+        assert!((lut.eval(2.5) - expected_hdr).abs() < 1e-4);
     }
 }

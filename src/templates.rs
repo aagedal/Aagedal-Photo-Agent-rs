@@ -516,6 +516,10 @@ pub struct MetadataTemplate {
     pub creator_job_title: String,
     pub location_created: LocationInfo,
     pub location_shown: LocationInfo,
+    #[serde(default)]
+    pub gps_latitude: Option<f64>,
+    #[serde(default)]
+    pub gps_longitude: Option<f64>,
     pub contact: CreatorContactInfo,
     pub digital_source_type: DigitalSourceType,
     pub rating: Option<u8>,
@@ -549,6 +553,8 @@ impl MetadataTemplate {
             creator_job_title: meta.creator_job_title.clone(),
             location_created: meta.location_created.clone(),
             location_shown: meta.location_shown.clone(),
+            gps_latitude: meta.gps_latitude,
+            gps_longitude: meta.gps_longitude,
             contact: meta.contact.clone(),
             digital_source_type: meta.digital_source_type,
             rating: if meta.rating > 0 { Some(meta.rating) } else { None },
@@ -642,6 +648,10 @@ impl MetadataTemplate {
         }
         apply_location(&mut target.location_created, &self.location_created, &ctx);
         apply_location(&mut target.location_shown, &self.location_shown, &ctx);
+        if let (Some(lat), Some(lon)) = (self.gps_latitude, self.gps_longitude) {
+            target.gps_latitude = Some(lat);
+            target.gps_longitude = Some(lon);
+        }
         if !self.contact.is_empty() {
             if !self.contact.address.trim().is_empty() {
                 target.contact.address = resolve_variables(&self.contact.address, &ctx);

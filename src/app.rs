@@ -30,9 +30,16 @@ use crate::faces::{
     FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
     detect_faces_in_image_with_options,
 };
+use crate::geo::{
+    DEFAULT_MAP_LAT, DEFAULT_MAP_LON, MAX_MAP_ZOOM, MIN_MAP_ZOOM, MapTileStyle,
+    ReverseGeocodeResult, TILE_SIZE, clamp_lat, fetch_map_tile, format_dms, forward_geocode,
+    geocode_cache_key, lat_lon_to_viewport_px, lat_lon_to_world_px, load_geocode_cache,
+    osm_external_url, parse_lat_lon_pair, reverse_geocode, save_geocode_cache,
+    viewport_px_to_lat_lon, visible_tiles, world_px_to_lat_lon,
+};
 use crate::ingest::{
     IngestConfig, IngestMode, find_matching_date_folders, resolve_ingest_dest_dir_with_sample,
-    resolve_ingest_filename, run_ingest_batch_cancellable, scan_ingest_sources,
+    resolve_ingest_filename, run_ingest_batch_cancellable, scan_ingest_sources, sha256_file,
 };
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
@@ -230,6 +237,7 @@ enum BrowserSplitMode {
     Stacked,
 }
 
+#[allow(dead_code)]
 impl BrowserSplitMode {
     const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
 
@@ -789,14 +797,20 @@ pub enum InputFieldId {
     MissionHeadline,
     MissionDescription,
     MissionCity,
+    MissionState,
     MissionCountry,
+    MissionCountryCode,
     MissionVenue,
+    MissionGpsCoords,
+    MissionMapSearch,
     MissionAddKeyword,
     MissionAddPerson,
     MissionContactName,
     MissionContactEmail,
     MissionContactPhone,
     MissionNotes,
+    // Inspector / Review GPS Map Search
+    GpsMapSearch,
     // Analysis Notes input
     AnalysisNewNote,
 }
@@ -1429,7 +1443,8 @@ impl Render for SimpleTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .px_2()
-            .py(px(3.5))
+            .py(px(4.0))
+            .max_w(px(300.0))
             .rounded_md()
             .bg(rgb(0x282830))
             .border_1()
@@ -1437,9 +1452,25 @@ impl Render for SimpleTooltip {
             .shadow_md()
             .text_size(px(11.0))
             .text_color(rgb(TEXT_PRIMARY))
-            .whitespace_nowrap()
             .child(self.text.clone())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapPanelId {
+    Inspector,
+    Planning,
+    Analysis,
+}
+
+#[derive(Debug, Clone)]
+struct MapDragState {
+    panel: MapPanelId,
+    start_x: f32,
+    start_y: f32,
+    start_lat: f64,
+    start_lon: f64,
+    moved: bool,
 }
 
 fn make_tooltip(
@@ -2454,14 +2485,49 @@ pub struct PhotoApp {
     mission_headline_buf: TextFieldBuffer,
     mission_desc_buf: TextFieldBuffer,
     mission_city_buf: TextFieldBuffer,
+    mission_state_buf: TextFieldBuffer,
     mission_country_buf: TextFieldBuffer,
+    mission_country_code_buf: TextFieldBuffer,
     mission_venue_buf: TextFieldBuffer,
+    mission_gps_buf: TextFieldBuffer,
+    mission_map_search_buf: TextFieldBuffer,
     mission_add_kw_buf: TextFieldBuffer,
     mission_add_person_buf: TextFieldBuffer,
     mission_contact_name_buf: TextFieldBuffer,
     mission_contact_email_buf: TextFieldBuffer,
     mission_contact_phone_buf: TextFieldBuffer,
     mission_notes_buf: TextFieldBuffer,
+
+    // Shared Interactive Map & Reverse Geocoding state (Inspector, Review, Planning, OSINT Analysis)
+    map_tiles: HashMap<(MapTileStyle, u8, u32, u32), Arc<RenderImage>>,
+    map_tiles_inflight: HashSet<(MapTileStyle, u8, u32, u32)>,
+    map_style: MapTileStyle,
+    geocode_cache: HashMap<String, ReverseGeocodeResult>,
+    geocode_inflight: HashSet<String>,
+    geocode_last_error: Option<String>,
+    map_drag: Option<MapDragState>,
+    // Inspector & Review GPS Map
+    show_inspector_gps_map: bool,
+    show_review_gps_map: bool,
+    inspector_map_center: (f64, f64),
+    inspector_map_zoom: u8,
+    inspector_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    gps_map_search_buf: TextFieldBuffer,
+    // Planning Map
+    planning_map_open: bool,
+    planning_map_center: (f64, f64),
+    planning_map_zoom: u8,
+    planning_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    // OSINT Analysis Map & SHA-256 cache
+    analysis_map_center: (f64, f64),
+    analysis_map_zoom: u8,
+    analysis_map_split: bool,
+    analysis_map_show_folder_pins: bool,
+    analysis_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_map_hover_coord: Option<(f64, f64)>,
+    analysis_probed_coord: Option<(f64, f64)>,
+    analysis_sha256_cache: HashMap<PathBuf, String>,
+    analysis_sha256_inflight: HashSet<PathBuf>,
 
     // Deliver Workspace state (3.0.0-beta.9/10)
     deliver_scope: DeliverSelectionScope,
@@ -2880,14 +2946,44 @@ impl PhotoApp {
             mission_headline_buf: TextFieldBuffer::single_line(""),
             mission_desc_buf: TextFieldBuffer::multi_line(""),
             mission_city_buf: TextFieldBuffer::single_line(""),
+            mission_state_buf: TextFieldBuffer::single_line(""),
             mission_country_buf: TextFieldBuffer::single_line(""),
+            mission_country_code_buf: TextFieldBuffer::single_line(""),
             mission_venue_buf: TextFieldBuffer::single_line(""),
+            mission_gps_buf: TextFieldBuffer::single_line(""),
+            mission_map_search_buf: TextFieldBuffer::single_line(""),
             mission_add_kw_buf: TextFieldBuffer::single_line(""),
             mission_add_person_buf: TextFieldBuffer::single_line(""),
             mission_contact_name_buf: TextFieldBuffer::single_line(""),
             mission_contact_email_buf: TextFieldBuffer::single_line(""),
             mission_contact_phone_buf: TextFieldBuffer::single_line(""),
             mission_notes_buf: TextFieldBuffer::multi_line(""),
+            map_tiles: HashMap::new(),
+            map_tiles_inflight: HashSet::new(),
+            map_style: MapTileStyle::Dark,
+            geocode_cache: load_geocode_cache(),
+            geocode_inflight: HashSet::new(),
+            geocode_last_error: None,
+            map_drag: None,
+            show_inspector_gps_map: true,
+            show_review_gps_map: false,
+            inspector_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            inspector_map_zoom: 13,
+            inspector_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            gps_map_search_buf: TextFieldBuffer::single_line(""),
+            planning_map_open: true,
+            planning_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            planning_map_zoom: 12,
+            planning_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            analysis_map_zoom: 14,
+            analysis_map_split: true,
+            analysis_map_show_folder_pins: true,
+            analysis_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_map_hover_coord: None,
+            analysis_probed_coord: None,
+            analysis_sha256_cache: HashMap::new(),
+            analysis_sha256_inflight: HashSet::new(),
             deliver_scope: DeliverSelectionScope::Selected,
             analysis_mode: AnalysisWorkspaceMode::PixelAnalysis,
             analysis_channel: AnalysisPixelChannel::Rgb,
@@ -5052,6 +5148,7 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 if self.mode == ViewMode::Analysis {
                     self.refresh_analysis_render(window);
+                    self.sync_analysis_geo_for_primary(cx);
                 }
                 cx.notify();
             }
@@ -5103,6 +5200,7 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 if self.mode == ViewMode::Analysis {
                     self.refresh_analysis_render(window);
+                    self.sync_analysis_geo_for_primary(cx);
                 }
                 cx.notify();
             }
@@ -5871,6 +5969,768 @@ impl PhotoApp {
                 .collect();
             self.form.load_from_selection(&metas);
         }
+        self.sync_inspector_map_from_form();
+    }
+
+    fn sync_inspector_map_from_form(&mut self) {
+        if let (Ok(lat), Ok(lon)) = (
+            self.form.gps_lat.value.trim().parse::<f64>(),
+            self.form.gps_lon.value.trim().parse::<f64>(),
+        ) && lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            self.inspector_map_center = (clamp_lat(lat), lon);
+        }
+    }
+
+    fn form_gps_coords(&self) -> Option<(f64, f64)> {
+        let lat = self.form.gps_lat.value.trim().parse::<f64>().ok()?;
+        let lon = self.form.gps_lon.value.trim().parse::<f64>().ok()?;
+        if lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            Some((lat, lon))
+        } else {
+            None
+        }
+    }
+
+    fn primary_photo_gps(&self) -> Option<(f64, f64, Option<f64>)> {
+        let idx = self.primary_index?;
+        let entry = self.photos.get(idx)?;
+        let meta = self.metadata_map.get(&entry.path);
+        let tech = self.technical_map.get(&entry.path);
+        let lat = meta.and_then(|m| m.gps_latitude).or_else(|| tech.and_then(|t| t.gps_latitude))?;
+        let lon = meta.and_then(|m| m.gps_longitude).or_else(|| tech.and_then(|t| t.gps_longitude))?;
+        let alt = meta.and_then(|m| m.gps_altitude).or_else(|| tech.and_then(|t| t.gps_altitude));
+        Some((lat, lon, alt))
+    }
+
+    fn map_center_zoom(&self, panel: MapPanelId) -> ((f64, f64), u8) {
+        match panel {
+            MapPanelId::Inspector => (self.inspector_map_center, self.inspector_map_zoom),
+            MapPanelId::Planning => (self.planning_map_center, self.planning_map_zoom),
+            MapPanelId::Analysis => (self.analysis_map_center, self.analysis_map_zoom),
+        }
+    }
+
+    fn set_map_center_zoom(&mut self, panel: MapPanelId, center: (f64, f64), zoom: u8) {
+        let z = zoom.clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM);
+        let c = (clamp_lat(center.0), center.1);
+        match panel {
+            MapPanelId::Inspector => {
+                self.inspector_map_center = c;
+                self.inspector_map_zoom = z;
+            }
+            MapPanelId::Planning => {
+                self.planning_map_center = c;
+                self.planning_map_zoom = z;
+            }
+            MapPanelId::Analysis => {
+                self.analysis_map_center = c;
+                self.analysis_map_zoom = z;
+            }
+        }
+    }
+
+    fn map_bounds_cell(&self, panel: MapPanelId) -> Rc<Cell<Bounds<Pixels>>> {
+        match panel {
+            MapPanelId::Inspector => self.inspector_map_bounds.clone(),
+            MapPanelId::Planning => self.planning_map_bounds.clone(),
+            MapPanelId::Analysis => self.analysis_map_bounds.clone(),
+        }
+    }
+
+    fn open_url_in_browser(url: &str) {
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(not(target_os = "macos"))]
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+
+    fn enqueue_missing_tiles(&self, tiles: Vec<(MapTileStyle, u8, u32, u32)>, cx: &mut Context<Self>) {
+        let missing: Vec<(MapTileStyle, u8, u32, u32)> = tiles
+            .into_iter()
+            .filter(|k| !self.map_tiles.contains_key(k) && !self.map_tiles_inflight.contains(k))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut to_fetch = Vec::new();
+            let _ = this.update(cx, |app, _cx| {
+                for key in missing {
+                    if !app.map_tiles.contains_key(&key) && app.map_tiles_inflight.insert(key) {
+                        to_fetch.push(key);
+                    }
+                }
+            });
+            if to_fetch.is_empty() {
+                return;
+            }
+            let fetched: Vec<((MapTileStyle, u8, u32, u32), Option<Arc<RenderImage>>)> = cx
+                .background_executor()
+                .spawn(async move {
+                    use rayon::prelude::*;
+                    to_fetch
+                        .into_par_iter()
+                        .map(|k| (k, fetch_map_tile(k.0, k.1, k.2, k.3).ok()))
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                let mut loaded_any = false;
+                for (key, img_opt) in fetched {
+                    app.map_tiles_inflight.remove(&key);
+                    if let Some(im) = img_opt {
+                        app.map_tiles.insert(key, im);
+                        loaded_any = true;
+                    }
+                }
+                if loaded_any {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn request_reverse_geocode(
+        &mut self,
+        lat: f64,
+        lon: f64,
+        auto_fill_planning_mission: Option<String>,
+        auto_fill_inspector_loc_shown: Option<bool>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = geocode_cache_key(lat, lon);
+        if !force
+            && let Some(cached) = self.geocode_cache.get(&key).cloned()
+        {
+            self.apply_geocode_callback(
+                &cached,
+                auto_fill_planning_mission,
+                auto_fill_inspector_loc_shown,
+                cx,
+            );
+            return;
+        }
+        if !self.geocode_inflight.insert(key.clone()) {
+            return;
+        }
+        self.geocode_last_error = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { reverse_geocode(lat, lon) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.geocode_inflight.remove(&key);
+                match res {
+                    Ok(geo) => {
+                        app.geocode_cache.insert(key.clone(), geo.clone());
+                        save_geocode_cache(&app.geocode_cache);
+                        app.geocode_last_error = None;
+                        app.apply_geocode_callback(
+                            &geo,
+                            auto_fill_planning_mission,
+                            auto_fill_inspector_loc_shown,
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        app.geocode_last_error = Some(err.to_string());
+                        app.status_message = format!("Reverse geocode failed: {err}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_geocode_callback(
+        &mut self,
+        geo: &ReverseGeocodeResult,
+        auto_fill_planning_mission: Option<String>,
+        auto_fill_inspector_loc_shown: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(mid) = auto_fill_planning_mission
+            && let Some(m) = self.mission_store.mission_mut(&mid)
+        {
+            geo.apply_to_location(&mut m.metadata.location_created, true);
+            save_mission_store(&self.mission_store);
+            if self.planning_selected_mission_id.as_deref() == Some(mid.as_str()) {
+                self.sync_mission_editor_buffers();
+            }
+            self.status_message = format!("Geocoded mission location: {}", geo.short_label());
+            cx.notify();
+        }
+        if let Some(to_shown) = auto_fill_inspector_loc_shown {
+            self.apply_geocode_to_form(geo, to_shown, cx);
+        }
+    }
+
+    fn apply_geocode_to_form(
+        &mut self,
+        geo: &ReverseGeocodeResult,
+        to_location_shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if to_location_shown {
+            if !geo.sublocation.is_empty() {
+                self.form.loc_shown_sublocation.set_value(&geo.sublocation);
+                self.form.mark_touched(InputFieldId::LocShownSublocation);
+            }
+            if !geo.city.is_empty() {
+                self.form.loc_shown_city.set_value(&geo.city);
+                self.form.mark_touched(InputFieldId::LocShownCity);
+            }
+            if !geo.state.is_empty() {
+                self.form.loc_shown_state.set_value(&geo.state);
+                self.form.mark_touched(InputFieldId::LocShownState);
+            }
+            if !geo.country.is_empty() {
+                self.form.loc_shown_country.set_value(&geo.country);
+                self.form.mark_touched(InputFieldId::LocShownCountry);
+            }
+            if !geo.country_code.is_empty() {
+                self.form.loc_shown_country_code.set_value(&geo.country_code);
+                self.form.mark_touched(InputFieldId::LocShownCountryCode);
+            }
+            self.expand_loc_shown = true;
+            self.status_message = format!("Filled Location Shown: {}", geo.short_label());
+        } else {
+            if !geo.sublocation.is_empty() {
+                self.form.loc_created_sublocation.set_value(&geo.sublocation);
+                self.form.mark_touched(InputFieldId::LocCreatedSublocation);
+            }
+            if !geo.city.is_empty() {
+                self.form.loc_created_city.set_value(&geo.city);
+                self.form.mark_touched(InputFieldId::LocCreatedCity);
+            }
+            if !geo.state.is_empty() {
+                self.form.loc_created_state.set_value(&geo.state);
+                self.form.mark_touched(InputFieldId::LocCreatedState);
+            }
+            if !geo.country.is_empty() {
+                self.form.loc_created_country.set_value(&geo.country);
+                self.form.mark_touched(InputFieldId::LocCreatedCountry);
+            }
+            if !geo.country_code.is_empty() {
+                self.form.loc_created_country_code.set_value(&geo.country_code);
+                self.form.mark_touched(InputFieldId::LocCreatedCountryCode);
+            }
+            self.expand_loc_created = true;
+            self.status_message = format!("Filled Location Created: {}", geo.short_label());
+        }
+        cx.notify();
+    }
+
+    fn apply_geocode_to_primary_photo(
+        &mut self,
+        geo: &ReverseGeocodeResult,
+        to_location_shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self.primary_index else {
+            return;
+        };
+        let Some(entry) = self.photos.get(idx) else {
+            return;
+        };
+        let path = entry.path.clone();
+        let meta = self.metadata_map.entry(path.clone()).or_default();
+        if to_location_shown {
+            geo.apply_to_location(&mut meta.location_shown, true);
+        } else {
+            geo.apply_to_location(&mut meta.location_created, true);
+        }
+        let updated = meta.clone();
+        let edits_opt = self.edits.get(&path).cloned();
+        self.enqueue_metadata_write(path, updated, edits_opt);
+        self.sync_form_from_selection();
+        self.status_message = format!(
+            "Saved {} from reverse geocode: {}",
+            if to_location_shown { "Location Shown" } else { "Location Created" },
+            geo.short_label()
+        );
+        cx.notify();
+    }
+
+    fn request_forward_geocode(
+        &mut self,
+        panel: MapPanelId,
+        query: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let q = query.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        self.status_message = format!("Searching map: {q}…");
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { forward_geocode(&q) })
+                .await;
+            let _ = this.update(cx, |app, cx| match res {
+                Ok(Some(geo)) => {
+                    let key = geocode_cache_key(geo.lat, geo.lon);
+                    app.geocode_cache.insert(key, geo.clone());
+                    save_geocode_cache(&app.geocode_cache);
+                    app.set_map_center_zoom(panel, (geo.lat, geo.lon), 14);
+                    match panel {
+                        MapPanelId::Planning => {
+                            if let Some(mid) = app.planning_selected_mission_id.clone()
+                                && let Some(m) = app.mission_store.mission_mut(&mid)
+                            {
+                                m.metadata.gps_latitude = Some(geo.lat);
+                                m.metadata.gps_longitude = Some(geo.lon);
+                                geo.apply_to_location(&mut m.metadata.location_created, true);
+                                save_mission_store(&app.mission_store);
+                                app.sync_mission_editor_buffers();
+                            }
+                        }
+                        MapPanelId::Inspector => {
+                            app.form.gps_lat.set_value(&format!("{:.6}", geo.lat));
+                            app.form.gps_lon.set_value(&format!("{:.6}", geo.lon));
+                            app.form.mark_touched(InputFieldId::GpsLat);
+                            app.form.mark_touched(InputFieldId::GpsLon);
+                            app.apply_geocode_to_form(&geo, false, cx);
+                        }
+                        MapPanelId::Analysis => {
+                            app.analysis_probed_coord = Some((geo.lat, geo.lon));
+                        }
+                    }
+                    app.status_message = format!("Located: {}", geo.short_label());
+                    cx.notify();
+                }
+                Ok(None) => {
+                    app.status_message = "No matching location found".to_string();
+                    cx.notify();
+                }
+                Err(err) => {
+                    app.status_message = format!("Map search failed: {err}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn handle_map_click_coord(
+        &mut self,
+        panel: MapPanelId,
+        lat: f64,
+        lon: f64,
+        cx: &mut Context<Self>,
+    ) {
+        match panel {
+            MapPanelId::Inspector => {
+                self.form.gps_lat.set_value(&format!("{lat:.6}"));
+                self.form.gps_lon.set_value(&format!("{lon:.6}"));
+                self.form.mark_touched(InputFieldId::GpsLat);
+                self.form.mark_touched(InputFieldId::GpsLon);
+                self.inspector_map_center = (lat, lon);
+                self.request_reverse_geocode(lat, lon, None, None, false, cx);
+                cx.notify();
+            }
+            MapPanelId::Planning => {
+                if let Some(mid) = self.planning_selected_mission_id.clone() {
+                    if let Some(m) = self.mission_store.mission_mut(&mid) {
+                        m.metadata.gps_latitude = Some(lat);
+                        m.metadata.gps_longitude = Some(lon);
+                        save_mission_store(&self.mission_store);
+                    }
+                    self.mission_gps_buf.set_value(&format!("{lat:.5}, {lon:.5}"));
+                    self.planning_map_center = (lat, lon);
+                    self.request_reverse_geocode(lat, lon, Some(mid), None, false, cx);
+                    cx.notify();
+                }
+            }
+            MapPanelId::Analysis => {
+                self.analysis_probed_coord = Some((lat, lon));
+                self.request_reverse_geocode(lat, lon, None, None, false, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn sync_analysis_geo_for_primary(&mut self, cx: &mut Context<Self>) {
+        self.analysis_hover_sample = None;
+        if let Some((lat, lon, _)) = self.primary_photo_gps() {
+            self.analysis_map_center = (lat, lon);
+            self.analysis_probed_coord = None;
+            if self.analysis_mode == AnalysisWorkspaceMode::OsintEvidence {
+                self.request_reverse_geocode(lat, lon, None, None, false, cx);
+            }
+        }
+        // Lazy SHA-256 hash for chain-of-custody verification
+        if let Some(idx) = self.primary_index
+            && let Some(entry) = self.photos.get(idx)
+        {
+            let path = entry.path.clone();
+            if !self.analysis_sha256_cache.contains_key(&path)
+                && self.analysis_sha256_inflight.insert(path.clone())
+            {
+                let p_bg = path.clone();
+                cx.spawn(async move |this, cx| {
+                    let hash = cx
+                        .background_executor()
+                        .spawn(async move {
+                            sha256_file(&p_bg).ok().map(|digest| {
+                                digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            })
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.analysis_sha256_inflight.remove(&path);
+                        if let Some(h) = hash {
+                            app.analysis_sha256_cache.insert(path, h);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn render_interactive_map(
+        &self,
+        panel: MapPanelId,
+        fixed_height: Option<f32>,
+        pin: Option<(f64, f64)>,
+        secondary_pins: &[(usize, f64, f64, String)],
+        probed_pin: Option<(f64, f64)>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let ((center_lat, center_lon), zoom) = self.map_center_zoom(panel);
+        let bounds_cell = self.map_bounds_cell(panel);
+        let bounds = bounds_cell.get();
+        let bw: f64 = f32::from(bounds.size.width).max(260.0) as f64;
+        let bh: f64 = f32::from(bounds.size.height).max(fixed_height.unwrap_or(240.0)) as f64;
+        let style = self.map_style;
+
+        let tiles = visible_tiles(center_lat, center_lon, zoom, bw, bh);
+        let missing_keys: Vec<(MapTileStyle, u8, u32, u32)> = tiles
+            .iter()
+            .map(|t| (style, t.z, t.x, t.y))
+            .filter(|k| !self.map_tiles.contains_key(k) && !self.map_tiles_inflight.contains(k))
+            .collect();
+        if !missing_keys.is_empty() {
+            self.enqueue_missing_tiles(missing_keys, cx);
+        }
+
+        let panel_tag = match panel {
+            MapPanelId::Inspector => "insp",
+            MapPanelId::Planning => "plan",
+            MapPanelId::Analysis => "osint",
+        };
+        let bounds_for_canvas = bounds_cell.clone();
+
+        let mut container = div()
+            .id(SharedString::from(format!("interactive-map-{panel_tag}")))
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .rounded_md()
+            .bg(rgb(0x13161c))
+            .border_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .cursor_grab()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, ev: &MouseDownEvent, _window, _cx| {
+                    let ((clat, clon), _) = app.map_center_zoom(panel);
+                    app.map_drag = Some(MapDragState {
+                        panel,
+                        start_x: ev.position.x.into(),
+                        start_y: ev.position.y.into(),
+                        start_lat: clat,
+                        start_lon: clon,
+                        moved: false,
+                    });
+                }),
+            )
+            .on_scroll(cx.listener(move |app, ev: &ScrollEvent, _window, cx| {
+                let dy: f32 = match ev.delta {
+                    ScrollDelta::Lines(pt) => pt.y,
+                    ScrollDelta::Pixels(pt) => {
+                        let py: f32 = pt.y.into();
+                        py / 24.0
+                    }
+                };
+                if dy.abs() > 0.05 {
+                    let ((clat, clon), cur_z) = app.map_center_zoom(panel);
+                    let next_z = if dy > 0.0 {
+                        (cur_z + 1).min(MAX_MAP_ZOOM)
+                    } else {
+                        cur_z.saturating_sub(1).max(MIN_MAP_ZOOM)
+                    };
+                    if next_z != cur_z {
+                        app.set_map_center_zoom(panel, (clat, clon), next_z);
+                        cx.notify();
+                    }
+                }
+            }));
+
+        if let Some(h) = fixed_height {
+            container = container.h(px(h)).flex_shrink_0();
+        } else {
+            container = container.flex_1().h_full().min_h(px(160.0));
+        }
+
+        // Subtle offline graticule lines behind tiles
+        container = container
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w_full().h(px(1.0)).bg(rgba(0xffffff0c))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().h_full().w(px(1.0)).bg(rgba(0xffffff0c))),
+            )
+            // Tile layer
+            .children(tiles.into_iter().filter_map(|t| {
+                let im = self.map_tiles.get(&(style, t.z, t.x, t.y))?.clone();
+                Some(
+                    img(im)
+                        .absolute()
+                        .left(px(t.left_px))
+                        .top(px(t.top_px))
+                        .w(px(TILE_SIZE as f32))
+                        .h(px(TILE_SIZE as f32)),
+                )
+            }))
+            // Bounds capture canvas
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        bounds_for_canvas.set(b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+
+        // Secondary pins (other geotagged photos in OSINT Analysis)
+        for &(photo_idx, plat, plon, ref tip) in secondary_pins {
+            let (px_x, px_y) = lat_lon_to_viewport_px(center_lat, center_lon, zoom, bw, bh, plat, plon);
+            if px_x >= -12.0 && px_x <= bw + 12.0 && px_y >= -12.0 && px_y <= bh + 12.0 {
+                let tip_s = tip.clone();
+                container = container.child(
+                    div()
+                        .id(SharedString::from(format!("map-sec-pin-{panel_tag}-{photo_idx}")))
+                        .absolute()
+                        .left(px(px_x as f32 - 5.0))
+                        .top(px(px_y as f32 - 5.0))
+                        .w(px(10.0))
+                        .h(px(10.0))
+                        .rounded_full()
+                        .bg(rgb(0x22d3ee))
+                        .border_1()
+                        .border_color(rgb(0x0b1016))
+                        .shadow_sm()
+                        .cursor_pointer()
+                        .tooltip(make_tooltip(tip_s))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.primary_index = Some(photo_idx);
+                            app.selected_indices.clear();
+                            app.selected_indices.insert(photo_idx);
+                            app.sync_form_from_selection();
+                            app.refresh_analysis_render(window);
+                            app.sync_analysis_geo_for_primary(cx);
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+
+        // Probed coordinate pin (OSINT click)
+        if let Some((plat, plon)) = probed_pin {
+            let (px_x, px_y) = lat_lon_to_viewport_px(center_lat, center_lon, zoom, bw, bh, plat, plon);
+            if px_x >= -16.0 && px_x <= bw + 16.0 && px_y >= -16.0 && px_y <= bh + 16.0 {
+                let key = geocode_cache_key(plat, plon);
+                let place = self
+                    .geocode_cache
+                    .get(&key)
+                    .map(|g| format!(" · {}", g.short_label()))
+                    .unwrap_or_default();
+                let tip = format!("Probed: {plat:.5}, {plon:.5} ({}){place}", format_dms(plat, plon));
+                container = container.child(
+                    div()
+                        .id(SharedString::from(format!("map-probe-pin-{panel_tag}")))
+                        .absolute()
+                        .left(px(px_x as f32 - 11.0))
+                        .top(px(px_y as f32 - 21.0))
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(make_tooltip(tip))
+                        .child(icons::icon(icons::MAP_PIN, 20.0, ACCENT_ORANGE)),
+                );
+            }
+        }
+
+        // Primary pin
+        if let Some((plat, plon)) = pin {
+            let (px_x, px_y) = lat_lon_to_viewport_px(center_lat, center_lon, zoom, bw, bh, plat, plon);
+            if px_x >= -16.0 && px_x <= bw + 16.0 && px_y >= -16.0 && px_y <= bh + 16.0 {
+                let key = geocode_cache_key(plat, plon);
+                let place = self
+                    .geocode_cache
+                    .get(&key)
+                    .map(|g| format!(" · {}", g.short_label()))
+                    .unwrap_or_default();
+                let tip = format!("{plat:.5}, {plon:.5} ({}){place}", format_dms(plat, plon));
+                container = container.child(
+                    div()
+                        .id(SharedString::from(format!("map-main-pin-{panel_tag}")))
+                        .absolute()
+                        .left(px(px_x as f32 - 12.0))
+                        .top(px(px_y as f32 - 22.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(make_tooltip(tip))
+                        .child(icons::icon(icons::MAP_PIN, 22.0, ACCENT_BLUE)),
+                );
+            }
+        }
+
+        // Top-right minimal icon controls stack
+        let map_ctrl_btn = |id: String, icon_svg: &'static [u8], tip: String| {
+            div()
+                .id(SharedString::from(id))
+                .w(px(22.0))
+                .h(px(22.0))
+                .rounded_sm()
+                .bg(rgba(0x16161ad8))
+                .border_1()
+                .border_color(rgba(0xffffff22))
+                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(make_tooltip(tip))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(icons::icon(icon_svg, 12.0, TEXT_PRIMARY))
+        };
+
+        let open_coords = pin.or(probed_pin).unwrap_or((center_lat, center_lon));
+        let zoom_in_btn = map_ctrl_btn(
+            format!("map-zi-{panel_tag}"),
+            icons::PLUS_SMALL,
+            "Zoom in".to_string(),
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let (c, z) = app.map_center_zoom(panel);
+            app.set_map_center_zoom(panel, c, z.saturating_add(1));
+            cx.notify();
+        }));
+        let zoom_out_btn = map_ctrl_btn(
+            format!("map-zo-{panel_tag}"),
+            icons::MINUS_SMALL,
+            "Zoom out".to_string(),
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let (c, z) = app.map_center_zoom(panel);
+            app.set_map_center_zoom(panel, c, z.saturating_sub(1));
+            cx.notify();
+        }));
+        let recenter_btn = map_ctrl_btn(
+            format!("map-ctr-{panel_tag}"),
+            icons::CROSSHAIR,
+            "Center on pin".to_string(),
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Some((plat, plon)) = pin.or(probed_pin) {
+                let (_, z) = app.map_center_zoom(panel);
+                app.set_map_center_zoom(panel, (plat, plon), z.max(13));
+                cx.notify();
+            }
+        }));
+        let layer_btn = map_ctrl_btn(
+            format!("map-lyr-{panel_tag}"),
+            icons::LAYERS,
+            format!("Map layer: {} (click to switch Dark / Street / Satellite)", style.label()),
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.map_style = app.map_style.next();
+            cx.notify();
+        }));
+        let ext_btn = map_ctrl_btn(
+            format!("map-ext-{panel_tag}"),
+            icons::EXTERNAL_LINK,
+            "Open coordinates in OpenStreetMap".to_string(),
+        )
+        .on_click(cx.listener(move |_app, _, _, _cx| {
+            let url = osm_external_url(open_coords.0, open_coords.1, zoom);
+            Self::open_url_in_browser(&url);
+        }));
+
+        container = container
+            .child(
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .right(px(6.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(zoom_in_btn)
+                    .child(zoom_out_btn)
+                    .when(pin.is_some() || probed_pin.is_some(), |c| c.child(recenter_btn))
+                    .child(layer_btn)
+                    .child(ext_btn),
+            )
+            // Bottom-right micro attribution
+            .child(
+                div()
+                    .id(SharedString::from(format!("map-attr-{panel_tag}")))
+                    .absolute()
+                    .bottom(px(4.0))
+                    .right(px(6.0))
+                    .px(px(4.0))
+                    .py(px(1.0))
+                    .rounded_sm()
+                    .bg(rgba(0x14161cc8))
+                    .text_size(px(8.5))
+                    .text_color(rgb(TEXT_MUTED))
+                    .tooltip(make_tooltip(style.attribution()))
+                    .child(format!("z{zoom} · © OSM")),
+            );
+
+        container
     }
 
     fn refresh_scope_from_selection(&mut self, window: &mut Window) {
@@ -6095,6 +6955,7 @@ impl PhotoApp {
         self.reset_zoom_pan();
         self.active_input = None;
         self.refresh_analysis_render(window);
+        self.sync_analysis_geo_for_primary(cx);
         cx.notify();
     }
 
@@ -6145,10 +7006,20 @@ impl PhotoApp {
         self.mission_desc_buf.set_value(&m.metadata.description);
         self.mission_city_buf
             .set_value(&m.metadata.location_created.city);
+        self.mission_state_buf
+            .set_value(&m.metadata.location_created.state);
         self.mission_country_buf
             .set_value(&m.metadata.location_created.country);
+        self.mission_country_code_buf
+            .set_value(&m.metadata.location_created.country_code);
         self.mission_venue_buf
             .set_value(&m.metadata.location_created.sublocation);
+        if let (Some(lat), Some(lon)) = (m.metadata.gps_latitude, m.metadata.gps_longitude) {
+            self.mission_gps_buf.set_value(&format!("{lat:.5}, {lon:.5}"));
+            self.planning_map_center = (clamp_lat(lat), lon);
+        } else {
+            self.mission_gps_buf.clear();
+        }
         self.mission_contact_name_buf.set_value(&m.contact.name);
         self.mission_contact_email_buf.set_value(&m.contact.email);
         self.mission_contact_phone_buf.set_value(&m.contact.phone);
@@ -6187,11 +7058,32 @@ impl PhotoApp {
                 InputFieldId::MissionCity => {
                     m.metadata.location_created.city = self.mission_city_buf.value.clone();
                 }
+                InputFieldId::MissionState => {
+                    m.metadata.location_created.state = self.mission_state_buf.value.clone();
+                }
                 InputFieldId::MissionCountry => {
                     m.metadata.location_created.country = self.mission_country_buf.value.clone();
                 }
+                InputFieldId::MissionCountryCode => {
+                    m.metadata.location_created.country_code = self
+                        .mission_country_code_buf
+                        .value
+                        .trim()
+                        .to_ascii_uppercase();
+                }
                 InputFieldId::MissionVenue => {
                     m.metadata.location_created.sublocation = self.mission_venue_buf.value.clone();
+                }
+                InputFieldId::MissionGpsCoords => {
+                    let raw = self.mission_gps_buf.value.trim().to_string();
+                    if raw.is_empty() {
+                        m.metadata.gps_latitude = None;
+                        m.metadata.gps_longitude = None;
+                    } else if let Some((lat, lon)) = parse_lat_lon_pair(&raw) {
+                        m.metadata.gps_latitude = Some(lat);
+                        m.metadata.gps_longitude = Some(lon);
+                        self.planning_map_center = (clamp_lat(lat), lon);
+                    }
                 }
                 InputFieldId::MissionContactName => {
                     m.contact.name = self.mission_contact_name_buf.value.clone();
@@ -6223,6 +7115,7 @@ impl PhotoApp {
     ) {
         let mut m = PlannedMission::default();
         m.title = title.to_string();
+        m.metadata.headline = title.to_string();
         m.date = day.format("%Y-%m-%d").to_string();
         m.start_minute = start_minute.clamp(0, 23 * 60 + 30);
         m.end_minute = end_minute.clamp(m.start_minute + 30, 24 * 60);
@@ -6273,11 +7166,23 @@ impl PhotoApp {
                 if !m.metadata.location_created.city.trim().is_empty() {
                     meta.location_created.city = m.metadata.location_created.city.clone();
                 }
+                if !m.metadata.location_created.state.trim().is_empty() {
+                    meta.location_created.state = m.metadata.location_created.state.clone();
+                }
                 if !m.metadata.location_created.country.trim().is_empty() {
                     meta.location_created.country = m.metadata.location_created.country.clone();
                 }
+                if !m.metadata.location_created.country_code.trim().is_empty() {
+                    meta.location_created.country_code =
+                        m.metadata.location_created.country_code.clone();
+                }
                 if !m.metadata.location_created.sublocation.trim().is_empty() {
-                    meta.location_created.sublocation = m.metadata.location_created.sublocation.clone();
+                    meta.location_created.sublocation =
+                        m.metadata.location_created.sublocation.clone();
+                }
+                if let (Some(lat), Some(lon)) = (m.metadata.gps_latitude, m.metadata.gps_longitude) {
+                    meta.gps_latitude = Some(lat);
+                    meta.gps_longitude = Some(lon);
                 }
                 for kw in &m.metadata.keywords {
                     if !meta.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
@@ -10767,14 +11672,19 @@ impl PhotoApp {
             InputFieldId::MissionHeadline => &mut self.mission_headline_buf,
             InputFieldId::MissionDescription => &mut self.mission_desc_buf,
             InputFieldId::MissionCity => &mut self.mission_city_buf,
+            InputFieldId::MissionState => &mut self.mission_state_buf,
             InputFieldId::MissionCountry => &mut self.mission_country_buf,
+            InputFieldId::MissionCountryCode => &mut self.mission_country_code_buf,
             InputFieldId::MissionVenue => &mut self.mission_venue_buf,
+            InputFieldId::MissionGpsCoords => &mut self.mission_gps_buf,
+            InputFieldId::MissionMapSearch => &mut self.mission_map_search_buf,
             InputFieldId::MissionAddKeyword => &mut self.mission_add_kw_buf,
             InputFieldId::MissionAddPerson => &mut self.mission_add_person_buf,
             InputFieldId::MissionContactName => &mut self.mission_contact_name_buf,
             InputFieldId::MissionContactEmail => &mut self.mission_contact_email_buf,
             InputFieldId::MissionContactPhone => &mut self.mission_contact_phone_buf,
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
+            InputFieldId::GpsMapSearch => &mut self.gps_map_search_buf,
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
         })
     }
@@ -10829,14 +11739,19 @@ impl PhotoApp {
                 | InputFieldId::MissionHeadline
                 | InputFieldId::MissionDescription
                 | InputFieldId::MissionCity
+                | InputFieldId::MissionState
                 | InputFieldId::MissionCountry
+                | InputFieldId::MissionCountryCode
                 | InputFieldId::MissionVenue
+                | InputFieldId::MissionGpsCoords
+                | InputFieldId::MissionMapSearch
                 | InputFieldId::MissionAddKeyword
                 | InputFieldId::MissionAddPerson
                 | InputFieldId::MissionContactName
                 | InputFieldId::MissionContactEmail
                 | InputFieldId::MissionContactPhone
                 | InputFieldId::MissionNotes
+                | InputFieldId::GpsMapSearch
                 | InputFieldId::AnalysisNewNote
         )
     }
@@ -11732,8 +12647,11 @@ impl PhotoApp {
                             | InputFieldId::MissionHeadline
                             | InputFieldId::MissionDescription
                             | InputFieldId::MissionCity
+                            | InputFieldId::MissionState
                             | InputFieldId::MissionCountry
+                            | InputFieldId::MissionCountryCode
                             | InputFieldId::MissionVenue
+                            | InputFieldId::MissionGpsCoords
                             | InputFieldId::MissionContactName
                             | InputFieldId::MissionContactEmail
                             | InputFieldId::MissionContactPhone
@@ -12719,12 +13637,31 @@ impl PhotoApp {
                 }
                 cx.notify();
             }
+            InputFieldId::MissionMapSearch => {
+                let query = self.mission_map_search_buf.value.trim().to_string();
+                if !query.is_empty() {
+                    self.request_forward_geocode(MapPanelId::Planning, query, window, cx);
+                }
+                self.active_input = None;
+                cx.notify();
+            }
+            InputFieldId::GpsMapSearch => {
+                let query = self.gps_map_search_buf.value.trim().to_string();
+                if !query.is_empty() {
+                    self.request_forward_geocode(MapPanelId::Inspector, query, window, cx);
+                }
+                self.active_input = None;
+                cx.notify();
+            }
             InputFieldId::MissionTitle
             | InputFieldId::MissionHeadline
             | InputFieldId::MissionDescription
             | InputFieldId::MissionCity
+            | InputFieldId::MissionState
             | InputFieldId::MissionCountry
+            | InputFieldId::MissionCountryCode
             | InputFieldId::MissionVenue
+            | InputFieldId::MissionGpsCoords
             | InputFieldId::MissionContactName
             | InputFieldId::MissionContactEmail
             | InputFieldId::MissionContactPhone
@@ -13053,22 +13990,39 @@ impl PhotoApp {
                                disabled: bool,
                                cx: &mut Context<Self>| {
             let is_selected = active_primary_tab == Some(tab);
+            let (icon_svg, tip) = match tab {
+                PrimaryWorkspaceTab::Planning => (icons::CALENDAR, "Planning — Missions & Metadata Preprogramming"),
+                PrimaryWorkspaceTab::Organize => (icons::VIEW_GRID, "Organize — Photo Grid, Culling & Metadata (G)"),
+                PrimaryWorkspaceTab::Develop => (icons::SLIDERS, "Develop — Non-Destructive RAW/JXL Editing (D)"),
+                PrimaryWorkspaceTab::Review => (icons::PEN_LINE, "Review — Caption Desk & Editorial Walkthrough"),
+                PrimaryWorkspaceTab::Deliver => (icons::PAPERPLANE, "Deliver — Export & FTP/SFTP Upload Queue"),
+                PrimaryWorkspaceTab::Analysis => (icons::SHIELD_CHECK, "Analysis — Forensic Pixel & OSINT Geolocation"),
+            };
+            let fg = if is_selected {
+                0xffffff
+            } else if disabled {
+                0x5a5a66
+            } else {
+                TEXT_PRIMARY
+            };
             div()
                 .id(ElementId::Name(SharedString::from(format!(
                     "tb-primary-{tab:?}"
                 ))))
                 .h(px(28.0))
-                .px(px(11.0))
+                .px(if is_selected { px(9.0) } else { px(8.0) })
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(5.0))
                 .flex_shrink_0()
                 .bg(if is_selected {
                     rgb(ACCENT_BLUE)
                 } else {
                     rgb(0x00000000)
                 })
+                .tooltip(make_tooltip(tip))
                 .when(!disabled, |d| {
                     d.cursor_pointer().hover(move |s| {
                         s.bg(if is_selected {
@@ -13079,18 +14033,8 @@ impl PhotoApp {
                     })
                 })
                 .text_xs()
-                .font_weight(if is_selected {
-                    gpui::FontWeight::SEMIBOLD
-                } else {
-                    gpui::FontWeight::MEDIUM
-                })
-                .text_color(if is_selected {
-                    rgb(0xffffff)
-                } else if disabled {
-                    rgb(0x5a5a66)
-                } else {
-                    rgb(TEXT_PRIMARY)
-                })
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(fg))
                 .when(!disabled, |d| {
                     d.on_click(cx.listener(move |app, _, window, cx| {
                         app.toolbar_popover = ToolbarPopover::None;
@@ -13125,7 +14069,8 @@ impl PhotoApp {
                         }
                     }))
                 })
-                .child(tab.label())
+                .child(icons::icon(icon_svg, 14.0, fg))
+                .when(is_selected, |d| d.child(tab.label()))
         };
 
         let start_titlebar_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut gpui::App| {
@@ -13245,19 +14190,19 @@ impl PhotoApp {
                             .child(primary_tab_btn(PrimaryWorkspaceTab::Deliver, false, cx))
                             .child(primary_tab_btn(PrimaryWorkspaceTab::Analysis, false, cx)),
                     )
-                    // Back pill when in secondary view modes (Loupe / Compare / Face Groups)
+                    // Back button when in secondary view modes (Loupe / Compare / Face Groups)
                     .when(active_primary_tab.is_none(), |row| {
-                        let secondary_label = match self.mode {
-                            ViewMode::Loupe => "Loupe",
-                            ViewMode::Compare => "Compare",
-                            ViewMode::Faces => "Face Groups",
-                            _ => "Back",
+                        let (secondary_icon, secondary_label) = match self.mode {
+                            ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
+                            ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
+                            ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),
+                            _ => (icons::VIEW_GRID, "Back"),
                         };
                         row.child(
                             div()
                                 .id("tb-back-to-organize")
                                 .h(px(30.0))
-                                .px(px(10.0))
+                                .px(px(8.0))
                                 .rounded_full()
                                 .bg(rgb(TB_PILL_BG))
                                 .border_1()
@@ -13268,13 +14213,14 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(4.0))
                                 .flex_shrink_0()
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .tooltip(make_tooltip(format!(
+                                    "Back to Organize from {secondary_label} (Esc)"
+                                )))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.return_to_organize_workspace(cx);
                                 }))
                                 .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_SECONDARY))
-                                .child(format!("{secondary_label} · Back")),
+                                .child(icons::icon(secondary_icon, 13.0, TEXT_PRIMARY)),
                         )
                     })
                     // Flexible draggable window titlebar space
@@ -13367,6 +14313,7 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Filter by color label (click or drag across dots)"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|app, ev: &MouseDownEvent, window, cx| {
@@ -13471,6 +14418,7 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Filter by star rating (click or drag)"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|app, ev: &MouseDownEvent, window, cx| {
@@ -13638,6 +14586,7 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(6.0))
                                 .flex_shrink_0()
+                                .tooltip(make_tooltip(format!("Sort by: {sort_display_label}")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::SortField {
@@ -13724,15 +14673,19 @@ impl PhotoApp {
                                     row.child(
                                         div()
                                             .id("btn-clear-search")
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                            .size(px(16.0))
+                                            .rounded_full()
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Clear search"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.search_input.clear();
                                                 cx.notify();
                                             }))
-                                            .child("×"),
+                                            .child(icons::icon(icons::CLOSE_X, 10.0, TEXT_MUTED)),
                                     )
                                 }),
                         )
@@ -14395,12 +15348,7 @@ impl PhotoApp {
                                                             TEXT_MUTED,
                                                         )),
                                                 )
-                                            })
-                                            .child(icons::icon(
-                                                icons::DRAG_HANDLE,
-                                                10.0,
-                                                0x52525e,
-                                            )),
+                                            }),
                                     ),
                             )
                             .when(expanded, |card| {
@@ -14486,29 +15434,32 @@ impl PhotoApp {
                             .mb(px(2.0))
                             .child(
                                 div()
+                                    .id("dev-exif-hdr")
                                     .text_size(px(9.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("TECHNICAL EXIF"),
+                                    .tooltip(make_tooltip("Click any EXIF value below to copy"))
+                                    .child("EXIF"),
                             )
                             .child(
                                 div()
                                     .id("dev-btn-raw-json")
-                                    .px_1p5()
-                                    .py(px(0.5))
+                                    .size(px(19.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER_SUBTLE))
                                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_size(px(9.0))
-                                    .text_color(rgb(0x93c5fd))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.show_raw_metadata_modal = true;
                                         cx.notify();
                                     }))
-                                    .child("Raw JSON"),
+                                    .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
                             ),
                     )
                     .children(tech_row("cam", "Camera", tech.camera, cx))
@@ -14550,9 +15501,8 @@ impl PhotoApp {
                                 cx: &mut Context<Self>| {
             div()
                 .id(id)
-                .w_full()
-                .px_2()
-                .py(px(5.0))
+                .flex_1()
+                .h(px(26.0))
                 .rounded_md()
                 .bg(rgb(0x212126))
                 .border_1()
@@ -14561,7 +15511,9 @@ impl PhotoApp {
                 .cursor_pointer()
                 .flex()
                 .items_center()
-                .justify_between()
+                .justify_center()
+                .gap(px(5.0))
+                .tooltip(make_tooltip(format!("Quick-add {title} (12:00–15:00)")))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.create_mission_on_day(
                         app.planning_window_start,
@@ -14573,15 +15525,8 @@ impl PhotoApp {
                         cx,
                     );
                 }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(div().size(px(7.0)).rounded_full().bg(rgb(color.rgb())))
-                        .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child(title)),
-                )
-                .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child("+"))
+                .child(div().size(px(7.0)).rounded_full().bg(rgb(color.rgb())))
+                .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_SECONDARY))
         };
 
         div()
@@ -14621,6 +15566,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Previous month"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         let (ny, nm) = shift_month(
                                             app.planning_displayed_year,
@@ -14653,6 +15599,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Next month"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         let (ny, nm) = shift_month(
                                             app.planning_displayed_year,
@@ -14694,8 +15641,19 @@ impl PhotoApp {
                                     let is_today = d == today;
                                     let is_sel = selected_day == Some(d);
                                     let in_win = d >= window_start && d < window_end;
-                                    let has_m = self.mission_store.has_missions_on_day(d);
+                                    let day_m_count = self.mission_store.missions_on_day(d).len();
+                                    let has_m = day_m_count > 0;
                                     let day_num = chrono::Datelike::day(&d);
+                                    let day_tip = format!(
+                                        "{}{}{}",
+                                        d.format("%a %b %e"),
+                                        if is_today { " · Today" } else { "" },
+                                        if day_m_count > 0 {
+                                            format!(" · {day_m_count} mission(s)")
+                                        } else {
+                                            String::new()
+                                        }
+                                    );
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "plan-day-{wi}-{di}"
@@ -14704,6 +15662,7 @@ impl PhotoApp {
                                         .h(px(24.0))
                                         .rounded_sm()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip(day_tip))
                                         .flex()
                                         .flex_col()
                                         .items_center()
@@ -14763,32 +15722,7 @@ impl PhotoApp {
                                     div().flex_1().h(px(24.0)).into_any_element()
                                 }
                             }))
-                    }))
-                    // Legend
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(9.5))
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(div().size(px(5.0)).rounded_full().bg(rgb(0x22d3ee)))
-                                    .child("Planned"),
-                            )
-                            .child(
-                                div()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .border_1()
-                                    .border_color(rgb(ACCENT_BLUE))
-                                    .child("Today"),
-                            ),
-                    ),
+                    })),
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
             // Missions in visible day window
@@ -14802,10 +15736,15 @@ impl PhotoApp {
                     .overflow_hidden()
                     .child(
                         div()
+                            .id("plan-win-hdr")
                             .text_size(px(9.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!("THIS {}-DAY WINDOW", self.planning_visible_days)),
+                            .tooltip(make_tooltip(format!(
+                                "Missions in visible {}-day window",
+                                self.planning_visible_days
+                            )))
+                            .child(format!("MISSIONS ({}d)", self.planning_visible_days)),
                     )
                     .child(
                         div()
@@ -14818,9 +15757,13 @@ impl PhotoApp {
                             .when(window_missions.is_empty(), |col| {
                                 col.child(
                                     div()
+                                        .id("plan-no-missions")
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("No missions planned in this window. Click + Mission or a preset below."),
+                                        .tooltip(make_tooltip(
+                                            "Click + in the timeline header or a quick preset below to add a mission",
+                                        ))
+                                        .child("No missions"),
                                 )
                             })
                             .children(window_missions.into_iter().enumerate().map(|(i, m)| {
@@ -14828,6 +15771,14 @@ impl PhotoApp {
                                     self.planning_selected_mission_id.as_deref() == Some(&m.id);
                                 let id_click = m.id.clone();
                                 let col_hex = parse_mission_hex(&m.color_hex);
+                                let has_gps = m.metadata.gps_latitude.is_some()
+                                    && m.metadata.gps_longitude.is_some();
+                                let tip = format!(
+                                    "{} · {}{}",
+                                    m.display_title(),
+                                    m.sidebar_subtitle(),
+                                    if has_gps { " · GPS pinned" } else { "" }
+                                );
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "plan-side-m-{i}"
@@ -14836,6 +15787,7 @@ impl PhotoApp {
                                     .py_1p5()
                                     .rounded_md()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
                                     .bg(if is_sel {
                                         rgb(0x20314c)
                                     } else {
@@ -14904,7 +15856,7 @@ impl PhotoApp {
                     ),
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
-            // Quick Mission Presets
+            // Quick Mission Presets (compact 1-row icon strip)
             .child(
                 div()
                     .flex_shrink_0()
@@ -14913,32 +15865,40 @@ impl PhotoApp {
                     .gap_1p5()
                     .child(
                         div()
+                            .id("plan-presets-hdr")
                             .text_size(px(9.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_MUTED))
-                            .child("QUICK MISSION PRESETS"),
+                            .tooltip(make_tooltip("Quick-create a pre-tagged mission on the first visible day"))
+                            .child("PRESETS"),
                     )
-                    .child(quick_preset_btn(
-                        "plan-preset-sports",
-                        "Sports Match",
-                        MissionColorPreset::Blue,
-                        &["sports"],
-                        cx,
-                    ))
-                    .child(quick_preset_btn(
-                        "plan-preset-press",
-                        "Press Briefing",
-                        MissionColorPreset::Teal,
-                        &["news", "press"],
-                        cx,
-                    ))
-                    .child(quick_preset_btn(
-                        "plan-preset-portrait",
-                        "Editorial Portrait",
-                        MissionColorPreset::Purple,
-                        &["portrait", "editorial"],
-                        cx,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(quick_preset_btn(
+                                "plan-preset-sports",
+                                "Sports Match",
+                                MissionColorPreset::Blue,
+                                &["sports"],
+                                cx,
+                            ))
+                            .child(quick_preset_btn(
+                                "plan-preset-press",
+                                "Press Briefing",
+                                MissionColorPreset::Teal,
+                                &["news", "press"],
+                                cx,
+                            ))
+                            .child(quick_preset_btn(
+                                "plan-preset-portrait",
+                                "Editorial Portrait",
+                                MissionColorPreset::Purple,
+                                &["portrait", "editorial"],
+                                cx,
+                            )),
+                    ),
             )
     }
 
@@ -15101,12 +16061,14 @@ impl PhotoApp {
                                     row.child(
                                         div()
                                             .id("btn-pin-fav")
-                                            .px_1p5()
+                                            .size(px(18.0))
                                             .rounded_sm()
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT_BLUE))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(BG_CARD)))
+                                            .tooltip(make_tooltip("Pin active folder to Favorites"))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if !app.favorites.contains(&cur) {
                                                     app.favorites.push(cur.clone());
@@ -15114,7 +16076,7 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child("+ Pin"),
+                                            .child(icons::icon(icons::PLUS_SMALL, 12.0, ACCENT_BLUE)),
                                     )
                                 })
                             }),
@@ -15676,28 +16638,31 @@ impl PhotoApp {
                                         .mb(px(1.0))
                                         .child(
                                             div()
+                                                .id("lbl-exif-sidebar")
                                                 .text_size(px(9.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("TECHNICAL EXIF (click to copy)"),
+                                                .tooltip(make_tooltip("Click any EXIF value below to copy"))
+                                                .child("EXIF"),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-open-raw-meta-json")
-                                                .px_1p5()
-                                                .py(px(0.5))
+                                                .size(px(20.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .border_1()
                                                 .border_color(rgb(BORDER_SUBTLE))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_size(px(9.0))
-                                                .text_color(rgb(0x93c5fd))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.show_raw_metadata_modal = true;
                                                     cx.notify();
                                                 }))
-                                                .child("Raw JSON"),
+                                                .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
                                         ),
                                 )
                                 .children(tech_row("camera", "Camera", tech.camera, cx))
@@ -15871,15 +16836,19 @@ impl PhotoApp {
                                     r.child(
                                         div()
                                             .id("btn-clear-activity-log")
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Clear activity log"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.activity_log.clear();
                                                 cx.notify();
                                             }))
-                                            .child("Clear"),
+                                            .child(icons::icon(icons::TRASH, 11.0, TEXT_MUTED)),
                                     )
                                 }),
                         )
@@ -15887,12 +16856,12 @@ impl PhotoApp {
                         .child(if active_tasks.is_empty() {
                             div()
                                 .px_2()
-                                .py_1p5()
+                                .py_1()
                                 .rounded_sm()
                                 .bg(rgb(BG_CARD))
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("All background tasks idle")
+                                .child("Idle")
                                 .into_any_element()
                         } else {
                             div()
@@ -16226,30 +17195,31 @@ impl PhotoApp {
                         .child(
                             div()
                                 .id("btn-expand-faces-collapsed")
+                                .size(px(20.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(rgb(BG_CARD)))
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(0x93c5fd))
-                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .justify_center()
                                 .cursor_pointer()
+                                .tooltip(make_tooltip("Open Face Groups Workspace (Shift+F)"))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     let initial = app.filter_face_cluster;
                                     app.open_expanded_face_view(initial, window, cx);
                                 }))
-                                .child(icons::icon(icons::EXPAND, 10.0, 0x93c5fd))
-                                .child("Expand Groups"),
+                                .child(icons::icon(icons::EXPAND, 12.0, 0x93c5fd)),
                         )
                         .child(
                             div()
                                 .id("btn-teams-collapsed")
+                                .size(px(20.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(rgb(BG_CARD)))
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .justify_center()
                                 .cursor_pointer()
+                                .tooltip(make_tooltip("Team Manager & Rosters (Shift+T)"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.active_drawer = if app.active_drawer == ActiveDrawer::Teams
                                     {
@@ -16259,25 +17229,25 @@ impl PhotoApp {
                                     };
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::TEAM_USERS, 11.0, TEXT_SECONDARY))
-                                .child("Teams"),
+                                .child(icons::icon(icons::TEAM_USERS, 12.0, TEXT_SECONDARY)),
                         )
                         .child(
                             div()
                                 .id("btn-show-faces")
+                                .size(px(20.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(rgb(BG_CARD)))
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .justify_center()
                                 .cursor_pointer()
+                                .tooltip(make_tooltip("Show Face Strip (F)"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.show_face_bar = true;
                                     app.save_workspace_settings();
                                     cx.notify();
                                 }))
-                                .child("Show Faces")
-                                .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                                .child(icons::icon(icons::CHEVRON_DOWN, 12.0, TEXT_SECONDARY)),
                         ),
                 )
                 .into_any_element();
@@ -16293,35 +17263,49 @@ impl PhotoApp {
         let has_clusters = !visible_clusters.is_empty();
 
         div()
-            .h(px(94.0))
+            .h(px(86.0))
             .w_full()
             .px_3()
-            .py_2()
+            .py_1p5()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2p5()
             .bg(rgb(0x1b1b1e))
             .border_b_1()
             .border_color(rgb(0x2d2d33))
-            // Left stacked icon+label actions (matching macOS Face Strip!)
+            // Compact 2-row icon toolbar for face actions (reclaims width for face cards)
             .child(
                 div()
+                    .w(px(96.0))
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
+                    .gap(px(4.0))
                     .flex_shrink_0()
                     .child(
                         div()
                             .id("btn-scan-faces")
-                            .px_1p5()
-                            .py_1()
+                            .size(px(28.0))
                             .rounded_md()
-                            .hover(|s| s.bg(rgb(0x28282f)))
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(if self.is_scanning_faces {
+                                rgb(ACCENT_ORANGE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .gap(px(4.0))
+                            .justify_center()
+                            .tooltip(make_tooltip(if self.is_scanning_faces {
+                                "Scanning faces in folder…"
+                            } else if has_clusters {
+                                "Refine face clusters"
+                            } else {
+                                "Scan folder for faces"
+                            }))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.scan_faces_in_folder(window, cx);
                             }))
@@ -16331,7 +17315,7 @@ impl PhotoApp {
                                 } else {
                                     icons::FACE_SCAN
                                 },
-                                20.0,
+                                15.0,
                                 if self.is_scanning_faces {
                                     ACCENT_ORANGE
                                 } else if has_clusters {
@@ -16339,74 +17323,63 @@ impl PhotoApp {
                                 } else {
                                     TEXT_PRIMARY
                                 },
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child(if self.is_scanning_faces {
-                                        "Scanning"
-                                    } else if has_clusters {
-                                        "Refine"
-                                    } else {
-                                        "Faces"
-                                    }),
-                            ),
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-apply-faces")
-                            .px_1p5()
-                            .py_1()
+                            .size(px(28.0))
                             .rounded_md()
-                            .hover(|s| s.bg(rgb(0x28282f)))
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .gap(px(4.0))
+                            .justify_center()
+                            .tooltip(make_tooltip("Apply named faces left-to-right into Person Shown"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_named_faces_to_metadata(cx);
                             }))
                             .child(icons::icon(
                                 icons::PERSON_PLUS,
-                                20.0,
+                                15.0,
                                 if has_clusters {
                                     TEXT_PRIMARY
                                 } else {
                                     TEXT_MUTED
                                 },
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if has_clusters {
-                                        rgb(TEXT_SECONDARY)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .child("Apply"),
-                            ),
+                            )),
                     )
                     .when(has_clusters, |row| {
                         let merging = self.merge_source_cluster.is_some();
                         row.child(
                             div()
                                 .id("btn-faces-merge")
-                                .px_1p5()
-                                .py_1()
+                                .size(px(28.0))
                                 .rounded_md()
                                 .bg(if merging {
                                     rgb(0x283a56)
                                 } else {
-                                    rgb(0x1b1b1e)
+                                    rgb(BG_CARD)
                                 })
-                                .hover(|s| s.bg(rgb(0x28282f)))
+                                .border_1()
+                                .border_color(if merging {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .cursor_pointer()
                                 .flex()
-                                .flex_col()
                                 .items_center()
-                                .gap(px(4.0))
+                                .justify_center()
+                                .tooltip(make_tooltip(if merging {
+                                    "Merging face groups — click source then target (click again to cancel)"
+                                } else {
+                                    "Merge two face groups"
+                                }))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     if app.merge_source_cluster.take().is_some() {
                                         app.status_message = "Cancelled face merge".to_string();
@@ -16423,33 +17396,25 @@ impl PhotoApp {
                                     cx.notify();
                                 }))
                                 .child(icons::icon(
-                                    icons::VIEW_COMPARE,
-                                    20.0,
+                                    icons::MERGE,
+                                    15.0,
                                     if merging { ACCENT_BLUE } else { TEXT_PRIMARY },
-                                ))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(if merging {
-                                            rgb(0x93c5fd)
-                                        } else {
-                                            rgb(TEXT_SECONDARY)
-                                        })
-                                        .child(if merging { "Merging" } else { "Merge" }),
-                                ),
+                                )),
                         )
                         .child(
                             div()
                                 .id("btn-faces-more")
-                                .px_1p5()
-                                .py_1()
+                                .size(px(28.0))
                                 .rounded_md()
-                                .hover(|s| s.bg(rgb(0x28282f)))
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .cursor_pointer()
                                 .flex()
-                                .flex_col()
                                 .items_center()
-                                .gap(px(4.0))
+                                .justify_center()
+                                .tooltip(make_tooltip("Clear face filter or restore hidden face groups"))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.merge_source_cluster = None;
                                     if app.filter_face_cluster.take().is_some() {
@@ -16467,28 +17432,31 @@ impl PhotoApp {
                                     }
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::FACE_MORE, 20.0, TEXT_PRIMARY))
-                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Restore")),
+                                .child(icons::icon(icons::RESET_ARROW, 14.0, TEXT_PRIMARY)),
                         )
                         .child(
                             div()
                                 .id("btn-faces-expand")
-                                .px_1p5()
-                                .py_1()
+                                .size(px(28.0))
                                 .rounded_md()
                                 .bg(if self.mode == ViewMode::Faces {
                                     rgb(0x283a56)
                                 } else {
-                                    rgb(0x1b1b1e)
+                                    rgb(BG_CARD)
                                 })
-                                .hover(|s| s.bg(rgb(0x28282f)))
+                                .border_1()
+                                .border_color(if self.mode == ViewMode::Faces {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .cursor_pointer()
                                 .flex()
-                                .flex_col()
                                 .items_center()
-                                .gap(px(4.0))
+                                .justify_center()
                                 .tooltip(make_tooltip(
-                                    "Switch to Face Groups View (Shift+F) — full workspace to inspect, split, move, and set key faces",
+                                    "Face Groups View (Shift+F) — inspect, split, move, and set key faces",
                                 ))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     let initial = app.filter_face_cluster;
@@ -16496,19 +17464,13 @@ impl PhotoApp {
                                 }))
                                 .child(icons::icon(
                                     icons::EXPAND,
-                                    19.0,
+                                    14.0,
                                     if self.mode == ViewMode::Faces {
                                         ACCENT_BLUE
                                     } else {
                                         TEXT_PRIMARY
                                     },
-                                ))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Expand"),
-                                ),
+                                )),
                         )
                     })
                     .child({
@@ -16516,23 +17478,30 @@ impl PhotoApp {
                         let active_teams = self.team_store.active_team_ids.len();
                         div()
                             .id("btn-faces-teams")
-                            .px_1p5()
-                            .py_1()
+                            .relative()
+                            .size(px(28.0))
                             .rounded_md()
                             .bg(if teams_open {
                                 rgb(0x283a56)
                             } else {
-                                rgb(0x1b1b1e)
+                                rgb(BG_CARD)
                             })
-                            .hover(|s| s.bg(rgb(0x28282f)))
+                            .border_1()
+                            .border_color(if teams_open || active_teams > 0 {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .gap(px(4.0))
-                            .tooltip(make_tooltip(
-                                "Open Team Manager & Rosters (Shift+T) — fast jersey/code lookup for faces & Person Shown",
-                            ))
+                            .justify_center()
+                            .tooltip(make_tooltip(if active_teams > 0 {
+                                format!("Team Manager & Rosters (Shift+T) — {active_teams} active")
+                            } else {
+                                "Team Manager & Rosters (Shift+T) — jersey/code lookup".to_string()
+                            }))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
                                     ActiveDrawer::None
@@ -16543,27 +17512,24 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(
                                 icons::TEAM_USERS,
-                                20.0,
+                                15.0,
                                 if teams_open || active_teams > 0 {
                                     0x93c5fd
                                 } else {
                                     TEXT_PRIMARY
                                 },
                             ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if teams_open {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .child(if active_teams > 0 {
-                                        format!("Teams ({active_teams})")
-                                    } else {
-                                        "Teams".to_string()
-                                    }),
-                            )
+                            .when(active_teams > 0, |b| {
+                                b.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-2.0))
+                                        .right(px(-2.0))
+                                        .size(px(8.0))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT_BLUE)),
+                                )
+                            })
                     }),
             )
             // Middle: scrollable square-rounded portrait cards with count pill
@@ -16768,28 +17734,24 @@ impl PhotoApp {
                             })
                     })),
             )
-            // Right: Hide button (matching screenshots)
+            // Right: Hide button
             .child(
                 div()
                     .id("btn-hide-faces")
-                    .px_2()
-                    .py_1()
+                    .size(px(24.0))
                     .rounded_sm()
+                    .hover(|s| s.bg(rgb(BG_CARD)))
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .gap(px(2.0))
-                    .text_xs()
-                    .text_color(rgb(TEXT_MUTED))
-                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                    .justify_center()
                     .cursor_pointer()
+                    .tooltip(make_tooltip("Hide Face Strip (F)"))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.show_face_bar = false;
                         app.save_workspace_settings();
                         cx.notify();
                     }))
-                    .child(icons::icon(icons::CHEVRON_UP, 11.0, TEXT_MUTED))
-                    .child("Hide"),
+                    .child(icons::icon(icons::CHEVRON_UP, 13.0, TEXT_MUTED)),
             )
             .into_any_element()
     }
@@ -17072,76 +18034,74 @@ impl PhotoApp {
                         .items_center()
                         .justify_center()
                         .gap_3()
+                        .child(icons::icon(icons::FOLDER, 28.0, TEXT_MUTED))
                         .child(
                             div()
-                                .text_xl()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child("Aagedal Photo Agent (Rust — macOS & Linux)"),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(560.0))
                                 .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("Fast photojournalism culling, pure-Rust IPTC/XMP embedding (JPEG/PNG/RAW sidecars), mission planning, photo ingest & delivery, cross-platform face clustering, forensic analysis, and non-destructive RAW/JXL editing."),
+                                .child("No Folder Open"),
                         )
                         .child(
                             div()
                                 .flex()
-                                .gap_3()
-                                .mt_2()
+                                .gap_2()
+                                .mt_1()
                                 .child(
                                     div()
                                         .id("empty-open")
-                                        .px_4()
-                                        .py_2()
+                                        .size(px(36.0))
                                         .rounded_md()
                                         .bg(rgb(ACCENT_BLUE))
-                                        .text_sm()
-                                        .text_color(rgb(0xffffff))
+                                        .hover(|s| s.bg(rgb(0x2563eb)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Open Photo Folder (O)"))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.open_folder_picker(window, cx);
                                         }))
-                                        .child("Open Photo Folder"),
+                                        .child(icons::icon(icons::FOLDER, 17.0, 0xffffff)),
                                 )
                                 .child(
                                     div()
                                         .id("empty-ingest")
-                                        .px_4()
-                                        .py_2()
+                                        .size(px(36.0))
                                         .rounded_md()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_sm()
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Ingest from SD Card / Volume (⇧⌘I)"))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.active_drawer = ActiveDrawer::Ingest;
                                             cx.notify();
                                         }))
-                                        .child("Ingest from Card..."),
+                                        .child(icons::icon(icons::INGEST, 17.0, TEXT_PRIMARY)),
                                 )
                                 .child(
                                     div()
                                         .id("empty-demo")
-                                        .px_4()
-                                        .py_2()
+                                        .size(px(36.0))
                                         .rounded_md()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_sm()
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Load Demo Assignment"))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.load_demo_samples(window, cx);
                                         }))
-                                        .child("Load Demo Assignment"),
+                                        .child(icons::icon(icons::PHOTO_FRAME, 17.0, TEXT_PRIMARY)),
                                 ),
                         ),
                 )
@@ -17566,6 +18526,7 @@ impl PhotoApp {
                         div()
                             .id("btn-bottom-info")
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Keyboard Shortcuts (?)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_shortcuts_help = !app.show_shortcuts_help;
                                 cx.notify();
@@ -17584,13 +18545,20 @@ impl PhotoApp {
                         row.child(
                             div()
                                 .id("btn-clear-filters")
-                                .text_color(rgb(ACCENT_ORANGE))
+                                .size(px(18.0))
+                                .rounded_sm()
+                                .bg(rgb(0x3a2614))
+                                .border_1()
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
-                                .whitespace_nowrap()
+                                .tooltip(make_tooltip("Clear All Active Filters (⌥X)"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.clear_all_filters(cx);
                                 }))
-                                .child("Clear Filters"),
+                                .child(icons::icon(icons::CLOSE_X, 10.0, ACCENT_ORANGE)),
                         )
                     })
                     .when_some(self.current_meta_write_error(), |row, err| {
@@ -17621,7 +18589,7 @@ impl PhotoApp {
                             .child(self.status_message.clone()),
                     ),
             )
-            // Right: Split-Pane toggle (1-Pane / Split H / Split V) + Continuous Thumbnail Size Slider
+            // Right: Continuous Thumbnail Size Slider (split-pane icons live in tab bar)
             .child(
                 div()
                     .flex()
@@ -17630,47 +18598,9 @@ impl PhotoApp {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .mr_1()
-                            .children(BrowserSplitMode::ALL.into_iter().map(|sm| {
-                                let active = self.browser_split_mode == sm;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "btn-bsplit-{sm:?}"
-                                    ))))
-                                    .px_1p5()
-                                    .py(px(1.5))
-                                    .rounded_sm()
-                                    .bg(if active {
-                                        rgb(0x253858)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if active {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BORDER_SUBTLE)
-                                    })
-                                    .text_size(px(10.0))
-                                    .text_color(if active {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.set_browser_split_mode(sm, window, cx);
-                                    }))
-                                    .child(sm.label())
-                            })),
-                    )
-                    .child(
-                        div()
                             .id("btn-grid-smaller")
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Smaller thumbnails (-)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width - 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
@@ -17737,6 +18667,7 @@ impl PhotoApp {
                         div()
                             .id("btn-grid-larger")
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Larger thumbnails (+)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width + 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
@@ -17852,18 +18783,20 @@ impl PhotoApp {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "varbtn-{target:?}"
                             ))))
-                            .px_1()
+                            .size(px(18.0))
                             .rounded_sm()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Insert {variable} token"))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.variable_target_field = target;
                                 app.active_drawer = ActiveDrawer::Variables;
                                 cx.notify();
                             }))
-                            .child("{ }"),
+                            .child(icons::icon(icons::VARIABLES, 11.5, TEXT_MUTED)),
                     )
                 })
         };
@@ -17917,56 +18850,7 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap_2()
-            .when_some(uploaded_dest, |col, dest_name| {
-                col.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(0x1b2d4a))
-                        .border_1()
-                        .border_color(rgb(ACCENT_BLUE))
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_xs()
-                        .text_color(rgb(0xbfdbfe))
-                        .child(icons::icon(icons::CHECK, 11.0, 0x60a5fa))
-                        .child(format!("Delivered to {dest_name}")),
-                )
-            })
-            .when_some(c2pa_banner, |col, (title, detail)| {
-                col.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(0x123234))
-                        .border_1()
-                        .border_color(rgb(0x14b8a6))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(0x99f6e4))
-                                .child("CR")
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(rgb(0x5eead4))
-                                .child(detail),
-                        ),
-                )
-            })
-            // Top bar: Star rating + Color label dots
+            // Top bar: Star rating + Reject + Color label dots + compact C2PA/Delivered badges
             .child(
                 div()
                     .flex()
@@ -17979,25 +18863,67 @@ impl PhotoApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap(px(2.0))
                             .children((1u8..=5).map(|star| {
                                 let lit = cur_rating >= star;
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-star-{star}"
                                     ))))
-                                    .text_sm()
+                                    .size(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
-                                    .text_color(if lit {
-                                        rgb(ACCENT_STAR)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
+                                    .tooltip(make_tooltip(format!("Set {star}-star rating ({star})")))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_rating_for_selection(star, window, cx);
                                     }))
-                                    .child("★")
-                            })),
+                                    .child(icons::icon(
+                                        if lit {
+                                            icons::STAR_FILLED
+                                        } else {
+                                            icons::STAR_OUTLINE
+                                        },
+                                        12.5,
+                                        if lit { ACCENT_STAR } else { TEXT_MUTED },
+                                    ))
+                            }))
+                            .when_some(uploaded_dest, |row, dest_name| {
+                                row.child(
+                                    div()
+                                        .id("insp-delivered-badge")
+                                        .ml_1()
+                                        .size(px(16.0))
+                                        .rounded_full()
+                                        .bg(rgb(0x1b2d4a))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .tooltip(make_tooltip(format!("Delivered to {dest_name}")))
+                                        .child(icons::icon(icons::CHECK, 9.5, 0x60a5fa)),
+                                )
+                            })
+                            .when_some(c2pa_banner, |row, (title, detail)| {
+                                row.child(
+                                    div()
+                                        .id("insp-c2pa-badge")
+                                        .ml_1()
+                                        .px(px(4.0))
+                                        .py(px(0.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x123234))
+                                        .border_1()
+                                        .border_color(rgb(0x14b8a6))
+                                        .text_size(px(9.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x99f6e4))
+                                        .tooltip(make_tooltip(format!("{title} — {detail}")))
+                                        .child("CR"),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -18007,10 +18933,11 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id("btn-meta-reject")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .size(px(18.0))
                                     .rounded_sm()
-                                    .text_xs()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .bg(if cur_rejected {
                                         rgb(0x991b1b)
@@ -18023,15 +18950,19 @@ impl PhotoApp {
                                     } else {
                                         rgb(BORDER_SUBTLE)
                                     })
-                                    .text_color(if cur_rejected {
-                                        rgb(0xffffff)
+                                    .tooltip(make_tooltip(if cur_rejected {
+                                        "Clear Reject flag (X)"
                                     } else {
-                                        rgb(TEXT_MUTED)
-                                    })
+                                        "Reject photo (X)"
+                                    }))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_reject_for_selection(window, cx);
                                     }))
-                                    .child(if cur_rejected { "REJ" } else { "✕" }),
+                                    .child(icons::icon(
+                                        icons::CLOSE_X,
+                                        10.0,
+                                        if cur_rejected { 0xffffff } else { TEXT_MUTED },
+                                    )),
                             )
                             .children(ColorLabel::ALL.iter().skip(1).copied().map(|col| {
                                 let active = cur_color == col;
@@ -18039,7 +18970,7 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-col-{col:?}"
                                     ))))
-                                    .size(px(12.0))
+                                    .size(px(11.5))
                                     .rounded_full()
                                     .bg(rgb(col.rgb_hex()))
                                     .border_2()
@@ -18049,118 +18980,126 @@ impl PhotoApp {
                                         rgb(BG_SIDEBAR)
                                     })
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_color_for_selection(col, window, cx);
                                     }))
                             })),
                     ),
             )
-            // Batch Apply + Expand Variables + Copy/Paste
+            // Compact Save + Icon Action Bar (Expand, Copy, Paste)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .child(
                         div()
                             .id("btn-apply-meta")
                             .flex_1()
-                            .py_1p5()
+                            .h(px(26.0))
+                            .px_2()
                             .rounded_sm()
                             .bg(if self.form.dirty || sel_count > 1 {
                                 rgb(ACCENT_BLUE)
                             } else {
                                 rgb(BG_CARD)
                             })
+                            .border_1()
+                            .border_color(if self.form.dirty || sel_count > 1 {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
                             .text_xs()
                             .text_color(rgb(0xffffff))
                             .flex()
+                            .items_center()
                             .justify_center()
+                            .gap_1()
                             .cursor_pointer()
+                            .tooltip(make_tooltip(if sel_count > 1 {
+                                format!(
+                                    "Batch mode ({sel_count} photos): only edited fields & added/removed tags apply to all selected (⌘S)"
+                                )
+                            } else {
+                                "Save IPTC / XMP metadata (⌘S)".to_string()
+                            }))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_form_to_selection(false, cx);
                             }))
+                            .child(icons::icon(icons::CHECK, 12.0, 0xffffff))
                             .child(if sel_count > 1 {
-                                format!("Apply to {sel_count} Selected")
+                                format!("Apply ({sel_count})")
                             } else if self.form.dirty {
-                                "Save IPTC / XMP *".to_string()
+                                "Save *".to_string()
                             } else {
-                                "Save IPTC / XMP".to_string()
+                                "Save".to_string()
                             }),
                     )
                     .child(
                         div()
                             .id("btn-expand-vars")
-                            .px_2()
-                            .py_1p5()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Expand {variables} & Save (⇧⌘S)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_form_to_selection(true, cx);
                             }))
-                            .child("Expand {}"),
+                            .child(icons::icon(icons::VARIABLES, 13.0, TEXT_PRIMARY)),
                     )
                     .child(
                         div()
                             .id("btn-copy-meta")
-                            .px_1p5()
-                            .py_1p5()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Copy IPTC Metadata (⌘C)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.copied_metadata = Some(app.form.to_snapshot_metadata());
                                 app.status_message = "Copied metadata to clipboard".to_string();
                                 cx.notify();
                             }))
-                            .child("Copy"),
+                            .child(icons::icon(icons::COPY, 13.0, TEXT_SECONDARY)),
                     )
                     .when(self.copied_metadata.is_some(), |row| {
                         row.child(
                             div()
                                 .id("btn-paste-meta")
-                                .px_1p5()
-                                .py_1p5()
+                                .size(px(26.0))
                                 .rounded_sm()
                                 .bg(rgb(BG_CARD))
                                 .border_1()
                                 .border_color(rgb(ACCENT_GREEN))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
+                                .tooltip(make_tooltip("Paste Metadata to Selection (⌘V)"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.paste_copied_metadata_to_selection(cx);
                                 }))
-                                .child("Paste"),
+                                .child(icons::icon(icons::PASTE, 13.0, ACCENT_GREEN)),
                         )
                     }),
             )
-            .when(sel_count > 1, |col| {
-                col.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(0x1e2c45))
-                        .text_xs()
-                        .text_color(rgb(0x93c5fd))
-                        .child(format!(
-                            "Batch mode ({sel_count} photos): only edited fields & added/removed tags apply to all selected."
-                        )),
-                )
-            })
-            // Section Title
+            // Unified Metadata Header + Compact Workflow Icon Row
             .child(
                 div()
                     .flex()
@@ -18168,41 +19107,111 @@ impl PhotoApp {
                     .justify_between()
                     .child(
                         div()
-                            .text_sm()
+                            .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child("Metadata </>"),
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("METADATA"),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(px(3.0))
                             .child(
                                 div()
                                     .id("btn-open-caption-desk")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .size(px(22.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER_SUBTLE))
                                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .text_color(rgb(0x93c5fd))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Open Review / Caption Desk"))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         if let Some(idx) = app.primary_index {
                                             app.open_in_caption(idx, window, cx);
                                         }
                                     }))
-                                    .child("Caption Desk"),
+                                    .child(icons::icon(icons::PEN_LINE, 12.0, 0x93c5fd)),
+                            )
+                            .child(
+                                div()
+                                    .id("insp-quick-tpl")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Template Editor & Preprogramming (⇧⌘T)"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.open_settings_window(SettingsTab::Templates, cx);
+                                    }))
+                                    .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY)),
+                            )
+                            .child(
+                                div()
+                                    .id("insp-quick-kw")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(if self.active_drawer == ActiveDrawer::Keywords {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.active_drawer == ActiveDrawer::Keywords {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Structured Keywords & IPTC Topics (⇧K)"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
+                                            ActiveDrawer::None
+                                        } else {
+                                            ActiveDrawer::Keywords
+                                        };
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::TAG_LIST, 12.0, TEXT_SECONDARY)),
+                            )
+                            .child(
+                                div()
+                                    .id("insp-quick-import")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Structured Metadata Import (CSV / TSV / JSON)"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.open_settings_window(SettingsTab::StructuredImport, cx);
+                                    }))
+                                    .child(icons::icon(icons::STRUCTURED_DOC, 12.0, 0x93c5fd)),
                             )
                             .child(
                                 div()
                                     .id("btn-open-meta-tools")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .size(px(22.0))
                                     .rounded_sm()
                                     .bg(if self.active_drawer == ActiveDrawer::MetadataTools {
                                         rgb(0x1f3254)
@@ -18218,9 +19227,11 @@ impl PhotoApp {
                                         },
                                     )
                                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Batch Find & Replace / Shift Capture Time (⇧⌘H)"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.active_drawer =
                                             if app.active_drawer == ActiveDrawer::MetadataTools {
@@ -18230,106 +19241,25 @@ impl PhotoApp {
                                             };
                                         cx.notify();
                                     }))
-                                    .child("Find / Time"),
+                                    .child(icons::icon(icons::CLOCK_ACTIVITY, 12.0, TEXT_SECONDARY)),
                             )
                             .child(
                                 div()
                                     .id("btn-revert-meta")
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Revert unsaved metadata edits"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.sync_form_from_selection();
                                         cx.notify();
                                     }))
-                                    .child("Revert"),
+                                    .child(icons::icon(icons::RESET_ARROW, 12.0, TEXT_MUTED)),
                             ),
-                    ),
-            )
-            // Compact SwiftUI-style workflow pills (Template Editor, Structured Keywords, Structured Import)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id("insp-quick-tpl")
-                            .flex_1()
-                            .py(px(3.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(10.5))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Open Full Template Editor (⇧⌘T)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_settings_window(SettingsTab::Templates, cx);
-                            }))
-                            .child("Templates"),
-                    )
-                    .child(
-                        div()
-                            .id("insp-quick-kw")
-                            .flex_1()
-                            .py(px(3.0))
-                            .rounded_sm()
-                            .bg(if self.active_drawer == ActiveDrawer::Keywords {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.active_drawer == ActiveDrawer::Keywords {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(10.5))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Structured Keywords & IPTC Topics (⇧K)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Keywords
-                                };
-                                cx.notify();
-                            }))
-                            .child("Keywords"),
-                    )
-                    .child(
-                        div()
-                            .id("insp-quick-import")
-                            .flex_1()
-                            .py(px(3.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(10.5))
-                            .text_color(rgb(0x93c5fd))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(
-                                "Structured Metadata Import (CSV / TSV / JSON)",
-                            ))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_settings_window(SettingsTab::StructuredImport, cx);
-                            }))
-                            .child("Import…"),
                     ),
             )
             // Headline
@@ -19087,6 +20017,7 @@ impl PhotoApp {
                     .text_xs()
                     .text_color(rgb(TEXT_PRIMARY))
                     .cursor_pointer()
+                    .tooltip(make_tooltip("IPTC NewsCodes Digital Source Type (click to cycle)"))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.form.digital_source_type = app.form.digital_source_type.next();
                         app.form.touched_digital_source = true;
@@ -19094,29 +20025,263 @@ impl PhotoApp {
                         cx.notify();
                     }))
                     .child(self.form.digital_source_type.label())
-                    .child(div().text_color(rgb(TEXT_MUTED)).child("⇅")),
+                    .child(icons::icon(icons::CHEVRON_DOWN, 11.0, TEXT_MUTED)),
             )
-            // GPS Coordinates
-            .child(field_header("GPS Location", None, cx))
-            .child(
+            // GPS Location + Interactive Map & Reverse Geocoding
+            .child({
+                let gps_coords = self.form_gps_coords();
+                let geo_key = gps_coords.map(|(lat, lon)| geocode_cache_key(lat, lon));
+                let geo_result = geo_key.as_ref().and_then(|k| self.geocode_cache.get(k)).cloned();
+                let geo_loading = geo_key.as_ref().is_some_and(|k| self.geocode_inflight.contains(k));
                 div()
+                    .mt_1()
                     .flex()
+                    .flex_col()
                     .gap_1p5()
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::GpsLat,
-                        &self.form.gps_lat,
-                        "Lat (e.g. 59.9139)",
-                        false,
-                        cx,
-                    )))
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::GpsLon,
-                        &self.form.gps_lon,
-                        "Lon (e.g. 10.7522)",
-                        false,
-                        cx,
-                    ))),
-            )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(icons::icon(
+                                        icons::MAP_PIN,
+                                        11.0,
+                                        if gps_coords.is_some() { ACCENT_BLUE } else { TEXT_MUTED },
+                                    ))
+                                    .child("GPS Location"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .when_some(gps_coords, |row, (lat, lon)| {
+                                        row.child(
+                                            div()
+                                                .id("btn-insp-revgeo")
+                                                .size(px(20.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(if geo_loading {
+                                                    rgb(ACCENT_ORANGE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Reverse geocode GPS → Location Created (Shift+Click → Location Shown)",
+                                                ))
+                                                .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
+                                                    let to_shown = ev.modifiers().shift;
+                                                    app.request_reverse_geocode(lat, lon, None, Some(to_shown), false, cx);
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::GLOBE_LOCATE,
+                                                    11.5,
+                                                    if geo_loading { ACCENT_ORANGE } else { 0x93c5fd },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-insp-clear-gps")
+                                                .size(px(20.0))
+                                                .rounded_sm()
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Clear GPS coordinates"))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.form.gps_lat.clear();
+                                                    app.form.gps_lon.clear();
+                                                    app.form.mark_touched(InputFieldId::GpsLat);
+                                                    app.form.mark_touched(InputFieldId::GpsLon);
+                                                    cx.notify();
+                                                }))
+                                                .child(icons::icon(icons::CLOSE_X, 10.0, TEXT_MUTED)),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .id("btn-insp-toggle-map")
+                                            .size(px(20.0))
+                                            .rounded_sm()
+                                            .bg(if self.show_inspector_gps_map {
+                                                rgb(0x1f3254)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if self.show_inspector_gps_map {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Toggle interactive GPS map"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.show_inspector_gps_map = !app.show_inspector_gps_map;
+                                                app.sync_inspector_map_from_form();
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(
+                                                icons::MAP_PIN,
+                                                11.5,
+                                                if self.show_inspector_gps_map {
+                                                    0x93c5fd
+                                                } else {
+                                                    TEXT_SECONDARY
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .child(div().flex_1().child(self.render_text_box(
+                                InputFieldId::GpsLat,
+                                &self.form.gps_lat,
+                                "Lat",
+                                false,
+                                cx,
+                            )))
+                            .child(div().flex_1().child(self.render_text_box(
+                                InputFieldId::GpsLon,
+                                &self.form.gps_lon,
+                                "Lon",
+                                false,
+                                cx,
+                            ))),
+                    )
+                    .when(self.show_inspector_gps_map, |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().flex_1().child(self.render_text_box(
+                                    InputFieldId::GpsMapSearch,
+                                    &self.gps_map_search_buf,
+                                    "Search place or lat, lon…",
+                                    false,
+                                    cx,
+                                )))
+                                .child(
+                                    div()
+                                        .id("btn-insp-map-search")
+                                        .size(px(24.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Search & jump map to location (Enter)"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            let q = app.gps_map_search_buf.value.trim().to_string();
+                                            if !q.is_empty() {
+                                                app.request_forward_geocode(MapPanelId::Inspector, q, window, cx);
+                                            }
+                                        }))
+                                        .child(icons::icon(icons::SEARCH, 12.0, TEXT_PRIMARY)),
+                                ),
+                        )
+                        .child(self.render_interactive_map(
+                            MapPanelId::Inspector,
+                            Some(164.0),
+                            gps_coords,
+                            &[],
+                            None,
+                            cx,
+                        ))
+                        .when_some(geo_result, |c, geo| {
+                            let geo_apply = geo.clone();
+                            let geo_apply_shown = geo.clone();
+                            c.child(
+                                div()
+                                    .id("insp-geo-pill")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x1b2434))
+                                    .border_1()
+                                    .border_color(rgb(0x2a3b58))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1()
+                                    .tooltip(make_tooltip(geo.display_name.clone()))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(0xbfdbfe))
+                                            .child(geo.short_label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-insp-geo-fill-created")
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x1f3a60))
+                                            .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Fill IPTC Location Created"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.apply_geocode_to_form(&geo_apply, false, cx);
+                                            }))
+                                            .child(icons::icon(icons::CHECK, 10.0, 0xffffff)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-insp-geo-fill-shown")
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Fill IPTC Location Shown"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.apply_geocode_to_form(&geo_apply_shown, true, cx);
+                                            }))
+                                            .child(icons::icon(icons::MAP_PIN, 10.0, 0x93c5fd)),
+                                    ),
+                            )
+                        })
+                    })
+            })
             .into_any_element()
     }
 
@@ -19502,10 +20667,14 @@ impl PhotoApp {
                     .child(
                         div()
                             .id("btn-reset-curve")
-                            .text_size(px(10.0))
-                            .text_color(rgb(TEXT_MUTED))
-                            .hover(|s| s.text_color(rgb(ACCENT_BLUE)))
+                            .size(px(18.0))
+                            .rounded_sm()
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Reset active channel tone curve"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 let c = app.active_curve_channel;
                                 app.update_current_edits(
@@ -19515,7 +20684,7 @@ impl PhotoApp {
                                     cx,
                                 );
                             }))
-                            .child("Reset"),
+                            .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
                     ),
             )
             // Interactive Draggable Curve Canvas
@@ -20178,20 +21347,27 @@ impl PhotoApp {
                     .when(self.manual_face_draw_mode, |row| {
                         row.child(
                             div()
+                                .id("loupe-badge-draw")
                                 .px_2()
                                 .py_1()
                                 .rounded_sm()
                                 .bg(rgba(0x1b2d4ae8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .text_color(rgb(0xbfdbfe))
-                                .child("DRAW FACE BOX: drag on image"),
+                                .tooltip(make_tooltip("Drag on image to draw a manual face box"))
+                                .child(icons::icon(icons::FACE_SCAN, 11.5, 0xbfdbfe))
+                                .child("Draw"),
                         )
                     })
                     .when(self.show_before, |row| {
                         row.child(
                             div()
+                                .id("loupe-badge-before")
                                 .px_2()
                                 .py_1()
                                 .rounded_sm()
@@ -20200,12 +21376,14 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("ORIGINAL (Before)"),
+                                .tooltip(make_tooltip("Showing original unedited image (\\)"))
+                                .child("Before"),
                         )
                     })
                     .when(zoomed, |row| {
                         row.child(
                             div()
+                                .id("loupe-badge-zoom")
                                 .px_2()
                                 .py_1()
                                 .rounded_sm()
@@ -20214,12 +21392,14 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_BLUE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(format!("{:.0}% • Drag to pan", self.zoom_level * 100.0)),
+                                .tooltip(make_tooltip("Drag to pan • Double-click or Z to fit"))
+                                .child(format!("{:.0}%", self.zoom_level * 100.0)),
                         )
                     })
                     .when(self.auto_advance, |row| {
                         row.child(
                             div()
+                                .id("loupe-badge-auto")
                                 .px_2()
                                 .py_1()
                                 .rounded_sm()
@@ -20228,11 +21408,12 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_GREEN))
                                 .text_xs()
                                 .text_color(rgb(0x86efac))
-                                .child("AUTO-ADVANCE"),
+                                .tooltip(make_tooltip("Auto-advance after rating or labeling (Shift+A)"))
+                                .child("Auto"),
                         )
                     }),
             )
-            // Top-right quick Loupe actions
+            // Top-right minimal icon Loupe actions
             .child(
                 div()
                     .absolute()
@@ -20240,12 +21421,11 @@ impl PhotoApp {
                     .right(px(12.0))
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .child(
                         div()
                             .id("loupe-btn-faces")
-                            .px_2()
-                            .py_1()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgba(0x18181cd8))
                             .border_1()
@@ -20254,20 +21434,26 @@ impl PhotoApp {
                             } else {
                                 rgb(BORDER_SUBTLE)
                             })
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Toggle face bounding boxes (F)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_face_boxes = !app.show_face_boxes;
                                 cx.notify();
                             }))
-                            .child("Faces (F)"),
+                            .child(icons::icon(
+                                icons::FACE_SCAN,
+                                13.5,
+                                if self.show_face_boxes { ACCENT_ORANGE } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("loupe-btn-draw-face")
-                            .px_2()
-                            .py_1()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(if self.manual_face_draw_mode {
                                 rgba(0x1b2d4ae8)
@@ -20280,9 +21466,12 @@ impl PhotoApp {
                             } else {
                                 rgb(BORDER_SUBTLE)
                             })
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Draw manual face box on image"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.manual_face_draw_mode = !app.manual_face_draw_mode;
                                 if app.manual_face_draw_mode {
@@ -20293,13 +21482,16 @@ impl PhotoApp {
                                 }
                                 cx.notify();
                             }))
-                            .child("+ Draw Face"),
+                            .child(icons::icon(
+                                icons::PERSON_PLUS,
+                                13.5,
+                                if self.manual_face_draw_mode { 0x93c5fd } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("loupe-btn-zoom")
-                            .px_2()
-                            .py_1()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgba(0x18181cd8))
                             .border_1()
@@ -20308,34 +21500,44 @@ impl PhotoApp {
                             } else {
                                 rgb(BORDER_SUBTLE)
                             })
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip(if zoomed { "Fit to view (Z)" } else { "Zoom 100% (Z)" }))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toggle_zoom(cx);
                             }))
-                            .child(if zoomed { "Fit (Z)" } else { "100% (Z)" }),
+                            .child(icons::icon(
+                                if zoomed { icons::EXPAND } else { icons::SEARCH },
+                                13.0,
+                                if zoomed { 0x93c5fd } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("loupe-btn-trash")
-                            .px_2()
-                            .py_1()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgba(0x2a1618d8))
                             .border_1()
                             .border_color(rgb(0x7f1d1d))
-                            .text_xs()
-                            .text_color(rgb(0xfca5a5))
+                            .hover(|s| s.bg(rgb(0x451c20)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Move to reversible Trash (X)"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.trash_selection(window, cx);
                             }))
-                            .child("Trash (X)"),
+                            .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                     ),
             )
-            // Bottom Info HUD overlay (toggled with `I`)
+            // Bottom Info HUD overlay (toggled with `I`; omits duplicate rating/headline in Review mode)
             .when(self.show_loupe_hud, |vp| {
+                let in_review = self.mode == ViewMode::Caption;
                 vp.child(
                     div()
                         .absolute()
@@ -20343,7 +21545,7 @@ impl PhotoApp {
                         .left(px(16.0))
                         .right(px(16.0))
                         .px_3()
-                        .py_2()
+                        .py_1p5()
                         .rounded_md()
                         .bg(rgba(0x141418dc))
                         .border_1()
@@ -20390,74 +21592,80 @@ impl PhotoApp {
                                             )
                                         }),
                                 )
-                                .when_some(headline, |col, hl| {
-                                    col.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(0x93c5fd))
-                                            .child(hl),
-                                    )
+                                .when(!in_review, |col| {
+                                    col.when_some(headline, |c, hl| {
+                                        c.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(hl),
+                                        )
+                                    })
                                 }),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .when(is_rejected, |r| {
-                                    r.child(
-                                        div()
-                                            .px_1p5()
-                                            .py(px(1.0))
-                                            .rounded_sm()
-                                            .bg(rgb(0xe5484d))
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xffffff))
-                                            .child("REJECTED"),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(2.0))
-                                        .children((1u8..=5).map(|star| {
-                                            let lit = rating >= star;
+                        .when(!in_review, |hud| {
+                            hud.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .when(is_rejected, |r| {
+                                        r.child(
                                             div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "hud-star-{star}"
-                                                ))))
-                                                .text_sm()
-                                                .cursor_pointer()
-                                                .text_color(if lit {
-                                                    rgb(ACCENT_STAR)
-                                                } else {
-                                                    rgb(0x4b4b55)
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |app, _, window, cx| {
-                                                        app.set_rating_for_selection(
-                                                            star, window, cx,
-                                                        );
-                                                    },
-                                                ))
-                                                .child("★")
-                                        })),
-                                )
-                                .when(color_label != ColorLabel::None, |r| {
-                                    r.child(
+                                                .id("hud-rej-badge")
+                                                .size(px(18.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0xe5484d))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .tooltip(make_tooltip("Rejected"))
+                                                .child(icons::icon(icons::CLOSE_X, 10.0, 0xffffff)),
+                                        )
+                                    })
+                                    .child(
                                         div()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_sm()
-                                            .bg(rgb(color_label.rgb_hex()))
-                                            .text_xs()
-                                            .text_color(rgb(0xffffff))
-                                            .child(color_label.display_name()),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(2.0))
+                                            .children((1u8..=5).map(|star| {
+                                                let lit = rating >= star;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "hud-star-{star}"
+                                                    ))))
+                                                    .size(px(15.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.set_rating_for_selection(
+                                                                star, window, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(icons::icon(
+                                                        if lit { icons::STAR_FILLED } else { icons::STAR_OUTLINE },
+                                                        12.0,
+                                                        if lit { ACCENT_STAR } else { 0x52525c },
+                                                    ))
+                                            })),
                                     )
-                                }),
-                        ),
+                                    .when(color_label != ColorLabel::None, |r| {
+                                        r.child(
+                                            div()
+                                                .id("hud-col-dot")
+                                                .size(px(11.0))
+                                                .rounded_full()
+                                                .bg(rgb(color_label.rgb_hex()))
+                                                .tooltip(make_tooltip(color_label.display_name())),
+                                        )
+                                    }),
+                            )
+                        }),
                 )
             });
 
@@ -20490,7 +21698,7 @@ impl PhotoApp {
                 .bg(rgb(BG_CANVAS))
                 .text_sm()
                 .text_color(rgb(TEXT_MUTED))
-                .child("No photo selected for captioning")
+                .child("No photo selected")
                 .into_any_element();
         };
 
@@ -20505,12 +21713,12 @@ impl PhotoApp {
         let suggested_kws: Vec<String> = folder_kws
             .into_iter()
             .filter(|k| !self.form.keywords.iter().any(|ek| ek.eq_ignore_ascii_case(k)))
-            .take(8)
+            .take(5)
             .collect();
         let suggested_persons: Vec<String> = folder_persons
             .into_iter()
             .filter(|p| !self.form.person_shown.iter().any(|ep| ep.eq_ignore_ascii_case(p)))
-            .take(8)
+            .take(5)
             .collect();
         let live_hl_preview = if self.form.headline.value.contains('{') {
             Some(self.resolve_preview_for_primary(&self.form.headline.value))
@@ -20532,10 +21740,20 @@ impl PhotoApp {
         let cur_rating = meta.rating;
         let cur_rejected = meta.rejected;
         let cur_color = meta.color_label;
+        let review_gps = self.form_gps_coords();
+        let review_geo = review_gps
+            .map(|(lat, lon)| geocode_cache_key(lat, lon))
+            .and_then(|k| self.geocode_cache.get(&k))
+            .cloned();
+        let issues_tip = if issues.is_empty() {
+            "Required editorial fields complete".to_string()
+        } else {
+            format!("Missing: {}", issues.join(", "))
+        };
 
         let desk = div()
             .id("caption-editorial-desk")
-            .w(px(456.0))
+            .w(px(440.0))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(BG_SIDEBAR))
@@ -20546,122 +21764,146 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap_2()
-            // Validation status + Fix Next Issue
+            // Unified Compact Walkthrough + Validation Icon Toolbar (saves ~45px)
             .child(
                 div()
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded_sm()
-                    .bg(if issues.is_empty() {
-                        rgb(0x16291d)
-                    } else {
-                        rgb(0x312314)
-                    })
-                    .border_1()
-                    .border_color(if issues.is_empty() {
-                        rgb(ACCENT_GREEN)
-                    } else {
-                        rgb(ACCENT_ORANGE)
-                    })
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         div()
+                            .id("cap-status-badge")
+                            .h(px(26.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(if issues.is_empty() {
+                                rgb(0x16291d)
+                            } else {
+                                rgb(0x312314)
+                            })
+                            .border_1()
+                            .border_color(if issues.is_empty() {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(ACCENT_ORANGE)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
                             .text_xs()
                             .text_color(if issues.is_empty() {
                                 rgb(0x86efac)
                             } else {
                                 rgb(0xfdba74)
                             })
-                            .child(if issues.is_empty() {
-                                "✓ Required editorial fields complete".to_string()
-                            } else {
-                                format!("Missing: {}", issues.join(", "))
-                            }),
+                            .tooltip(make_tooltip(issues_tip))
+                            .child(icons::icon(
+                                if issues.is_empty() {
+                                    icons::CHECK
+                                } else {
+                                    icons::ALERT_TRIANGLE
+                                },
+                                11.5,
+                                if issues.is_empty() { 0x86efac } else { ACCENT_ORANGE },
+                            ))
+                            .when(!issues.is_empty(), |d| d.child(format!("{}", issues.len()))),
                     )
-                    .child(
-                        div()
-                            .id("cap-fix-next")
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.jump_to_next_metadata_issue(window, cx);
-                            }))
-                            .child("Next Issue (Alt+N)"),
-                    ),
-            )
-            // Fast Walkthrough Action Row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
                     .child(
                         div()
                             .id("cap-save-next")
                             .flex_1()
-                            .py_1p5()
+                            .h(px(26.0))
+                            .px_2()
                             .rounded_sm()
                             .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(0x2563eb)))
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .flex()
+                            .items_center()
                             .justify_center()
+                            .gap_1()
                             .cursor_pointer()
+                            .tooltip(make_tooltip(if self.form.dirty {
+                                "Save unsaved metadata and advance to next photo (⌘↵)"
+                            } else {
+                                "Save metadata and advance to next photo (⌘↵)"
+                            }))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(false, window, cx);
                             }))
-                            .child("Save & Next (⌘↵)"),
+                            .child(icons::icon(icons::CHECK, 11.5, 0xffffff))
+                            .child(if self.form.dirty { "Next *" } else { "Next" })
+                            .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff)),
                     )
                     .child(
                         div()
                             .id("cap-expand-next")
-                            .px_2()
-                            .py_1p5()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Expand {variables}, save & advance"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(true, window, cx);
                             }))
-                            .child("Expand {} & Next"),
+                            .child(icons::icon(icons::VARIABLES, 13.0, TEXT_PRIMARY)),
                     )
                     .child(
                         div()
                             .id("cap-copy-prev")
-                            .px_2()
-                            .py_1p5()
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Copy metadata from previous photo (⇧⌘P)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.copy_previous_photo_metadata(cx);
                             }))
-                            .child("Copy Prev"),
+                            .child(icons::icon(icons::COPY, 13.0, TEXT_SECONDARY)),
+                    )
+                    .child(
+                        div()
+                            .id("cap-fix-next")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(if issues.is_empty() {
+                                rgb(BORDER_SUBTLE)
+                            } else {
+                                rgb(ACCENT_ORANGE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Jump to next photo with missing editorial fields (Alt+N)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.jump_to_next_metadata_issue(window, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::ARROW_RIGHT,
+                                12.5,
+                                if issues.is_empty() { TEXT_SECONDARY } else { ACCENT_ORANGE },
+                            )),
                     ),
             )
-            // Rating / Reject / Color strip
+            // Rating / Reject / Color strip (SVG icons + tooltips)
             .child(
                 div()
                     .flex()
@@ -20674,24 +21916,27 @@ impl PhotoApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap(px(2.0))
                             .children((1u8..=5).map(|star| {
                                 let lit = cur_rating >= star;
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "cap-star-{star}"
                                     ))))
-                                    .text_sm()
+                                    .size(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
-                                    .text_color(if lit {
-                                        rgb(ACCENT_STAR)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
+                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_rating_for_selection(star, window, cx);
                                     }))
-                                    .child("★")
+                                    .child(icons::icon(
+                                        if lit { icons::STAR_FILLED } else { icons::STAR_OUTLINE },
+                                        12.5,
+                                        if lit { ACCENT_STAR } else { TEXT_MUTED },
+                                    ))
                             })),
                     )
                     .child(
@@ -20702,10 +21947,11 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id("cap-btn-rej")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .size(px(18.0))
                                     .rounded_sm()
-                                    .text_xs()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .bg(if cur_rejected {
                                         rgb(0x991b1b)
@@ -20718,15 +21964,19 @@ impl PhotoApp {
                                     } else {
                                         rgb(BORDER_SUBTLE)
                                     })
-                                    .text_color(if cur_rejected {
-                                        rgb(0xffffff)
+                                    .tooltip(make_tooltip(if cur_rejected {
+                                        "Clear reject flag (X)"
                                     } else {
-                                        rgb(TEXT_MUTED)
-                                    })
+                                        "Reject photo (X)"
+                                    }))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_reject_for_selection(window, cx);
                                     }))
-                                    .child(if cur_rejected { "REJ" } else { "✕" }),
+                                    .child(icons::icon(
+                                        icons::CLOSE_X,
+                                        10.0,
+                                        if cur_rejected { 0xffffff } else { TEXT_MUTED },
+                                    )),
                             )
                             .children(ColorLabel::ALL.iter().skip(1).copied().map(|col| {
                                 let active = cur_color == col;
@@ -20734,7 +21984,7 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "cap-col-{col:?}"
                                     ))))
-                                    .size(px(12.0))
+                                    .size(px(11.5))
                                     .rounded_full()
                                     .bg(rgb(col.rgb_hex()))
                                     .border_2()
@@ -20744,13 +21994,14 @@ impl PhotoApp {
                                         rgb(BG_SIDEBAR)
                                     })
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_color_for_selection(col, window, cx);
                                     }))
                             })),
                     ),
             )
-            // 1-Click Template Strip
+            // 1-Click Template Strip (clean names, shortcut in tooltip)
             .when(!top_templates.is_empty(), |col| {
                 col.child(
                     div()
@@ -20758,9 +22009,10 @@ impl PhotoApp {
                         .flex_wrap()
                         .gap_1()
                         .children(top_templates.into_iter().map(|(ti, tname)| {
+                            let tip = format!("Apply template \"{tname}\" (⌃{})", ti + 1);
                             div()
                                 .id(ElementId::Name(SharedString::from(format!("cap-tpl-{ti}"))))
-                                .px_2()
+                                .px_1p5()
                                 .py(px(2.0))
                                 .rounded_sm()
                                 .bg(rgb(BG_CARD))
@@ -20770,10 +22022,11 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
+                                .tooltip(make_tooltip(tip))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.apply_template_to_selection(ti, cx);
                                 }))
-                                .child(format!("⌘{} {tname}", ti + 1))
+                                .child(tname)
                         })),
                 )
             })
@@ -20787,63 +22040,76 @@ impl PhotoApp {
                     .child("Headline")
                     .child(
                         div()
+                            .id("cap-hl-len")
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!("{} chars", self.form.headline.value.chars().count())),
+                            .tooltip(make_tooltip("Headline character count (supports {variables})"))
+                            .child(format!("{}", self.form.headline.value.chars().count())),
                     ),
             )
             .child(self.render_text_box(
                 InputFieldId::Headline,
                 &self.form.headline,
-                "Concise wire headline (supports {variables})",
+                "Headline",
                 false,
                 cx,
             ))
             .when_some(live_hl_preview, |col, resolved| {
                 col.child(
                     div()
+                        .id("cap-hl-preview")
                         .px_2()
                         .py(px(3.0))
                         .rounded_sm()
                         .bg(rgb(0x182234))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_xs()
                         .text_color(rgb(0xbfdbfe))
-                        .child(format!("Preview: {resolved}")),
+                        .tooltip(make_tooltip("Resolved {variable} preview"))
+                        .child(icons::icon(icons::VARIABLES, 10.5, 0x93c5fd))
+                        .child(resolved),
                 )
             })
-            // Description / Caption
+            // Caption
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .text_xs()
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Caption / Description")
+                    .child("Caption")
                     .child(
                         div()
+                            .id("cap-desc-len")
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!(
-                                "{} chars",
-                                self.form.description.value.chars().count()
-                            )),
+                            .tooltip(make_tooltip("Caption character count (supports {dateCaptured}, {city}, {personsLeftToRight})"))
+                            .child(format!("{}", self.form.description.value.chars().count())),
                     ),
             )
             .child(self.render_text_box(
                 InputFieldId::Description,
                 &self.form.description,
-                "{dateCaptured:YYYY-MM-DD}, {city}: {personsLeftToRight}...",
+                "Caption…",
                 true,
                 cx,
             ))
             .when_some(live_desc_preview, |col, resolved| {
                 col.child(
                     div()
+                        .id("cap-desc-preview")
                         .px_2()
                         .py(px(3.0))
                         .rounded_sm()
                         .bg(rgb(0x182234))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_xs()
                         .text_color(rgb(0xbfdbfe))
-                        .child(format!("Preview: {resolved}")),
+                        .tooltip(make_tooltip("Resolved {variable} preview"))
+                        .child(icons::icon(icons::VARIABLES, 10.5, 0x93c5fd))
+                        .child(resolved),
                 )
             })
             // Keywords
@@ -20874,14 +22140,13 @@ impl PhotoApp {
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "cap-rm-kw-{i}"
                                         ))))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Remove keyword"))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.form.remove_keyword_in_form(&kw_rm);
                                             cx.notify();
                                         }))
-                                        .child("×"),
+                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
                                 )
                         })),
                 )
@@ -20889,7 +22154,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddKeyword,
                 &self.form.add_keyword,
-                "Add keyword (Enter)",
+                "Add keyword…",
                 false,
                 cx,
             ))
@@ -20923,7 +22188,7 @@ impl PhotoApp {
                 )
             })
             // Persons Shown
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Persons Shown"))
+            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("People"))
             .when(!self.form.person_shown.is_empty(), |col| {
                 col.child(
                     div()
@@ -20950,14 +22215,13 @@ impl PhotoApp {
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "cap-rm-per-{i}"
                                         ))))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Remove person"))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.form.remove_person_in_form(&p_rm);
                                             cx.notify();
                                         }))
-                                        .child("×"),
+                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
                                 )
                         })),
                 )
@@ -20965,7 +22229,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddPerson,
                 &self.form.add_person,
-                "Add person or team code (e.g. 9, nor9 — Enter)",
+                "Add person or code…",
                 false,
                 cx,
             ))
@@ -21051,12 +22315,94 @@ impl PhotoApp {
                         })),
                 )
             })
-            // Event & Location row
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Event & Location"))
+            // Location + Compact GPS Map Pin Toggle & Reverse Geocoding
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Location"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .when_some(review_gps, |r, (lat, lon)| {
+                                r.child(
+                                    div()
+                                        .id("cap-btn-revgeo")
+                                        .size(px(20.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(format!(
+                                            "Reverse geocode {lat:.5}, {lon:.5} → City & Country"
+                                        )))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.request_reverse_geocode(lat, lon, None, Some(false), false, cx);
+                                        }))
+                                        .child(icons::icon(icons::GLOBE_LOCATE, 11.0, 0x93c5fd)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("cap-btn-map-toggle")
+                                    .h(px(20.0))
+                                    .px_1p5()
+                                    .rounded_sm()
+                                    .bg(if self.show_review_gps_map {
+                                        rgb(0x1f3254)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.show_review_gps_map || review_gps.is_some() {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(10.0))
+                                    .text_color(if review_gps.is_some() {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(if let Some((lat, lon)) = review_gps {
+                                        format!("GPS: {lat:.5}, {lon:.5} — click to toggle map")
+                                    } else {
+                                        "No GPS — click to open map & drop a pin".to_string()
+                                    }))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_review_gps_map = !app.show_review_gps_map;
+                                        app.sync_inspector_map_from_form();
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(
+                                        icons::MAP_PIN,
+                                        11.0,
+                                        if review_gps.is_some() { ACCENT_BLUE } else { TEXT_MUTED },
+                                    ))
+                                    .when_some(review_gps, |d, (lat, lon)| {
+                                        d.child(format!("{lat:.2}°, {lon:.2}°"))
+                                    }),
+                            ),
+                    ),
+            )
             .child(self.render_text_box(
                 InputFieldId::Event,
                 &self.form.event,
-                "Event / Assignment",
+                "Event",
                 false,
                 cx,
             ))
@@ -21079,8 +22425,64 @@ impl PhotoApp {
                         cx,
                     ))),
             )
-            // Byline / Credit / Copyright / Wire Details
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Byline, Credit & Wire"))
+            .when(self.show_review_gps_map, |col| {
+                col.child(self.render_interactive_map(
+                    MapPanelId::Inspector,
+                    Some(152.0),
+                    review_gps,
+                    &[],
+                    None,
+                    cx,
+                ))
+                .when_some(review_geo, |c, geo| {
+                    let g_apply = geo.clone();
+                    c.child(
+                        div()
+                            .id("cap-geo-pill")
+                            .px_2()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(rgb(0x1b2434))
+                            .border_1()
+                            .border_color(rgb(0x2a3b58))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .tooltip(make_tooltip(geo.display_name.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .child(geo.short_label()),
+                            )
+                            .child(
+                                div()
+                                    .id("cap-geo-fill")
+                                    .size(px(18.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x1f3a60))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Fill City, Country & Location Created"))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.apply_geocode_to_form(&g_apply, false, cx);
+                                    }))
+                                    .child(icons::icon(icons::CHECK, 10.0, 0xffffff)),
+                            ),
+                    )
+                })
+            })
+            // Credits
+            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Credits"))
             .child(
                 div()
                     .flex()
@@ -21088,14 +22490,14 @@ impl PhotoApp {
                     .child(div().flex_1().child(self.render_text_box(
                         InputFieldId::Creator,
                         &self.form.creator,
-                        "Creator / Photographer",
+                        "Creator",
                         false,
                         cx,
                     )))
                     .child(div().flex_1().child(self.render_text_box(
                         InputFieldId::Credit,
                         &self.form.credit,
-                        "Credit / Agency",
+                        "Credit",
                         false,
                         cx,
                     ))),
@@ -21103,7 +22505,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::Copyright,
                 &self.form.copyright,
-                "© {year} Name / Agency",
+                "Copyright",
                 false,
                 cx,
             ))
@@ -21114,14 +22516,14 @@ impl PhotoApp {
                     .child(div().flex_1().child(self.render_text_box(
                         InputFieldId::Instructions,
                         &self.form.instructions,
-                        "Special Instructions",
+                        "Instructions",
                         false,
                         cx,
                     )))
                     .child(div().flex_1().child(self.render_text_box(
                         InputFieldId::JobId,
                         &self.form.job_id,
-                        "Job ID / Slug",
+                        "Job ID",
                         false,
                         cx,
                     ))),
@@ -22211,6 +23613,18 @@ impl PhotoApp {
                     .get(&entry.path)
                     .map(|e| !e.is_identity())
                     .unwrap_or(false);
+                let review_issues = meta
+                    .map(Self::missing_required_fields_for)
+                    .unwrap_or_else(|| vec!["Headline", "Description"]);
+                let strip_tip = if self.mode == ViewMode::Caption {
+                    if review_issues.is_empty() {
+                        format!("{} · Ready", entry.file_name)
+                    } else {
+                        format!("{} · Missing: {}", entry.file_name, review_issues.join(", "))
+                    }
+                } else {
+                    entry.file_name.clone()
+                };
 
                 div()
                     .id(ElementId::Name(SharedString::from(format!("strip-{idx}"))))
@@ -22220,6 +23634,7 @@ impl PhotoApp {
                     .flex_col()
                     .gap(px(2.0))
                     .cursor_pointer()
+                    .tooltip(make_tooltip(strip_tip))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
@@ -22293,6 +23708,21 @@ impl PhotoApp {
                                         .size(px(7.0))
                                         .rounded_full()
                                         .bg(rgb(ACCENT_GREEN)),
+                                )
+                            })
+                            .when(self.mode == ViewMode::Caption, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(3.0))
+                                        .left(px(3.0))
+                                        .size(px(7.0))
+                                        .rounded_full()
+                                        .bg(if review_issues.is_empty() {
+                                            rgb(ACCENT_GREEN)
+                                        } else {
+                                            rgb(ACCENT_ORANGE)
+                                        }),
                                 )
                             }),
                     )
@@ -22948,33 +24378,24 @@ impl PhotoApp {
                                                 },
                                             )),
                                     )
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(if is_held {
-                                            "Glide cursor horizontally or scroll • Shift = fine • Release to commit"
-                                        } else {
-                                            "Drag canvas or scroll • Shift = fine • 0 = reset • Esc / Q = close"
-                                        }),
-                                ),
+                                }),
                         ),
                 )
             })
-            // Top-right quick Speed Edit toggle pill
+            // Top-right minimal Speed Edit icon button
             .child(
                 div()
                     .absolute()
                     .top(px(12.0))
                     .right(px(12.0))
                     .id("edit-speed-edit-toggle")
-                    .px_2()
-                    .py_1()
+                    .h(px(26.0))
+                    .px(if self.is_speed_edit_active() { px(7.0) } else { px(6.0) })
                     .rounded_sm()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.0))
                     .cursor_pointer()
                     .bg(if self.is_speed_edit_active() {
                         rgba(0x1e3a5fe8)
@@ -22995,7 +24416,7 @@ impl PhotoApp {
                         rgb(TEXT_SECONDARY)
                     })
                     .tooltip(make_tooltip(
-                        "Speed Edit (Hold Q/Y/L/N or Alt+E/C/H/S/W/B/T/V/U/R + glide, or click/tap Q to pin HUD)",
+                        "Speed Edit [Q] — Hold Q/Y/L/N or Alt+letter + glide/scroll • Shift = fine • 0 = reset • Esc = close",
                     ))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -23005,117 +24426,137 @@ impl PhotoApp {
                         app.speed_edit_drag = None;
                         cx.notify();
                     }))
-                    .child(if self.is_speed_edit_active() {
-                        format!(
-                            "⚡ {} {}",
+                    .child(icons::icon(
+                        icons::BOLT,
+                        13.0,
+                        if self.is_speed_edit_active() { 0x93c5fd } else { TEXT_SECONDARY },
+                    ))
+                    .when(self.is_speed_edit_active(), |d| {
+                        d.child(format!(
+                            "{} {}",
                             self.speed_edit_param.label(),
                             self.speed_edit_param
                                 .format_value(self.slider_current_value(self.speed_edit_param))
-                        )
-                    } else {
-                        "⚡ Speed Edit [Q]".to_string()
+                        ))
                     }),
             )
-            // Top-left status pills (Before/After, Split, Clipping, WB Picker, Crop, Zoom)
+            // Top-left minimal wrapping status pills (full details in hover tooltips)
             .child(
                 div()
                     .absolute()
                     .top(px(12.0))
                     .left(px(12.0))
+                    .max_w(relative(0.75))
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .when(self.show_before, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-before")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x141416d8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("ORIGINAL (Before)"),
+                                .tooltip(make_tooltip("Showing original unedited photo (\\)"))
+                                .child("Before"),
                         )
                     })
                     .when(self.show_before_split && !self.show_before, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-split")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x141416d8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_BLUE))
                                 .text_xs()
                                 .text_color(rgb(0x93c5fd))
-                                .child("SPLIT BEFORE | AFTER"),
+                                .tooltip(make_tooltip("Split Before | After comparison"))
+                                .child("Split"),
                         )
                     })
                     .when(cur_edits_for_vp.hdr_enabled && !self.show_before, |row| {
+                        let hdr_tip = if self.hdr_visualize_headroom {
+                            format!(
+                                "HDR Headroom Map (+{:.1} EV • Peak {:.0} nits)",
+                                cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_nits
+                            )
+                        } else if self.active_edit_edr_linear().is_some()
+                            && let Some(ref host) = self.edr_host
+                        {
+                            let (cur, _) = host.screen_edr_headroom();
+                            format!(
+                                "HDR +{:.1} EV (EDR {:.1}× • Peak +{:.1} EV)",
+                                cur_edits_for_vp.hdr_headroom_stops, cur, self.hdr_stats.peak_stops
+                            )
+                        } else {
+                            format!(
+                                "HDR +{:.1} EV (SDR Preview • Peak +{:.1} EV)",
+                                cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_stops
+                            )
+                        };
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-hdr")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x132b3de8))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
                                 .text_xs()
                                 .text_color(rgb(0x7dd3fc))
+                                .tooltip(make_tooltip(hdr_tip))
                                 .child(if self.hdr_visualize_headroom {
-                                    format!(
-                                        "HDR HEADROOM MAP (+{:.1} EV • Peak {:.0} nits)",
-                                        cur_edits_for_vp.hdr_headroom_stops,
-                                        self.hdr_stats.peak_nits
-                                    )
-                                } else if self.active_edit_edr_linear().is_some()
-                                    && let Some(ref host) = self.edr_host
-                                {
-                                    let (cur, _) = host.screen_edr_headroom();
-                                    format!(
-                                        "HDR +{:.1} EV (EDR {:.1}× • Peak +{:.1} EV)",
-                                        cur_edits_for_vp.hdr_headroom_stops,
-                                        cur,
-                                        self.hdr_stats.peak_stops
-                                    )
+                                    "HDR Map".to_string()
                                 } else {
-                                    format!(
-                                        "HDR +{:.1} EV (SDR Preview • Peak +{:.1} EV)",
-                                        cur_edits_for_vp.hdr_headroom_stops,
-                                        self.hdr_stats.peak_stops
-                                    )
+                                    format!("HDR +{:.1}", cur_edits_for_vp.hdr_headroom_stops)
                                 }),
                         )
                     })
                     .when(self.show_clipping_overlay, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-clip")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x2a1416e0))
                                 .border_1()
                                 .border_color(rgb(0xef4444))
                                 .text_xs()
                                 .text_color(rgb(0xfca5a5))
-                                .child("CLIPPING (J)"),
+                                .tooltip(make_tooltip("Highlight & Shadow Clipping Warning (J)"))
+                                .child("Clip"),
                         )
                     })
                     .when(self.gamut_proof_target != GamutProofTarget::Off, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-gamut")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x321434e0))
                                 .border_1()
                                 .border_color(rgb(0xe879f9))
                                 .text_xs()
                                 .text_color(rgb(0xf5d0fe))
+                                .tooltip(make_tooltip(format!(
+                                    "Gamut Soft-Proof: {} ({:.1}% out-of-gamut)",
+                                    self.gamut_proof_target.label(),
+                                    self.gamut_oob_pct
+                                )))
                                 .child(format!(
-                                    "GAMUT {} ({:.1}% OOG)",
+                                    "{} {:.0}%",
                                     self.gamut_proof_target.label(),
                                     self.gamut_oob_pct
                                 )),
@@ -23124,67 +24565,82 @@ impl PhotoApp {
                     .when(wb_mode, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-wb")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x1b2d4ae8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .text_color(rgb(0xbfdbfe))
-                                .child("WB PICKER: click neutral gray"),
+                                .tooltip(make_tooltip("White Balance Picker — click a neutral gray area on the photo"))
+                                .child(icons::icon(icons::EYEDROPPER, 11.0, 0xbfdbfe))
+                                .child("WB"),
                         )
                     })
                     .when(crop_interactive, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-crop")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x141416d8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_GREEN))
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .text_color(rgb(0x86efac))
-                                .child("CROP: drag corners or inside"),
+                                .tooltip(make_tooltip("Crop — drag corners or inside frame to adjust"))
+                                .child(icons::icon(icons::CROP, 11.0, 0x86efac))
+                                .child("Crop"),
                         )
                     })
                     .when(self.is_developing_raw, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-raw")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x141416d8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("Developing full linear RAW..."),
+                                .child("Developing RAW…"),
                         )
                     })
                     .when(zoomed, |row| {
                         row.child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("ed-pill-zoom")
+                                .px_1p5()
+                                .py(px(2.5))
                                 .rounded_sm()
                                 .bg(rgba(0x141416d8))
                                 .border_1()
                                 .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(if layer_interactive {
-                                    format!(
-                                        "Zoom {:.0}% • Paint active (Alt+drag pan)",
-                                        self.zoom_level * 100.0
-                                    )
+                                .tooltip(make_tooltip(if layer_interactive {
+                                    "Paint active — Alt+drag to pan • Z to fit"
                                 } else {
-                                    format!(
-                                        "Zoom {:.0}% • Drag to pan (Z to fit)",
-                                        self.zoom_level * 100.0
-                                    )
-                                }),
+                                    "Drag to pan • Z to fit"
+                                }))
+                                .when(layer_interactive, |d| {
+                                    d.child(icons::icon(icons::BRUSH, 10.5, 0x93c5fd))
+                                })
+                                .child(format!("{:.0}%", self.zoom_level * 100.0)),
                         )
                     }),
             );
@@ -23536,7 +24992,7 @@ impl PhotoApp {
                             .gap(px(3.0))
                             .child(mini_tool_btn(
                                 "add-layer-linear",
-                                icons::PLUS_SMALL,
+                                icons::LINEAR_GRAD,
                                 "Add Linear Gradient Mask",
                                 0x4ade80,
                                 cx,
@@ -23697,20 +25153,19 @@ impl PhotoApp {
                             )),
                     ),
             )
-            // Fast Develop Tool Strip: HDR | Map (H) | Split B/A | Clipping | WB Picker | Sync
+            // Uniform 7-Icon Fast Develop Tool Strip (HDR | HDR Map | Split B/A | Clipping | Gamut | WB Picker | Sync)
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
                     .gap(px(3.0))
                     .child(
                         div()
                             .id("btn-edit-hdr-mode")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .bg(if cur_edits.hdr_enabled {
                                 rgb(0x133248)
@@ -23723,11 +25178,10 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(if cur_edits.hdr_enabled {
-                                rgb(0x7dd3fc)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .tooltip(make_tooltip(
                                 "Toggle Float32 HDR Editing (unbounded linear highlights above 203 nits)",
                             ))
@@ -23751,15 +25205,18 @@ impl PhotoApp {
                                     "HDR Editing OFF (SDR 0–100%)".to_string()
                                 };
                             }))
-                            .child("HDR"),
+                            .child(icons::icon(
+                                icons::HDR_SUN,
+                                13.0,
+                                if cur_edits.hdr_enabled { 0x7dd3fc } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-hdr-map")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.hdr_visualize_headroom {
                                 rgb(0x1f3b2c)
@@ -23772,11 +25229,10 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(if self.hdr_visualize_headroom {
-                                rgb(0x6ee7b7)
-                            } else {
-                                rgb(TEXT_SECONDARY)
-                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .tooltip(make_tooltip("Visualize HDR Stop Bands (H)"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.hdr_visualize_headroom = !app.hdr_visualize_headroom;
@@ -23794,15 +25250,18 @@ impl PhotoApp {
                                     app.reprocess_preview(window, cx);
                                 }
                             }))
-                            .child("Map (H)"),
+                            .child(icons::icon(
+                                icons::LAYERS,
+                                12.5,
+                                if self.hdr_visualize_headroom { 0x6ee7b7 } else { TEXT_SECONDARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-split-ba")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.show_before_split {
                                 rgb(0x253858)
@@ -23815,7 +25274,11 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip("Split Before / After Comparison"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.show_before_split = !app.show_before_split;
                                 if app.show_before_split {
@@ -23823,15 +25286,18 @@ impl PhotoApp {
                                 }
                                 app.reprocess_preview(window, cx);
                             }))
-                            .child("Split B/A"),
+                            .child(icons::icon(
+                                icons::SPLIT_COMPARE,
+                                12.5,
+                                if self.show_before_split { 0x93c5fd } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-clipping")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.show_clipping_overlay {
                                 rgb(0x3f1d20)
@@ -23844,24 +25310,27 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(if self.show_clipping_overlay {
-                                rgb(0xfca5a5)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip("Highlight & Shadow Clipping Overlay (J)"))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.show_clipping_overlay = !app.show_clipping_overlay;
                                 app.reprocess_preview(window, cx);
                             }))
-                            .child("Clip (J)"),
+                            .child(icons::icon(
+                                icons::ALERT_TRIANGLE,
+                                12.5,
+                                if self.show_clipping_overlay { 0xfca5a5 } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-gamut-proof")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.gamut_proof_target != GamutProofTarget::Off {
                                 rgb(0x3c1b44)
@@ -23874,11 +25343,14 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(if self.gamut_proof_target != GamutProofTarget::Off {
-                                rgb(0xf5d0fe)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip(format!(
+                                "Gamut Soft-Proof: {} (click to cycle sRGB / P3 / AdobeRGB / Rec.2020)",
+                                self.gamut_proof_target.label()
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.gamut_proof_target = app.gamut_proof_target.next();
                                 app.status_message = if app.gamut_proof_target == GamutProofTarget::Off {
@@ -23891,15 +25363,22 @@ impl PhotoApp {
                                 };
                                 app.reprocess_preview(window, cx);
                             }))
-                            .child(self.gamut_proof_target.short_label()),
+                            .child(icons::icon(
+                                icons::GAMUT_TRIANGLE,
+                                12.5,
+                                if self.gamut_proof_target != GamutProofTarget::Off {
+                                    0xf5d0fe
+                                } else {
+                                    TEXT_PRIMARY
+                                },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-wb-picker")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.wb_eyedropper_active {
                                 rgb(0x253858)
@@ -23912,7 +25391,11 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip("White Balance Eyedropper — click a neutral gray area"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.wb_eyedropper_active = !app.wb_eyedropper_active;
                                 app.status_message = if app.wb_eyedropper_active {
@@ -23923,15 +25406,18 @@ impl PhotoApp {
                                 };
                                 cx.notify();
                             }))
-                            .child("WB Pick"),
+                            .child(icons::icon(
+                                icons::EYEDROPPER,
+                                12.5,
+                                if self.wb_eyedropper_active { 0x93c5fd } else { TEXT_PRIMARY },
+                            )),
                     )
                     .child(
                         div()
                             .id("btn-edit-sel-paste")
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex_1()
+                            .h(px(24.0))
                             .rounded_sm()
-                            .text_size(px(10.0))
                             .cursor_pointer()
                             .bg(if self.show_selective_paste_panel {
                                 rgb(0x253858)
@@ -23944,12 +25430,20 @@ impl PhotoApp {
                             } else {
                                 rgb(0x34343d)
                             })
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip("Selective Copy / Paste Adjustments across photos"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_selective_paste_panel = !app.show_selective_paste_panel;
                                 cx.notify();
                             }))
-                            .child("Sync..."),
+                            .child(icons::icon(
+                                icons::MERGE_TABS,
+                                12.5,
+                                if self.show_selective_paste_panel { 0x93c5fd } else { TEXT_SECONDARY },
+                            )),
                     ),
             )
             // Collapsible Selective Copy / Paste Panel
@@ -24465,13 +25959,15 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("btn-rot-ccw")
-                                                .px_1p5()
-                                                .py(px(1.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
                                                 .bg(rgb(0x2d2d35))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Rotate 90° CCW ([)"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -24483,18 +25979,20 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("↺ 90°"),
+                                                .child(icons::icon(icons::ROTATE_CCW, 12.0, TEXT_PRIMARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-rot-cw")
-                                                .px_1p5()
-                                                .py(px(1.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
                                                 .bg(rgb(0x2d2d35))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Rotate 90° CW (])"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -24506,22 +26004,24 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("↻ 90°"),
+                                                .child(icons::icon(icons::ROTATE_CW, 12.0, TEXT_PRIMARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-flip-h")
-                                                .px_1p5()
-                                                .py(px(1.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
                                                 .bg(if cur_edits.flip_horizontal {
                                                     rgb(0x253858)
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Flip Horizontal"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| s.flip_horizontal = !s.flip_horizontal,
@@ -24530,22 +26030,24 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("⇆"),
+                                                .child(icons::icon(icons::FLIP_H, 12.0, TEXT_PRIMARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-flip-v")
-                                                .px_1p5()
-                                                .py(px(1.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
                                                 .bg(if cur_edits.flip_vertical {
                                                     rgb(0x253858)
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Flip Vertical"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| s.flip_vertical = !s.flip_vertical,
@@ -24554,7 +26056,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("⇅"),
+                                                .child(icons::icon(icons::FLIP_V, 12.0, TEXT_PRIMARY)),
                                         ),
                                 ),
                         )
@@ -24640,31 +26142,37 @@ impl PhotoApp {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
+                            .items_center()
                             .gap(px(3.0))
-                            .py(px(1.0))
+                            .py(px(2.0))
                             .children(WhiteBalancePreset::ALL.into_iter().map(|wb| {
                                 let (wt, wi) = wb.temp_tint();
                                 let active = (cur_edits.temperature - wt).abs() < 1.0
                                     && (cur_edits.tint - wi).abs() < 1.0;
+                                let wb_icon = match wb {
+                                    WhiteBalancePreset::AsShot => icons::CAMERA,
+                                    WhiteBalancePreset::Daylight => icons::HDR_SUN,
+                                    WhiteBalancePreset::Cloudy => icons::WB_CLOUD,
+                                    WhiteBalancePreset::Shade => icons::WB_SHADE,
+                                    WhiteBalancePreset::Tungsten => icons::WB_BULB,
+                                    WhiteBalancePreset::Fluorescent => icons::WB_FLUOR,
+                                };
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("wb-{wb:?}"))))
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .flex_1()
+                                    .h(px(22.0))
                                     .rounded_sm()
-                                    .text_size(px(9.5))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .bg(if active {
                                         rgb(0x253858)
                                     } else {
                                         rgb(0x24242b)
                                     })
-                                    .text_color(if active {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .tooltip(make_tooltip(format!("White Balance: {}", wb.label())))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.update_current_edits(
                                             |s| {
@@ -24676,26 +26184,29 @@ impl PhotoApp {
                                             cx,
                                         );
                                     }))
-                                    .child(wb.label())
+                                    .child(icons::icon(
+                                        wb_icon,
+                                        12.0,
+                                        if active { 0x93c5fd } else { TEXT_SECONDARY },
+                                    ))
                             }))
                             .child(
                                 div()
                                     .id("btn-toggle-bw")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .flex_1()
+                                    .h(px(22.0))
                                     .rounded_sm()
-                                    .text_size(px(9.5))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .bg(if cur_edits.black_and_white {
                                         rgb(0xe5e7eb)
                                     } else {
                                         rgb(0x24242b)
                                     })
-                                    .text_color(if cur_edits.black_and_white {
-                                        rgb(0x111114)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .tooltip(make_tooltip("Toggle Black & White"))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.update_current_edits(
                                             |s| s.black_and_white = !s.black_and_white,
@@ -24704,7 +26215,11 @@ impl PhotoApp {
                                             cx,
                                         );
                                     }))
-                                    .child("B&W"),
+                                    .child(icons::icon(
+                                        icons::CONTRAST_HALF,
+                                        12.0,
+                                        if cur_edits.black_and_white { 0x111114 } else { TEXT_SECONDARY },
+                                    )),
                             ),
                     )
                     .child(self.render_slider(SliderParam::Temperature, cx))
@@ -24753,6 +26268,7 @@ impl PhotoApp {
                                                 rgb(TEXT_MUTED)
                                             })
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("AgX Filmic Tone Mapping (smooth highlight rolloff)"))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.update_current_edits(
                                                     |s| {
@@ -24773,18 +26289,19 @@ impl PhotoApp {
                                     .child(
                                         div()
                                             .id("btn-auto-tone")
-                                            .px_1p5()
-                                            .py(px(1.0))
+                                            .size(px(19.0))
                                             .rounded_sm()
                                             .bg(rgb(0x25252c))
                                             .hover(|s| s.bg(rgb(0x253858)))
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(0x93c5fd))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Auto Tone (A)"))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.apply_auto_tone(window, cx);
                                             }))
-                                            .child("Auto"),
+                                            .child(icons::icon(icons::EDIT_SPARK, 11.0, 0x93c5fd)),
                                     )
                                     .child(
                                         div()
@@ -24796,6 +26313,7 @@ impl PhotoApp {
                                             .justify_center()
                                             .hover(|s| s.bg(rgb(0x2b2b32)))
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Reset Exposure section"))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.update_current_edits(
                                                     |s| {
@@ -25171,20 +26689,22 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id("btn-add-wm-layer")
-                                    .px_1p5()
-                                    .py(px(1.0))
+                                    .size(px(19.0))
                                     .rounded_sm()
                                     .bg(rgb(0x253858))
                                     .border_1()
                                     .border_color(rgb(ACCENT_BLUE))
-                                    .text_size(px(9.5))
-                                    .text_color(rgb(0x93c5fd))
+                                    .hover(|s| s.bg(rgb(0x2f4972)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip("Add non-destructive text or PNG watermark layer (up to 4)"))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         cx.stop_propagation();
                                         app.add_watermark_layer(window, cx);
                                     }))
-                                    .child("+ Add"),
+                                    .child(icons::icon(icons::PLUS_SMALL, 11.0, 0x93c5fd)),
                             ),
                     )
                     .when(self.show_watermarks_panel, |col| {
@@ -25200,7 +26720,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No watermark layers yet. Click + Add to place a non-destructive text or PNG logo relative to crop."),
+                                    .child("None"),
                             )
                         })
                         .when(!cur_edits.watermarks.is_empty(), |c| {
@@ -25269,17 +26789,22 @@ impl PhotoApp {
                                             .child(
                                                 div()
                                                     .id("btn-wm-layer-vis")
-                                                    .px_1p5()
-                                                    .py(px(1.0))
+                                                    .size(px(22.0))
                                                     .rounded_sm()
                                                     .bg(if wm.enabled {
                                                         rgb(0x1f3b2c)
                                                     } else {
                                                         rgb(BG_CARD)
                                                     })
-                                                    .text_size(px(9.5))
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
                                                     .cursor_pointer()
+                                                    .tooltip(make_tooltip(if wm.enabled {
+                                                        "Hide watermark"
+                                                    } else {
+                                                        "Show watermark"
+                                                    }))
                                                     .on_click(cx.listener(move |app, _, window, cx| {
                                                         app.update_current_edits(
                                                             |s| {
@@ -25296,18 +26821,24 @@ impl PhotoApp {
                                                             cx,
                                                         );
                                                     }))
-                                                    .child(if wm.enabled { "Visible" } else { "Hidden" }),
+                                                    .child(icons::icon(
+                                                        if wm.enabled { icons::EYE } else { icons::EYE_OFF },
+                                                        12.0,
+                                                        if wm.enabled { 0x86efac } else { TEXT_MUTED },
+                                                    )),
                                             )
                                             .child(
                                                 div()
                                                     .id("btn-wm-layer-del")
-                                                    .px_1p5()
-                                                    .py(px(1.0))
+                                                    .size(px(22.0))
                                                     .rounded_sm()
                                                     .bg(rgb(0x3b1d20))
-                                                    .text_size(px(9.5))
-                                                    .text_color(rgb(0xfca5a5))
+                                                    .hover(|s| s.bg(rgb(0x522128)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
                                                     .cursor_pointer()
+                                                    .tooltip(make_tooltip("Remove watermark layer"))
                                                     .on_click(cx.listener(move |app, _, window, cx| {
                                                         app.update_current_edits(
                                                             |s| {
@@ -25319,7 +26850,7 @@ impl PhotoApp {
                                                         );
                                                         app.selected_wm_layer_id = None;
                                                     }))
-                                                    .child("Remove"),
+                                                    .child(icons::icon(icons::TRASH, 11.5, 0xfca5a5)),
                                             ),
                                     )
                                     .child(self.render_text_box(
@@ -25614,50 +27145,50 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("lyr-move-left")
-                                                .px_1()
-                                                .py(px(1.0))
+                                                .size(px(20.0))
                                                 .rounded_sm()
                                                 .hover(|s| s.bg(rgb(0x2b2b32)))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Move Layer Earlier"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.move_selected_layer(-1, window, cx);
                                                 }))
-                                                .child("◀"),
+                                                .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_SECONDARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("lyr-move-right")
-                                                .px_1()
-                                                .py(px(1.0))
+                                                .size(px(20.0))
                                                 .rounded_sm()
                                                 .hover(|s| s.bg(rgb(0x2b2b32)))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Move Layer Later"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.move_selected_layer(1, window, cx);
                                                 }))
-                                                .child("▶"),
+                                                .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, TEXT_SECONDARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("lyr-duplicate")
-                                                .px_1()
-                                                .py(px(1.0))
+                                                .size(px(20.0))
                                                 .rounded_sm()
                                                 .hover(|s| s.bg(rgb(0x2b2b32)))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(0x93c5fd))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Duplicate Layer"))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.duplicate_selected_layer(window, cx);
                                                 }))
-                                                .child("Dup"),
+                                                .child(icons::icon(icons::MERGE_TABS, 11.5, 0x93c5fd)),
                                         )
                                         .child(hdr_icon(
                                             "lyr-delete",
@@ -25704,18 +27235,20 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("btn-brush-painting")
-                                                .px_2()
-                                                .py(px(1.5))
+                                                .size(px(22.0))
                                                 .rounded_sm()
-                                                .text_size(px(10.5))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .bg(if self.brush_painting {
                                                     rgb(ACCENT_BLUE)
                                                 } else {
                                                     rgb(0x303038)
                                                 })
-                                                .text_color(rgb(0xffffff))
+                                                .tooltip(make_tooltip(
+                                                    "Toggle Brush Painting (Drag to paint • X = Add/Erase • Esc = exit)",
+                                                ))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_painting = !app.brush_painting;
                                                     if app.brush_painting {
@@ -25723,14 +27256,10 @@ impl PhotoApp {
                                                     }
                                                     cx.notify();
                                                 }))
-                                                .child(if self.brush_painting {
-                                                    "Painting"
-                                                } else {
-                                                    "Paint"
-                                                }),
+                                                .child(icons::icon(icons::BRUSH, 12.0, 0xffffff)),
                                         ),
                                 )
-                                // Add | Erase toggle
+                                // Add | Erase | Clear icon strip
                                 .child(
                                     div()
                                         .flex()
@@ -25739,51 +27268,57 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("btn-brush-add")
-                                                .px_2()
-                                                .py(px(2.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
-                                                .text_size(px(10.5))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .bg(if !self.brush_erase {
                                                     rgb(ACCENT_BLUE)
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .text_color(rgb(0xffffff))
+                                                .tooltip(make_tooltip("Brush Add to Mask (X)"))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_erase = false;
                                                     cx.notify();
                                                 }))
-                                                .child("Add"),
+                                                .child(icons::icon(icons::PLUS_SMALL, 12.0, 0xffffff)),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-brush-erase")
-                                                .px_2()
-                                                .py(px(2.0))
+                                                .size(px(22.0))
                                                 .rounded_sm()
-                                                .text_size(px(10.5))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .bg(if self.brush_erase {
                                                     rgb(ACCENT_BLUE)
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .text_color(rgb(0xffffff))
+                                                .tooltip(make_tooltip("Brush Erase from Mask (X)"))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_erase = true;
                                                     cx.notify();
                                                 }))
-                                                .child("Erase"),
+                                                .child(icons::icon(icons::ERASER, 12.0, 0xffffff)),
                                         )
                                         .child(
                                             div()
                                                 .id("btn-brush-clear")
                                                 .ml_auto()
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                .size(px(22.0))
+                                                .rounded_sm()
+                                                .hover(|s| s.bg(rgb(0x3b1d20)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
+                                                .tooltip(make_tooltip("Clear all brush strokes"))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -25800,18 +27335,12 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("Clear Strokes"),
+                                                .child(icons::icon(icons::RESET_ARROW, 11.5, TEXT_MUTED)),
                                         ),
                                 )
                                 .child(self.render_slider(SliderParam::BrushSize, cx))
                                 .child(self.render_slider(SliderParam::BrushHardness, cx))
                                 .child(self.render_slider(SliderParam::BrushFlow, cx))
-                                .child(
-                                    div()
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child("Drag to paint • X to flip Add/Erase • Esc to exit."),
-                                )
                                 .into_any_element()
                         } else {
                             div()
@@ -25825,9 +27354,19 @@ impl PhotoApp {
                                 .gap(px(3.0))
                                 .child(
                                     div()
+                                        .id("lyr-kind-hdr")
                                         .text_size(px(11.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
+                                        .tooltip(make_tooltip(match layer.kind {
+                                            MaskKind::Global => {
+                                                "Full-frame reorderable adjustment layer. Adjust Opacity & sliders below."
+                                            }
+                                            MaskKind::Lut => {
+                                                "Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength."
+                                            }
+                                            _ => "Drag on the image to position & resize mask.",
+                                        }))
                                         .child(match layer.kind {
                                             MaskKind::Global => "Extra Global Layer".to_string(),
                                             MaskKind::Lut => "3D / 1D .cube LUT Layer".to_string(),
@@ -25874,20 +27413,6 @@ impl PhotoApp {
                                         self.render_slider(SliderParam::LayerCornerRadius, cx),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(match layer.kind {
-                                            MaskKind::Global => {
-                                                "Full-frame reorderable adjustment layer. Adjust Opacity & sliders below."
-                                            }
-                                            MaskKind::Lut => {
-                                                "Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength."
-                                            }
-                                            _ => "Drag on the image to position & resize mask.",
-                                        }),
-                                )
                                 .into_any_element()
                         })
                         // Mask Adjustments header + sliders (matches Screenshot 2!)
@@ -26420,74 +27945,103 @@ impl PhotoApp {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Metadata Templates"),
+                                    .id("tpl-drawer-title")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .tooltip(make_tooltip("Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts."))
+                                    .child(icons::icon(icons::TEMPLATES, 13.0, ACCENT_BLUE))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Templates"),
+                                    ),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_1()
                                     .child(
                                         div()
                                             .id("btn-open-full-tpl-editor")
-                                            .px_2()
-                                            .py(px(2.0))
+                                            .w(px(24.0))
+                                            .h(px(24.0))
                                             .rounded_sm()
                                             .bg(rgb(ACCENT_BLUE))
                                             .hover(|s| s.bg(rgb(0x2563eb)))
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(0xffffff))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Open full Template Editor (Settings)"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.open_settings_window(SettingsTab::Templates, cx);
                                             }))
-                                            .child("Full Editor…"),
+                                            .child(icons::icon(icons::PEN_LINE, 12.0, 0xffffff)),
                                     )
                                     .child(
                                         div()
                                             .id("btn-import-tpls")
-                                            .text_xs()
-                                            .text_color(rgb(0x93c5fd))
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_SURFACE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Import templates from JSON"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.import_templates_dialog(cx);
                                             }))
-                                            .child("Import"),
+                                            .child(icons::icon(icons::INGEST, 12.0, 0x93c5fd)),
                                     )
                                     .child(
                                         div()
                                             .id("btn-export-tpls")
-                                            .text_xs()
-                                            .text_color(rgb(0x93c5fd))
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_SURFACE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Export templates to JSON"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.export_templates_dialog(cx);
                                             }))
-                                            .child("Export"),
+                                            .child(icons::icon(icons::UPLOAD, 12.0, 0x93c5fd)),
                                     )
                                     .child(
                                         div()
                                             .id("btn-close-tpl")
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Close Templates drawer"))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.editing_template_index = None;
                                                 app.active_drawer = ActiveDrawer::None;
                                                 cx.notify();
                                             }))
-                                            .child("✕"),
+                                            .child(icons::icon(icons::CLOSE_X, 12.0, TEXT_SECONDARY)),
                                     ),
                             ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts."),
                     )
                     // Save current form as new or updated template
                     .child(
@@ -31743,7 +33297,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.add_team_member_from_form(cx);
                                                 }))
-                                                .child("+"),
+                                                .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
                                         ),
                                 )
                                 // Search filter inside roster
@@ -35302,6 +36856,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Previous window"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.planning_window_start -=
                                     chrono::Duration::days(app.planning_visible_days as i64);
@@ -35312,16 +36867,17 @@ impl PhotoApp {
                     .child(
                         div()
                             .id("plan-win-today")
-                            .px_2()
-                            .py(px(3.5))
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Jump to Today"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 let t = chrono::Local::now().date_naive();
                                 app.planning_window_start = t;
@@ -35329,7 +36885,7 @@ impl PhotoApp {
                                 app.planning_displayed_month = chrono::Datelike::month(&t);
                                 cx.notify();
                             }))
-                            .child("Today"),
+                            .child(icons::icon(icons::CALENDAR, 13.0, TEXT_PRIMARY)),
                     )
                     .child(
                         div()
@@ -35344,6 +36900,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Next window"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.planning_window_start +=
                                     chrono::Duration::days(app.planning_visible_days as i64);
@@ -35394,6 +36951,7 @@ impl PhotoApp {
                                         rgb(TEXT_SECONDARY)
                                     })
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(format!("Show {d}-day timeline")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.planning_visible_days = d;
                                         cx.notify();
@@ -35401,20 +36959,32 @@ impl PhotoApp {
                                     .child(format!("{d}d"))
                             })),
                     )
-                    // Hours mode toggle
+                    // Hours mode icon toggle
                     .child(
                         div()
                             .id("plan-hours-mode")
-                            .px_2()
-                            .py(px(3.5))
+                            .size(px(26.0))
                             .rounded_sm()
-                            .bg(rgb(BG_CARD))
+                            .bg(if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
                             .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .border_color(if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip(format!(
+                                "Timeline hours: {} (click to toggle 24h)",
+                                hours_mode.label()
+                            )))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.planning_hours_mode = match app.planning_hours_mode {
                                     PlanningTimelineHoursMode::Daytime => {
@@ -35426,58 +36996,73 @@ impl PhotoApp {
                                 };
                                 cx.notify();
                             }))
-                            .child(hours_mode.label()),
+                            .child(icons::icon(
+                                icons::CLOCK_ACTIVITY,
+                                13.0,
+                                if hours_mode == PlanningTimelineHoursMode::FullDay {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            )),
                     )
-                    // Snap interval
-                    .child(
+                    // Compact Snap interval icon+badge cycler
+                    .child({
+                        let snap = self.planning_snap_interval;
+                        let short = match snap {
+                            PlanningSnapInterval::FifteenMinutes => "15m",
+                            PlanningSnapInterval::ThirtyMinutes => "30m",
+                            PlanningSnapInterval::SixtyMinutes => "1h",
+                        };
                         div()
-                            .flex()
-                            .items_center()
+                            .id("plan-snap-cycle")
+                            .h(px(26.0))
+                            .px_1p5()
                             .rounded_sm()
-                            .bg(rgb(0x232328))
+                            .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
-                            .children(PlanningSnapInterval::ALL.into_iter().map(|snap| {
-                                let active = self.planning_snap_interval == snap;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "plan-snap-{snap:?}"
-                                    ))))
-                                    .px_1p5()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .bg(if active {
-                                        rgb(0x283a56)
-                                    } else {
-                                        rgb(0x232328)
-                                    })
-                                    .text_xs()
-                                    .text_color(if active {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.planning_snap_interval = snap;
-                                        cx.notify();
-                                    }))
-                                    .child(snap.label())
-                            })),
-                    )
-                    // + Mission CTA
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(format!(
+                                "Snap step: {} (click to cycle 15m / 30m / 1h)",
+                                snap.label()
+                            )))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_snap_interval = match app.planning_snap_interval {
+                                    PlanningSnapInterval::FifteenMinutes => {
+                                        PlanningSnapInterval::ThirtyMinutes
+                                    }
+                                    PlanningSnapInterval::ThirtyMinutes => {
+                                        PlanningSnapInterval::SixtyMinutes
+                                    }
+                                    PlanningSnapInterval::SixtyMinutes => {
+                                        PlanningSnapInterval::FifteenMinutes
+                                    }
+                                };
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::MAGNET, 11.5, TEXT_MUTED))
+                            .child(short)
+                    })
+                    // New Mission icon button
                     .child(
                         div()
                             .id("plan-btn-new-mission")
-                            .px_2p5()
-                            .py(px(4.0))
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(ACCENT_BLUE))
                             .hover(|s| s.bg(rgb(0x2563eb)))
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("New mission"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 let color = MissionColorPreset::ALL
                                     [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
@@ -35491,7 +37076,7 @@ impl PhotoApp {
                                     cx,
                                 );
                             }))
-                            .child("+ Mission"),
+                            .child(icons::icon(icons::PLUS_SMALL, 14.0, 0xffffff)),
                     ),
             );
 
@@ -35510,9 +37095,9 @@ impl PhotoApp {
                     .w(px(90.0))
                     .flex_shrink_0()
                     .px_2p5()
-                    .text_size(px(9.5))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("DAY TRACK"),
+                    .flex()
+                    .items_center()
+                    .child(icons::icon(icons::CALENDAR, 11.0, TEXT_MUTED)),
             )
             .child(
                 div()
@@ -35635,7 +37220,7 @@ impl PhotoApp {
                                             cx,
                                         );
                                     }))
-                                    .child("+"),
+                                    .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
                             ),
                     )
                     // Timeline clip track
@@ -35671,6 +37256,7 @@ impl PhotoApp {
                                 let col_hex = parse_mission_hex(&m.color_hex);
                                 let id_click = m.id.clone();
 
+                                let clip_tip = format!("{} · {}", m.display_title(), m.sidebar_subtitle());
                                 Some(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
@@ -35692,6 +37278,7 @@ impl PhotoApp {
                                             rgb(0x141417)
                                         })
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip(clip_tip))
                                         .flex()
                                         .items_center()
                                         .justify_between()
@@ -35812,22 +37399,24 @@ impl PhotoApp {
                                         cx,
                                     )),
                                 )
-                                // Day & Time controls
+                                // Compact icon Day & Time controls
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_1()
+                                        .gap(px(3.0))
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
                                         .child(
                                             div()
                                                 .id("m-shift-prev-day")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Move to previous day"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35840,12 +37429,13 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("‹ Day"),
+                                                .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_PRIMARY)),
                                         )
                                         .child(
                                             div()
                                                 .px_1p5()
                                                 .text_color(rgb(TEXT_PRIMARY))
+                                                .whitespace_nowrap()
                                                 .child(format!(
                                                     "{} · {}",
                                                     mission.date,
@@ -35855,11 +37445,13 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("m-shift-next-day")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Move to next day"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35872,16 +37464,19 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("Day ›"),
+                                                .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, TEXT_PRIMARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("m-start-earlier")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .ml_1()
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Shift earlier by snap step"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35896,16 +37491,18 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("−Time"),
+                                                .child(icons::icon(icons::ARROW_LEFT, 11.5, TEXT_SECONDARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("m-start-later")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Shift later by snap step"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35921,16 +37518,19 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("+Time"),
+                                                .child(icons::icon(icons::ARROW_RIGHT, 11.5, TEXT_SECONDARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("m-dur-shorter")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .ml_1()
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Shorten duration"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35944,16 +37544,18 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("−Dur"),
+                                                .child(icons::icon(icons::MINUS_SMALL, 11.5, TEXT_SECONDARY)),
                                         )
                                         .child(
                                             div()
                                                 .id("m-dur-longer")
-                                                .px_1p5()
-                                                .py(px(2.0))
+                                                .size(px(24.0))
                                                 .rounded_sm()
                                                 .bg(rgb(BG_CARD))
                                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip("Extend duration"))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
@@ -35966,90 +37568,98 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("+Dur"),
+                                                .child(icons::icon(icons::PLUS_SMALL, 11.5, TEXT_SECONDARY)),
                                         ),
                                 ),
                         )
-                        // Right actions: Open Linked Folder / Link / Apply / Duplicate / Delete
+                        // Right icon actions: Open Linked Folder / Link / Stamp / Duplicate / Delete
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_1p5()
+                                .gap_1()
                                 .when_some(linked_folder, |r, folder| {
+                                    let tip = format!("Open linked folder: {}", folder.display());
                                     r.child(
                                         div()
                                             .id("m-open-linked")
-                                            .px_2()
-                                            .py(px(3.5))
+                                            .size(px(26.0))
                                             .rounded_sm()
                                             .bg(rgb(0x163222))
                                             .border_1()
                                             .border_color(rgb(ACCENT_GREEN))
-                                            .text_xs()
-                                            .text_color(rgb(0x86efac))
+                                            .hover(|s| s.bg(rgb(0x1e452f)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip(tip))
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 app.load_directory(folder.clone(), window, cx);
                                                 app.return_to_organize_workspace(cx);
                                             }))
-                                            .child("Open Folder"),
+                                            .child(icons::icon(icons::FOLDER, 13.0, 0x86efac)),
                                     )
                                 })
                                 .when(active_dir_open, |r| {
                                     r.child(
                                         div()
                                             .id("m-link-folder")
-                                            .px_2()
-                                            .py(px(3.5))
+                                            .size(px(26.0))
                                             .rounded_sm()
                                             .bg(rgb(BG_CARD))
                                             .border_1()
                                             .border_color(rgb(BORDER_SUBTLE))
                                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip("Link active folder to this mission"))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.apply_mission_to_current_folder(&m_id_link, cx);
                                             }))
-                                            .child("Link Folder"),
+                                            .child(icons::icon(icons::LINK, 13.0, TEXT_PRIMARY)),
                                     )
                                     .child(
                                         div()
                                             .id("m-stamp-meta")
-                                            .px_2()
-                                            .py(px(3.5))
+                                            .size(px(26.0))
                                             .rounded_sm()
                                             .bg(rgb(0x253858))
                                             .border_1()
                                             .border_color(rgb(ACCENT_BLUE))
                                             .hover(|s| s.bg(rgb(0x2c4670)))
-                                            .text_xs()
-                                            .text_color(rgb(0xdbeafe))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "Apply pre-programmed IPTC & GPS metadata to selected/visible photos",
+                                            ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.stamp_mission_metadata_to_selection(
                                                     &m_id_stamp,
                                                     cx,
                                                 );
                                             }))
-                                            .child("Apply to Photos"),
+                                            .child(icons::icon(icons::CHECK, 13.0, 0xdbeafe)),
                                     )
                                 })
                                 .child(
                                     div()
                                         .id("m-duplicate")
-                                        .px_2()
-                                        .py(px(3.5))
+                                        .size(px(26.0))
                                         .rounded_sm()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Duplicate mission"))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             if let Some(orig) =
                                                 app.mission_store.mission(&m_id_dup).cloned()
@@ -36061,21 +37671,22 @@ impl PhotoApp {
                                                 app.select_mission(Some(cid), cx);
                                             }
                                         }))
-                                        .child("Duplicate"),
+                                        .child(icons::icon(icons::MERGE_TABS, 13.0, TEXT_SECONDARY)),
                                 )
                                 .child(
                                     div()
                                         .id("m-delete")
-                                        .px_2()
-                                        .py(px(3.5))
+                                        .size(px(26.0))
                                         .rounded_sm()
                                         .bg(rgb(0x3a1c20))
                                         .border_1()
                                         .border_color(rgb(0x7f1d1d))
                                         .hover(|s| s.bg(rgb(0x522128)))
-                                        .text_xs()
-                                        .text_color(rgb(0xfca5a5))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Delete mission"))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.mission_store.delete(&m_id_del);
                                             save_mission_store(&app.mission_store);
@@ -36091,12 +37702,23 @@ impl PhotoApp {
                                                 .map(|m| m.id.clone());
                                             app.select_mission(next, cx);
                                         }))
-                                        .child("Delete"),
+                                        .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                                 ),
                         ),
                 )
-                // Two-column scrollable mission editor body
-                .child(
+                // Three-column mission editor body (IPTC + Interactive Location Map + People & Notes)
+                .child({
+                    let m_gps = mission.metadata.gps_latitude.zip(mission.metadata.gps_longitude);
+                    let m_geo_key = m_gps.map(|(lat, lon)| geocode_cache_key(lat, lon));
+                    let m_geo = m_geo_key
+                        .as_ref()
+                        .and_then(|k| self.geocode_cache.get(k))
+                        .cloned();
+                    let m_geo_loading = m_geo_key
+                        .as_ref()
+                        .is_some_and(|k| self.geocode_inflight.contains(k));
+                    let m_id_rev = m_id.clone();
+                    let m_id_clr = m_id.clone();
                     div()
                         .id("plan-editor-body")
                         .flex_1()
@@ -36104,7 +37726,7 @@ impl PhotoApp {
                         .p_3()
                         .flex()
                         .gap_3()
-                        // Left Column: Pre-programmed IPTC Metadata
+                        // Column 1: Pre-programmed IPTC & Location Metadata
                         .child(
                             div()
                                 .flex_1()
@@ -36116,25 +37738,143 @@ impl PhotoApp {
                                 .border_color(rgb(0x2e2e36))
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .gap_1p5()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("PRE-PROGRAMMED IPTC METADATA"),
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .id("plan-iptc-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "Pre-programmed IPTC & GPS metadata stamped onto photos",
+                                                ))
+                                                .child(icons::icon(icons::TEMPLATES, 11.5, TEXT_MUTED))
+                                                .child("IPTC"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .when_some(m_gps, |r, (lat, lon)| {
+                                                    let mid_r = m_id_rev.clone();
+                                                    let mid_c = m_id_clr.clone();
+                                                    r.child(
+                                                        div()
+                                                            .id("m-btn-revgeo")
+                                                            .size(px(20.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .border_1()
+                                                            .border_color(if m_geo_loading {
+                                                                rgb(ACCENT_ORANGE)
+                                                            } else {
+                                                                rgb(BORDER_SUBTLE)
+                                                            })
+                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip(
+                                                                "Reverse geocode GPS → IPTC Location fields",
+                                                            ))
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                app.request_reverse_geocode(
+                                                                    lat,
+                                                                    lon,
+                                                                    Some(mid_r.clone()),
+                                                                    None,
+                                                                    true,
+                                                                    cx,
+                                                                );
+                                                            }))
+                                                            .child(icons::icon(
+                                                                icons::GLOBE_LOCATE,
+                                                                11.0,
+                                                                if m_geo_loading { ACCENT_ORANGE } else { 0x93c5fd },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("m-btn-clr-gps")
+                                                            .size(px(20.0))
+                                                            .rounded_sm()
+                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip("Clear mission GPS"))
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                if let Some(m) = app.mission_store.mission_mut(&mid_c) {
+                                                                    m.metadata.gps_latitude = None;
+                                                                    m.metadata.gps_longitude = None;
+                                                                    save_mission_store(&app.mission_store);
+                                                                    app.mission_gps_buf.clear();
+                                                                    cx.notify();
+                                                                }
+                                                            }))
+                                                            .child(icons::icon(icons::CLOSE_X, 10.0, TEXT_MUTED)),
+                                                    )
+                                                })
+                                                .child(
+                                                    div()
+                                                        .id("m-btn-toggle-map")
+                                                        .size(px(20.0))
+                                                        .rounded_sm()
+                                                        .bg(if self.planning_map_open {
+                                                            rgb(0x1f3254)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .border_1()
+                                                        .border_color(if self.planning_map_open {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(BORDER_SUBTLE)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Toggle interactive location map"))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.planning_map_open = !app.planning_map_open;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::MAP_PIN,
+                                                            11.0,
+                                                            if self.planning_map_open || m_gps.is_some() {
+                                                                0x93c5fd
+                                                            } else {
+                                                                TEXT_SECONDARY
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
                                 )
                                 .child(self.render_text_box(
                                     InputFieldId::MissionHeadline,
                                     &self.mission_headline_buf,
-                                    "Headline (syncs clip title)",
+                                    "Headline",
                                     false,
                                     cx,
                                 ))
                                 .child(self.render_text_box(
                                     InputFieldId::MissionDescription,
                                     &self.mission_desc_buf,
-                                    "Description / Caption template...",
+                                    "Caption…",
                                     true,
                                     cx,
                                 ))
@@ -36145,7 +37885,7 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionVenue,
                                             &self.mission_venue_buf,
-                                            "Venue / Sublocation",
+                                            "Sublocation",
                                             false,
                                             cx,
                                         )))
@@ -36157,14 +37897,40 @@ impl PhotoApp {
                                             cx,
                                         )))
                                         .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionState,
+                                            &self.mission_state_buf,
+                                            "State",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionCountry,
                                             &self.mission_country_buf,
                                             "Country",
                                             false,
                                             cx,
+                                        )))
+                                        .child(div().w(px(58.0)).flex_shrink_0().child(self.render_text_box(
+                                            InputFieldId::MissionCountryCode,
+                                            &self.mission_country_code_buf,
+                                            "ISO",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionGpsCoords,
+                                            &self.mission_gps_buf,
+                                            "Lat, Lon",
+                                            false,
+                                            cx,
                                         ))),
                                 )
-                                // Mission Keyword chips (wrapping & truncating cleanly!)
+                                // Mission Keyword chips
                                 .when(!mission.metadata.keywords.is_empty(), |col| {
                                     col.child(
                                         div()
@@ -36207,9 +37973,8 @@ impl PhotoApp {
                                                                     )),
                                                                 ))
                                                                 .flex_shrink_0()
-                                                                .text_color(rgb(TEXT_MUTED))
-                                                                .hover(|s| s.text_color(rgb(0xe5484d)))
                                                                 .cursor_pointer()
+                                                                .tooltip(make_tooltip("Remove keyword"))
                                                                 .on_click(cx.listener(
                                                                     move |app, _, _, cx| {
                                                                         if let Some(m) = app
@@ -36226,7 +37991,7 @@ impl PhotoApp {
                                                                         }
                                                                     },
                                                                 ))
-                                                                .child("×"),
+                                                                .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED)),
                                                         )
                                                 },
                                             )),
@@ -36235,19 +38000,102 @@ impl PhotoApp {
                                 .child(self.render_text_box(
                                     InputFieldId::MissionAddKeyword,
                                     &self.mission_add_kw_buf,
-                                    "Add mission keyword (Enter)",
+                                    "Add keyword…",
                                     false,
                                     cx,
                                 )),
                         )
-                        // Right Column: Prioritized People + Contact & Private Shoot Notes
+                        // Column 2: Interactive Location Preprogramming Map + Reverse Geocoding
+                        .when(self.planning_map_open, |row| {
+                            row.child(
+                                div()
+                                    .w(px(280.0))
+                                    .flex_shrink_0()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x1f1f24))
+                                    .border_1()
+                                    .border_color(rgb(0x2e2e36))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionMapSearch,
+                                                &self.mission_map_search_buf,
+                                                "Search venue or city…",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(
+                                                div()
+                                                    .id("m-map-search-go")
+                                                    .size(px(24.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Search venue/city to drop pin & auto-fill IPTC location (Enter)",
+                                                    ))
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        let q = app.mission_map_search_buf.value.trim().to_string();
+                                                        if !q.is_empty() {
+                                                            app.request_forward_geocode(
+                                                                MapPanelId::Planning,
+                                                                q,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    }))
+                                                    .child(icons::icon(icons::SEARCH, 12.0, TEXT_PRIMARY)),
+                                            ),
+                                    )
+                                    .child(self.render_interactive_map(
+                                        MapPanelId::Planning,
+                                        None,
+                                        m_gps,
+                                        &[],
+                                        None,
+                                        cx,
+                                    ))
+                                    .when_some(m_geo, |col, geo| {
+                                        col.child(
+                                            div()
+                                                .id("plan-geo-status")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x182334))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x93c5fd))
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .tooltip(make_tooltip(geo.display_name.clone()))
+                                                .child(geo.short_label()),
+                                        )
+                                    }),
+                            )
+                        })
+                        // Column 3: Prioritized People + Contact & Notes
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap_2p5()
+                                .gap_2()
                                 // Prioritized People Card
                                 .child(
                                     div()
@@ -36261,10 +38109,18 @@ impl PhotoApp {
                                         .gap_1p5()
                                         .child(
                                             div()
+                                                .id("plan-people-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("PRIORITIZED PERSON SHOWN"),
+                                                .tooltip(make_tooltip(
+                                                    "Prioritized Person Shown — surfaced first during face tagging",
+                                                ))
+                                                .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
+                                                .child("PEOPLE"),
                                         )
                                         .when(!mission.prioritized_people.is_empty(), |col| {
                                             col.child(
@@ -36314,15 +38170,8 @@ impl PhotoApp {
                                                                                 ),
                                                                             ))
                                                                             .flex_shrink_0()
-                                                                            .text_color(rgb(
-                                                                                TEXT_MUTED,
-                                                                            ))
-                                                                            .hover(|s| {
-                                                                                s.text_color(rgb(
-                                                                                    0xe5484d,
-                                                                                ))
-                                                                            })
                                                                             .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Remove person"))
                                                                             .on_click(cx.listener(
                                                                                 move |app,
                                                                                       _,
@@ -36345,7 +38194,7 @@ impl PhotoApp {
                                                                                     }
                                                                                 },
                                                                             ))
-                                                                            .child("×"),
+                                                                            .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED)),
                                                                     )
                                                             }),
                                                     ),
@@ -36354,12 +38203,12 @@ impl PhotoApp {
                                         .child(self.render_text_box(
                                             InputFieldId::MissionAddPerson,
                                             &self.mission_add_person_buf,
-                                            "Add prioritized person (Enter)",
+                                            "Add person…",
                                             false,
                                             cx,
                                         )),
                                 )
-                                // Contact & Private Shoot Notes Card
+                                // Contact & Notes Card
                                 .child(
                                     div()
                                         .p_2p5()
@@ -36372,10 +38221,18 @@ impl PhotoApp {
                                         .gap_1p5()
                                         .child(
                                             div()
+                                                .id("plan-notes-hdr")
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("CONTACT & PRIVATE SHOOT NOTES"),
+                                                .tooltip(make_tooltip(
+                                                    "Private contact & filing notes shown in Deliver (never written to IPTC)",
+                                                ))
+                                                .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
+                                                .child("NOTES & CONTACT"),
                                         )
                                         .child(
                                             div()
@@ -36384,7 +38241,7 @@ impl PhotoApp {
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactName,
                                                     &self.mission_contact_name_buf,
-                                                    "Contact name",
+                                                    "Contact",
                                                     false,
                                                     cx,
                                                 )))
@@ -36406,17 +38263,17 @@ impl PhotoApp {
                                         .child(self.render_text_box(
                                             InputFieldId::MissionNotes,
                                             &self.mission_notes_buf,
-                                            "Private shoot / filing notes (shown in Deliver)...",
+                                            "Shoot notes…",
                                             true,
                                             cx,
                                         )),
                                 ),
-                        ),
-                )
+                        )
+                })
                 .into_any_element()
         } else {
             div()
-                .h(px(280.0))
+                .h(px(340.0))
                 .w_full()
                 .flex_shrink_0()
                 .bg(rgb(BG_SIDEBAR))
@@ -36427,33 +38284,28 @@ impl PhotoApp {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(icons::icon(icons::CALENDAR, 26.0, TEXT_MUTED))
+                .child(icons::icon(icons::CALENDAR, 24.0, TEXT_MUTED))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_SECONDARY))
                         .child("No Mission Selected"),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child("Select a mission clip on the timeline above, or create a new shoot to pre-program metadata."),
-                )
-                .child(
-                    div()
                         .id("plan-empty-create")
-                        .mt_1()
-                        .px_3()
-                        .py_1p5()
+                        .size(px(32.0))
                         .rounded_md()
                         .bg(rgb(ACCENT_BLUE))
                         .hover(|s| s.bg(rgb(0x2563eb)))
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xffffff))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .cursor_pointer()
+                        .tooltip(make_tooltip(
+                            "Create a new mission to pre-program IPTC & GPS location metadata",
+                        ))
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.create_mission_on_day(
                                 app.planning_window_start,
@@ -36465,7 +38317,7 @@ impl PhotoApp {
                                 cx,
                             );
                         }))
-                        .child("Plan a Mission"),
+                        .child(icons::icon(icons::PLUS_SMALL, 16.0, 0xffffff)),
                 )
                 .into_any_element()
         };
@@ -36529,7 +38381,7 @@ impl PhotoApp {
             .current_dir
             .as_ref()
             .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("No folder open")
+            .unwrap_or("No folder")
             .to_string();
 
         let mut missing_count = 0usize;
@@ -36557,15 +38409,29 @@ impl PhotoApp {
             .as_deref()
             .and_then(|d| self.mission_store.mission_for_folder(d))
             .cloned();
+        let active_upload_dest = self.active_upload_destination();
+        let upload_dest_tip = format!(
+            "Upload {target_count} queued photo(s) → {} ({})",
+            active_upload_dest.name,
+            active_upload_dest.protocol.label()
+        );
+        let drawer_collides = matches!(
+            self.active_drawer,
+            ActiveDrawer::Export | ActiveDrawer::Upload
+        );
 
-        let scope_btn = |scope: DeliverSelectionScope, label: String, cx: &mut Context<Self>| {
+        let scope_btn = |scope: DeliverSelectionScope,
+                         icon_svg: &'static [u8],
+                         count: usize,
+                         tip: String,
+                         cx: &mut Context<Self>| {
             let active = self.deliver_scope == scope;
             div()
                 .id(ElementId::Name(SharedString::from(format!(
                     "del-scope-{scope:?}"
                 ))))
-                .px_2p5()
-                .py(px(4.0))
+                .h(px(26.0))
+                .px_2()
                 .rounded_sm()
                 .bg(if active {
                     rgb(ACCENT_BLUE)
@@ -36579,6 +38445,9 @@ impl PhotoApp {
                         rgb(BG_CARD_HOVER)
                     })
                 })
+                .flex()
+                .items_center()
+                .gap(px(5.0))
                 .text_xs()
                 .font_weight(if active {
                     gpui::FontWeight::SEMIBOLD
@@ -36591,11 +38460,17 @@ impl PhotoApp {
                     rgb(TEXT_SECONDARY)
                 })
                 .cursor_pointer()
+                .tooltip(make_tooltip(tip))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.deliver_scope = scope;
                     cx.notify();
                 }))
-                .child(label)
+                .child(icons::icon(
+                    icon_svg,
+                    12.0,
+                    if active { 0xffffff } else { TEXT_SECONDARY },
+                ))
+                .child(format!("{count}"))
         };
 
         // Left Queue Pane
@@ -36606,11 +38481,11 @@ impl PhotoApp {
             .flex_col()
             .overflow_hidden()
             .bg(rgb(BG_CANVAS))
-            // Queue header
+            // Minimal single-row 44px header matching Analysis
             .child(
                 div()
-                    .px_4()
-                    .py_3()
+                    .h(px(44.0))
+                    .px_3()
                     .flex_shrink_0()
                     .bg(rgb(0x1b1b1f))
                     .border_b_1()
@@ -36618,28 +38493,26 @@ impl PhotoApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap_2()
                     .child(
                         div()
+                            .id("del-queue-chip")
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .items_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .tooltip(make_tooltip(format!(
+                                "{target_count} queued from {folder_name}"
+                            )))
+                            .child(icons::icon(icons::PAPERPLANE, 13.0, TEXT_MUTED))
                             .child(
                                 div()
-                                    .text_base()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Deliver"),
+                                    .child(format!("{target_count}")),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "{target_count} {} queued · {folder_name}",
-                                        if target_count == 1 { "photo" } else { "photos" }
-                                    )),
-                            ),
+                            .child(div().text_color(rgb(TEXT_MUTED)).child(format!("· {folder_name}"))),
                     )
                     .child(
                         div()
@@ -36653,47 +38526,50 @@ impl PhotoApp {
                             .gap(px(2.0))
                             .child(scope_btn(
                                 DeliverSelectionScope::Selected,
-                                format!("Selected ({sel_count})"),
+                                icons::CHECK,
+                                sel_count,
+                                format!("Selected photos ({sel_count})"),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::Rated,
-                                format!("Rated ★+ ({rated_count})"),
+                                icons::STAR_FILLED,
+                                rated_count,
+                                format!("Rated photos ★+ ({rated_count})"),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::AllVisible,
-                                format!("All ({all_count})"),
+                                icons::VIEW_GRID,
+                                all_count,
+                                format!("All visible photos ({all_count})"),
                                 cx,
                             )),
                     ),
             )
-            // Queue rows or empty state
+            // Queue rows or minimal empty state
             .child(if target_indices.is_empty() {
+                let empty_tip = if self.photos.is_empty() {
+                    "Open a folder with photos to export or upload"
+                } else {
+                    "Switch the delivery scope above or select photos in Organize"
+                };
                 div()
+                    .id("del-empty-state")
                     .flex_1()
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(icons::icon(icons::PAPERPLANE, 28.0, TEXT_MUTED))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child("No Photos in Delivery Queue"),
-                    )
+                    .tooltip(make_tooltip(empty_tip))
+                    .child(icons::icon(icons::PAPERPLANE, 24.0, TEXT_MUTED))
                     .child(
                         div()
                             .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child(if self.photos.is_empty() {
-                                "Open a folder with photos to export or upload via FTP/SFTP."
-                            } else {
-                                "Switch the delivery scope above or select photos in Organize."
-                            }),
+                            .child("No queued photos"),
                     )
                     .into_any_element()
             } else {
@@ -36701,7 +38577,7 @@ impl PhotoApp {
                     .id("deliver-queue-scroll")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_3p5()
+                    .p_3()
                     .flex()
                     .flex_col()
                     .gap_1p5()
@@ -36716,6 +38592,12 @@ impl PhotoApp {
                             .unwrap_or_default();
                         let rating = meta.map(|m| m.rating).unwrap_or(0);
                         let has_basics = !headline.is_empty() && !desc.is_empty();
+                        let missing_tip = match (headline.is_empty(), desc.is_empty()) {
+                            (false, false) => "Ready (Headline & Caption present)".to_string(),
+                            (true, true) => "Missing: Headline, Caption".to_string(),
+                            (true, false) => "Missing: Headline".to_string(),
+                            (false, true) => "Missing: Caption".to_string(),
+                        };
                         let is_edited = self
                             .edits
                             .get(&entry.path)
@@ -36730,25 +38612,29 @@ impl PhotoApp {
                                     "del-row-{idx}"
                                 ))))
                                 .px_2p5()
-                                .py_2()
+                                .py_1p5()
                                 .rounded_md()
                                 .bg(rgb(0x212126))
                                 .border_1()
                                 .border_color(rgb(0x2e2e36))
+                                .hover(|s| s.bg(rgb(0x26262d)))
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap_2p5()
+                                .gap_2()
                                 .child(
                                     div()
                                         .min_w_0()
                                         .flex_1()
                                         .flex()
                                         .items_center()
-                                        .gap_2p5()
-                                        // Readiness dot/icon
+                                        .gap_2()
+                                        // Readiness dot/icon with exact per-field tooltip
                                         .child(
                                             div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "del-ready-{idx}"
+                                                ))))
                                                 .size(px(18.0))
                                                 .flex_shrink_0()
                                                 .rounded_full()
@@ -36766,16 +38652,11 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
+                                                .tooltip(make_tooltip(missing_tip))
                                                 .child(if has_basics {
                                                     icons::icon(icons::CHECK, 10.0, 0x86efac)
-                                                        .into_any_element()
                                                 } else {
-                                                    div()
-                                                        .text_size(px(10.0))
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(rgb(ACCENT_ORANGE))
-                                                        .child("!")
-                                                        .into_any_element()
+                                                    icons::icon(icons::ALERT_TRIANGLE, 10.0, ACCENT_ORANGE)
                                                 }),
                                         )
                                         // Mini thumb
@@ -36800,60 +38681,81 @@ impl PhotoApp {
                                                     )
                                                 }),
                                         )
-                                        // Filename + stars + badges + headline preview
+                                        // Filename + stars + icon badges + headline
                                         .child(
                                             div()
                                                 .min_w_0()
                                                 .flex_1()
                                                 .flex()
                                                 .flex_col()
-                                                .gap(px(2.0))
+                                                .gap(px(1.5))
                                                 .child(
                                                     div()
+                                                        .min_w_0()
                                                         .flex()
                                                         .items_center()
                                                         .gap_1p5()
                                                         .child(
                                                             div()
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .text_ellipsis()
                                                                 .text_xs()
                                                                 .font_weight(
                                                                     gpui::FontWeight::MEDIUM,
                                                                 )
                                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                                .overflow_hidden()
-                                                                .whitespace_nowrap()
                                                                 .child(entry.file_name.clone()),
                                                         )
                                                         .when(rating > 0, |r| {
                                                             r.child(
                                                                 div()
-                                                                    .text_size(px(10.0))
-                                                                    .text_color(rgb(ACCENT_STAR))
-                                                                    .child("★".repeat(
-                                                                        rating.min(5) as usize,
-                                                                    )),
+                                                                    .flex_shrink_0()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(px(1.0))
+                                                                    .children((0..rating.min(5)).map(|_| {
+                                                                        icons::icon(
+                                                                            icons::STAR_FILLED,
+                                                                            9.5,
+                                                                            ACCENT_STAR,
+                                                                        )
+                                                                    })),
                                                             )
                                                         })
                                                         .when(is_edited, |r| {
                                                             r.child(
                                                                 div()
-                                                                    .px_1()
+                                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                                        "del-ed-{idx}"
+                                                                    ))))
+                                                                    .flex_shrink_0()
+                                                                    .size(px(15.0))
                                                                     .rounded_sm()
                                                                     .bg(rgb(0x2e2144))
-                                                                    .text_size(px(9.0))
-                                                                    .text_color(rgb(0xc4b5fd))
-                                                                    .child("Edited"),
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .tooltip(make_tooltip("Non-destructive edits applied"))
+                                                                    .child(icons::icon(icons::EDIT_SPARK, 9.5, 0xc4b5fd)),
                                                             )
                                                         })
                                                         .when(is_uploaded, |r| {
                                                             r.child(
                                                                 div()
-                                                                    .px_1()
+                                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                                        "del-up-{idx}"
+                                                                    ))))
+                                                                    .flex_shrink_0()
+                                                                    .size(px(15.0))
                                                                     .rounded_sm()
                                                                     .bg(rgb(0x1d3452))
-                                                                    .text_size(px(9.0))
-                                                                    .text_color(rgb(0x93c5fd))
-                                                                    .child("Delivered"),
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .tooltip(make_tooltip("Previously delivered / uploaded"))
+                                                                    .child(icons::icon(icons::PAPERPLANE, 9.5, 0x93c5fd)),
                                                             )
                                                         }),
                                                 )
@@ -36865,156 +38767,155 @@ impl PhotoApp {
                                                         .text_ellipsis()
                                                         .text_xs()
                                                         .text_color(if headline.is_empty() {
-                                                            rgb(ACCENT_ORANGE)
+                                                            rgb(TEXT_MUTED)
                                                         } else {
                                                             rgb(TEXT_SECONDARY)
                                                         })
                                                         .child(if headline.is_empty() {
-                                                            "Missing headline".to_string()
+                                                            "—".to_string()
                                                         } else {
                                                             headline
                                                         }),
                                                 ),
                                         ),
                                 )
-                                // Jump straight into Review for this photo
+                                // Compact icon button to jump into Review
                                 .child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "del-review-{idx}"
                                         ))))
                                         .flex_shrink_0()
-                                        .px_2()
-                                        .py(px(3.5))
+                                        .size(px(24.0))
                                         .rounded_sm()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
                                         .border_color(rgb(BORDER_SUBTLE))
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
+                                        .tooltip(make_tooltip("Open in Review / Caption Desk"))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.open_in_caption(idx, window, cx);
                                         }))
-                                        .child("Review"),
+                                        .child(icons::icon(icons::PEN_LINE, 12.0, TEXT_PRIMARY)),
                                 ),
                         )
                     }))
                     .into_any_element()
             });
 
-        // Right Delivery Inspector Pane (340px)
+        // Sleek 264px Right Delivery Inspector (auto-hidden while Export/Upload drawer is open)
         let disabled = target_count == 0;
+        let ready_count = target_count.saturating_sub(missing_count);
+        let readiness_tip = if target_count == 0 {
+            "No photos queued".to_string()
+        } else if missing_count == 0 {
+            format!("All {target_count} queued photo(s) have Headline & Caption")
+        } else {
+            format!("{missing_count} of {target_count} photo(s) missing Headline or Caption")
+        };
+
         let right_inspector = div()
             .id("deliver-right-inspector")
-            .w(px(340.0))
+            .w(px(264.0))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(BG_SIDEBAR))
             .border_l_1()
             .border_color(rgb(0x2d2d33))
             .overflow_y_scroll()
-            .p_3p5()
+            .p_3()
             .flex()
             .flex_col()
             .gap_3()
-            // 1. Metadata Readiness Card
+            // 1. Compact Readiness Strip
             .child(
                 div()
-                    .p_3()
-                    .rounded_md()
-                    .bg(rgb(0x222228))
-                    .border_1()
-                    .border_color(rgb(0x32323c))
+                    .pb_2p5()
+                    .border_b_1()
+                    .border_color(rgb(0x2c2c34))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .justify_between()
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("METADATA READINESS"),
-                    )
-                    .child(if target_count == 0 {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("No photos queued.")
-                            .into_any_element()
-                    } else if missing_count == 0 {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x86efac))
-                            .child(format!(
-                                "✓ All {target_count} queued {} Headline & Description.",
-                                if target_count == 1 {
-                                    "photo has"
-                                } else {
-                                    "photos have"
-                                }
-                            ))
-                            .into_any_element()
-                    } else {
-                        div()
+                            .id("del-readiness-pill")
                             .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xfdba74))
-                                    .child(format!(
-                                        "⚠ {missing_count} of {target_count} missing Headline or Description."
-                                    )),
-                            )
-                            .when_some(first_missing, |col, (fix_idx, fix_name)| {
-                                col.child(
-                                    div()
-                                        .id("del-fix-first")
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(ACCENT_ORANGE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.open_in_caption(fix_idx, window, cx);
-                                        }))
-                                        .child(format!("Fix First in Review ({fix_name})")),
-                                )
+                            .items_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if target_count == 0 {
+                                rgb(TEXT_MUTED)
+                            } else if missing_count == 0 {
+                                rgb(0x86efac)
+                            } else {
+                                rgb(0xfdba74)
                             })
-                            .into_any_element()
+                            .tooltip(make_tooltip(readiness_tip))
+                            .child(icons::icon(
+                                if missing_count == 0 && target_count > 0 {
+                                    icons::CHECK
+                                } else {
+                                    icons::ALERT_TRIANGLE
+                                },
+                                12.5,
+                                if target_count == 0 {
+                                    TEXT_MUTED
+                                } else if missing_count == 0 {
+                                    0x86efac
+                                } else {
+                                    ACCENT_ORANGE
+                                },
+                            ))
+                            .child(if target_count == 0 {
+                                "Empty".to_string()
+                            } else if missing_count == 0 {
+                                format!("{ready_count}/{target_count} Ready")
+                            } else {
+                                format!("{missing_count} Missing")
+                            }),
+                    )
+                    .when_some(first_missing, |row, (fix_idx, fix_name)| {
+                        row.child(
+                            div()
+                                .id("del-fix-first")
+                                .size(px(24.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(format!("Fix first incomplete in Review: {fix_name}")))
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.open_in_caption(fix_idx, window, cx);
+                                }))
+                                .child(icons::icon(icons::PEN_LINE, 12.0, ACCENT_ORANGE)),
+                        )
                     }),
             )
-            // 2. Export Files Card
+            // 2. Export & Report Icon Grid
             .child(
                 div()
-                    .p_3()
-                    .rounded_md()
-                    .bg(rgb(0x222228))
-                    .border_1()
-                    .border_color(rgb(0x32323c))
+                    .pb_2p5()
+                    .border_b_1()
+                    .border_color(rgb(0x2c2c34))
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("EXPORT FILES"),
-                    )
                     .child(
                         div()
                             .id("del-btn-export-studio")
                             .w_full()
-                            .py_2()
+                            .h(px(30.0))
                             .rounded_md()
                             .bg(if disabled {
                                 rgb(0x2a2a32)
@@ -37023,7 +38924,9 @@ impl PhotoApp {
                             })
                             .when(!disabled, |d| d.hover(|s| s.bg(rgb(0x2563eb))).cursor_pointer())
                             .flex()
+                            .items_center()
                             .justify_center()
+                            .gap_1p5()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(if disabled {
@@ -37031,6 +38934,9 @@ impl PhotoApp {
                             } else {
                                 rgb(0xffffff)
                             })
+                            .tooltip(make_tooltip(
+                                "Open Export Studio (presets, format, resize, rename, watermark, color space)",
+                            ))
                             .when(!disabled, |d| {
                                 d.on_click(cx.listener(|app, _, _, cx| {
                                     app.apply_deliver_scope_to_selection();
@@ -37038,17 +38944,23 @@ impl PhotoApp {
                                     cx.notify();
                                 }))
                             })
-                            .child("Advanced Export Studio…"),
+                            .child(icons::icon(
+                                icons::EXPORT_PHOTO,
+                                13.5,
+                                if disabled { TEXT_MUTED } else { 0xffffff },
+                            ))
+                            .child("Export…"),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .items_center()
+                            .gap_1p5()
                             .child(
                                 div()
                                     .id("del-btn-quick-jpg")
                                     .flex_1()
-                                    .py_1p5()
+                                    .h(px(28.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
@@ -37057,13 +38969,19 @@ impl PhotoApp {
                                         d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
                                     })
                                     .flex()
+                                    .items_center()
                                     .justify_center()
+                                    .gap_1()
                                     .text_xs()
                                     .text_color(if disabled {
                                         rgb(TEXT_MUTED)
                                     } else {
                                         rgb(TEXT_PRIMARY)
                                     })
+                                    .tooltip(make_tooltip(format!(
+                                        "Quick export as JPEG ({}% quality)",
+                                        self.export_preset.jpeg_quality
+                                    )))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
@@ -37071,13 +38989,14 @@ impl PhotoApp {
                                             app.export_selected_photo(window, cx);
                                         }))
                                     })
-                                    .child("Save as JPEG"),
+                                    .child(icons::icon(icons::PHOTO_FRAME, 11.5, TEXT_SECONDARY))
+                                    .child("JPG"),
                             )
                             .child(
                                 div()
                                     .id("del-btn-quick-png")
                                     .flex_1()
-                                    .py_1p5()
+                                    .h(px(28.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
@@ -37086,13 +39005,16 @@ impl PhotoApp {
                                         d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
                                     })
                                     .flex()
+                                    .items_center()
                                     .justify_center()
+                                    .gap_1()
                                     .text_xs()
                                     .text_color(if disabled {
                                         rgb(TEXT_MUTED)
                                     } else {
                                         rgb(TEXT_PRIMARY)
                                     })
+                                    .tooltip(make_tooltip("Quick export lossless PNG"))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
@@ -37100,18 +39022,13 @@ impl PhotoApp {
                                             app.export_selected_photo(window, cx);
                                         }))
                                     })
-                                    .child("Save as PNG"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
+                                    .child(icons::icon(icons::PHOTO_FRAME, 11.5, TEXT_SECONDARY))
+                                    .child("PNG"),
+                            )
                             .child(
                                 div()
                                     .id("del-btn-csv")
-                                    .flex_1()
-                                    .py_1p5()
+                                    .size(px(28.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
@@ -37120,26 +39037,25 @@ impl PhotoApp {
                                         d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
                                     })
                                     .flex()
+                                    .items_center()
                                     .justify_center()
-                                    .text_xs()
-                                    .text_color(if disabled {
-                                        rgb(TEXT_MUTED)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
+                                    .tooltip(make_tooltip("Export Metadata CSV report"))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
                                             app.export_selection_csv(window, cx);
                                         }))
                                     })
-                                    .child("Metadata CSV"),
+                                    .child(icons::icon(
+                                        icons::STRUCTURED_DOC,
+                                        13.0,
+                                        if disabled { TEXT_MUTED } else { TEXT_SECONDARY },
+                                    )),
                             )
                             .child(
                                 div()
                                     .id("del-btn-sheet")
-                                    .flex_1()
-                                    .py_1p5()
+                                    .size(px(28.0))
                                     .rounded_sm()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
@@ -37148,52 +39064,37 @@ impl PhotoApp {
                                         d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
                                     })
                                     .flex()
+                                    .items_center()
                                     .justify_center()
-                                    .text_xs()
-                                    .text_color(if disabled {
-                                        rgb(TEXT_MUTED)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
+                                    .tooltip(make_tooltip("Export HTML Contact Sheet"))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
                                             app.export_selection_contact_sheet(window, cx);
                                         }))
                                     })
-                                    .child("Contact Sheet"),
+                                    .child(icons::icon(
+                                        icons::VIEW_GRID,
+                                        13.0,
+                                        if disabled { TEXT_MUTED } else { TEXT_SECONDARY },
+                                    )),
                             ),
                     ),
             )
-            // 3. FTP / SFTP Upload Card
+            // 3. Direct Upload / Delivery CTA (accurate destination tooltip, zero help prose)
             .child(
                 div()
-                    .p_3()
-                    .rounded_md()
-                    .bg(rgb(0x222228))
-                    .border_1()
-                    .border_color(rgb(0x32323c))
+                    .pb_2p5()
+                    .border_b_1()
+                    .border_color(rgb(0x2c2c34))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("FTP / SFTP UPLOAD"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("Upload queued photos directly to a configured agency or client hotfolder / FTP / FTPS / SFTP destination."),
-                    )
+                    .gap_1p5()
                     .child(
                         div()
                             .id("del-btn-upload")
                             .w_full()
-                            .py_2()
+                            .h(px(30.0))
                             .rounded_md()
                             .bg(if disabled {
                                 rgb(0x2a2a32)
@@ -37212,6 +39113,7 @@ impl PhotoApp {
                             } else {
                                 rgb(0xffffff)
                             })
+                            .tooltip(make_tooltip(upload_dest_tip))
                             .when(!disabled, |d| {
                                 d.on_click(cx.listener(|app, _, _, cx| {
                                     app.apply_deliver_scope_to_selection();
@@ -37224,84 +39126,94 @@ impl PhotoApp {
                                 13.0,
                                 if disabled { TEXT_MUTED } else { 0xffffff },
                             ))
+                            .child(format!("Upload ({target_count})")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_MUTED))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .child(format!(
-                                "Upload {target_count} {} via FTP…",
-                                if target_count == 1 { "Photo" } else { "Photos" }
+                                "{} · {}",
+                                active_upload_dest.name,
+                                active_upload_dest.protocol.label()
                             )),
                     ),
             )
-            // 4. Linked Mission Contact & Shoot Notes Card (if active folder is linked)
+            // 4. Compact Linked Mission Context (icons instead of verbose headings)
             .when_some(linked_mission, |col, m| {
                 col.child(
                     div()
-                        .p_3()
-                        .rounded_md()
-                        .bg(rgb(0x1f2736))
-                        .border_1()
-                        .border_color(rgb(0x324769))
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(
                             div()
+                                .id("del-mission-hdr")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(0x93c5fd))
-                                .child(format!("LINKED MISSION — {}", m.display_title())),
+                                .tooltip(make_tooltip("Linked Planned Mission"))
+                                .child(icons::icon(icons::CALENDAR, 12.0, 0x93c5fd))
+                                .child(m.display_title()),
                         )
                         .when(!m.contact.is_empty(), |card| {
                             card.child(
                                 div()
+                                    .id("del-mission-contact")
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
+                                    .items_start()
+                                    .gap_1p5()
+                                    .tooltip(make_tooltip("Mission Contact"))
+                                    .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                     .child(
                                         div()
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("Contact Person"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child(m.contact.display_summary()),
-                                    )
-                                    .when(!m.contact.email.trim().is_empty(), |r| {
-                                        r.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(m.contact.email.clone()),
-                                        )
-                                    })
-                                    .when(!m.contact.phone.trim().is_empty(), |r| {
-                                        r.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(m.contact.phone.clone()),
-                                        )
-                                    }),
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(1.0))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(m.contact.display_summary()),
+                                            )
+                                            .when(!m.contact.email.trim().is_empty(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .child(m.contact.email.clone()),
+                                                )
+                                            })
+                                            .when(!m.contact.phone.trim().is_empty(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .child(m.contact.phone.clone()),
+                                                )
+                                            }),
+                                    ),
                             )
                         })
                         .when(!m.shoot_notes.trim().is_empty(), |card| {
-                            card.child(div().h(px(1.0)).w_full().bg(rgb(0x2c3c57))).child(
+                            card.child(
                                 div()
+                                    .id("del-mission-notes")
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("Shoot Notes (Private)"),
-                                    )
+                                    .items_start()
+                                    .gap_1p5()
+                                    .tooltip(make_tooltip("Private Shoot Notes (not exported)"))
+                                    .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(TEXT_SECONDARY))
                                             .child(m.shoot_notes.clone()),
                                     ),
                             )
@@ -37315,12 +39227,12 @@ impl PhotoApp {
             .flex()
             .overflow_hidden()
             .child(queue_pane)
-            .child(right_inspector)
+            .when(!drawer_collides, |row| row.child(right_inspector))
     }
 
     // -------------------------------------------------------------------------
-    // Primary Workspace 6: Image Analysis (3.0.0-beta.9/10)
-    //   Streamlined Header + Left Image Rail + Interactive Canvas + Right Evidence/Scopes/Meta/Notes
+    // Primary Workspace 6: Image Analysis & OSINT Geolocation
+    //   Minimal Icon Header + Left Rail (GPS/C2PA badges) + Pixel / OSINT Map Canvas + Right Inspector
     // -------------------------------------------------------------------------
 
     fn render_analysis_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -37328,8 +39240,9 @@ impl PhotoApp {
         let primary_idx = self.primary_index.or_else(|| visible.first().copied());
         let active_entry = primary_idx.and_then(|i| self.photos.get(i));
         let vp_bounds_cell = self.analysis_viewport_bounds.clone();
+        let active_gps = self.primary_photo_gps();
 
-        // Streamlined Analysis Header Bar (3.0.0-beta.10)
+        // Compact icon-first Analysis Header Bar
         let header = div()
             .h(px(44.0))
             .w_full()
@@ -37342,12 +39255,12 @@ impl PhotoApp {
             .items_center()
             .justify_between()
             .gap_2()
-            // Left: Mode segmented picker + pixel analysis tools
+            // Left: Mode segmented icon toggle + mode-specific icon tools
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1p5()
                     // Pixel Analysis | OSINT & Evidence
                     .child(
                         div()
@@ -37360,65 +39273,125 @@ impl PhotoApp {
                             .border_color(rgb(BORDER_SUBTLE))
                             .children(AnalysisWorkspaceMode::ALL.into_iter().map(|am| {
                                 let active = self.analysis_mode == am;
+                                let (ic, tip) = match am {
+                                    AnalysisWorkspaceMode::PixelAnalysis => (
+                                        icons::CONTRAST_HALF,
+                                        "Pixel Analysis — RGB channels, ELA residual, Sobel edges, noise, false color IRE",
+                                    ),
+                                    AnalysisWorkspaceMode::OsintEvidence => (
+                                        icons::GLOBE_LOCATE,
+                                        "OSINT & Evidence — interactive geolocation map, reverse geocoding & provenance verification",
+                                    ),
+                                };
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "an-mode-{am:?}"
                                     ))))
+                                    .h(px(26.0))
                                     .px_2()
-                                    .py(px(3.0))
                                     .rounded_sm()
                                     .bg(if active {
                                         rgb(ACCENT_BLUE)
                                     } else {
                                         rgb(0x232328)
                                     })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
                                     .text_xs()
-                                    .font_weight(if active {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(if active {
                                         rgb(0xffffff)
                                     } else {
                                         rgb(TEXT_SECONDARY)
                                     })
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.analysis_mode = am;
+                                        if am == AnalysisWorkspaceMode::OsintEvidence {
+                                            if app.analysis_inspector_tab == AnalysisInspectorTab::Scopes {
+                                                app.analysis_inspector_tab = AnalysisInspectorTab::Evidence;
+                                            }
+                                            app.sync_analysis_geo_for_primary(cx);
+                                        }
                                         cx.notify();
                                     }))
-                                    .child(am.label())
+                                    .child(icons::icon(
+                                        ic,
+                                        13.0,
+                                        if active { 0xffffff } else { TEXT_SECONDARY },
+                                    ))
+                                    .when(active, |d| {
+                                        d.child(match am {
+                                            AnalysisWorkspaceMode::PixelAnalysis => "Pixel",
+                                            AnalysisWorkspaceMode::OsintEvidence => "OSINT",
+                                        })
+                                    })
                             })),
                     )
-                    // Channel & View Mode controls (Pixel Analysis mode)
+                    // Pixel Analysis Icon Controls
                     .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
+                        let ch_col = match self.analysis_channel {
+                            AnalysisPixelChannel::Rgb => TEXT_PRIMARY,
+                            AnalysisPixelChannel::Red => 0xf87171,
+                            AnalysisPixelChannel::Green => 0x4ade80,
+                            AnalysisPixelChannel::Blue => 0x60a5fa,
+                            AnalysisPixelChannel::Luma => 0xd4d4d8,
+                        };
+                        let view_short = match self.analysis_view_mode {
+                            AnalysisPixelViewMode::Normal => None,
+                            AnalysisPixelViewMode::ErrorLevel => Some("ELA"),
+                            AnalysisPixelViewMode::EdgeSobel => Some("EDGE"),
+                            AnalysisPixelViewMode::NoiseResidual => Some("NOISE"),
+                            AnalysisPixelViewMode::LevelSweep => Some("SWP"),
+                            AnalysisPixelViewMode::FalseColor => Some("IRE"),
+                        };
                         r.child(
                             div()
                                 .id("an-channel-cycle")
-                                .px_2()
-                                .py(px(4.0))
+                                .h(px(26.0))
+                                .px_1p5()
                                 .rounded_sm()
                                 .bg(rgb(BG_CARD))
                                 .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
+                                .border_color(if self.analysis_channel != AnalysisPixelChannel::Rgb {
+                                    rgb(ch_col)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
                                 .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .text_color(rgb(ch_col))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Cycle Channel (RGB / R / G / B / Luma)"))
+                                .tooltip(make_tooltip(format!(
+                                    "Channel: {} (click to cycle RGB / R / G / B / Luma)",
+                                    self.analysis_channel.label()
+                                )))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.analysis_channel = app.analysis_channel.next();
                                     app.refresh_analysis_render(window);
                                     cx.notify();
                                 }))
-                                .child(format!("Ch: {}", self.analysis_channel.label())),
+                                .child(icons::icon(icons::LAYERS, 12.5, ch_col))
+                                .when(self.analysis_channel != AnalysisPixelChannel::Rgb, |d| {
+                                    d.child(match self.analysis_channel {
+                                        AnalysisPixelChannel::Red => "R",
+                                        AnalysisPixelChannel::Green => "G",
+                                        AnalysisPixelChannel::Blue => "B",
+                                        AnalysisPixelChannel::Luma => "Y",
+                                        AnalysisPixelChannel::Rgb => "",
+                                    })
+                                }),
                         )
                         .child(
                             div()
                                 .id("an-view-cycle")
-                                .px_2()
-                                .py(px(4.0))
+                                .h(px(26.0))
+                                .px_1p5()
                                 .rounded_sm()
                                 .bg(if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
                                     rgb(0x253858)
@@ -37434,25 +39407,32 @@ impl PhotoApp {
                                     },
                                 )
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Cycle Pixel Analysis View Mode"))
+                                .tooltip(make_tooltip(format!(
+                                    "Forensic View: {} (click to cycle Normal / ELA / Edge / Noise / Sweep / IRE)",
+                                    self.analysis_view_mode.label()
+                                )))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.analysis_view_mode = app.analysis_view_mode.next();
                                     app.refresh_analysis_render(window);
                                     cx.notify();
                                 }))
-                                .child(format!("View: {}", self.analysis_view_mode.label())),
+                                .child(icons::icon(icons::EYE, 12.5, TEXT_PRIMARY))
+                                .when_some(view_short, |d, tag| d.child(tag)),
                         )
                         .when(self.analysis_view_mode == AnalysisPixelViewMode::LevelSweep, |row| {
                             row.child(
                                 div()
+                                    .h(px(26.0))
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .px_1p5()
-                                    .py(px(2.5))
+                                    .px_1()
                                     .rounded_sm()
                                     .bg(rgb(0x232328))
                                     .border_1()
@@ -37461,43 +39441,50 @@ impl PhotoApp {
                                     .child(
                                         div()
                                             .id("an-sweep-down")
-                                            .px_1()
+                                            .size(px(18.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .tooltip(make_tooltip("Level Sweep −16"))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.analysis_sweep_center =
                                                     app.analysis_sweep_center.saturating_sub(16);
                                                 app.refresh_analysis_render(window);
                                                 cx.notify();
                                             }))
-                                            .child("−"),
+                                            .child(icons::icon(icons::MINUS_SMALL, 11.0, TEXT_PRIMARY)),
                                     )
                                     .child(
                                         div()
+                                            .id("an-sweep-val")
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!("Lvl {}", self.analysis_sweep_center)),
+                                            .tooltip(make_tooltip("Level Sweep luminance center (0–255)"))
+                                            .child(format!("{}", self.analysis_sweep_center)),
                                     )
                                     .child(
                                         div()
                                             .id("an-sweep-up")
-                                            .px_1()
+                                            .size(px(18.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .tooltip(make_tooltip("Level Sweep +16"))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.analysis_sweep_center =
                                                     app.analysis_sweep_center.saturating_add(16);
                                                 app.refresh_analysis_render(window);
                                                 cx.notify();
                                             }))
-                                            .child("+"),
+                                            .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_PRIMARY)),
                                     ),
                             )
                         })
                         .child(
                             div()
                                 .id("an-compare-toggle")
-                                .px_2()
-                                .py(px(4.0))
+                                .size(px(26.0))
                                 .rounded_sm()
                                 .bg(if self.analysis_compare {
                                     rgb(0x253858)
@@ -37511,114 +39498,215 @@ impl PhotoApp {
                                     rgb(BORDER_SUBTLE)
                                 })
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
+                                .tooltip(make_tooltip("Split Compare: Original vs Analyzed"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_compare = !app.analysis_compare;
                                     cx.notify();
                                 }))
-                                .child("Compare"),
+                                .child(icons::icon(icons::SPLIT_COMPARE, 13.0, TEXT_PRIMARY)),
                         )
-                    })
-                    .child(
-                        div()
-                            .id("an-loupe-toggle")
-                            .px_2()
-                            .py(px(4.0))
-                            .rounded_sm()
-                            .bg(if self.analysis_loupe {
-                                rgb(0x253858)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.analysis_loupe {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.analysis_loupe = !app.analysis_loupe;
-                                cx.notify();
-                            }))
-                            .child("Loupe"),
-                    )
-                    .when(self.analysis_region.is_some(), |r| {
-                        r.child(
+                        .child(
                             div()
-                                .id("an-clear-region")
-                                .px_2()
-                                .py(px(4.0))
+                                .id("an-loupe-toggle")
+                                .size(px(26.0))
                                 .rounded_sm()
-                                .bg(rgb(0x1f3640))
+                                .bg(if self.analysis_loupe {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
                                 .border_1()
-                                .border_color(rgb(0x22d3ee))
-                                .text_xs()
-                                .text_color(rgb(0x67e8f9))
+                                .border_color(if self.analysis_loupe {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.analysis_region = None;
-                                    app.refresh_analysis_render(window);
+                                .tooltip(make_tooltip("Pixel Sampler Loupe — hover image for RGB & Luma readout"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_loupe = !app.analysis_loupe;
                                     cx.notify();
                                 }))
-                                .child("Clear Scope Region ×"),
+                                .child(icons::icon(icons::CROSSHAIR, 13.0, TEXT_PRIMARY)),
+                        )
+                        .when(self.analysis_region.is_some(), |r| {
+                            r.child(
+                                div()
+                                    .id("an-clear-region")
+                                    .size(px(26.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x1f3640))
+                                    .border_1()
+                                    .border_color(rgb(0x22d3ee))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Clear Scope Region (Esc)"))
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.analysis_region = None;
+                                        app.refresh_analysis_render(window);
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CLOSE_X, 11.5, 0x67e8f9)),
+                            )
+                        })
+                    })
+                    // OSINT Geolocation Map Icon Controls
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::OsintEvidence, |r| {
+                        r.child(
+                            div()
+                                .id("an-osint-split")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_map_split {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_map_split {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Toggle Photo + Map split workspace"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_map_split = !app.analysis_map_split;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::SPLIT_RIGHT, 13.0, TEXT_PRIMARY)),
+                        )
+                        .child(
+                            div()
+                                .id("an-osint-folder-pins")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_map_show_folder_pins {
+                                    rgb(0x1b333a)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_map_show_folder_pins {
+                                    rgb(0x22d3ee)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Show all geotagged folder photos on map"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_map_show_folder_pins = !app.analysis_map_show_folder_pins;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::MAP_PIN,
+                                    13.0,
+                                    if self.analysis_map_show_folder_pins {
+                                        0x22d3ee
+                                    } else {
+                                        TEXT_SECONDARY
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id("an-osint-revgeo")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Refresh reverse geocode (OpenStreetMap Nominatim)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    if let Some((lat, lon)) = app
+                                        .analysis_probed_coord
+                                        .or_else(|| app.primary_photo_gps().map(|(a, b, _)| (a, b)))
+                                    {
+                                        app.request_reverse_geocode(lat, lon, None, None, true, cx);
+                                    }
+                                }))
+                                .child(icons::icon(icons::REFINE, 12.5, 0x93c5fd)),
                         )
                     }),
             )
-            // Right: Zoom + Close
+            // Right: Zoom + Close icon
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(
-                        div()
-                            .id("an-zoom-fit")
-                            .px_2()
-                            .py(px(3.5))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.reset_zoom_pan();
-                                cx.notify();
-                            }))
-                            .child(format!("{:.0}%", self.zoom_level * 100.0)),
-                    )
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
+                        r.child(
+                            div()
+                                .id("an-zoom-fit")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Reset Zoom to Fit (Esc)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.reset_zoom_pan();
+                                    cx.notify();
+                                }))
+                                .child(format!("{:.0}%", self.zoom_level * 100.0)),
+                        )
+                    })
                     .child(
                         div()
                             .id("an-close")
-                            .px_2p5()
-                            .py(px(3.5))
+                            .size(px(26.0))
                             .rounded_sm()
                             .bg(rgb(BG_CARD))
                             .border_1()
                             .border_color(rgb(BORDER_SUBTLE))
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .tooltip(make_tooltip("Return to Organize Workspace (Esc)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.return_to_organize_workspace(cx);
                             }))
-                            .child("Close"),
+                            .child(icons::icon(icons::CLOSE_X, 13.0, TEXT_PRIMARY)),
                     ),
             );
 
-        // Left Vertical Image Rail (108px)
+        // Left Vertical Image Rail (104px) with GPS + C2PA status dots and tooltips
         let image_rail = div()
             .id("analysis-image-rail")
-            .w(px(108.0))
+            .w(px(104.0))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(0x18181c))
@@ -37633,6 +39721,19 @@ impl PhotoApp {
                 let entry = self.photos.get(idx)?;
                 let active = primary_idx == Some(idx);
                 let thumb = self.thumbnails.get(&entry.path);
+                let meta_i = self.metadata_map.get(&entry.path);
+                let tech_i = self.technical_map.get(&entry.path);
+                let has_gps = meta_i
+                    .and_then(|m| m.gps_latitude)
+                    .or_else(|| tech_i.and_then(|t| t.gps_latitude))
+                    .is_some();
+                let has_c2pa = tech_i.map(|t| t.has_c2pa).unwrap_or(false);
+                let rail_tip = format!(
+                    "{}{}{}",
+                    entry.file_name,
+                    if has_gps { " · GPS" } else { "" },
+                    if has_c2pa { " · C2PA" } else { "" }
+                );
                 Some(
                     div()
                         .id(ElementId::Name(SharedString::from(format!("an-rail-{idx}"))))
@@ -37650,6 +39751,7 @@ impl PhotoApp {
                             rgb(0x2b2b33)
                         })
                         .cursor_pointer()
+                        .tooltip(make_tooltip(rail_tip))
                         .flex()
                         .flex_col()
                         .gap(px(3.0))
@@ -37659,13 +39761,16 @@ impl PhotoApp {
                             app.primary_index = Some(idx);
                             app.sync_form_from_selection();
                             app.analysis_region = None;
+                            app.reset_zoom_pan();
                             app.refresh_analysis_render(window);
+                            app.sync_analysis_geo_for_primary(cx);
                             cx.notify();
                         }))
                         .child(
                             div()
+                                .relative()
                                 .w_full()
-                                .h(px(62.0))
+                                .h(px(60.0))
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(rgb(0x101012))
@@ -37677,6 +39782,36 @@ impl PhotoApp {
                                         img(t.image.clone())
                                             .size_full()
                                             .object_fit(ObjectFit::Cover),
+                                    )
+                                })
+                                .when(has_gps || has_c2pa, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(3.0))
+                                            .right(px(3.0))
+                                            .flex()
+                                            .gap(px(2.0))
+                                            .when(has_gps, |r| {
+                                                r.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x22c55e))
+                                                        .border_1()
+                                                        .border_color(rgb(0x0b1016)),
+                                                )
+                                            })
+                                            .when(has_c2pa, |r| {
+                                                r.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x14b8a6))
+                                                        .border_1()
+                                                        .border_color(rgb(0x0b1016)),
+                                                )
+                                            }),
                                     )
                                 }),
                         )
@@ -37696,12 +39831,29 @@ impl PhotoApp {
                 )
             }));
 
-        // Center Analysis Canvas + Right Inspector
+        // Center Workspace (Pixel Canvas OR OSINT Interactive Map) + Right Inspector
         let body_detail = if let Some(entry) = active_entry {
             let path = entry.path.clone();
             let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
             let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
-            let findings = build_evidence_findings(&path, &meta, &tech, None);
+            let sha_opt = self.analysis_sha256_cache.get(&path).map(String::as_str);
+            let active_coord = active_gps.map(|(lat, lon, _)| (lat, lon));
+            let active_geo = active_coord
+                .map(|(lat, lon)| geocode_cache_key(lat, lon))
+                .and_then(|k| self.geocode_cache.get(&k))
+                .cloned();
+            let probed_geo = self
+                .analysis_probed_coord
+                .map(|(lat, lon)| geocode_cache_key(lat, lon))
+                .and_then(|k| self.geocode_cache.get(&k))
+                .cloned();
+            let findings = build_evidence_findings(
+                &path,
+                &meta,
+                &tech,
+                sha_opt,
+                active_geo.as_ref(),
+            );
             let orig_img = self.thumbnails.get(&path).map(|t| t.image.clone());
             let analyzed_img = self.analysis_rendered_image.clone().or_else(|| orig_img.clone());
             let path_key = path.to_string_lossy().to_string();
@@ -37712,58 +39864,312 @@ impl PhotoApp {
                 .cloned()
                 .unwrap_or_default();
 
-            let canvas_area = div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .bg(rgb(0x101013))
-                .child(
-                    div()
-                        .id("analysis-canvas-viewport")
-                        .flex_1()
-                        .w_full()
-                        .relative()
-                        .overflow_hidden()
-                        .p_4()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .cursor_crosshair()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|app, ev: &MouseDownEvent, _, cx| {
-                                let b = app.analysis_viewport_bounds.get();
-                                let bw: f32 = b.size.width.into();
-                                let bh: f32 = b.size.height.into();
-                                if bw > 10.0 && bh > 10.0 {
-                                    let ox: f32 = b.origin.x.into();
-                                    let oy: f32 = b.origin.y.into();
-                                    let mx: f32 = ev.position.x.into();
-                                    let my: f32 = ev.position.y.into();
-                                    let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
-                                    let ny = ((my - oy) / bh).clamp(0.0, 1.0);
-                                    app.analysis_region_drag_start = Some((nx, ny));
-                                    app.analysis_region = Some([nx, ny, nx, ny]);
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .child(
-                            canvas(
-                                move |bounds, _, _| {
-                                    vp_bounds_cell.set(bounds);
-                                },
-                                |_, _, _, _| {},
+            let canvas_area = if self.analysis_mode == AnalysisWorkspaceMode::OsintEvidence {
+                // Collect secondary folder pins for other geotagged photos
+                let secondary_pins: Vec<(usize, f64, f64, String)> = if self.analysis_map_show_folder_pins {
+                    visible
+                        .iter()
+                        .copied()
+                        .filter(|&i| Some(i) != primary_idx)
+                        .filter_map(|i| {
+                            let e = self.photos.get(i)?;
+                            let m = self.metadata_map.get(&e.path);
+                            let t = self.technical_map.get(&e.path);
+                            let lat = m.and_then(|x| x.gps_latitude).or_else(|| t.and_then(|x| x.gps_latitude))?;
+                            let lon = m.and_then(|x| x.gps_longitude).or_else(|| t.and_then(|x| x.gps_longitude))?;
+                            let cap = t.and_then(|x| x.captured.as_deref()).unwrap_or("");
+                            let tip = if cap.is_empty() {
+                                format!("{} · {lat:.4}, {lon:.4}", e.file_name)
+                            } else {
+                                format!("{} · {cap} · {lat:.4}, {lon:.4}", e.file_name)
+                            };
+                            Some((i, lat, lon, tip))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+                let readout_geo = probed_geo.as_ref().or(active_geo.as_ref());
+                let probed_coord = self.analysis_probed_coord;
+
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(rgb(0x101013))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .p_2p5()
+                            .flex()
+                            .gap_2p5()
+                            .when(self.analysis_map_split, |row| {
+                                row.child(
+                                    div()
+                                        .w(relative(0.42))
+                                        .h_full()
+                                        .rounded_md()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x131317))
+                                        .border_1()
+                                        .border_color(rgb(0x282830))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .p_2()
+                                        .when_some(orig_img.clone(), |d, im| {
+                                            d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                        }),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.render_interactive_map(
+                                        MapPanelId::Analysis,
+                                        None,
+                                        active_coord,
+                                        &secondary_pins,
+                                        probed_coord,
+                                        cx,
+                                    ))
+                                    // Floating status pill when photo lacks embedded GPS or when probing a coordinate
+                                    .when(active_coord.is_none() && probed_coord.is_none(), |c| {
+                                        c.child(
+                                            div()
+                                                .id("osint-no-gps-pill")
+                                                .absolute()
+                                                .top(px(8.0))
+                                                .left(px(8.0))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x18181ee0))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "No embedded GPS on active photo — click anywhere on the map to probe & reverse-geocode, or click a cyan folder pin",
+                                                ))
+                                                .child("No GPS · click map to probe"),
+                                        )
+                                    })
+                                    .when_some(probed_coord, |c, (plat, plon)| {
+                                        let probed_geo_apply = probed_geo.clone();
+                                        c.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(8.0))
+                                                .left(px(8.0))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x241d15e8))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_ORANGE))
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .text_xs()
+                                                .text_color(rgb(0xfdba74))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .child(format!("{plat:.5}, {plon:.5}"))
+                                                .child(
+                                                    div()
+                                                        .id("osint-stamp-probe-gps")
+                                                        .size(px(18.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x3a2614))
+                                                        .hover(|s| s.bg(rgb(ACCENT_ORANGE)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Write probed GPS (+ reverse-geocoded location) to active photo",
+                                                        ))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            if let Some(idx) = app.primary_index
+                                                                && let Some(e) = app.photos.get(idx)
+                                                            {
+                                                                let p = e.path.clone();
+                                                                let m = app.metadata_map.entry(p.clone()).or_default();
+                                                                m.gps_latitude = Some(plat);
+                                                                m.gps_longitude = Some(plon);
+                                                                if let Some(ref g) = probed_geo_apply {
+                                                                    g.apply_to_location(&mut m.location_created, false);
+                                                                }
+                                                                let updated = m.clone();
+                                                                let ed = app.edits.get(&p).cloned();
+                                                                app.enqueue_metadata_write(p, updated, ed);
+                                                                app.sync_form_from_selection();
+                                                                app.analysis_probed_coord = None;
+                                                                app.status_message = format!("Stamped GPS {plat:.5}, {plon:.5}");
+                                                                cx.notify();
+                                                            }
+                                                        }))
+                                                        .child(icons::icon(icons::CHECK, 10.5, 0xffffff)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("osint-clear-probe")
+                                                        .size(px(18.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Clear probed pin"))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.analysis_probed_coord = None;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
+                                                ),
+                                        )
+                                    }),
+                            ),
+                    )
+                    // OSINT Bottom Geolocation Bar
+                    .child(
+                        div()
+                            .h(px(28.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .px_3()
+                            .bg(rgb(0x18181c))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(if let Some((hlat, hlon)) = self.analysis_map_hover_coord {
+                                        format!("{}  ·  Cursor {hlat:.5}, {hlon:.5}", entry.file_name)
+                                    } else if let Some((lat, lon, alt)) = active_gps {
+                                        let a = alt.map(|v| format!(" · {v:.0}m")).unwrap_or_default();
+                                        format!("{}  ·  {lat:.5}, {lon:.5}{a}", entry.file_name)
+                                    } else {
+                                        entry.file_name.clone()
+                                    }),
                             )
-                            .absolute()
-                            .inset_0(),
-                        )
-                        // Compare mode: Original + Analyzed side by side; Normal mode: single image
-                        .when(self.analysis_compare, |vp| {
-                            vp.child(
+                            .child(
+                                div()
+                                    .id("osint-bottom-place")
+                                    .flex_shrink_0()
+                                    .text_color(rgb(0x93c5fd))
+                                    .tooltip(make_tooltip(
+                                        readout_geo
+                                            .map(|g| g.display_name.clone())
+                                            .unwrap_or_else(|| "Click map or refresh icon to reverse geocode".to_string()),
+                                    ))
+                                    .child(
+                                        readout_geo
+                                            .map(|g| g.short_label())
+                                            .unwrap_or_else(|| "—".to_string()),
+                                    ),
+                            ),
+                    )
+            } else {
+                // Pixel Analysis Canvas
+                let show_mode_badge = self.analysis_view_mode != AnalysisPixelViewMode::Normal
+                    || self.analysis_channel != AnalysisPixelChannel::Rgb
+                    || self.analysis_compare;
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(rgb(0x101013))
+                    .child(
+                        div()
+                            .id("analysis-canvas-viewport")
+                            .flex_1()
+                            .w_full()
+                            .relative()
+                            .overflow_hidden()
+                            .p_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .cursor_crosshair()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                    let b = app.analysis_viewport_bounds.get();
+                                    let bw: f32 = b.size.width.into();
+                                    let bh: f32 = b.size.height.into();
+                                    if bw > 10.0 && bh > 10.0 {
+                                        let ox: f32 = b.origin.x.into();
+                                        let oy: f32 = b.origin.y.into();
+                                        let mx: f32 = ev.position.x.into();
+                                        let my: f32 = ev.position.y.into();
+                                        let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                                        let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                                        app.analysis_region_drag_start = Some((nx, ny));
+                                        app.analysis_region = Some([nx, ny, nx, ny]);
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        vp_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .when(self.analysis_compare, |vp| {
+                                vp.child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when_some(orig_img.clone(), |d, im| {
+                                            d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top_2()
+                                                .left_2()
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x161618d8))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child("Original"),
+                                        ),
+                                )
+                                .child(div().w(px(1.0)).h_full().bg(rgb(0x2e2e36)))
+                            })
+                            .child(
                                 div()
                                     .flex_1()
                                     .h_full()
@@ -37771,111 +40177,100 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .when_some(orig_img.clone(), |d, im| {
+                                    .when_some(analyzed_img, |d, im| {
                                         d.child(img(im).size_full().object_fit(ObjectFit::Contain))
                                     })
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top_2()
-                                            .left_2()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_sm()
-                                            .bg(rgba(0x161618d8))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Original"),
-                                    ),
+                                    .when(show_mode_badge, |c| {
+                                        c.child(
+                                            div()
+                                                .id("an-mode-badge")
+                                                .absolute()
+                                                .top_2()
+                                                .left_2()
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x161618d8))
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    self.analysis_view_mode.label(),
+                                                    self.analysis_channel.label()
+                                                )),
+                                        )
+                                    }),
                             )
-                            .child(div().w(px(1.0)).h_full().bg(rgb(0x2e2e36)))
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .h_full()
-                                .relative()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when_some(analyzed_img, |d, im| {
-                                    d.child(img(im).size_full().object_fit(ObjectFit::Contain))
-                                })
-                                .child(
+                            .when_some(self.analysis_region, |vp, reg| {
+                                let x0 = reg[0].min(reg[2]).clamp(0.0, 1.0);
+                                let y0 = reg[1].min(reg[3]).clamp(0.0, 1.0);
+                                let w = (reg[2] - reg[0]).abs().clamp(0.005, 1.0 - x0);
+                                let h = (reg[3] - reg[1]).abs().clamp(0.005, 1.0 - y0);
+                                vp.child(
                                     div()
                                         .absolute()
-                                        .top_2()
-                                        .left_2()
-                                        .px_2()
-                                        .py(px(2.0))
-                                        .rounded_sm()
-                                        .bg(rgba(0x161618d8))
-                                        .text_xs()
-                                        .text_color(rgb(0x93c5fd))
-                                        .child(format!(
-                                            "{} · {}",
-                                            self.analysis_view_mode.label(),
-                                            self.analysis_channel.label()
-                                        )),
-                                ),
-                        )
-                        // Dragged Scope Selection Region overlay (vector crisp at any zoom)
-                        .when_some(self.analysis_region, |vp, reg| {
-                            let x0 = reg[0].min(reg[2]).clamp(0.0, 1.0);
-                            let y0 = reg[1].min(reg[3]).clamp(0.0, 1.0);
-                            let w = (reg[2] - reg[0]).abs().clamp(0.005, 1.0 - x0);
-                            let h = (reg[3] - reg[1]).abs().clamp(0.005, 1.0 - y0);
-                            vp.child(
+                                        .left(relative(x0))
+                                        .top(relative(y0))
+                                        .w(relative(w))
+                                        .h(relative(h))
+                                        .bg(rgba(0x22d3ee22))
+                                        .border_2()
+                                        .border_color(rgb(0x22d3ee)),
+                                )
+                            }),
+                    )
+                    // Minimal Bottom Readout Bar (help text hidden in tooltip)
+                    .child(
+                        div()
+                            .h(px(28.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .px_3()
+                            .bg(rgb(0x18181c))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(if let Some((px_x, px_y, r, g, b, y)) = self.analysis_hover_sample {
+                                format!(
+                                    "{}  ·  ({px_x}, {px_y}) RGB({r},{g},{b}) Y:{y}",
+                                    entry.file_name
+                                )
+                            } else {
+                                entry.file_name.clone()
+                            })
+                            .child(
                                 div()
-                                    .absolute()
-                                    .left(relative(x0))
-                                    .top(relative(y0))
-                                    .w(relative(w))
-                                    .h(relative(h))
-                                    .bg(rgba(0x22d3ee22))
-                                    .border_2()
-                                    .border_color(rgb(0x22d3ee)),
-                            )
-                        }),
-                )
-                // Bottom readout bar
-                .child(
-                    div()
-                        .h(px(28.0))
-                        .w_full()
-                        .flex_shrink_0()
-                        .px_3()
-                        .bg(rgb(0x18181c))
-                        .border_t_1()
-                        .border_color(rgb(0x2a2a32))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(if let Some((px_x, px_y, r, g, b, y)) = self.analysis_hover_sample {
-                            format!(
-                                "{}  ·  ({px_x}, {px_y}) RGB({r},{g},{b}) Y:{y}",
-                                entry.file_name
-                            )
-                        } else {
-                            format!(
-                                "{}  ·  Drag anywhere on image to scope a region",
-                                entry.file_name
-                            )
-                        })
-                        .child(if let Some(reg) = self.analysis_region {
-                            let rw = ((reg[2] - reg[0]).abs() * 100.0).round();
-                            let rh = ((reg[3] - reg[1]).abs() * 100.0).round();
-                            format!("Scope Region: {rw:.0}% × {rh:.0}%")
-                        } else {
-                            "Scope Source: Full Image".to_string()
-                        }),
-                );
+                                    .id("an-scope-src-badge")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .tooltip(make_tooltip(if self.analysis_region.is_some() {
+                                        "Scope source: dragged sub-region (Esc to clear)"
+                                    } else {
+                                        "Scope source: full image — drag anywhere on image to scope a sub-region"
+                                    }))
+                                    .child(icons::icon(icons::BOX_DASHED, 11.0, TEXT_MUTED))
+                                    .child(if let Some(reg) = self.analysis_region {
+                                        let rw = ((reg[2] - reg[0]).abs() * 100.0).round();
+                                        let rh = ((reg[3] - reg[1]).abs() * 100.0).round();
+                                        format!("{rw:.0}×{rh:.0}%")
+                                    } else {
+                                        "Full".to_string()
+                                    }),
+                            ),
+                    )
+            };
 
-            // Right Analysis Inspector (320px): Evidence | Scopes | Metadata | Notes
+            // Right Analysis Inspector (308px): Icon-tabbed Evidence | Scopes | Metadata | Notes
+            let has_warnings = findings
+                .iter()
+                .any(|f| f.severity == EvidenceSeverity::Warning);
             let inspector = div()
-                .w(px(320.0))
+                .w(px(308.0))
                 .h_full()
                 .flex_shrink_0()
                 .bg(rgb(BG_SIDEBAR))
@@ -37884,7 +40279,7 @@ impl PhotoApp {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                // 4-tab bar
+                // 4-icon tab bar with tooltips
                 .child(
                     div()
                         .p_2()
@@ -37895,12 +40290,30 @@ impl PhotoApp {
                         .gap_1()
                         .children(AnalysisInspectorTab::ALL.into_iter().map(|tab| {
                             let active = self.analysis_inspector_tab == tab;
+                            let (ic, tip) = match tab {
+                                AnalysisInspectorTab::Evidence => (
+                                    icons::SHIELD_CHECK,
+                                    "Forensic Evidence & Geolocation Verification".to_string(),
+                                ),
+                                AnalysisInspectorTab::Scopes => {
+                                    (icons::WAVEFORM, "Video Scopes".to_string())
+                                }
+                                AnalysisInspectorTab::Metadata => (
+                                    icons::STRUCTURED_DOC,
+                                    "Structured Geolocation & Provenance Metadata".to_string(),
+                                ),
+                                AnalysisInspectorTab::Notes => (
+                                    icons::PEN_LINE,
+                                    format!("Investigation Notes ({})", notes_list.len()),
+                                ),
+                            };
                             div()
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "an-tab-{tab:?}"
                                 ))))
+                                .relative()
                                 .flex_1()
-                                .py(px(4.0))
+                                .h(px(26.0))
                                 .rounded_sm()
                                 .bg(if active {
                                     rgb(0x283a56)
@@ -37914,14 +40327,11 @@ impl PhotoApp {
                                     rgb(0x2e2e36)
                                 })
                                 .flex()
+                                .items_center()
                                 .justify_center()
-                                .text_xs()
-                                .text_color(if active {
-                                    rgb(0xffffff)
-                                } else {
-                                    rgb(TEXT_SECONDARY)
-                                })
+                                .gap(px(4.0))
                                 .cursor_pointer()
+                                .tooltip(make_tooltip(tip))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.analysis_inspector_tab = tab;
                                     if tab == AnalysisInspectorTab::Scopes {
@@ -37929,7 +40339,33 @@ impl PhotoApp {
                                     }
                                     cx.notify();
                                 }))
-                                .child(tab.label())
+                                .child(icons::icon(
+                                    ic,
+                                    13.0,
+                                    if active { 0xffffff } else { TEXT_SECONDARY },
+                                ))
+                                .when(
+                                    tab == AnalysisInspectorTab::Evidence && has_warnings,
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .size(px(5.0))
+                                                .rounded_full()
+                                                .bg(rgb(ACCENT_ORANGE)),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    tab == AnalysisInspectorTab::Notes && !notes_list.is_empty(),
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(format!("{}", notes_list.len())),
+                                        )
+                                    },
+                                )
                         })),
                 )
                 // Active tab content
@@ -37943,42 +40379,149 @@ impl PhotoApp {
                         .flex_col()
                         .gap_2()
                         .child(match self.analysis_inspector_tab {
-                            AnalysisInspectorTab::Evidence => div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .children(findings.into_iter().map(|f| {
-                                    let (bg, border, title_col) = match f.severity {
-                                        EvidenceSeverity::Ok => (0x16291d, ACCENT_GREEN, 0x86efac),
-                                        EvidenceSeverity::Warning => {
-                                            (0x312314, ACCENT_ORANGE, 0xfdba74)
-                                        }
-                                        EvidenceSeverity::Info => (0x212127, BORDER_SUBTLE, TEXT_PRIMARY),
-                                    };
-                                    div()
-                                        .p_2p5()
-                                        .rounded_md()
-                                        .bg(rgb(bg))
-                                        .border_1()
-                                        .border_color(rgb(border))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(title_col))
-                                                .child(f.title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(f.detail),
-                                        )
-                                }))
-                                .into_any_element(),
+                            AnalysisInspectorTab::Evidence => {
+                                let geo_for_actions = active_geo.clone();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .children(findings.into_iter().enumerate().map(|(fi, f)| {
+                                        let (bg, border, title_col) = match f.severity {
+                                            EvidenceSeverity::Ok => (0x16291d, ACCENT_GREEN, 0x86efac),
+                                            EvidenceSeverity::Warning => {
+                                                (0x312314, ACCENT_ORANGE, 0xfdba74)
+                                            }
+                                            EvidenceSeverity::Info => (0x212127, BORDER_SUBTLE, TEXT_PRIMARY),
+                                        };
+                                        let is_gps = f.title == "GPS";
+                                        let is_geo = f.title == "Geolocation";
+                                        let tip = f.tooltip.unwrap_or_else(|| f.detail.clone());
+                                        let geo_c1 = geo_for_actions.clone();
+                                        let geo_c2 = geo_for_actions.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!("an-ev-{fi}"))))
+                                            .p_2()
+                                            .rounded_md()
+                                            .bg(rgb(bg))
+                                            .border_1()
+                                            .border_color(rgb(border))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .tooltip(make_tooltip(tip))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(title_col))
+                                                            .child(f.title),
+                                                    )
+                                                    // Inline icon actions on GPS / Geolocation cards
+                                                    .when(is_gps, |r| {
+                                                        r.when_some(active_coord, |row, (lat, lon)| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(px(3.0))
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-copy-gps")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Copy GPS coordinates"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                cx.write_to_clipboard(ClipboardItem::new_string(format!("{lat:.6}, {lon:.6}")));
+                                                                                app.status_message = format!("Copied GPS {lat:.5}, {lon:.5}");
+                                                                                cx.notify();
+                                                                            }))
+                                                                            .child(icons::icon(icons::COPY, 10.5, TEXT_SECONDARY)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-focus-map")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Focus on OSINT Map"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.analysis_mode = AnalysisWorkspaceMode::OsintEvidence;
+                                                                                app.analysis_map_center = (lat, lon);
+                                                                                app.request_reverse_geocode(lat, lon, None, None, false, cx);
+                                                                                cx.notify();
+                                                                            }))
+                                                                            .child(icons::icon(icons::CROSSHAIR, 10.5, 0x93c5fd)),
+                                                                    ),
+                                                            )
+                                                        })
+                                                    })
+                                                    .when(is_geo, |r| {
+                                                        r.when_some(geo_c1, |row, g1| {
+                                                            let g2 = geo_c2.unwrap_or_else(|| g1.clone());
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(px(3.0))
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-apply-loc-created")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Created"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.apply_geocode_to_primary_photo(&g1, false, cx);
+                                                                            }))
+                                                                            .child(icons::icon(icons::CHECK, 10.5, 0x86efac)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-apply-loc-shown")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Shown"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.apply_geocode_to_primary_photo(&g2, true, cx);
+                                                                            }))
+                                                                            .child(icons::icon(icons::MAP_PIN, 10.5, 0x93c5fd)),
+                                                                    ),
+                                                            )
+                                                        })
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(f.detail),
+                                            )
+                                    }))
+                                    .into_any_element()
+                            }
                             AnalysisInspectorTab::Scopes => div()
                                 .flex()
                                 .flex_col()
@@ -37990,21 +40533,21 @@ impl PhotoApp {
                                         .gap_1()
                                         .children(
                                             [
-                                                (ScopeMode::Waveform, "Wave"),
-                                                (ScopeMode::Parade, "Parade"),
-                                                (ScopeMode::Vectorscope, "Vec"),
-                                                (ScopeMode::Chromaticity, "CIE"),
-                                                (ScopeMode::Histogram, "Hist"),
+                                                (ScopeMode::Waveform, "W", "Luma Waveform"),
+                                                (ScopeMode::Parade, "P", "RGB Parade"),
+                                                (ScopeMode::Vectorscope, "V", "Vectorscope"),
+                                                (ScopeMode::Chromaticity, "CIE", "CIE 1931 Chromaticity"),
+                                                (ScopeMode::Histogram, "H", "RGB Histogram"),
                                             ]
                                             .into_iter()
-                                            .map(|(sm, lbl)| {
+                                            .map(|(sm, lbl, tip)| {
                                                 let active = self.analysis_scope_mode == sm;
                                                 div()
                                                     .id(ElementId::Name(SharedString::from(format!(
                                                         "an-sc-{sm:?}"
                                                     ))))
                                                     .flex_1()
-                                                    .py(px(3.0))
+                                                    .py(px(3.5))
                                                     .rounded_sm()
                                                     .bg(if active {
                                                         rgb(BG_CARD_HOVER)
@@ -38020,6 +40563,7 @@ impl PhotoApp {
                                                         rgb(TEXT_MUTED)
                                                     })
                                                     .cursor_pointer()
+                                                    .tooltip(make_tooltip(tip))
                                                     .on_click(cx.listener(move |app, _, window, cx| {
                                                         app.analysis_scope_mode = sm;
                                                         app.refresh_analysis_render(window);
@@ -38031,6 +40575,7 @@ impl PhotoApp {
                                 )
                                 .child(
                                     div()
+                                        .id("an-scope-box")
                                         .w_full()
                                         .h(px(210.0))
                                         .rounded_md()
@@ -38041,6 +40586,11 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .tooltip(make_tooltip(if self.analysis_region.is_some() {
+                                            "Analyzing dragged region selection (Esc to clear)"
+                                        } else {
+                                            "Analyzing full image — drag on canvas to scope a sub-region"
+                                        }))
                                         .child(match &self.analysis_scope_image {
                                             Some(sc) => img(sc.clone())
                                                 .size_full()
@@ -38049,72 +40599,150 @@ impl PhotoApp {
                                             None => div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("No Scope")
+                                                .child("—")
                                                 .into_any_element(),
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(if self.analysis_region.is_some() {
-                                            "Analyzing dragged region selection."
-                                        } else {
-                                            "Analyzing full image. Drag on canvas to inspect a sub-region."
-                                        }),
-                                )
                                 .into_any_element(),
-                            AnalysisInspectorTab::Metadata => div()
-                                .flex()
-                                .flex_col()
-                                .gap_1p5()
-                                .child(
+                            AnalysisInspectorTab::Metadata => {
+                                let kv_row = |k: &'static str, v: String| {
                                     div()
-                                        .id("an-open-raw-json")
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(0x93c5fd))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.show_raw_metadata_modal = true;
-                                            cx.notify();
-                                        }))
-                                        .child("Inspect Full Raw Metadata JSON…"),
-                                )
-                                .child(
-                                    div()
-                                        .p_2()
-                                        .rounded_sm()
-                                        .bg(rgb(0x212127))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child(format!(
-                                            "Headline: {}\nCreator: {}\nCamera: {}\nLens: {}\nCaptured: {}",
-                                            if meta.headline.is_empty() {
-                                                "—"
-                                            } else {
-                                                &meta.headline
-                                            },
-                                            {
-                                                let c = meta.creators_semicolon();
-                                                if c.is_empty() {
-                                                    "—".to_string()
-                                                } else {
-                                                    c
-                                                }
-                                            },
-                                            tech.camera.as_deref().unwrap_or("—"),
-                                            tech.lens.as_deref().unwrap_or("—"),
-                                            tech.captured.as_deref().unwrap_or("—"),
-                                        )),
-                                )
-                                .into_any_element(),
+                                        .flex()
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .py(px(2.0))
+                                        .border_b_1()
+                                        .border_color(rgb(0x282830))
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(k),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(v),
+                                        )
+                                };
+                                let fmt_loc = |l: &crate::metadata::LocationInfo| -> String {
+                                    let parts: Vec<&str> = [
+                                        l.sublocation.trim(),
+                                        l.city.trim(),
+                                        l.state.trim(),
+                                        l.country.trim(),
+                                        l.country_code.trim(),
+                                    ]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                    if parts.is_empty() {
+                                        "—".to_string()
+                                    } else {
+                                        parts.join(", ")
+                                    }
+                                };
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child("GEOLOCATION & PROVENANCE"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("an-open-raw-json")
+                                                    .size(px(22.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip("Inspect Full Raw EXIF/XMP/IPTC JSON"))
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.show_raw_metadata_modal = true;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(icons::icon(icons::VARIABLES, 12.0, 0x93c5fd)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .p_2()
+                                            .rounded_md()
+                                            .bg(rgb(0x212127))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(kv_row(
+                                                "GPS",
+                                                active_gps
+                                                    .map(|(lat, lon, alt)| {
+                                                        let a = alt.map(|v| format!(" · {v:.0}m")).unwrap_or_default();
+                                                        format!("{lat:.5}, {lon:.5}{a}")
+                                                    })
+                                                    .unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Geocode",
+                                                active_geo
+                                                    .as_ref()
+                                                    .map(|g| g.short_label())
+                                                    .unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row("Created", fmt_loc(&meta.location_created)))
+                                            .child(kv_row("Shown", fmt_loc(&meta.location_shown)))
+                                            .child(kv_row(
+                                                "Source",
+                                                meta.digital_source_type.label().to_string(),
+                                            ))
+                                            .child(kv_row(
+                                                "Camera",
+                                                tech.camera.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Lens",
+                                                tech.lens.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Serial",
+                                                tech.serial_number.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Software",
+                                                tech.software.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Captured",
+                                                tech.captured.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Creator",
+                                                {
+                                                    let c = meta.creators_semicolon();
+                                                    if c.is_empty() { "—".to_string() } else { c }
+                                                },
+                                            )),
+                                    )
+                                    .into_any_element()
+                            }
                             AnalysisInspectorTab::Notes => {
                                 let pk_rm = path_key.clone();
                                 div()
@@ -38124,18 +40752,10 @@ impl PhotoApp {
                                     .child(self.render_text_box(
                                         InputFieldId::AnalysisNewNote,
                                         &self.analysis_note_buf,
-                                        "Add investigation observation (Enter)",
+                                        "Add note…",
                                         false,
                                         cx,
                                     ))
-                                    .when(notes_list.is_empty(), |col| {
-                                        col.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child("No observations recorded for this photo yet."),
-                                        )
-                                    })
                                     .children(notes_list.into_iter().enumerate().map(|(ni, note)| {
                                         let key_del = pk_rm.clone();
                                         div()
@@ -38162,10 +40782,8 @@ impl PhotoApp {
                                                         "an-rm-note-{ni}"
                                                     ))))
                                                     .flex_shrink_0()
-                                                    .text_xs()
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
                                                     .cursor_pointer()
+                                                    .tooltip(make_tooltip("Delete note"))
                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                         if let Some(list) = app
                                                             .analysis_notes
@@ -38178,7 +40796,7 @@ impl PhotoApp {
                                                             cx.notify();
                                                         }
                                                     }))
-                                                    .child("×"),
+                                                    .child(icons::icon(icons::CLOSE_X, 10.5, TEXT_MUTED)),
                                             )
                                     }))
                                     .into_any_element()
@@ -38197,25 +40815,23 @@ impl PhotoApp {
                 .into_any_element()
         } else {
             div()
+                .id("an-empty-state")
                 .flex_1()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(icons::icon(icons::SEARCH, 26.0, TEXT_MUTED))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child("No Photo Selected"),
-                )
+                .tooltip(make_tooltip(
+                    "Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation",
+                ))
+                .child(icons::icon(icons::SHIELD_CHECK, 24.0, TEXT_MUTED))
                 .child(
                     div()
                         .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("Open a folder with photos in Organize to inspect pixels, C2PA credentials, and forensic evidence."),
+                        .child("No Photo Selected"),
                 )
                 .into_any_element()
         };
@@ -38826,6 +41442,60 @@ impl Render for PhotoApp {
                     } else {
                         app.compare_wipe_dragging = false;
                     }
+                } else if let Some(ref mut drag) = app.map_drag {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        let dx = (mx - drag.start_x) as f64;
+                        let dy = (my - drag.start_y) as f64;
+                        if dx.abs() > 3.5 || dy.abs() > 3.5 {
+                            drag.moved = true;
+                        }
+                        if drag.moved {
+                            let panel = drag.panel;
+                            let start_lat = drag.start_lat;
+                            let start_lon = drag.start_lon;
+                            let (_, z) = app.map_center_zoom(panel);
+                            let (wx, wy) = lat_lon_to_world_px(start_lat, start_lon, z);
+                            let (nlat, nlon) = world_px_to_lat_lon(wx - dx, wy - dy, z);
+                            app.set_map_center_zoom(panel, (nlat, nlon), z);
+                            cx.notify();
+                        }
+                    } else {
+                        app.map_drag = None;
+                    }
+                } else if app.mode == ViewMode::Analysis
+                    && app.analysis_mode == AnalysisWorkspaceMode::OsintEvidence
+                {
+                    let b = app.analysis_map_bounds.get();
+                    let bw: f32 = b.size.width.into();
+                    let bh: f32 = b.size.height.into();
+                    let ox: f32 = b.origin.x.into();
+                    let oy: f32 = b.origin.y.into();
+                    let mx: f32 = ev.position.x.into();
+                    let my: f32 = ev.position.y.into();
+                    if bw > 20.0
+                        && bh > 20.0
+                        && mx >= ox
+                        && mx <= ox + bw
+                        && my >= oy
+                        && my <= oy + bh
+                    {
+                        let ((clat, clon), z) = app.map_center_zoom(MapPanelId::Analysis);
+                        let coord = viewport_px_to_lat_lon(
+                            clat,
+                            clon,
+                            z,
+                            bw as f64,
+                            bh as f64,
+                            (mx - ox) as f64,
+                            (my - oy) as f64,
+                        );
+                        app.analysis_map_hover_coord = Some(coord);
+                        cx.notify();
+                    } else if app.analysis_map_hover_coord.take().is_some() {
+                        cx.notify();
+                    }
                 } else if let Some((sx, sy)) = app.analysis_region_drag_start {
                     if ev.dragging() {
                         let b = app.analysis_viewport_bounds.get();
@@ -38931,6 +41601,36 @@ impl Render for PhotoApp {
                         }
                         app.persist_current_edits_to_xmp();
                         app.reprocess_preview(window, cx);
+                    }
+                    if let Some(drag) = app.map_drag.take() {
+                        if !drag.moved {
+                            let b = app.map_bounds_cell(drag.panel).get();
+                            let bw: f32 = b.size.width.into();
+                            let bh: f32 = b.size.height.into();
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = _ev.position.x.into();
+                            let my: f32 = _ev.position.y.into();
+                            if bw > 20.0
+                                && bh > 20.0
+                                && mx >= ox
+                                && mx <= ox + bw
+                                && my >= oy
+                                && my <= oy + bh
+                            {
+                                let ((clat, clon), z) = app.map_center_zoom(drag.panel);
+                                let (lat, lon) = viewport_px_to_lat_lon(
+                                    clat,
+                                    clon,
+                                    z,
+                                    bw as f64,
+                                    bh as f64,
+                                    (mx - ox) as f64,
+                                    (my - oy) as f64,
+                                );
+                                app.handle_map_click_coord(drag.panel, lat, lon, cx);
+                            }
+                        }
                     }
                     if app.analysis_region_drag_start.take().is_some() {
                         if let Some(reg) = app.analysis_region

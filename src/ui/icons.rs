@@ -41,9 +41,11 @@ pub const SLIDERS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="2
 pub const EXPORT_PHOTO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h11a2.5 2.5 0 0 0 2.5-2.5V12"/><circle cx="8" cy="10" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.5 16.5l4.2-4.2a1.2 1.2 0 0 1 1.7 0L13 16l2-2a1.2 1.2 0 0 1 1.6 0l2.2 2.2"/><line x1="18.5" y1="4.5" x2="18.5" y2="9.5"/><line x1="16" y1="7" x2="21" y2="7"/></svg>"##;
 
 // Photo frame (photo) for Loupe / Single Photo view
+#[allow(dead_code)]
 pub const PHOTO_FRAME: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.2" cy="9.8" r="1.4" fill="#ffffff" stroke="none"/><path d="M3.8 16.8l4.5-4.5a1.2 1.2 0 0 1 1.7 0l3.5 3.5 2.2-2.2a1.2 1.2 0 0 1 1.7 0l3 3"/></svg>"##;
 
 // Browser Grid view (2x2 rounded outline squares matching stroke weight of toolbar icons)
+#[allow(dead_code)]
 pub const VIEW_GRID: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>"##;
 
 // Side-by-Side Compare view (two distinct frames side by side)
@@ -172,5 +174,27 @@ pub const MERGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24"
 
 // Bookmark / Known Person star-badge
 pub const BOOKMARK_STAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5A2 2 0 0 1 8 2.5h8a2 2 0 0 1 2 2V21l-6-3.8L6 21V4.5z"/></svg>"##;
+
+// Split Right (rectangle.split.2x1)
+pub const SPLIT_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.2"/><line x1="12" y1="4.5" x2="12" y2="19.5"/></svg>"##;
+
+// Split Down (rectangle.split.1x2)
+pub const SPLIT_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>"##;
+
+// Merge Splits into Tabs (square.on.square)
+pub const MERGE_TABS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="13" height="13" rx="2"/><path d="M16.5 7V5.5A1.5 1.5 0 0 0 15 4H5.5A1.5 1.5 0 0 0 4 5.5V15a1.5 1.5 0 0 0 1.5 1.5H7"/></svg>"##;
+
+// Drag reorder handle (line.3.horizontal)
+pub const DRAG_HANDLE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"><line x1="4.5" y1="7" x2="19.5" y2="7"/><line x1="4.5" y1="12" x2="19.5" y2="12"/><line x1="4.5" y1="17" x2="19.5" y2="17"/></svg>"##;
+
+// Paperplane / Deliver
+pub const PAPERPLANE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-3.5-7.5L3.5 10 21 3z"/></svg>"##;
+
+// Calendar / Planning
+pub const CALENDAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.2"/><line x1="3.5" y1="10" x2="20.5" y2="10"/><line x1="8" y1="3" x2="8" y2="6.5"/><line x1="16" y1="3" x2="16" y2="6.5"/></svg>"##;
+
+// Chevron Left
+pub const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 6 9 12 15 18"/></svg>"##;
+
 
 

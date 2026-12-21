@@ -1323,6 +1323,9 @@ pub struct WorkspaceSettings {
     pub show_inspector_contact: bool,
     pub show_inspector_loc_created: bool,
     pub show_inspector_loc_shown: bool,
+    // Develop sidebar collapsible & reorderable multi-scope state (3.0.0-beta.10)
+    pub develop_expanded_scopes: String,
+    pub develop_scope_order: String,
 }
 
 impl Default for WorkspaceSettings {
@@ -1362,6 +1365,8 @@ impl Default for WorkspaceSettings {
             show_inspector_contact: true,
             show_inspector_loc_created: true,
             show_inspector_loc_shown: true,
+            develop_expanded_scopes: "waveform,vectorscope".to_string(),
+            develop_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
         }
     }
 }

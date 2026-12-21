@@ -8,10 +8,13 @@ use std::path::Path;
 /// Active UI view mode used to disambiguate context-sensitive keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutContext {
+    Planning,
     Browser,
     Loupe,
     Compare,
     Caption,
+    Deliver,
+    Analysis,
     Faces,
     Edit,
 }
@@ -1150,7 +1153,10 @@ pub fn resolve_shortcut(
                         ShortcutAction::ToggleInfoHud
                     }
                     ShortcutContext::Browser
+                    | ShortcutContext::Planning
                     | ShortcutContext::Caption
+                    | ShortcutContext::Deliver
+                    | ShortcutContext::Analysis
                     | ShortcutContext::Faces
                     | ShortcutContext::Edit => {
                         ShortcutAction::ToggleInspector

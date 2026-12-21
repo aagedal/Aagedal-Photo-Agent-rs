@@ -1,3 +1,4 @@
+mod analysis;
 mod app;
 mod decoder;
 mod edits;
@@ -10,6 +11,7 @@ mod lightroom;
 mod macos_edr;
 mod metadata;
 mod metadata_tools;
+mod planning;
 mod rename;
 mod settings_window;
 mod shortcuts;
@@ -60,10 +62,13 @@ pub mod menu_actions {
             ResetEdits,
             ToggleBeforeAfter,
             ToggleClippingOverlay,
+            ViewPlanning,
             ViewBrowser,
             ViewLoupe,
             ViewCaption,
             ViewCompare,
+            ViewDeliver,
+            ViewAnalysis,
             ViewFaces,
             ViewEdit,
             ToggleSidebar,
@@ -161,12 +166,16 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Reset Edits", ResetEdits),
         ]),
         Menu::new("View").items([
-            MenuItem::action("Browser Grid", ViewBrowser),
+            MenuItem::action("Planning Workspace", ViewPlanning),
+            MenuItem::action("Organize (Browser Grid)", ViewBrowser),
+            MenuItem::action("Develop (Edit)", ViewEdit),
+            MenuItem::action("Review (Caption Workspace)", ViewCaption),
+            MenuItem::action("Deliver Workspace", ViewDeliver),
+            MenuItem::action("Analysis Workspace", ViewAnalysis),
+            MenuItem::separator(),
             MenuItem::action("Loupe Preview", ViewLoupe),
-            MenuItem::action("Caption Workspace", ViewCaption),
             MenuItem::action("Side-by-Side Compare", ViewCompare),
             MenuItem::action("Face Groups View", ViewFaces),
-            MenuItem::action("Edit / Develop", ViewEdit),
             MenuItem::separator(),
             MenuItem::action("Toggle Left Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Right Inspector", ToggleInspector),

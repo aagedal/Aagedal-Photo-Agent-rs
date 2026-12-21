@@ -126,18 +126,29 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
                 if let Some(parsed) = cr3::read_cr3_metadata(path) {
                     bundle = parsed;
                 }
-                if let Some(fallback) = read_raw_technical_rawler(path) {
+                if needs_raw_technical_fallback(&bundle.technical)
+                    && let Some(fallback) = read_raw_technical_rawler(path)
+                {
                     bundle.technical.merge_missing_from(&fallback);
                 }
             } else {
                 // Parse RAW container directly (TIFF/SubIFDs/RAF/RW2/ORF/MRW/IIQ) for full EXIF,
                 // GPS, MakerNotes, SubIFD full dimensions, and embedded XMP/IPTC/ICC/C2PA.
-                if let Some(direct) = read_raw_direct(path) {
+                let raw_bytes = read_raw_file_bytes(path);
+                if let Some(ref bytes) = raw_bytes
+                    && let Some(direct) = parse_raw_direct_bytes(bytes)
+                {
                     bundle = direct;
                 }
-                // Supplement any missing fields (e.g., rawler's lens DB name or sensor defaults)
-                if let Some(fallback) = read_raw_technical_rawler(path) {
-                    bundle.technical.merge_missing_from(&fallback);
+                // Supplement any missing fields (e.g., rawler's lens DB name) reusing the already-read buffer
+                if needs_raw_technical_fallback(&bundle.technical) {
+                    let fallback = raw_bytes
+                        .as_deref()
+                        .and_then(read_raw_technical_rawler_bytes)
+                        .or_else(|| read_raw_technical_rawler(path));
+                    if let Some(fallback) = fallback {
+                        bundle.technical.merge_missing_from(&fallback);
+                    }
                 }
                 if bundle.technical.color_space.is_none() {
                     bundle.technical.color_space = Some("Linear RAW".to_string());
@@ -583,26 +594,51 @@ pub fn verify_written_metadata(expected: &PhotoMetadata, actual: &PhotoMetadata)
     Ok(())
 }
 
-/// Directly parse TIFF-based or custom-header RAW containers (ARW, NEF, NRW, CR2, DNG, RAF, ORF,
-/// RW2, PEF, SRW, IIQ, MRW, 3FR, FFF) without requiring camera-model tables in `rawler`.
-fn read_raw_direct(path: &Path) -> Option<MetadataBundle> {
+/// True when direct/CR3 parsing left core technical EXIF fields unpopulated and `rawler` may help.
+fn needs_raw_technical_fallback(t: &TechnicalMeta) -> bool {
+    t.camera.is_none()
+        || t.lens.is_none()
+        || t.iso.is_none()
+        || t.shutter.is_none()
+        || t.aperture.is_none()
+        || t.focal_length.is_none()
+        || t.captured.is_none()
+        || t.width == 0
+        || t.height == 0
+}
+
+fn read_raw_file_bytes(path: &Path) -> Option<Vec<u8>> {
     // Most RAW headers/IFDs live within the first few MB, but some cameras (DNG/NEF/ARW) place
     // SubIFDs or XMP near the end; read the file safely up to a generous cap.
     let len = std::fs::metadata(path).ok()?.len();
     if len == 0 || len > 256 * 1024 * 1024 {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let tiff_slice = exif::extract_tiff_from_raw_bytes(&bytes)?;
+    std::fs::read(path).ok()
+}
+
+/// Directly parse TIFF-based or custom-header RAW containers (ARW, NEF, NRW, CR2, DNG, RAF, ORF,
+/// RW2, PEF, SRW, IIQ, MRW, 3FR, FFF) without requiring camera-model tables in `rawler`.
+fn parse_raw_direct_bytes(bytes: &[u8]) -> Option<MetadataBundle> {
+    let tiff_slice = exif::extract_tiff_from_raw_bytes(bytes)?;
     let parsed = exif::parse_tiff_full(tiff_slice)?;
     Some(tiff::bundle_from_parsed_tiff(parsed))
 }
 
+fn read_raw_technical_rawler_bytes(bytes: &[u8]) -> Option<TechnicalMeta> {
+    let rawsource = RawSource::new_from_slice(bytes);
+    read_raw_technical_from_source(&rawsource)
+}
+
 fn read_raw_technical_rawler(path: &Path) -> Option<TechnicalMeta> {
     let rawsource = RawSource::new(path).ok()?;
-    let decoder = rawler::get_decoder(&rawsource).ok()?;
+    read_raw_technical_from_source(&rawsource)
+}
+
+fn read_raw_technical_from_source(rawsource: &RawSource) -> Option<TechnicalMeta> {
+    let decoder = rawler::get_decoder(rawsource).ok()?;
     let params = RawDecodeParams::default();
-    let md = decoder.raw_metadata(&rawsource, &params).ok()?;
+    let md = decoder.raw_metadata(rawsource, &params).ok()?;
 
     let make = (!md.make.trim().is_empty()).then(|| md.make.trim().to_string());
     let model = (!md.model.trim().is_empty()).then(|| md.model.trim().to_string());

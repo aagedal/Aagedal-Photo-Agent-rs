@@ -1,0 +1,2097 @@
+use super::*;
+
+impl PhotoApp {
+    // Context-Aware Workspace Left Sidebar (3.0.0-beta.10):
+    //   Planning -> Mini month calendar + Window missions + Quick mission presets
+    //   Develop  -> Collapsible & reorderable multi-scope live sidebar + EXIF
+    //   Default  -> Favorites + Locations + Trash + Activity + Single Scope + EXIF
+    // -------------------------------------------------------------------------
+
+    pub(super) fn render_workspace_sidebar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.mode {
+            ViewMode::Planning => self.render_planning_sidebar(cx).into_any_element(),
+            ViewMode::Edit => self.render_develop_scopes_sidebar(cx).into_any_element(),
+            _ => self.render_left_sidebar(cx).into_any_element(),
+        }
+    }
+
+    pub(super) fn render_develop_scopes_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let primary_path = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.path.clone());
+        let tech = primary_path
+            .as_ref()
+            .and_then(|p| self.technical_map.get(p))
+            .cloned()
+            .unwrap_or_default();
+        let res_str = tech.oriented_resolution(None);
+        let size_str = if tech.file_size_bytes > 0 {
+            if tech.file_size_bytes >= 1024 * 1024 {
+                Some(format!(
+                    "{:.1} MB",
+                    tech.file_size_bytes as f64 / (1024.0 * 1024.0)
+                ))
+            } else {
+                Some(format!("{} KB", tech.file_size_bytes / 1024))
+            }
+        } else {
+            None
+        };
+        let is_hdr_scale = self.scope_scale != ScopeScale::Sdr;
+        let ordered_scopes = self.develop_scope_order.clone();
+        let scope_count = ordered_scopes.len();
+
+        let tech_row = |id_suffix: &'static str,
+                        label: &'static str,
+                        val: Option<String>,
+                        cx: &mut Context<Self>| {
+            val.map(|v| {
+                let v_copy = v.clone();
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "dev-tech-{id_suffix}"
+                    ))))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .px(px(2.0))
+                    .py(px(0.5))
+                    .rounded_sm()
+                    .text_size(px(10.0))
+                    .line_height(px(13.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x26262c)))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
+                        app.status_message = format!("Copied {label}: {v_copy}");
+                        cx.notify();
+                    }))
+                    .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(v),
+                    )
+            })
+        };
+
+        div()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1b1b1e))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            // Top: Collapsible & Reorderable Multi-Scope Stack
+            .child(
+                div()
+                    .id("develop-multi-scopes-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    // Dynamic range scale selector (SDR / +Stops / PQ Nits)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children(ScopeScale::ALL.into_iter().map(|sc_scale| {
+                                let active = self.scope_scale == sc_scale;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "dev-sc-scale-{sc_scale:?}"
+                                    ))))
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(9.5))
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        if sc_scale == ScopeScale::Sdr {
+                                            rgb(BG_CARD_HOVER)
+                                        } else {
+                                            rgb(0x1f3652)
+                                        }
+                                    } else {
+                                        rgb(BG_SIDEBAR)
+                                    })
+                                    .border_1()
+                                    .border_color(if active && sc_scale != ScopeScale::Sdr {
+                                        rgb(0x38bdf8)
+                                    } else {
+                                        rgb(0x2d2d35)
+                                    })
+                                    .text_color(if active {
+                                        if sc_scale == ScopeScale::Sdr {
+                                            rgb(TEXT_PRIMARY)
+                                        } else {
+                                            rgb(0x7dd3fc)
+                                        }
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.scope_scale = sc_scale;
+                                        if app.working.is_some() {
+                                            app.reprocess_preview(window, cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(sc_scale.label())
+                            })),
+                    )
+                    // Individual Collapsible + Reorderable Scope Cards
+                    .children(ordered_scopes.into_iter().enumerate().map(|(pos, mode)| {
+                        let expanded = self.develop_expanded_scopes.contains(&mode);
+                        let card_h = match mode {
+                            ScopeMode::Vectorscope => 196.0,
+                            ScopeMode::Chromaticity => 184.0,
+                            _ => 152.0,
+                        };
+                        let scope_img = self.develop_multi_scope_images.get(&mode).cloned();
+                        let show_scale_badge =
+                            expanded && matches!(mode, ScopeMode::Waveform | ScopeMode::Parade);
+
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "dev-scope-card-{mode:?}"
+                            ))))
+                            .flex_shrink_0()
+                            .rounded_md()
+                            .bg(rgb(0x212126))
+                            .border_1()
+                            .border_color(rgb(0x303038))
+                            .flex()
+                            .flex_col()
+                            // Card header: chevron + label + SDR/HDR badge + reorder controls
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(5.5))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "dev-scope-toggle-{mode:?}"
+                                            ))))
+                                            .flex_1()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.toggle_develop_scope(mode, window, cx);
+                                            }))
+                                            .child(icons::icon(
+                                                if expanded {
+                                                    icons::CHEVRON_DOWN
+                                                } else {
+                                                    icons::CHEVRON_RIGHT
+                                                },
+                                                9.5,
+                                                TEXT_SECONDARY,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(if expanded {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .child(mode.full_label()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .when(show_scale_badge, |r| {
+                                                r.child(
+                                                    div()
+                                                        .px_1()
+                                                        .py(px(0.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2a2a32))
+                                                        .text_size(px(9.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(if is_hdr_scale {
+                                                            rgb(ACCENT_ORANGE)
+                                                        } else {
+                                                            rgb(TEXT_SECONDARY)
+                                                        })
+                                                        .child(if is_hdr_scale { "HDR" } else { "SDR" }),
+                                                )
+                                            })
+                                            .when(pos > 0, |r| {
+                                                r.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("dev-scope-up-{mode:?}"),
+                                                        )))
+                                                        .px(px(2.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Move scope up"))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            app.move_develop_scope(mode, -1, cx);
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::CHEVRON_UP,
+                                                            9.0,
+                                                            TEXT_MUTED,
+                                                        )),
+                                                )
+                                            })
+                                            .when(pos + 1 < scope_count, |r| {
+                                                r.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("dev-scope-down-{mode:?}"),
+                                                        )))
+                                                        .px(px(2.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Move scope down"))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            app.move_develop_scope(mode, 1, cx);
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::CHEVRON_DOWN,
+                                                            9.0,
+                                                            TEXT_MUTED,
+                                                        )),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .when(expanded, |card| {
+                                card.child(
+                                    div()
+                                        .mx(px(5.0))
+                                        .mb(px(5.0))
+                                        .h(px(card_h))
+                                        .rounded_sm()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x0b0b0d))
+                                        .border_1()
+                                        .border_color(rgb(0x282830))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(match scope_img {
+                                            Some(sc) => img(sc)
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain)
+                                                .into_any_element(),
+                                            None => div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Rendering…")
+                                                .into_any_element(),
+                                        }),
+                                )
+                            })
+                    }))
+                    // Compact HDR peak telemetry footer
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(2.0))
+                            .text_size(px(9.5))
+                            .child(
+                                div()
+                                    .text_color(if self.hdr_stats.peak_stops > 0.05 {
+                                        rgb(0x7dd3fc)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .child(if self.hdr_stats.peak_stops > 0.05 {
+                                        format!(
+                                            "Peak +{:.1} EV ({:.0} nits)",
+                                            self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
+                                        )
+                                    } else {
+                                        format!("Peak {:.0} nits (SDR)", self.hdr_stats.peak_nits)
+                                    }),
+                            )
+                            .child(div().text_color(rgb(TEXT_MUTED)).child(
+                                if self.hdr_stats.hdr_pixel_pct >= 0.1 {
+                                    format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                } else {
+                                    "0–100%".to_string()
+                                },
+                            )),
+                    ),
+            )
+            // Bottom pinned Technical EXIF Inspector
+            .child(
+                div()
+                    .id("dev-sidebar-exif")
+                    .flex_shrink_0()
+                    .max_h(px(210.0))
+                    .overflow_y_scroll()
+                    .border_t_1()
+                    .border_color(rgb(0x2d2d33))
+                    .p_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.5))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .mb(px(2.0))
+                            .child(
+                                div()
+                                    .id("dev-exif-hdr")
+                                    .text_size(px(9.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .tooltip(make_tooltip("Click any EXIF value below to copy"))
+                                    .child("EXIF"),
+                            )
+                            .child(
+                                div()
+                                    .id("dev-btn-raw-json")
+                                    .size(px(19.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_raw_metadata_modal = true;
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
+                            ),
+                    )
+                    .children(tech_row("cam", "Camera", tech.camera, cx))
+                    .children(tech_row("lens", "Lens", tech.lens, cx))
+                    .children(tech_row("cap", "Captured", tech.captured, cx))
+                    .children(tech_row("fl", "Focal", tech.focal_length, cx))
+                    .children(tech_row("ap", "Aperture", tech.aperture, cx))
+                    .children(tech_row("sh", "Shutter", tech.shutter, cx))
+                    .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                    .children(tech_row("res", "Resolution", res_str, cx))
+                    .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                    .children(tech_row("sz", "File Size", size_str, cx)),
+            )
+    }
+
+    pub(super) fn render_planning_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let today = chrono::Local::now().date_naive();
+        let year = self.planning_displayed_year;
+        let month = self.planning_displayed_month;
+        let cells = monday_first_month_cells(year, month);
+        let window_start = self.planning_window_start;
+        let window_end = window_start + chrono::Duration::days(self.planning_visible_days as i64);
+        let selected_day = self
+            .planning_selected_mission_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .and_then(|m| m.parsed_date());
+        let window_missions: Vec<PlannedMission> = self
+            .mission_store
+            .missions_in_window(window_start, self.planning_visible_days)
+            .into_iter()
+            .cloned()
+            .collect();
+
+        let quick_preset_btn = |id: &'static str,
+                                title: &'static str,
+                                color: MissionColorPreset,
+                                kws: &'static [&'static str],
+                                cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(26.0))
+                .rounded_md()
+                .bg(rgb(0x212126))
+                .border_1()
+                .border_color(rgb(0x34343e))
+                .hover(|s| s.bg(rgb(0x2a2a32)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .tooltip(make_tooltip(format!("Quick-add {title} (12:00–15:00)")))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.create_mission_on_day(
+                        app.planning_window_start,
+                        12 * 60,
+                        15 * 60,
+                        title,
+                        color,
+                        kws,
+                        cx,
+                    );
+                }))
+                .child(div().size(px(7.0)).rounded_full().bg(rgb(color.rgb())))
+                .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_SECONDARY))
+        };
+
+        div()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1b1b1e))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_hidden()
+            // Mini Month Calendar (Monday-first)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .id("plan-cal-prev")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Previous month"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let (ny, nm) = shift_month(
+                                            app.planning_displayed_year,
+                                            app.planning_displayed_month,
+                                            -1,
+                                        );
+                                        app.planning_displayed_year = ny;
+                                        app.planning_displayed_month = nm;
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CHEVRON_LEFT, 10.0, TEXT_PRIMARY)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(month_title(year, month)),
+                            )
+                            .child(
+                                div()
+                                    .id("plan-cal-next")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Next month"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let (ny, nm) = shift_month(
+                                            app.planning_displayed_year,
+                                            app.planning_displayed_month,
+                                            1,
+                                        );
+                                        app.planning_displayed_year = ny;
+                                        app.planning_displayed_month = nm;
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_PRIMARY)),
+                            ),
+                    )
+                    // Weekday headers (M T W T F S S)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .children(["M", "T", "W", "T", "F", "S", "S"].into_iter().map(|wd| {
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(10.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(wd)
+                            })),
+                    )
+                    // Calendar rows (7 columns per week)
+                    .children(cells.chunks(7).enumerate().map(|(wi, week)| {
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!("plan-wk-{wi}"))))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .children(week.iter().enumerate().map(|(di, maybe_date)| {
+                                if let Some(d) = *maybe_date {
+                                    let is_today = d == today;
+                                    let is_sel = selected_day == Some(d);
+                                    let in_win = d >= window_start && d < window_end;
+                                    let day_m_count = self.mission_store.missions_on_day(d).len();
+                                    let has_m = day_m_count > 0;
+                                    let day_num = chrono::Datelike::day(&d);
+                                    let day_tip = format!(
+                                        "{}{}{}",
+                                        d.format("%a %b %e"),
+                                        if is_today { " · Today" } else { "" },
+                                        if day_m_count > 0 {
+                                            format!(" · {day_m_count} mission(s)")
+                                        } else {
+                                            String::new()
+                                        }
+                                    );
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-day-{wi}-{di}"
+                                        ))))
+                                        .flex_1()
+                                        .h(px(24.0))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(day_tip))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(if is_sel {
+                                            rgb(ACCENT_BLUE)
+                                        } else if in_win {
+                                            rgb(0x1f2f49)
+                                        } else {
+                                            rgb(0x1b1b1e)
+                                        })
+                                        .when(is_today && !is_sel, |c| {
+                                            c.border_1().border_color(rgb(ACCENT_BLUE))
+                                        })
+                                        .hover(|s| {
+                                            s.bg(if is_sel {
+                                                rgb(0x2563eb)
+                                            } else {
+                                                rgb(BG_CARD_HOVER)
+                                            })
+                                        })
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.planning_window_start = d;
+                                            if let Some(first) =
+                                                app.mission_store.missions_on_day(d).first()
+                                            {
+                                                let id = first.id.clone();
+                                                app.select_mission(Some(id), cx);
+                                            } else {
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(if is_sel {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(TEXT_PRIMARY)
+                                                })
+                                                .child(format!("{day_num}")),
+                                        )
+                                        .when(has_m, |c| {
+                                            c.child(
+                                                div()
+                                                    .size(px(3.5))
+                                                    .rounded_full()
+                                                    .bg(if is_sel {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(0x22d3ee)
+                                                    }),
+                                            )
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    div().flex_1().h(px(24.0)).into_any_element()
+                                }
+                            }))
+                    })),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
+            // Missions in visible day window
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("plan-win-hdr")
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .tooltip(make_tooltip(format!(
+                                "Missions in visible {}-day window",
+                                self.planning_visible_days
+                            )))
+                            .child(format!("MISSIONS ({}d)", self.planning_visible_days)),
+                    )
+                    .child(
+                        div()
+                            .id("plan-window-missions-scroll")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .when(window_missions.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .id("plan-no-missions")
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .tooltip(make_tooltip(
+                                            "Click + in the timeline header or a quick preset below to add a mission",
+                                        ))
+                                        .child("No missions"),
+                                )
+                            })
+                            .children(window_missions.into_iter().enumerate().map(|(i, m)| {
+                                let is_sel =
+                                    self.planning_selected_mission_id.as_deref() == Some(&m.id);
+                                let id_click = m.id.clone();
+                                let col_hex = parse_mission_hex(&m.color_hex);
+                                let has_gps = m.metadata.gps_latitude.is_some()
+                                    && m.metadata.gps_longitude.is_some();
+                                let tip = format!(
+                                    "{} · {}{}",
+                                    m.display_title(),
+                                    m.sidebar_subtitle(),
+                                    if has_gps { " · GPS pinned" } else { "" }
+                                );
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-side-m-{i}"
+                                    ))))
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
+                                    .bg(if is_sel {
+                                        rgb(0x20314c)
+                                    } else {
+                                        rgb(0x212126)
+                                    })
+                                    .border_1()
+                                    .border_color(if is_sel {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x2e2e36)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x28364e)))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.select_mission(Some(id_click.clone()), cx);
+                                    }))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .size(px(7.5))
+                                                            .flex_shrink_0()
+                                                            .rounded_full()
+                                                            .bg(rgb(col_hex)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(m.display_title()),
+                                                    ),
+                                            )
+                                            .when(m.is_ingested(), |r| {
+                                                r.child(icons::icon(
+                                                    icons::CHECK,
+                                                    10.0,
+                                                    ACCENT_GREEN,
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(m.sidebar_subtitle()),
+                                    )
+                            })),
+                    ),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
+            // Quick Mission Presets (compact 1-row icon strip)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("plan-presets-hdr")
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .tooltip(make_tooltip("Quick-create a pre-tagged mission on the first visible day"))
+                            .child("PRESETS"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(quick_preset_btn(
+                                "plan-preset-sports",
+                                "Sports Match",
+                                MissionColorPreset::Blue,
+                                &["sports"],
+                                cx,
+                            ))
+                            .child(quick_preset_btn(
+                                "plan-preset-press",
+                                "Press Briefing",
+                                MissionColorPreset::Teal,
+                                &["news", "press"],
+                                cx,
+                            ))
+                            .child(quick_preset_btn(
+                                "plan-preset-portrait",
+                                "Editorial Portrait",
+                                MissionColorPreset::Purple,
+                                &["portrait", "editorial"],
+                                cx,
+                            )),
+                    ),
+            )
+    }
+
+    // -------------------------------------------------------------------------
+    // Left Sidebar: Favorites + Subfolders + Activity + Scopes + Technical EXIF
+    // -------------------------------------------------------------------------
+
+    pub(super) fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let primary_path = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.path.clone());
+        let tech = primary_path
+            .as_ref()
+            .and_then(|p| self.technical_map.get(p))
+            .cloned()
+            .unwrap_or_default();
+
+        let show_scopes_panel = self.show_sidebar_scopes || self.mode == ViewMode::Edit;
+        let current_in_favorites = self
+            .current_dir
+            .as_ref()
+            .map(|c| self.favorites.contains(c))
+            .unwrap_or(false);
+
+        let scope_tab = |id: &'static str, label: &'static str, target: ScopeMode, cx: &mut Context<Self>| {
+            let active = self.scope_mode == target;
+            div()
+                .id(id)
+                .px_1p5()
+                .py(px(1.0))
+                .rounded_sm()
+                .text_xs()
+                .cursor_pointer()
+                .text_color(if active {
+                    rgb(TEXT_PRIMARY)
+                } else {
+                    rgb(TEXT_MUTED)
+                })
+                .bg(if active {
+                    rgb(BG_CARD_HOVER)
+                } else {
+                    rgb(BG_SIDEBAR)
+                })
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.scope_mode = target;
+                    if app.mode == ViewMode::Edit && app.working.is_some() {
+                        app.reprocess_preview(window, cx);
+                    } else {
+                        app.refresh_scope_from_selection(window);
+                        cx.notify();
+                    }
+                }))
+                .child(label)
+        };
+
+        let tech_row = |id_suffix: &'static str,
+                        label: &'static str,
+                        val: Option<String>,
+                        cx: &mut Context<Self>| {
+            val.map(|v| {
+                let v_copy = v.clone();
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("tech-{id_suffix}"))))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .px(px(2.0))
+                    .py(px(0.5))
+                    .rounded_sm()
+                    .text_size(px(10.0))
+                    .line_height(px(12.5))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x26262c)))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
+                        app.status_message = format!("Copied {label}: {v_copy}");
+                        cx.notify();
+                    }))
+                    .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(v),
+                    )
+            })
+        };
+
+        let res_str = tech.oriented_resolution(None);
+        let c2pa_str = if tech.has_c2pa {
+            let mut parts = Vec::new();
+            if let Some(ref generator) = tech.c2pa_claim_generator {
+                parts.push(generator.clone());
+            } else {
+                parts.push("Present".to_string());
+            }
+            if tech.c2pa_edited {
+                parts.push("Edited".to_string());
+            }
+            Some(parts.join(" · "))
+        } else {
+            None
+        };
+        let size_str = if tech.file_size_bytes > 0 {
+            if tech.file_size_bytes >= 1024 * 1024 {
+                Some(format!(
+                    "{:.1} MB",
+                    tech.file_size_bytes as f64 / (1024.0 * 1024.0)
+                ))
+            } else {
+                Some(format!("{} KB", tech.file_size_bytes / 1024))
+            }
+        } else {
+            None
+        };
+
+        div()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1b1b1e))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            // Top section: Favorites (with inline nested subfolders) + Locations
+            .child(
+                div()
+                    .id("sidebar-folders")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    // Favorites section header
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px_1p5()
+                            .mb_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Favorites"),
+                            )
+                            .when_some(self.current_dir.clone(), |d, cur| {
+                                let already = self.favorites.contains(&cur);
+                                d.when(!already, |row| {
+                                    row.child(
+                                        div()
+                                            .id("btn-pin-fav")
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(BG_CARD)))
+                                            .tooltip(make_tooltip("Pin active folder to Favorites"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if !app.favorites.contains(&cur) {
+                                                    app.favorites.push(cur.clone());
+                                                    save_favorites(&app.favorites);
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child(icons::icon(icons::PLUS_SMALL, 12.0, ACCENT_BLUE)),
+                                    )
+                                })
+                            }),
+                    )
+                    // Favorites list (active folder expands its subfolders inline)
+                    .children(self.favorites.iter().enumerate().map(|(i, fav)| {
+                        let is_active = self.current_dir.as_ref() == Some(fav);
+                        let name = fav
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("/")
+                            .to_string();
+                        let path_clone = fav.clone();
+                        let inline_subs: Vec<PathBuf> = if is_active {
+                            self.subfolders.iter().take(24).cloned().collect()
+                        } else {
+                            Vec::new()
+                        };
+
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("fav-{i}"))))
+                                    .px_1p5()
+                                    .py(px(4.0))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .bg(if is_active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .hover(|s| {
+                                        s.bg(if is_active {
+                                            rgb(0x2d4364)
+                                        } else {
+                                            rgb(0x25252a)
+                                        })
+                                    })
+                                    .text_color(if is_active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.load_directory(path_clone.clone(), window, cx);
+                                    }))
+                                    .child(icons::icon(
+                                        if is_active && !inline_subs.is_empty() {
+                                            icons::CHEVRON_DOWN
+                                        } else {
+                                            icons::CHEVRON_RIGHT
+                                        },
+                                        10.0,
+                                        if is_active {
+                                            0xdbeafe
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                    ))
+                                    .child(icons::icon(
+                                        icons::FOLDER,
+                                        13.0,
+                                        if is_active {
+                                            0x93c5fd
+                                        } else {
+                                            TEXT_SECONDARY
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "unpin-fav-{i}"
+                                            ))))
+                                            .px_1()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(0xe5484d)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                cx.stop_propagation();
+                                                if i < app.favorites.len() {
+                                                    app.favorites.remove(i);
+                                                    save_favorites(&app.favorites);
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("×"),
+                                    ),
+                            )
+                            .children(inline_subs.into_iter().enumerate().map(|(si, sub)| {
+                                let sname = sub
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let sub_clone = sub.clone();
+                                let sub_fav = sub.clone();
+                                let sub_fav_rclick = sub.clone();
+                                let already_fav = self.favorites.contains(&sub);
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "fav-sub-{i}-{si}"
+                                    ))))
+                                    .pl(px(28.0))
+                                    .pr_2()
+                                    .py(px(3.5))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .hover(|s| s.bg(rgb(0x25252a)))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.load_directory(sub_clone.clone(), window, cx);
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |app, _, _, cx| {
+                                            if !app.favorites.contains(&sub_fav_rclick) {
+                                                app.favorites.push(sub_fav_rclick.clone());
+                                                save_favorites(&app.favorites);
+                                                app.status_message = format!(
+                                                    "Added '{}' to Favorites",
+                                                    sub_fav_rclick
+                                                        .file_name()
+                                                        .and_then(|s| s.to_str())
+                                                        .unwrap_or("folder")
+                                                );
+                                                cx.notify();
+                                            }
+                                        }),
+                                    )
+                                    .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(sname),
+                                    )
+                                    .when(!already_fav, |row| {
+                                        row.child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "fav-sub-pin-{i}-{si}"
+                                                ))))
+                                                .px(px(3.0))
+                                                .rounded_sm()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(ACCENT_STAR)))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if !app.favorites.contains(&sub_fav) {
+                                                        app.favorites.push(sub_fav.clone());
+                                                        save_favorites(&app.favorites);
+                                                        app.status_message = format!(
+                                                            "Added '{}' to Favorites",
+                                                            sub_fav
+                                                                .file_name()
+                                                                .and_then(|s| s.to_str())
+                                                                .unwrap_or("folder")
+                                                        );
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("☆"),
+                                        )
+                                    })
+                            }))
+                    }))
+                    // Subfolders for non-favorited active folder
+                    .when(!current_in_favorites && !self.subfolders.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .mt_2()
+                                .px_1p5()
+                                .mb_1()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Subfolders"),
+                        )
+                        .children(self.subfolders.iter().take(24).enumerate().map(
+                            |(i, sub)| {
+                                let name = sub
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let sub_clone = sub.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("sub-{i}"))))
+                                    .pl_4()
+                                    .pr_2()
+                                    .py(px(3.5))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .hover(|s| s.bg(rgb(0x25252a)))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.load_directory(sub_clone.clone(), window, cx);
+                                    }))
+                                    .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(name),
+                                    )
+                            },
+                        ))
+                    })
+                    // Locations section (Home + Mounted Volumes / SD Cards)
+                    .child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
+                    .child(
+                        div()
+                            .px_1p5()
+                            .mb_1()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Locations"),
+                    )
+                    .children(self.locations.iter().enumerate().map(|(i, loc)| {
+                        let is_active = self.current_dir.as_ref() == Some(&loc.path);
+                        let loc_path = loc.path.clone();
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
+                            .px_1p5()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .text_xs()
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .bg(if is_active {
+                                rgb(0x283a56)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x25252a)))
+                            .text_color(if is_active {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(TEXT_PRIMARY)
+                            })
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.load_directory(loc_path.clone(), window, cx);
+                            }))
+                            .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_MUTED))
+                            .child(icons::icon(
+                                if loc.is_home {
+                                    icons::HOME
+                                } else {
+                                    icons::DRIVE
+                                },
+                                13.0,
+                                TEXT_SECONDARY,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(loc.label.clone()),
+                            )
+                            .when(loc.is_removable, |row| {
+                                let eject_path = loc.path.clone();
+                                let eject_label = loc.label.clone();
+                                row.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "loc-eject-{i}"
+                                        ))))
+                                        .px(px(4.0))
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .hover(|s| s.bg(rgb(0x3a3a44)).text_color(rgb(0xffffff)))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.eject_location_volume(
+                                                eject_path.clone(),
+                                                eject_label.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("⏏"),
+                                )
+                            })
+                    }))
+                    // Folder Trash quick entry (persistent across sessions)
+                    .when(self.current_dir.is_some(), |col| {
+                        let trash_count = self.folder_trash_items.len();
+                        let active = self.active_drawer == ActiveDrawer::Trash;
+                        col.child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
+                            .child(
+                                div()
+                                    .id("sidebar-folder-trash")
+                                    .px_1p5()
+                                    .py(px(4.5))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(if active {
+                                        rgb(0x3a2026)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x282126)))
+                                    .text_color(if trash_count > 0 {
+                                        rgb(0xfca5a5)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.refresh_folder_trash();
+                                        app.active_drawer =
+                                            if app.active_drawer == ActiveDrawer::Trash {
+                                                ActiveDrawer::None
+                                            } else {
+                                                ActiveDrawer::Trash
+                                            };
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(icons::icon(
+                                                icons::TRASH,
+                                                12.5,
+                                                if trash_count > 0 {
+                                                    0xf87171
+                                                } else {
+                                                    TEXT_MUTED
+                                                },
+                                            ))
+                                            .child("Folder Trash"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .rounded_full()
+                                            .bg(if trash_count > 0 {
+                                                rgb(0x521d24)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .text_color(if trash_count > 0 {
+                                                rgb(0xfecaca)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .child(format!("{trash_count}")),
+                                    ),
+                            )
+                    }),
+            )
+            // Collapsible Scopes + Technical EXIF panel (auto-shown in Edit mode or via Scopes toggle)
+            .when(show_scopes_panel, |col| {
+                col.child(
+                    div()
+                        .id("sidebar-scopes-panel")
+                        .flex_shrink_0()
+                        .max_h(px(540.0))
+                        .border_t_1()
+                        .border_color(rgb(0x2d2d33))
+                        .p_2p5()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(scope_tab("sc-wave", "Wave", ScopeMode::Waveform, cx))
+                                .child(scope_tab("sc-parade", "Parade", ScopeMode::Parade, cx))
+                                .child(scope_tab("sc-vec", "Vec", ScopeMode::Vectorscope, cx))
+                                .child(scope_tab("sc-cie", "CIE", ScopeMode::Chromaticity, cx))
+                                .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
+                        )
+                        // Scope dynamic-range scale: SDR (0-100%) | +Stops (EDR headroom) | PQ Nits (ST 2084)
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(ScopeScale::ALL.into_iter().map(|sc_scale| {
+                                    let active = self.scope_scale == sc_scale;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "sc-scale-{sc_scale:?}"
+                                        ))))
+                                        .flex_1()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(px(9.5))
+                                        .cursor_pointer()
+                                        .bg(if active {
+                                            if sc_scale == ScopeScale::Sdr {
+                                                rgb(BG_CARD_HOVER)
+                                            } else {
+                                                rgb(0x1f3652)
+                                            }
+                                        } else {
+                                            rgb(BG_SIDEBAR)
+                                        })
+                                        .border_1()
+                                        .border_color(if active && sc_scale != ScopeScale::Sdr {
+                                            rgb(0x38bdf8)
+                                        } else {
+                                            rgb(0x282830)
+                                        })
+                                        .text_color(if active {
+                                            if sc_scale == ScopeScale::Sdr {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(0x7dd3fc)
+                                            }
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.scope_scale = sc_scale;
+                                            if app.mode == ViewMode::Edit && app.working.is_some() {
+                                                app.reprocess_preview(window, cx);
+                                            } else {
+                                                app.refresh_scope_from_selection(window);
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(sc_scale.label())
+                                })),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(216.0))
+                                .min_h(px(216.0))
+                                .flex_shrink_0()
+                                .rounded_sm()
+                                .overflow_hidden()
+                                .bg(rgb(0x0e0e10))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(match &self.scope_image {
+                                    Some(sc) => img(sc.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Fill)
+                                        .into_any_element(),
+                                    None => div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("No Scope")
+                                        .into_any_element(),
+                                }),
+                        )
+                        // Scale legend + live HDR peak telemetry
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(9.5))
+                                .child(
+                                    div()
+                                        .text_color(if self.hdr_stats.peak_stops > 0.05 {
+                                            rgb(0x7dd3fc)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .child(if self.hdr_stats.peak_stops > 0.05 {
+                                            format!(
+                                                "Peak +{:.1} EV ({:.0} nits)",
+                                                self.hdr_stats.peak_stops,
+                                                self.hdr_stats.peak_nits
+                                            )
+                                        } else {
+                                            format!(
+                                                "Peak {:.0} nits (SDR)",
+                                                self.hdr_stats.peak_nits
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if self.hdr_stats.hdr_pixel_pct >= 0.1 {
+                                            format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                        } else {
+                                            match self.scope_scale {
+                                                ScopeScale::Sdr => "0-100%".to_string(),
+                                                ScopeScale::HdrStops => "203 nit | +4 EV".to_string(),
+                                                ScopeScale::HdrPqNits => "0-10k nits".to_string(),
+                                            }
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("sidebar-exif-scroll")
+                                .flex_1()
+                                .min_h(px(96.0))
+                                .max_h(px(235.0))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .mb(px(1.0))
+                                        .child(
+                                            div()
+                                                .id("lbl-exif-sidebar")
+                                                .text_size(px(9.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .tooltip(make_tooltip("Click any EXIF value below to copy"))
+                                                .child("EXIF"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-open-raw-meta-json")
+                                                .size(px(20.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_raw_metadata_modal = true;
+                                                    cx.notify();
+                                                }))
+                                                .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
+                                        ),
+                                )
+                                .children(tech_row("camera", "Camera", tech.camera, cx))
+                                .children(tech_row("serial", "Serial No.", tech.serial_number, cx))
+                                .children(tech_row("fw", "Firmware", tech.software, cx))
+                                .children(tech_row("lens", "Lens", tech.lens, cx))
+                                .children(tech_row("lens-id", "Lens ID", tech.lens_id, cx))
+                                .children(tech_row("captured", "Captured", tech.captured, cx))
+                                .children(tech_row("modified", "Modified", tech.modified, cx))
+                                .children(tech_row("fl", "Focal Length", tech.focal_length, cx))
+                                .children(tech_row("fl35", "35mm Eq.", tech.focal_length_35mm, cx))
+                                .children(tech_row("ap", "Aperture", tech.aperture, cx))
+                                .children(tech_row("shutter", "Shutter", tech.shutter, cx))
+                                .children(tech_row("ev", "EV Comp.", tech.exposure_bias, cx))
+                                .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                                .children(tech_row("wb", "White Bal.", tech.white_balance, cx))
+                                .children(tech_row("meter", "Metering", tech.metering_mode, cx))
+                                .children(tech_row("prog", "Program", tech.exposure_program, cx))
+                                .children(tech_row("flash", "Flash", tech.flash, cx))
+                                .children(tech_row(
+                                    "sc",
+                                    "Shutter Count",
+                                    tech.shutter_count.map(|v| v.to_string()),
+                                    cx,
+                                ))
+                                .children(tech_row(
+                                    "temp",
+                                    "Camera Temp.",
+                                    tech.camera_temperature.map(|t| format!("{t} °C")),
+                                    cx,
+                                ))
+                                .children(tech_row("res", "Resolution", res_str, cx))
+                                .children(tech_row(
+                                    "bits",
+                                    "Bit Depth",
+                                    tech.bit_depth.map(|b| format!("{b}-bit")),
+                                    cx,
+                                ))
+                                .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                                .children(tech_row("size", "File Size", size_str, cx))
+                                .children(tech_row("c2pa", "C2PA", c2pa_str, cx)),
+                        ),
+                )
+            })
+            // Collapsible Activity Monitor & Background Task Log (toggled by Activity footer button)
+            .when(self.show_sidebar_activity, |col| {
+                let total_photos = self.photos.len();
+                let thumbs_loading = total_photos > 0 && self.thumb_loaded_count < total_photos;
+                let meta_err = self
+                    .meta_write_error
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                let mut active_tasks: Vec<(String, String, Option<f32>, Option<&'static str>)> =
+                    Vec::new();
+                if thumbs_loading {
+                    let frac = (self.thumb_loaded_count as f32 / total_photos.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Thumbnails".to_string(),
+                        format!("{}/{}", self.thumb_loaded_count, total_photos),
+                        Some(frac),
+                        None,
+                    ));
+                }
+                if self.is_scanning_faces {
+                    let frac = (self.face_scan_done as f32 / self.face_scan_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    let detail = if self.face_scan_failed > 0 {
+                        format!(
+                            "{}/{} ({} failed)",
+                            self.face_scan_done, self.face_scan_total, self.face_scan_failed
+                        )
+                    } else {
+                        format!("{}/{}", self.face_scan_done, self.face_scan_total)
+                    };
+                    active_tasks.push((
+                        "Face Scan".to_string(),
+                        detail,
+                        Some(frac),
+                        Some("faces"),
+                    ));
+                }
+                if self.is_ingesting {
+                    active_tasks.push((
+                        "Ingest".to_string(),
+                        "Copying…".to_string(),
+                        None,
+                        Some("ingest"),
+                    ));
+                }
+                if self.is_uploading {
+                    active_tasks.push((
+                        "Upload".to_string(),
+                        "Delivering…".to_string(),
+                        None,
+                        Some("upload"),
+                    ));
+                }
+                if self.is_running_auto_draft {
+                    let frac = (self.auto_draft_done as f32
+                        / self.auto_draft_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Auto Draft".to_string(),
+                        format!("{}/{}", self.auto_draft_done, self.auto_draft_total),
+                        Some(frac),
+                        Some("autodraft"),
+                    ));
+                }
+                if self.is_downloading_face_models {
+                    active_tasks.push((
+                        "Face Models".to_string(),
+                        "Downloading…".to_string(),
+                        None,
+                        Some("models"),
+                    ));
+                }
+                if self.is_analyzing_similarity {
+                    let frac = (self.similarity_done as f32
+                        / self.similarity_total.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    active_tasks.push((
+                        "Visual Similarity".to_string(),
+                        format!("{}/{}", self.similarity_done, self.similarity_total),
+                        Some(frac),
+                        None,
+                    ));
+                }
+                if self.is_developing_raw {
+                    active_tasks.push((
+                        "RAW Develop".to_string(),
+                        "Processing…".to_string(),
+                        None,
+                        None,
+                    ));
+                }
+                if active_tasks.is_empty() && self.activity_text != "Idle" {
+                    active_tasks.push((
+                        "Task".to_string(),
+                        self.activity_text.clone(),
+                        None,
+                        None,
+                    ));
+                }
+
+                col.child(
+                    div()
+                        .id("sidebar-activity-panel")
+                        .max_h(px(260.0))
+                        .border_t_1()
+                        .border_color(rgb(0x2d2d33))
+                        .bg(rgb(0x18181b))
+                        .p_2p5()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("ACTIVITY"),
+                                )
+                                .when(!self.activity_log.is_empty(), |r| {
+                                    r.child(
+                                        div()
+                                            .id("btn-clear-activity-log")
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Clear activity log"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.activity_log.clear();
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::TRASH, 11.0, TEXT_MUTED)),
+                                    )
+                                }),
+                        )
+                        // Active background tasks
+                        .child(if active_tasks.is_empty() {
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Idle")
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .children(active_tasks.into_iter().map(
+                                    |(label, detail, pct, cancel_kind)| {
+                                        div()
+                                            .px_2()
+                                            .py_1p5()
+                                            .rounded_sm()
+                                            .bg(rgb(0x232632))
+                                            .border_1()
+                                            .border_color(rgb(0x364463))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1()
+                                                    .text_xs()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(0xfbbf24))
+                                                            .child(label),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                                    .child(detail),
+                                                            )
+                                                            .when_some(cancel_kind, |r, kind| {
+                                                                r.child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "act-cancel-{kind}"
+                                                                                ),
+                                                                            ),
+                                                                        ))
+                                                                        .px(px(4.0))
+                                                                        .rounded_sm()
+                                                                        .bg(rgb(0x3a2328))
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(0x522a32))
+                                                                        })
+                                                                        .text_size(px(9.5))
+                                                                        .text_color(rgb(0xfca5a5))
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                match kind {
+                                                                                    "faces" => app
+                                                                                        .face_scan_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "ingest" => app
+                                                                                        .ingest_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "upload" => app
+                                                                                        .upload_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "autodraft" => app
+                                                                                        .auto_draft_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    "models" => app
+                                                                                        .face_model_download_cancel
+                                                                                        .store(
+                                                                                            true,
+                                                                                            Ordering::Relaxed,
+                                                                                        ),
+                                                                                    _ => {}
+                                                                                }
+                                                                                app.status_message = format!(
+                                                                                    "Cancelling {kind}..."
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        ))
+                                                                        .child("✕"),
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
+                                            .when_some(pct, |c, frac| {
+                                                c.child(
+                                                    div()
+                                                        .w_full()
+                                                        .h(px(4.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x16161a))
+                                                        .overflow_hidden()
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(relative(frac))
+                                                                .bg(rgb(ACCENT_BLUE)),
+                                                        ),
+                                                )
+                                            })
+                                    },
+                                ))
+                                .into_any_element()
+                        })
+                        // Metadata writer error banner if any
+                        .when_some(meta_err, |c, err_text| {
+                            c.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x3a1d24))
+                                    .border_1()
+                                    .border_color(rgb(0x7f1d1d))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xfca5a5))
+                                    .child(err_text),
+                            )
+                        })
+                        // Recent activity log
+                        .when(!self.activity_log.is_empty(), |c| {
+                            c.child(
+                                div()
+                                    .id("sidebar-activity-log-scroll")
+                                    .max_h(px(120.0))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .children(self.activity_log.iter().map(|entry| {
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .gap_1p5()
+                                            .text_size(px(10.0))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(entry.time.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .text_color(if entry.is_error {
+                                                        rgb(0xfca5a5)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .child(entry.message.clone()),
+                                            )
+                                    })),
+                            )
+                        }),
+                )
+            })
+            // Bottom Sidebar Footer: dedicated Activity toggle + dedicated Scopes/EXIF toggle
+            .child(
+                div()
+                    .h(px(32.0))
+                    .border_t_1()
+                    .border_color(rgb(0x2d2d33))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("sidebar-activity-footer")
+                            .flex_1()
+                            .h_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if self.show_sidebar_activity {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Show / hide live background activities & log"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_sidebar_activity = !app.show_sidebar_activity;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(icons::icon(
+                                        icons::CLOCK_ACTIVITY,
+                                        13.0,
+                                        if self.activity_text == "Idle" {
+                                            TEXT_SECONDARY
+                                        } else {
+                                            ACCENT_ORANGE
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_color(if self.activity_text == "Idle" {
+                                                rgb(TEXT_SECONDARY)
+                                            } else {
+                                                rgb(ACCENT_ORANGE)
+                                            })
+                                            .child(if self.activity_text == "Idle" {
+                                                "Activity".to_string()
+                                            } else {
+                                                self.activity_text.clone()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(if self.show_sidebar_activity { "▾" } else { "▴" }),
+                            ),
+                    )
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x2d2d33)))
+                    .child(
+                        div()
+                            .id("sidebar-scopes-footer")
+                            .h_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if show_scopes_panel {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Show / hide Scopes & Technical EXIF"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                                app.save_workspace_settings();
+                                if app.show_sidebar_scopes {
+                                    app.refresh_scope_from_selection(window);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::SLIDERS,
+                                12.0,
+                                if show_scopes_panel {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_color(if show_scopes_panel {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .child("Scopes"),
+                            ),
+                    ),
+            )
+    }
+
+
+}

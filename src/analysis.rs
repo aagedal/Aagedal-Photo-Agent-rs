@@ -3,6 +3,7 @@ use crate::geo::{
 };
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::templates::app_config_dir;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ pub enum AnalysisPixelChannel {
 }
 
 impl AnalysisPixelChannel {
+    #[allow(dead_code)]
     pub const ALL: [Self; 5] = [Self::Rgb, Self::Red, Self::Green, Self::Blue, Self::Luma];
 
     pub fn label(self) -> &'static str {
@@ -72,6 +74,7 @@ pub enum AnalysisPixelViewMode {
 }
 
 impl AnalysisPixelViewMode {
+    #[allow(dead_code)]
     pub const ALL: [Self; 6] = [
         Self::Normal,
         Self::ErrorLevel,
@@ -336,14 +339,11 @@ pub fn render_analysis_bgra8(
     if width == 0 || height == 0 || src_bgra.len() < expected {
         return Vec::new();
     }
+    let src = &src_bgra[..expected];
 
-    // Step 1: Channel isolation into an RGB working buffer
-    let mut chan_buf = vec![0u8; expected];
-    for i in (0..expected).step_by(4) {
-        let b = src_bgra[i];
-        let g = src_bgra[i + 1];
-        let r = src_bgra[i + 2];
-        let (ob, og, or) = match channel {
+    #[inline(always)]
+    fn isolate_bgr(b: u8, g: u8, r: u8, channel: AnalysisPixelChannel) -> (u8, u8, u8) {
+        match channel {
             AnalysisPixelChannel::Rgb => (b, g, r),
             AnalysisPixelChannel::Red => (r, r, r),
             AnalysisPixelChannel::Green => (g, g, g),
@@ -352,118 +352,52 @@ pub fn render_analysis_bgra8(
                 let y = ((54u32 * r as u32 + 183u32 * g as u32 + 19u32 * b as u32) >> 8) as u8;
                 (y, y, y)
             }
-        };
-        chan_buf[i] = ob;
-        chan_buf[i + 1] = og;
-        chan_buf[i + 2] = or;
-        chan_buf[i + 3] = 255;
+        }
     }
 
+    // Single-pass fused modes (zero intermediate buffer, Rayon-parallelized)
     match view_mode {
-        AnalysisPixelViewMode::Normal => chan_buf,
-        AnalysisPixelViewMode::ErrorLevel => {
-            // Fast 8x8 DCT-block boundary & local recompression residual amplification
+        AnalysisPixelViewMode::Normal => {
             let mut out = vec![0u8; expected];
-            for y in 0..height {
-                for x in 0..width {
-                    let bx = (x / 8) * 8;
-                    let by = (y / 8) * 8;
-                    let cx = (bx + 4).min(width - 1);
-                    let cy = (by + 4).min(height - 1);
-                    let idx = (y * width + x) * 4;
-                    let cidx = (cy * width + cx) * 4;
-                    let db = (chan_buf[idx] as i32 - chan_buf[cidx] as i32).abs();
-                    let dg = (chan_buf[idx + 1] as i32 - chan_buf[cidx + 1] as i32).abs();
-                    let dr = (chan_buf[idx + 2] as i32 - chan_buf[cidx + 2] as i32).abs();
-                    // Amplify residual by 6x so subtle local compression differences pop
-                    out[idx] = (db * 6).min(255) as u8;
-                    out[idx + 1] = (dg * 6).min(255) as u8;
-                    out[idx + 2] = (dr * 6).min(255) as u8;
-                    out[idx + 3] = 255;
-                }
-            }
-            out
-        }
-        AnalysisPixelViewMode::EdgeSobel => {
-            let mut out = vec![0u8; expected];
-            let luma_at = |xx: usize, yy: usize| -> i32 {
-                let idx = (yy * width + xx) * 4;
-                (54 * chan_buf[idx + 2] as i32
-                    + 183 * chan_buf[idx + 1] as i32
-                    + 19 * chan_buf[idx] as i32)
-                    >> 8
-            };
-            for y in 1..height.saturating_sub(1) {
-                for x in 1..width.saturating_sub(1) {
-                    let tl = luma_at(x - 1, y - 1);
-                    let tc = luma_at(x, y - 1);
-                    let tr = luma_at(x + 1, y - 1);
-                    let ml = luma_at(x - 1, y);
-                    let mr = luma_at(x + 1, y);
-                    let bl = luma_at(x - 1, y + 1);
-                    let bc = luma_at(x, y + 1);
-                    let br = luma_at(x + 1, y + 1);
-                    let gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
-                    let gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-                    let mag = (((gx * gx + gy * gy) as f32).sqrt() * 0.85).min(255.0) as u8;
-                    let idx = (y * width + x) * 4;
-                    out[idx] = mag;
-                    out[idx + 1] = mag;
-                    out[idx + 2] = mag;
-                    out[idx + 3] = 255;
-                }
-            }
-            out
-        }
-        AnalysisPixelViewMode::NoiseResidual => {
-            // High-pass 3x3 local-mean subtraction amplified for sensor noise / splice inspection
-            let mut out = vec![0u8; expected];
-            for y in 1..height.saturating_sub(1) {
-                for x in 1..width.saturating_sub(1) {
-                    let idx = (y * width + x) * 4;
-                    for c in 0..3 {
-                        let mut sum = 0i32;
-                        for dy in -1i32..=1 {
-                            for dx in -1i32..=1 {
-                                let nidx =
-                                    ((y as i32 + dy) as usize * width + (x as i32 + dx) as usize)
-                                        * 4
-                                        + c;
-                                sum += chan_buf[nidx] as i32;
-                            }
-                        }
-                        let mean = sum / 9;
-                        let diff = (chan_buf[idx + c] as i32 - mean) * 8 + 128;
-                        out[idx + c] = diff.clamp(0, 255) as u8;
+            out.par_chunks_mut(4096 * 4)
+                .zip(src.par_chunks(4096 * 4))
+                .for_each(|(dst_c, src_c)| {
+                    for (d, s) in dst_c.chunks_exact_mut(4).zip(src_c.chunks_exact(4)) {
+                        let (ob, og, or) = isolate_bgr(s[0], s[1], s[2], channel);
+                        d[0] = ob;
+                        d[1] = og;
+                        d[2] = or;
+                        d[3] = 255;
                     }
-                    out[idx + 3] = 255;
-                }
-            }
-            out
+                });
+            return out;
         }
         AnalysisPixelViewMode::LevelSweep => {
-            // Narrow 32-level luminance window centered on `sweep_center`
-            let mut out = vec![0u8; expected];
+            // Narrow 32-level luminance window centered on `sweep_center` via 256-byte LUT
             let lo = sweep_center as i32 - 20;
-            for i in (0..expected).step_by(4) {
-                for c in 0..3 {
-                    let v = chan_buf[i + c] as i32;
-                    let mapped = ((v - lo) * 255 / 40).clamp(0, 255) as u8;
-                    out[i + c] = mapped;
-                }
-                out[i + 3] = 255;
+            let mut lut = [0u8; 256];
+            for (v, slot) in lut.iter_mut().enumerate() {
+                *slot = ((v as i32 - lo) * 255 / 40).clamp(0, 255) as u8;
             }
-            out
+            let mut out = vec![0u8; expected];
+            out.par_chunks_mut(4096 * 4)
+                .zip(src.par_chunks(4096 * 4))
+                .for_each(|(dst_c, src_c)| {
+                    for (d, s) in dst_c.chunks_exact_mut(4).zip(src_c.chunks_exact(4)) {
+                        let (ob, og, or) = isolate_bgr(s[0], s[1], s[2], channel);
+                        d[0] = lut[ob as usize];
+                        d[1] = lut[og as usize];
+                        d[2] = lut[or as usize];
+                        d[3] = 255;
+                    }
+                });
+            return out;
         }
         AnalysisPixelViewMode::FalseColor => {
-            // Broadcast IRE false-color luminance exposure map
-            let mut out = vec![0u8; expected];
-            for i in (0..expected).step_by(4) {
-                let b = chan_buf[i] as u32;
-                let g = chan_buf[i + 1] as u32;
-                let r = chan_buf[i + 2] as u32;
-                let luma = ((54 * r + 183 * g + 19 * b) >> 8) as u8;
-                let (cr, cg, cb) = match luma {
+            // Broadcast IRE false-color luminance exposure map via 256-entry BGR LUT
+            let mut lut = [[0u8; 3]; 256];
+            for (luma, slot) in lut.iter_mut().enumerate() {
+                let (cr, cg, cb) = match luma as u8 {
                     0..=12 => (120, 40, 210),     // Crushed blacks (purple)
                     13..=36 => (35, 95, 225),     // Deep shadows (blue)
                     37..=76 => (40, 175, 195),    // Shadows (cyan)
@@ -473,14 +407,160 @@ pub fn render_analysis_bgra8(
                     197..=232 => (240, 210, 55),  // Bright highlights (yellow)
                     _ => (235, 55, 55),           // Clipped highlights (red)
                 };
-                out[i] = cb;
-                out[i + 1] = cg;
-                out[i + 2] = cr;
-                out[i + 3] = 255;
+                *slot = [cb, cg, cr];
             }
-            out
+            let mut out = vec![0u8; expected];
+            out.par_chunks_mut(4096 * 4)
+                .zip(src.par_chunks(4096 * 4))
+                .for_each(|(dst_c, src_c)| {
+                    for (d, s) in dst_c.chunks_exact_mut(4).zip(src_c.chunks_exact(4)) {
+                        let luma = match channel {
+                            AnalysisPixelChannel::Red => s[2],
+                            AnalysisPixelChannel::Green => s[1],
+                            AnalysisPixelChannel::Blue => s[0],
+                            AnalysisPixelChannel::Rgb | AnalysisPixelChannel::Luma => {
+                                ((54u32 * s[2] as u32 + 183u32 * s[1] as u32 + 19u32 * s[0] as u32)
+                                    >> 8) as u8
+                            }
+                        };
+                        let c = lut[luma as usize];
+                        d[0] = c[0];
+                        d[1] = c[1];
+                        d[2] = c[2];
+                        d[3] = 255;
+                    }
+                });
+            return out;
         }
+        AnalysisPixelViewMode::EdgeSobel => {
+            // Build compact 1-byte/px luma plane once in parallel (eliminates 8x redundant luma calc)
+            let mut luma = vec![0u8; width * height];
+            luma.par_chunks_mut(4096)
+                .zip(src.par_chunks(4096 * 4))
+                .for_each(|(dst_l, src_c)| {
+                    for (dl, s) in dst_l.iter_mut().zip(src_c.chunks_exact(4)) {
+                        *dl = match channel {
+                            AnalysisPixelChannel::Red => s[2],
+                            AnalysisPixelChannel::Green => s[1],
+                            AnalysisPixelChannel::Blue => s[0],
+                            AnalysisPixelChannel::Rgb | AnalysisPixelChannel::Luma => {
+                                ((54u32 * s[2] as u32 + 183u32 * s[1] as u32 + 19u32 * s[0] as u32)
+                                    >> 8) as u8
+                            }
+                        };
+                    }
+                });
+
+            let mut out = vec![0u8; expected];
+            let stride = width * 4;
+            out.par_chunks_mut(stride)
+                .enumerate()
+                .for_each(|(y, out_row)| {
+                    if y == 0 || y + 1 >= height {
+                        return;
+                    }
+                    let r_prev = &luma[(y - 1) * width..y * width];
+                    let r_curr = &luma[y * width..(y + 1) * width];
+                    let r_next = &luma[(y + 1) * width..(y + 2) * width];
+                    for x in 1..width.saturating_sub(1) {
+                        let tl = r_prev[x - 1] as i32;
+                        let tc = r_prev[x] as i32;
+                        let tr = r_prev[x + 1] as i32;
+                        let ml = r_curr[x - 1] as i32;
+                        let mr = r_curr[x + 1] as i32;
+                        let bl = r_next[x - 1] as i32;
+                        let bc = r_next[x] as i32;
+                        let br = r_next[x + 1] as i32;
+                        let gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+                        let gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+                        let mag = (((gx * gx + gy * gy) as f32).sqrt() * 0.85).min(255.0) as u8;
+                        let idx = x * 4;
+                        out_row[idx] = mag;
+                        out_row[idx + 1] = mag;
+                        out_row[idx + 2] = mag;
+                        out_row[idx + 3] = 255;
+                    }
+                });
+            return out;
+        }
+        AnalysisPixelViewMode::ErrorLevel => {
+            // Fast 8x8 DCT-block boundary & local recompression residual amplification (single pass)
+            let mut out = vec![0u8; expected];
+            let stride = width * 4;
+            out.par_chunks_mut(stride)
+                .enumerate()
+                .for_each(|(y, out_row)| {
+                    let cy = ((y & !7) + 4).min(height - 1);
+                    let src_row = &src[y * stride..(y + 1) * stride];
+                    let ref_row = &src[cy * stride..(cy + 1) * stride];
+                    for x in 0..width {
+                        let cx = ((x & !7) + 4).min(width - 1);
+                        let o = x * 4;
+                        let co = cx * 4;
+                        let (b0, g0, r0) = isolate_bgr(src_row[o], src_row[o + 1], src_row[o + 2], channel);
+                        let (bc, gc, rc) = isolate_bgr(ref_row[co], ref_row[co + 1], ref_row[co + 2], channel);
+                        let db = (b0 as i32 - bc as i32).abs();
+                        let dg = (g0 as i32 - gc as i32).abs();
+                        let dr = (r0 as i32 - rc as i32).abs();
+                        out_row[o] = (db * 6).min(255) as u8;
+                        out_row[o + 1] = (dg * 6).min(255) as u8;
+                        out_row[o + 2] = (dr * 6).min(255) as u8;
+                        out_row[o + 3] = 255;
+                    }
+                });
+            return out;
+        }
+        AnalysisPixelViewMode::NoiseResidual => {}
     }
+
+    // NoiseResidual: isolate channels in parallel once, then run parallel unrolled 3x3 high-pass
+    let mut chan_buf = vec![0u8; expected];
+    chan_buf
+        .par_chunks_mut(4096 * 4)
+        .zip(src.par_chunks(4096 * 4))
+        .for_each(|(dst_c, src_c)| {
+            for (d, s) in dst_c.chunks_exact_mut(4).zip(src_c.chunks_exact(4)) {
+                let (ob, og, or) = isolate_bgr(s[0], s[1], s[2], channel);
+                d[0] = ob;
+                d[1] = og;
+                d[2] = or;
+                d[3] = 255;
+            }
+        });
+
+    let mut out = vec![0u8; expected];
+    let stride = width * 4;
+    out.par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            if y == 0 || y + 1 >= height {
+                return;
+            }
+            let r_prev = &chan_buf[(y - 1) * stride..y * stride];
+            let r_curr = &chan_buf[y * stride..(y + 1) * stride];
+            let r_next = &chan_buf[(y + 1) * stride..(y + 2) * stride];
+            for x in 1..width.saturating_sub(1) {
+                let l = (x - 1) * 4;
+                let c = x * 4;
+                let r = (x + 1) * 4;
+                for ch in 0..3 {
+                    let sum = r_prev[l + ch] as i32
+                        + r_prev[c + ch] as i32
+                        + r_prev[r + ch] as i32
+                        + r_curr[l + ch] as i32
+                        + r_curr[c + ch] as i32
+                        + r_curr[r + ch] as i32
+                        + r_next[l + ch] as i32
+                        + r_next[c + ch] as i32
+                        + r_next[r + ch] as i32;
+                    let mean = sum / 9;
+                    let diff = (r_curr[c + ch] as i32 - mean) * 8 + 128;
+                    out_row[c + ch] = diff.clamp(0, 255) as u8;
+                }
+                out_row[c + 3] = 255;
+            }
+        });
+    out
 }
 
 /// Crop a normalized `[0..1]` rectangle from a BGRA8 image for region-scoped scopes.

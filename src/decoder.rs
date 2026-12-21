@@ -6,6 +6,7 @@ use rawler::Orientation;
 use rawler::decoders::{RawDecodeParams, RawMetadata, supported_extensions};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
+use rayon::prelude::*;
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -493,13 +494,25 @@ impl PhotoDecoder for RawlerDecoder {
                     .develop_intermediate(&rawimage)
                     .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
                 let full_linear = intermediate_to_linear(intermediate);
-                let oriented = apply_orientation_linear(full_linear, rawimage.orientation);
-                let orig_w = oriented.width;
-                let orig_h = oriented.height;
+                let swaps_axes = matches!(
+                    rawimage.orientation,
+                    Orientation::Rotate90
+                        | Orientation::Rotate270
+                        | Orientation::Transpose
+                        | Orientation::Transverse
+                );
+                let (orig_w, orig_h) = if swaps_axes {
+                    (full_linear.height, full_linear.width)
+                } else {
+                    (full_linear.width, full_linear.height)
+                };
                 let develop_ms = t1.elapsed().as_secs_f32() * 1000.0;
 
+                // Downscale before orientation: box-averaging commutes with 90°/180°/270°/flip
+                // and avoids allocating/rotating a full 45 MP (~540 MB) linear buffer.
                 let t2 = Instant::now();
-                let proxy = oriented.downscale_max_edge(max_edge);
+                let small_linear = full_linear.downscale_max_edge(max_edge);
+                let proxy = apply_orientation_linear(small_linear, rawimage.orientation);
                 let downscale_ms = t2.elapsed().as_secs_f32() * 1000.0;
                 let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
 
@@ -852,8 +865,9 @@ pub fn is_raw_path(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    let upper = ext.to_ascii_uppercase();
-    supported_extensions().iter().any(|&s| s == upper)
+    supported_extensions()
+        .iter()
+        .any(|&s| ext.eq_ignore_ascii_case(s))
 }
 
 /// Returns true for view-only formats (PSD / PSB) that can be browsed & previewed but are
@@ -861,28 +875,38 @@ pub fn is_raw_path(path: &Path) -> bool {
 pub fn is_view_only_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "psd" | "psb"))
+        .map(|ext| ext.eq_ignore_ascii_case("psd") || ext.eq_ignore_ascii_case("psb"))
         .unwrap_or(false)
 }
 
 pub fn is_supported_photo(path: &Path) -> bool {
-    if is_raw_path(path) || is_view_only_path(path) {
-        return true;
-    }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    #[cfg(target_os = "macos")]
-    if matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "heic" | "heif" | "hif" | "avif"
-    ) {
+    if ext.eq_ignore_ascii_case("jpg")
+        || ext.eq_ignore_ascii_case("jpeg")
+        || ext.eq_ignore_ascii_case("png")
+        || ext.eq_ignore_ascii_case("webp")
+        || ext.eq_ignore_ascii_case("tif")
+        || ext.eq_ignore_ascii_case("tiff")
+        || ext.eq_ignore_ascii_case("bmp")
+        || ext.eq_ignore_ascii_case("jxl")
+        || ext.eq_ignore_ascii_case("psd")
+        || ext.eq_ignore_ascii_case("psb")
+    {
         return true;
     }
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "bmp" | "jxl"
-    )
+    #[cfg(target_os = "macos")]
+    if ext.eq_ignore_ascii_case("heic")
+        || ext.eq_ignore_ascii_case("heif")
+        || ext.eq_ignore_ascii_case("hif")
+        || ext.eq_ignore_ascii_case("avif")
+    {
+        return true;
+    }
+    supported_extensions()
+        .iter()
+        .any(|&s| ext.eq_ignore_ascii_case(s))
 }
 
 /// Pure-Rust read-only flattened composite decoder for Photoshop PSD (v1) and PSB (v2) files.
@@ -1409,6 +1433,7 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_uppercase();
+            let is_raw = supported_extensions().iter().any(|&s| s == extension);
             let fs_meta = item.metadata().ok();
             let file_size_bytes = fs_meta.as_ref().map(|m| m.len()).unwrap_or(0);
             let date_added_secs = fs_meta
@@ -1418,7 +1443,7 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
             entries.push(PhotoEntry {
-                is_raw: is_raw_path(&path),
+                is_raw,
                 path,
                 file_name,
                 extension,
@@ -1428,7 +1453,7 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PhotoEntry>> {
         }
     }
 
-    entries.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+    entries.sort_by_cached_key(|e| e.file_name.to_lowercase());
     Ok(entries)
 }
 
@@ -1449,17 +1474,11 @@ pub fn list_subdirectories(dir: &Path) -> Vec<PathBuf> {
                     .unwrap_or(true)
         })
         .collect();
-    dirs.sort_by(|a, b| {
-        a.file_name()
+    dirs.sort_by_cached_key(|p| {
+        p.file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase()
-            .cmp(
-                &b.file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_lowercase(),
-            )
     });
     dirs
 }
@@ -1471,6 +1490,7 @@ pub struct SystemLocation {
     pub path: PathBuf,
     pub is_home: bool,
     pub is_removable: bool,
+    pub has_dcim: bool,
 }
 
 /// Safely eject/unmount a removable volume or memory card (macOS `diskutil eject`, Linux `udisksctl`/`umount`).
@@ -1536,6 +1556,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
             path: home,
             is_home: true,
             is_removable: false,
+            has_dcim: false,
         });
     }
 
@@ -1554,10 +1575,11 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                             .unwrap_or(true)
                 })
                 .collect();
-            vols.sort_by(|a, b| {
-                let na = a.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                let nb = b.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                na.to_lowercase().cmp(&nb.to_lowercase())
+            vols.sort_by_cached_key(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase()
             });
             for v in vols {
                 let label = v
@@ -1566,11 +1588,13 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                     .unwrap_or("Volume")
                     .to_string();
                 let is_root_vol = v.canonicalize().ok().as_deref() == Some(Path::new("/"));
+                let has_dcim = !is_root_vol && v.join("DCIM").is_dir();
                 locs.push(SystemLocation {
                     label,
                     path: v,
                     is_home: false,
                     is_removable: !is_root_vol,
+                    has_dcim,
                 });
             }
         }
@@ -1580,6 +1604,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                 path: PathBuf::from("/"),
                 is_home: false,
                 is_removable: false,
+                has_dcim: false,
             });
         }
     }
@@ -1591,6 +1616,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
             path: PathBuf::from("/"),
             is_home: false,
             is_removable: false,
+            has_dcim: false,
         });
         for mount_root in ["/media", "/mnt", "/run/media"] {
             if let Ok(rd) = std::fs::read_dir(mount_root) {
@@ -1602,9 +1628,10 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                     // On Linux desktops (udisks2), removable cards mount at `/run/media/$USER/<LABEL>`
                     // or `/media/$USER/<LABEL>`. Expand the user directory one level when it holds
                     // mounted volumes rather than showing the parent username folder.
+                    let p_has_dcim = p.join("DCIM").is_dir();
                     let mut expanded_children = Vec::new();
                     if (mount_root == "/run/media" || mount_root == "/media")
-                        && !p.join("DCIM").is_dir()
+                        && !p_has_dcim
                         && let Ok(sub_rd) = std::fs::read_dir(&p)
                     {
                         for sub in sub_rd.flatten() {
@@ -1622,11 +1649,13 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                                 .and_then(|s| s.to_str())
                                 .unwrap_or("Drive")
                                 .to_string();
+                            let has_dcim = sp.join("DCIM").is_dir();
                             locs.push(SystemLocation {
                                 label,
                                 path: sp,
                                 is_home: false,
                                 is_removable: true,
+                                has_dcim,
                             });
                         }
                     } else {
@@ -1640,6 +1669,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                             path: p,
                             is_home: false,
                             is_removable: true,
+                            has_dcim: p_has_dcim,
                         });
                     }
                 }
@@ -1655,34 +1685,33 @@ fn intermediate_to_linear(intermediate: Intermediate) -> LinearImage {
         Intermediate::ThreeColor(pix) => {
             let w = pix.width as u32;
             let h = pix.height as u32;
-            let mut flat = Vec::with_capacity((w as usize) * (h as usize) * 3);
-            for rgb in pix.data {
-                flat.push(rgb[0]);
-                flat.push(rgb[1]);
-                flat.push(rgb[2]);
-            }
+            let flat = bytemuck::cast_slice::<[f32; 3], f32>(&pix.data).to_vec();
             LinearImage::new(w, h, flat)
         }
         Intermediate::FourColor(pix) => {
             let w = pix.width as u32;
             let h = pix.height as u32;
-            let mut flat = Vec::with_capacity((w as usize) * (h as usize) * 3);
-            for rgba in pix.data {
-                flat.push(rgba[0]);
-                flat.push(rgba[1]);
-                flat.push(rgba[2]);
-            }
+            let mut flat = vec![0.0f32; pix.data.len() * 3];
+            flat.par_chunks_mut(3)
+                .zip(pix.data.par_iter())
+                .for_each(|(dst, rgba)| {
+                    dst[0] = rgba[0];
+                    dst[1] = rgba[1];
+                    dst[2] = rgba[2];
+                });
             LinearImage::new(w, h, flat)
         }
         Intermediate::Monochrome(pix) => {
             let w = pix.width as u32;
             let h = pix.height as u32;
-            let mut flat = Vec::with_capacity((w as usize) * (h as usize) * 3);
-            for v in pix.data {
-                flat.push(v);
-                flat.push(v);
-                flat.push(v);
-            }
+            let mut flat = vec![0.0f32; pix.data.len() * 3];
+            flat.par_chunks_mut(3)
+                .zip(pix.data.par_iter())
+                .for_each(|(dst, &v)| {
+                    dst[0] = v;
+                    dst[1] = v;
+                    dst[2] = v;
+                });
             LinearImage::new(w, h, flat)
         }
     }
@@ -1791,42 +1820,15 @@ fn apply_orientation_dynamic(img: DynamicImage, orientation: Orientation) -> Dyn
 }
 
 fn apply_orientation_linear(img: LinearImage, orientation: Orientation) -> LinearImage {
-    let w = img.width as usize;
-    let h = img.height as usize;
     match orientation {
         Orientation::Normal | Orientation::Unknown => img,
         Orientation::Rotate90 => img.rotated_quarter_turns(1),
         Orientation::Rotate180 => img.rotated_quarter_turns(2),
         Orientation::Rotate270 => img.rotated_quarter_turns(3),
-        Orientation::HorizontalFlip => {
-            let mut out = vec![0.0f32; w * h * 3];
-            for y in 0..h {
-                for x in 0..w {
-                    let src = (y * w + x) * 3;
-                    let dst = (y * w + (w - 1 - x)) * 3;
-                    out[dst..dst + 3].copy_from_slice(&img.pixels[src..src + 3]);
-                }
-            }
-            LinearImage::new(img.width, img.height, out)
-        }
-        Orientation::VerticalFlip => {
-            let mut out = vec![0.0f32; w * h * 3];
-            for y in 0..h {
-                let src_row = y * w * 3;
-                let dst_row = (h - 1 - y) * w * 3;
-                out[dst_row..dst_row + w * 3]
-                    .copy_from_slice(&img.pixels[src_row..src_row + w * 3]);
-            }
-            LinearImage::new(img.width, img.height, out)
-        }
-        Orientation::Transpose => {
-            let rotated = apply_orientation_linear(img, Orientation::Rotate90);
-            apply_orientation_linear(rotated, Orientation::HorizontalFlip)
-        }
-        Orientation::Transverse => {
-            let rotated = apply_orientation_linear(img, Orientation::Rotate270);
-            apply_orientation_linear(rotated, Orientation::HorizontalFlip)
-        }
+        Orientation::HorizontalFlip => img.flipped(true, false),
+        Orientation::VerticalFlip => img.flipped(false, true),
+        Orientation::Transpose => img.rotated_quarter_turns(1).flipped(true, false),
+        Orientation::Transverse => img.rotated_quarter_turns(3).flipped(true, false),
     }
 }
 
@@ -1839,13 +1841,54 @@ fn resize_dynamic_max_edge(img: &DynamicImage, max_edge: u32) -> DynamicImage {
 }
 
 pub fn dynamic_to_bgra8(img: &DynamicImage) -> (u32, u32, Vec<u8>) {
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let mut bytes = rgba.into_raw();
-    for px in bytes.chunks_exact_mut(4) {
-        px.swap(0, 2);
+    match img {
+        DynamicImage::ImageRgb8(rgb) => {
+            let (w, h) = rgb.dimensions();
+            let src = rgb.as_raw();
+            let mut dst = vec![255u8; (w as usize) * (h as usize) * 4];
+            if dst.len() >= 256 * 1024 {
+                dst.par_chunks_mut(4096 * 4)
+                    .zip(src.par_chunks(4096 * 3))
+                    .for_each(|(d_chunk, s_chunk)| {
+                        for (d, s) in d_chunk.chunks_exact_mut(4).zip(s_chunk.chunks_exact(3)) {
+                            d[0] = s[2];
+                            d[1] = s[1];
+                            d[2] = s[0];
+                            d[3] = 255;
+                        }
+                    });
+            } else {
+                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(3)) {
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    d[3] = 255;
+                }
+            }
+            (w, h, dst)
+        }
+        DynamicImage::ImageRgba8(rgba) => {
+            let (w, h) = rgba.dimensions();
+            let src = rgba.as_raw();
+            let mut dst = vec![0u8; src.len()];
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d[0] = s[2];
+                d[1] = s[1];
+                d[2] = s[0];
+                d[3] = s[3];
+            }
+            (w, h, dst)
+        }
+        _ => {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let mut bytes = rgba.into_raw();
+            for px in bytes.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            (w, h, bytes)
+        }
     }
-    (w, h, bytes)
 }
 
 pub fn bgra8_to_render_image(width: u32, height: u32, bgra: Vec<u8>) -> Option<gpui::RenderImage> {

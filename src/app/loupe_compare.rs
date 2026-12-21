@@ -1,0 +1,689 @@
+use super::*;
+
+impl PhotoApp {
+
+    pub(super) fn open_in_loupe(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.photos.len() {
+            return;
+        }
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        self.selected_indices.clear();
+        self.selected_indices.insert(index);
+        self.primary_index = Some(index);
+        self.set_main_view_mode(ViewMode::Loupe);
+        self.show_before = false;
+        self.active_input = None;
+        self.context_menu = None;
+        self.reset_zoom_pan();
+        self.sync_form_from_selection();
+        self.refresh_scope_from_selection(window);
+        self.ensure_loupe_and_neighbors_loaded(index, window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_in_caption(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.photos.len() {
+            return;
+        }
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        self.selected_indices.clear();
+        self.selected_indices.insert(index);
+        self.primary_index = Some(index);
+        self.set_main_view_mode(ViewMode::Caption);
+        self.show_before = false;
+        self.context_menu = None;
+        self.reset_zoom_pan();
+        self.sync_form_from_selection();
+        self.refresh_scope_from_selection(window);
+        self.ensure_loupe_and_neighbors_loaded(index, window, cx);
+        self.active_input = Some(InputFieldId::Description);
+        self.variable_target_field = InputFieldId::Description;
+        self.status_message =
+            "Caption Workspace: ⌘↵ Save & Next • ⌘⇧P Copy Prev • Alt+N Fix Next Issue".to_string();
+        cx.notify();
+    }
+
+    pub(super) fn save_and_next(&mut self, expand_vars: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let prev_focus = self.active_input;
+        self.apply_form_to_selection(expand_vars, cx);
+        self.select_relative(1, false, window, cx);
+        if self.mode == ViewMode::Caption {
+            self.active_input = prev_focus.or(Some(InputFieldId::Description));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn copy_previous_photo_metadata(&mut self, cx: &mut Context<Self>) {
+        let visible = self.visible_indices();
+        let Some(primary) = self.primary_index else {
+            return;
+        };
+        let Some(pos) = visible.iter().position(|&v| v == primary) else {
+            return;
+        };
+        if pos == 0 {
+            self.status_message = "Already on the first photo — no previous photo to copy.".to_string();
+            cx.notify();
+            return;
+        }
+        let prev_idx = visible[pos - 1];
+        let Some(prev_entry) = self.photos.get(prev_idx) else {
+            return;
+        };
+        let prev_meta = self
+            .metadata_map
+            .get(&prev_entry.path)
+            .cloned()
+            .unwrap_or_default();
+        self.form.load_from(&prev_meta);
+        self.form.dirty = true;
+        self.status_message = format!(
+            "Copied metadata from {} — press ⌘S or ⌘↵ to save",
+            prev_entry.file_name
+        );
+        cx.notify();
+    }
+
+    pub(super) fn missing_required_fields_for(meta: &PhotoMetadata) -> Vec<&'static str> {
+        let mut issues = Vec::new();
+        if meta.headline.trim().is_empty() {
+            issues.push("Headline");
+        }
+        if meta.description.trim().is_empty() {
+            issues.push("Description");
+        }
+        if meta.creators.iter().all(|c| c.trim().is_empty()) {
+            issues.push("Creator");
+        }
+        if meta.copyright.trim().is_empty() {
+            issues.push("Copyright");
+        }
+        issues
+    }
+
+    pub(crate) fn resolve_preview_for_primary(&self, input: &str) -> String {
+        if !input.contains('{') {
+            return input.to_string();
+        }
+        let Some(idx) = self.primary_index else {
+            return input.to_string();
+        };
+        let Some(entry) = self.photos.get(idx) else {
+            return input.to_string();
+        };
+        let meta = self
+            .metadata_map
+            .get(&entry.path)
+            .cloned()
+            .unwrap_or_default();
+        let tech = self
+            .technical_map
+            .get(&entry.path)
+            .cloned()
+            .unwrap_or_default();
+        let ctx = VariableContext {
+            photo_path: &entry.path,
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &self.custom_vars,
+            sequence_index: idx + 1,
+        };
+        resolve_variables(input, &ctx)
+    }
+
+    pub(super) fn jump_to_next_metadata_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_indices();
+        if visible.is_empty() {
+            return;
+        }
+        let cur_pos = self
+            .primary_index
+            .and_then(|p| visible.iter().position(|&v| v == p))
+            .unwrap_or(0);
+        let n = visible.len();
+        for offset in 1..=n {
+            let cand_idx = visible[(cur_pos + offset) % n];
+            let Some((path, fname)) = self
+                .photos
+                .get(cand_idx)
+                .map(|e| (e.path.clone(), e.file_name.clone()))
+            else {
+                continue;
+            };
+            let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let issues = Self::missing_required_fields_for(&meta);
+            if !issues.is_empty() {
+                self.maybe_auto_save_dirty_form(cx);
+                self.selected_indices.clear();
+                self.selected_indices.insert(cand_idx);
+                self.primary_index = Some(cand_idx);
+                self.sync_form_from_selection();
+                self.scroll_selected_into_view();
+                if matches!(self.mode, ViewMode::Loupe | ViewMode::Caption) {
+                    self.ensure_loupe_and_neighbors_loaded(cand_idx, window, cx);
+                }
+                self.refresh_scope_from_selection(window);
+                self.status_message = format!("{fname}: missing {}", issues.join(", "));
+                cx.notify();
+                return;
+            }
+        }
+        self.status_message = "All visible photos pass required editorial metadata checks!".to_string();
+        cx.notify();
+    }
+
+    /// Collect frequent keywords and persons already used in the current folder for 1-click autocomplete.
+    pub(super) fn folder_autocomplete_lists(&self) -> (Vec<String>, Vec<String>) {
+        let mut kw_counts: HashMap<&str, usize> = HashMap::new();
+        let mut person_counts: HashMap<&str, usize> = HashMap::new();
+        for meta in self.metadata_map.values() {
+            for kw in &meta.keywords {
+                if !kw.trim().is_empty() {
+                    *kw_counts.entry(kw.as_str()).or_insert(0) += 1;
+                }
+            }
+            for p in &meta.person_shown {
+                if !p.trim().is_empty() {
+                    *person_counts.entry(p.as_str()).or_insert(0) += 1;
+                }
+            }
+        }
+        for c in &self.face_db.clusters {
+            if !c.ignored
+                && let Some(name) = &c.name
+                && !name.trim().is_empty()
+            {
+                *person_counts.entry(name.as_str()).or_insert(0) += 2;
+            }
+        }
+        let mut kws: Vec<(&str, usize)> = kw_counts.into_iter().collect();
+        kws.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let mut persons: Vec<(&str, usize)> = person_counts.into_iter().collect();
+        persons.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        (
+            kws.into_iter().take(18).map(|(k, _)| k.to_string()).collect(),
+            persons
+                .into_iter()
+                .take(14)
+                .map(|(p, _)| p.to_string())
+                .collect(),
+        )
+    }
+
+    pub(super) fn open_in_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_indices();
+        if visible.is_empty() {
+            self.status_message = "No visible photos for Compare mode.".to_string();
+            cx.notify();
+            return;
+        }
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        let selected_vec: Vec<usize> = visible
+            .iter()
+            .copied()
+            .filter(|i| self.selected_indices.contains(i))
+            .collect();
+
+        // If only 1 visible photo exists, allow comparing its Edit Versions directly
+        if visible.len() < 2 {
+            self.primary_index = Some(visible[0]);
+            self.selected_indices.clear();
+            self.selected_indices.insert(visible[0]);
+            self.open_compare_versions(window, cx);
+            return;
+        }
+
+        let (sel_idx, cand_idx) = if selected_vec.len() >= 2 {
+            (selected_vec[0], selected_vec[1])
+        } else {
+            let p = self.primary_index.unwrap_or(visible[0]);
+            let pos = visible.iter().position(|&v| v == p).unwrap_or(0);
+            let next_pos = if pos + 1 < visible.len() {
+                pos + 1
+            } else {
+                pos.saturating_sub(1)
+            };
+            (visible[pos], visible[next_pos])
+        };
+
+        // Populate burst elimination list: either all selected frames (up to 12) or up to 6 adjacent frames
+        self.compare_eliminated_stack.clear();
+        if selected_vec.len() >= 3 {
+            self.compare_burst_indices = selected_vec.iter().copied().take(12).collect();
+            self.compare_sub_mode = CompareSubMode::MultiFrame;
+        } else {
+            let start_pos = visible.iter().position(|&v| v == sel_idx).unwrap_or(0);
+            self.compare_burst_indices = visible
+                .iter()
+                .skip(start_pos)
+                .take(6)
+                .copied()
+                .collect();
+            self.compare_sub_mode = CompareSubMode::SelectCandidate;
+        }
+
+        self.compare_select_index = Some(sel_idx);
+        self.compare_candidate_index = Some(cand_idx);
+        self.selected_indices.clear();
+        self.selected_indices.insert(cand_idx);
+        self.primary_index = Some(cand_idx);
+        self.set_main_view_mode(ViewMode::Compare);
+        self.active_input = None;
+        self.context_menu = None;
+        self.reset_zoom_pan();
+        self.sync_form_from_selection();
+        // Bump generation FIRST in ensure_loupe_and_neighbors_loaded, then load other frames!
+        self.ensure_loupe_and_neighbors_loaded(cand_idx, window, cx);
+        self.ensure_preview_loaded(sel_idx, false, window, cx);
+        if self.compare_sub_mode == CompareSubMode::MultiFrame {
+            let burst_copy = self.compare_burst_indices.clone();
+            for idx in burst_copy {
+                self.ensure_preview_loaded(idx, false, window, cx);
+            }
+            self.status_message = format!(
+                "Burst Elimination Compare ({} frames): click a frame and press X / Eliminate to narrow to winner",
+                self.compare_burst_indices.len()
+            );
+        } else {
+            self.status_message =
+                "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_compare_sub_mode(
+        &mut self,
+        sub: CompareSubMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compare_sub_mode = sub;
+        self.reset_zoom_pan();
+        match sub {
+            CompareSubMode::SelectCandidate => {
+                self.status_message =
+                    "2-Up Compare: ←/→ browse Candidate, Tab swaps Select ↔ Candidate".to_string();
+                cx.notify();
+            }
+            CompareSubMode::MultiFrame => {
+                let visible = self.visible_indices();
+                if self.compare_burst_indices.is_empty() && !visible.is_empty() {
+                    let anchor = self
+                        .primary_index
+                        .or(self.compare_select_index)
+                        .unwrap_or(visible[0]);
+                    let start = visible.iter().position(|&v| v == anchor).unwrap_or(0);
+                    self.compare_burst_indices =
+                        visible.iter().skip(start).take(6).copied().collect();
+                }
+                let frames = self.compare_burst_indices.clone();
+                for idx in frames {
+                    self.ensure_preview_loaded(idx, false, window, cx);
+                }
+                self.status_message = format!(
+                    "Burst Elimination ({} frames): press X or × to eliminate weakest frame",
+                    self.compare_burst_indices.len()
+                );
+                cx.notify();
+            }
+            CompareSubMode::Versions => {
+                self.open_compare_versions(window, cx);
+            }
+        }
+    }
+
+    pub(super) fn eliminate_burst_frame(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next_idx) = eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+            idx,
+        ) {
+            self.primary_index = Some(next_idx);
+            self.selected_indices.clear();
+            self.selected_indices.insert(next_idx);
+            self.sync_form_from_selection();
+            self.refresh_scope_from_selection(window);
+            let rem = self.compare_burst_indices.len();
+            self.status_message = if rem == 1 {
+                format!(
+                    "Winner selected: {} (Cmd/Ctrl+Z to undo elimination)",
+                    self.photos[next_idx].file_name
+                )
+            } else {
+                format!("Eliminated frame — {rem} remaining in burst (Cmd/Ctrl+Z to undo)")
+            };
+            cx.notify();
+        }
+    }
+
+    pub(super) fn undo_eliminate_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(restored) = undo_eliminate_compare_frame(
+            &mut self.compare_burst_indices,
+            &mut self.compare_eliminated_stack,
+        ) {
+            self.ensure_preview_loaded(restored, false, window, cx);
+            self.primary_index = Some(restored);
+            self.selected_indices.clear();
+            self.selected_indices.insert(restored);
+            self.sync_form_from_selection();
+            self.status_message = format!(
+                "Restored frame {} ({} in burst)",
+                self.photos[restored].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    pub(super) fn add_next_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare_burst_indices.len() >= 12 {
+            self.status_message = "Burst Compare supports up to 12 frames at once".to_string();
+            cx.notify();
+            return;
+        }
+        let visible = self.visible_indices();
+        let after = self
+            .compare_burst_indices
+            .last()
+            .and_then(|last| visible.iter().position(|v| v == last))
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        let next = visible
+            .iter()
+            .skip(after)
+            .chain(visible.iter())
+            .copied()
+            .find(|idx| !self.compare_burst_indices.contains(idx));
+        if let Some(idx) = next {
+            self.compare_burst_indices.push(idx);
+            self.ensure_preview_loaded(idx, false, window, cx);
+            self.status_message = format!(
+                "Added {} ({} frames in burst)",
+                self.photos[idx].file_name,
+                self.compare_burst_indices.len()
+            );
+            cx.notify();
+        }
+    }
+
+    /// Open Compare mode in Multi-Edit Version Comparison for the currently selected photo.
+    pub(super) fn open_compare_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        let idx = self
+            .primary_index
+            .or(self.compare_select_index)
+            .or_else(|| self.visible_indices().first().copied());
+        let Some(idx) = idx.filter(|&i| i < self.photos.len()) else {
+            return;
+        };
+        let path = self.photos[idx].path.clone();
+        let cur_edits = self.edits.get(&path).cloned().unwrap_or_default();
+
+        self.set_main_view_mode(ViewMode::Compare);
+        self.compare_sub_mode = CompareSubMode::Versions;
+        self.primary_index = Some(idx);
+        self.selected_indices.clear();
+        self.selected_indices.insert(idx);
+        self.compare_version_photo = Some(path.clone());
+        self.compare_version_previews.clear();
+        self.compare_version_gen += 1;
+        let version_gen = self.compare_version_gen;
+        self.reset_zoom_pan();
+
+        // Build list of (key, EditSettings) to render: Original + Current + each named EditVersion
+        let mut jobs: Vec<(String, EditSettings)> = Vec::new();
+        jobs.push(("original".to_string(), EditSettings::default()));
+        jobs.push(("current".to_string(), cur_edits.clone()));
+        for ver in &cur_edits.versions {
+            if let Ok(parsed) = serde_json::from_str::<EditSettings>(&ver.settings_json) {
+                jobs.push((format!("ver:{}", ver.id), parsed));
+            }
+        }
+
+        let decoder = self.decoder.clone();
+        let cached_linear = if self.editing_path.as_ref() == Some(&path) {
+            self.working.as_ref().map(|w| w.linear.clone())
+        } else {
+            None
+        };
+
+        self.status_message = format!(
+            "Comparing {} edit version(s) of {}…",
+            jobs.len(),
+            self.photos[idx].file_name
+        );
+        cx.notify();
+
+        let _ = window;
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move {
+                    let linear = match cached_linear {
+                        Some(l) => l,
+                        None => match decoder.load_linear_working(&path, 1400) {
+                            Ok(w) => w.linear,
+                            Err(_) => return Vec::new(),
+                        },
+                    };
+                    jobs.into_iter()
+                        .map(|(key, ed)| {
+                            let (w, h, bgra) = linear.render_bgra8_rotated(&ed);
+                            (key, w, h, bgra)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.compare_version_gen != version_gen {
+                    return;
+                }
+                for (key, w, h, bgra) in rendered {
+                    if let Some(img) = bgra8_to_render_image(w, h, bgra) {
+                        app.compare_version_previews.insert(key, Arc::new(img));
+                    }
+                }
+                app.status_message = format!(
+                    "Compare Versions: {} variant(s) ready • click Make Active to adopt a version",
+                    app.compare_version_previews.len()
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn promote_compare_version(
+        &mut self,
+        ver_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.compare_version_photo.clone() else {
+            return;
+        };
+        let mut settings = self.edits.get(&path).cloned().unwrap_or_default();
+        let label = match ver_id {
+            None => {
+                let saved_versions = std::mem::take(&mut settings.versions);
+                settings = EditSettings::default();
+                settings.versions = saved_versions;
+                "Original (Unedited)".to_string()
+            }
+            Some(id) => {
+                let name = settings
+                    .versions
+                    .iter()
+                    .find(|v| v.id == id)
+                    .map(|v| v.name.clone())
+                    .unwrap_or_else(|| format!("Version #{id}"));
+                if !settings.apply_named_version(id) {
+                    return;
+                }
+                name
+            }
+        };
+        self.edits.insert(path.clone(), settings.clone());
+        let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+        self.enqueue_metadata_write(path.clone(), meta, Some(settings));
+        self.invalidate_preview_cache(&path, window);
+        self.open_compare_versions(window, cx);
+        self.status_message = format!("Activated '{label}' and saved to XMP");
+        cx.notify();
+    }
+
+    pub(super) fn swap_compare_candidate(&mut self, cx: &mut Context<Self>) {
+        if let (Some(sel), Some(cand)) = (self.compare_select_index, self.compare_candidate_index) {
+            self.compare_select_index = Some(cand);
+            self.compare_candidate_index = Some(sel);
+            self.selected_indices.clear();
+            self.selected_indices.insert(sel);
+            self.primary_index = Some(sel);
+            self.sync_form_from_selection();
+            self.status_message = "Swapped Select and Candidate photos".to_string();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn invalidate_preview_cache(&mut self, path: &PathBuf, window: &mut Window) {
+        if let Some((_, _, old)) = self.preview_cache.remove(path) {
+            let _ = window.drop_image(old);
+        }
+        self.hdr_preview_cache.remove(path);
+        self.preview_order.retain(|p| p != path);
+    }
+
+    pub(super) fn ensure_loupe_and_neighbors_loaded(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.loupe_load_gen += 1;
+        let visible = self.visible_indices();
+        self.ensure_preview_loaded(index, true, window, cx);
+        // Prefetch ±2 neighbors so rapid arrow flipping feels instant
+        if let Some(pos) = visible.iter().position(|&v| v == index) {
+            for delta in [1isize, -1, 2, -2] {
+                let np = pos as isize + delta;
+                if np >= 0 && (np as usize) < visible.len() {
+                    self.ensure_preview_loaded(visible[np as usize], false, window, cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn ensure_preview_loaded(
+        &mut self,
+        index: usize,
+        update_scope: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.photos.get(index) else {
+            return;
+        };
+        let path = entry.path.clone();
+        if !self.show_before {
+            if self.preview_cache.contains_key(&path) || !self.preview_inflight.insert(path.clone()) {
+                return;
+            }
+        }
+        let decoder = self.decoder.clone();
+        let settings = if self.show_before && self.primary_index == Some(index) {
+            EditSettings::default()
+        } else {
+            self.edits.get(&path).cloned().unwrap_or_default()
+        };
+        let generation = self.loupe_load_gen;
+        let is_before = self.show_before;
+        let path_for_cleanup = path.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let decoded = decoder.load_fast_preview(&path, 1920)?;
+                    let want_hdr = decoded.meta.is_hdr || settings.hdr_enabled;
+                    if want_hdr {
+                        let mut eff = settings.clone();
+                        if decoded.meta.is_hdr {
+                            eff.hdr_enabled = true;
+                        }
+                        let (w, h, bgra, linear_out) =
+                            decoded.linear.render_with_linear_output(&eff, None, false, true, false);
+                        Ok::<(PathBuf, u32, u32, Vec<u8>, Option<(LinearImage, f32)>), anyhow::Error>(
+                            (path, w, h, bgra, Some((linear_out, eff.hdr_headroom_stops))),
+                        )
+                    } else {
+                        let (w, h, bgra) = decoded.linear.render_bgra8_rotated(&settings);
+                        Ok((path, w, h, bgra, None))
+                    }
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                if !is_before {
+                    app.preview_inflight.remove(&path_for_cleanup);
+                }
+                if app.loupe_load_gen != generation {
+                    return;
+                }
+                let Ok((p, w, h, bgra, hdr_linear_opt)) = res else {
+                    return;
+                };
+                let hdr_arc = hdr_linear_opt.map(|(lin, headroom)| {
+                    if update_scope {
+                        app.update_scope_image_from_linear(&lin, headroom, window);
+                    }
+                    Arc::new(lin)
+                });
+                if hdr_arc.is_none() && update_scope {
+                    app.update_scope_image(&bgra, w, h, window);
+                }
+                if let Some(render_img) = bgra8_to_render_image(w, h, bgra) {
+                    let arc = Arc::new(render_img);
+                    if !is_before {
+                        if let Some((_, _, old)) = app.preview_cache.insert(p.clone(), (w, h, arc))
+                        {
+                            let _ = window.drop_image(old);
+                        }
+                        if let Some(lin_arc) = hdr_arc {
+                            app.hdr_preview_cache.insert(p.clone(), lin_arc);
+                        } else {
+                            app.hdr_preview_cache.remove(&p);
+                        }
+                        app.preview_order.retain(|x| x != &p);
+                        app.preview_order.push(p);
+                        while app.preview_order.len() > 16 {
+                            let evict = app.preview_order.remove(0);
+                            if let Some((_, _, old)) = app.preview_cache.remove(&evict) {
+                                let _ = window.drop_image(old);
+                            }
+                            app.hdr_preview_cache.remove(&evict);
+                        }
+                    } else if let Some(old) = app.rendered_preview.replace(arc) {
+                        let _ = window.drop_image(old);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+}

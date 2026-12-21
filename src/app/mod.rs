@@ -1,0 +1,2674 @@
+use crate::analysis::{
+    AnalysisInspectorTab, AnalysisNotesStore, AnalysisPixelChannel, AnalysisPixelViewMode,
+    AnalysisWorkspaceMode, EvidenceSeverity, build_evidence_findings, crop_bgra8_region,
+    load_analysis_notes, render_analysis_bgra8, save_analysis_notes,
+};
+use crate::decoder::{
+    DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
+    eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
+    list_system_locations, scan_directory,
+};
+use crate::edits::{
+    BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
+    FilmLookPreset, GamutProofTarget, HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage,
+    MaskKind, MaskLayer, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode,
+    WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra,
+    apply_post_layers_bgra, compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached,
+    render_hdr_scope_bgra8, render_scope_bgra8, temperature_slider_to_kelvin,
+};
+use crate::export::{
+    ExportBitDepth, ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset,
+    RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition, check_required_fields,
+    export_all_named_versions, export_html_contact_sheet, export_metadata_csv, export_single_photo,
+    load_export_presets, resize_label, resolve_export_filename, save_export_presets,
+};
+use crate::face_models::{
+    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
+    remove_installed_model,
+};
+use crate::faces::{
+    FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
+    detect_faces_in_image_with_options,
+};
+use crate::geo::{
+    DEFAULT_MAP_LAT, DEFAULT_MAP_LON, MAX_MAP_ZOOM, MIN_MAP_ZOOM, MapTileStyle,
+    ReverseGeocodeResult, TILE_SIZE, clamp_lat, fetch_map_tile, format_dms, forward_geocode,
+    geocode_cache_key, lat_lon_to_viewport_px, lat_lon_to_world_px, load_geocode_cache,
+    osm_external_url, parse_lat_lon_pair, reverse_geocode, save_geocode_cache,
+    viewport_px_to_lat_lon, visible_tiles, world_px_to_lat_lon,
+};
+use crate::ingest::{
+    IngestConfig, IngestMode, find_matching_date_folders, resolve_ingest_dest_dir,
+    resolve_ingest_dest_dir_for_photo, resolve_ingest_filename, run_ingest_batch_cancellable,
+    scan_ingest_sources, sha256_file,
+};
+use crate::macos_edr::MacEdrPhotoHost;
+use crate::menu_actions;
+use crate::metadata::{
+    ColorLabel, DigitalSourceType, FileRevision, MetadataBundle, PhotoMetadata, TechnicalMeta,
+    read_metadata, should_skip_empty_new_sidecar, sidecar_xmp_revision, write_metadata,
+};
+use crate::metadata_tools::{
+    CompiledFindPattern, DateTimeOffset, FindReplaceFields, FindReplaceOptions,
+    FindReplacePreviewItem, apply_date_shift_to_metadata, apply_find_replace_with_pattern,
+    effective_timestamp, preview_find_replace, shift_timestamp_string,
+};
+use crate::planning::{
+    MissionColorPreset, MissionPlanStore, PlannedMission, PlanningSnapInterval,
+    PlanningTimelineHoursMode, load_mission_store, monday_first_month_cells, month_title,
+    parse_mission_hex, place_day_clips, save_mission_store, shift_month,
+};
+use crate::rename::{
+    RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
+    load_rename_recipes, path_file_name, save_rename_recipes,
+};
+use crate::settings_window::{SettingsTab, SettingsWindow};
+use crate::shortcuts::{
+    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
+    load_shortcut_profile, resolve_shortcut_with_profile,
+};
+use crate::similarity::VisualFingerprint;
+use crate::structured_import::{
+    AppBackupBundle, FlattenedKeywordEntry, MetadataImportMergeMode, StructuredImportPreview,
+    StructuredKeywordList, StructuredMetadataBatch, load_structured_keyword_lists,
+    save_structured_keyword_lists, search_structured_keywords, toggle_structured_entry,
+};
+use crate::teams::{
+    TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
+};
+use crate::templates::{
+    IPTC_MEDIA_TOPICS, KeywordCategory, MetadataTemplate, VARIABLE_CATALOG, VariableContext,
+    WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
+    find_template_for_shortcut, import_templates_from_path, load_custom_variables, load_favorites,
+    load_keyword_tree, load_templates, load_workspace_settings, resolve_metadata_in_place,
+    resolve_variables, save_custom_variables, save_favorites, save_keyword_tree, save_templates,
+    save_workspace_settings, toggle_media_topic, toggle_structured_keyword,
+};
+use crate::trash::{
+    DiskTrashedItem, TrashBatch, delete_disk_trashed_item_permanently, empty_folder_trash,
+    list_folder_trash, move_photo_to_trash, restore_disk_trashed_item, restore_trashed_photo,
+};
+use crate::ui::icons;
+use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
+use crate::upload::{
+    UploadDestination, UploadProtocol, UploadedTracker, load_upload_destinations,
+    save_upload_destinations, test_upload_destination, upload_file_to_destination_cancellable,
+};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyView, AppContext, Bounds, ClipboardItem, Context, ElementId, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, PathBuilder, PathPromptOptions,
+    Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, StyledImage, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle,
+    WindowOptions, canvas, div, img, point, px, relative, rgb, rgba, size,
+};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use crate::ui::theme::*;
+
+mod batch_ops;
+mod browser;
+mod drawers;
+mod editor;
+mod faces_teams;
+mod input;
+mod loupe_compare;
+mod map_geo;
+mod scopes_workspace;
+mod types;
+mod ui_analysis;
+mod ui_browser;
+mod ui_chrome;
+mod ui_deliver;
+mod ui_edit_inspector;
+mod ui_editor;
+mod ui_faces;
+mod ui_inspector;
+mod ui_planning;
+mod ui_sidebars;
+mod ui_viewports;
+mod writer;
+
+pub use self::types::SortField;
+use self::types::*;
+use self::writer::*;
+
+pub struct PhotoApp {
+    focus_handle: FocusHandle,
+    decoder: Arc<dyn PhotoDecoder>,
+    meta_writer_tx: Sender<MetadataWriterMsg>,
+    meta_write_error: Arc<Mutex<Option<String>>>,
+    xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>>,
+    confirm_quit_while_busy: bool,
+
+    // Layout & navigation
+    mode: ViewMode,
+    sidebar_before_focused: Option<bool>,
+    pub(crate) settings_window: Option<WindowHandle<SettingsWindow>>,
+    pub(crate) show_sidebar: bool,
+    pub(crate) show_inspector: bool,
+    pub(crate) show_face_bar: bool,
+    show_loupe_hud: bool,
+    pub(crate) show_face_boxes: bool,
+    show_shortcuts_help: bool,
+    show_raw_metadata_modal: bool,
+    show_quick_template_modal: bool,
+    quick_template_query: TextFieldBuffer,
+    quick_template_cursor: usize,
+    assigning_template_shortcut: Option<usize>,
+    show_sidebar_scopes: bool,
+    pub(crate) auto_advance: bool,
+    pub(crate) pair_raw_jpeg: bool,
+    pub(crate) auto_save_metadata: bool,
+    pub(crate) reopen_last_folder: bool,
+    browser_scroll_handle: ScrollHandle,
+    active_drawer: ActiveDrawer,
+    toolbar_popover: ToolbarPopover,
+    framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    meta_filter_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    sort_field_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    thumb_card_width: f32,
+    thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
+    thumb_slider_dragging: bool,
+    pub(crate) thumb_fill: bool,
+    pub(crate) show_format_badge: bool,
+    pub(crate) show_filename: bool,
+    grid_width: Rc<Cell<f32>>,
+    loupe_viewport_size: Rc<Cell<(f32, f32)>>,
+    favorites: Vec<PathBuf>,
+    subfolders: Vec<PathBuf>,
+    locations: Vec<SystemLocation>,
+
+    // Filters & sorting
+    filter_colors: HashSet<ColorLabel>,
+    filter_min_rating: u8,
+    star_filter_mode: StarFilterMode,
+    filter_face_cluster: Option<u64>,
+    quick_filter: QuickFilter,
+    pub(crate) sort_field: SortField,
+    pub(crate) sort_ascending: bool,
+    search_input: TextFieldBuffer,
+    color_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
+    color_filter_drag: Option<(bool, usize)>,
+    star_filter_bounds: Rc<Cell<Bounds<Pixels>>>,
+    star_filter_drag: Option<StarFilterDrag>,
+
+    // Folder & photo state (with multi-tab & dual split-pane browser session)
+    current_dir: Option<PathBuf>,
+    browser_tabs: Vec<PathBuf>,
+    active_tab_index: usize,
+    browser_split_mode: BrowserSplitMode,
+    secondary_pane: SecondaryBrowserPane,
+    pub(crate) shortcut_profile: ShortcutProfile,
+    pub(crate) photos: Vec<PhotoEntry>,
+    paired_raw_indices: HashSet<usize>,
+    paired_jpeg_indices: HashSet<usize>,
+    pub(crate) selected_indices: BTreeSet<usize>,
+    primary_index: Option<usize>,
+    compare_select_index: Option<usize>,
+    compare_candidate_index: Option<usize>,
+    compare_sub_mode: CompareSubMode,
+    compare_layout: CompareLayout,
+    compare_wipe_x: f32,
+    compare_wipe_dragging: bool,
+    compare_wipe_bounds: Rc<Cell<Bounds<Pixels>>>,
+    compare_sync_pan: bool,
+    compare_cand_pan_x: f32,
+    compare_cand_pan_y: f32,
+    pan_drag_is_candidate: bool,
+    compare_burst_indices: Vec<usize>,
+    compare_eliminated_stack: Vec<usize>,
+    compare_version_photo: Option<PathBuf>,
+    compare_version_previews: HashMap<String, Arc<RenderImage>>,
+    compare_version_gen: u64,
+    browser_undo_stack: Vec<BrowserUndoAction>,
+    browser_redo_stack: Vec<BrowserUndoAction>,
+    folder_trash_items: Vec<DiskTrashedItem>,
+    confirm_empty_trash: bool,
+
+    // Caches keyed by path
+    thumbnails: HashMap<PathBuf, ThumbnailEntry>,
+    failed_thumbnails: HashSet<PathBuf>,
+    preview_cache: HashMap<PathBuf, (u32, u32, Arc<RenderImage>)>,
+    preview_order: Vec<PathBuf>,
+    preview_inflight: HashSet<PathBuf>,
+    loupe_load_gen: u64,
+    metadata_map: HashMap<PathBuf, PhotoMetadata>,
+    technical_map: HashMap<PathBuf, TechnicalMeta>,
+    edits: HashMap<PathBuf, EditSettings>,
+    copied_edits: Option<EditSettings>,
+    edit_undo_stack: HashMap<PathBuf, Vec<EditSettings>>,
+    edit_redo_stack: HashMap<PathBuf, Vec<EditSettings>>,
+    drag_start_edits: Option<EditSettings>,
+    thumb_load_gen: u64,
+    thumb_loaded_count: usize,
+
+    // Zoom & pan (shared by Loupe, Compare & Edit viewports)
+    zoom_level: f32,
+    pan_x: f32,
+    pan_y: f32,
+    pan_drag_start: Option<(f32, f32, f32, f32)>,
+
+    // Metadata Inspector form + collapsible sections
+    active_input: Option<InputFieldId>,
+    variable_target_field: InputFieldId,
+    form: MetadataForm,
+    copied_metadata: Option<PhotoMetadata>,
+    expand_editorial_extra: bool,
+    expand_contact: bool,
+    expand_loc_created: bool,
+    expand_loc_shown: bool,
+    pub(crate) show_inspector_editorial_extra: bool,
+    pub(crate) show_inspector_contact: bool,
+    pub(crate) show_inspector_loc_created: bool,
+    pub(crate) show_inspector_loc_shown: bool,
+
+    // Variables, Default Stamp & Templates
+    pub(crate) custom_vars: BTreeMap<String, String>,
+    pub(crate) default_creator: String,
+    pub(crate) default_copyright: String,
+    pub(crate) default_credit: String,
+    pub(crate) default_source: String,
+    pub(crate) default_rights_usage_terms: String,
+    pub(crate) default_caption_writer: String,
+    pub(crate) default_digital_source_type: DigitalSourceType,
+    new_var_key: TextFieldBuffer,
+    new_var_value: TextFieldBuffer,
+    pub(crate) templates: Vec<MetadataTemplate>,
+    new_template_name: TextFieldBuffer,
+    editing_template_index: Option<usize>,
+
+    // Structured Keyword Lists & Offline IPTC Media Topics
+    keyword_tree: Vec<KeywordCategory>,
+    pub(crate) structured_keyword_lists: Vec<StructuredKeywordList>,
+    active_keyword_list_idx: usize,
+    pub(crate) include_parent_keyword: bool,
+    pub(crate) include_keyword_synonyms: bool,
+    keywords_show_media_topics: bool,
+    keyword_filter_buf: TextFieldBuffer,
+    new_kw_cat: TextFieldBuffer,
+    new_kw_tag: TextFieldBuffer,
+
+    // Batch Rename state
+    rename_recipes: Vec<RenameRecipe>,
+    rename_recipe: RenameRecipe,
+    rename_pattern_buf: TextFieldBuffer,
+    rename_find_buf: TextFieldBuffer,
+    rename_replace_buf: TextFieldBuffer,
+    rename_start_seq_buf: TextFieldBuffer,
+    rename_recipe_name_buf: TextFieldBuffer,
+    cached_rename_plan: Vec<RenamePlanItem>,
+    rename_plan_dirty: bool,
+
+    // Export Studio state
+    export_presets: Vec<ExportPreset>,
+    export_preset: ExportPreset,
+    export_filename_buf: TextFieldBuffer,
+    export_watermark_buf: TextFieldBuffer,
+    export_preset_name_buf: TextFieldBuffer,
+
+    // Photo Ingest state
+    ingest_config: IngestConfig,
+    ingest_sources: Vec<PathBuf>,
+    ingest_subfolder_buf: TextFieldBuffer,
+    ingest_rename_buf: TextFieldBuffer,
+    ingest_start_seq_buf: TextFieldBuffer,
+    ingest_sample_meta: Option<(PathBuf, MetadataBundle)>,
+    is_ingesting: bool,
+    ingest_cancel: Arc<AtomicBool>,
+
+    // Upload / Delivery state
+    upload_destinations: Vec<UploadDestination>,
+    upload_dest_index: usize,
+    upload_dest_name_buf: TextFieldBuffer,
+    upload_target_buf: TextFieldBuffer,
+    upload_username_buf: TextFieldBuffer,
+    upload_password_buf: TextFieldBuffer,
+    show_upload_password: bool,
+    is_testing_upload: bool,
+    upload_test_result: Option<(bool, String)>,
+    uploaded_tracker: UploadedTracker,
+    is_uploading: bool,
+    upload_cancel: Arc<AtomicBool>,
+
+    // Batch Metadata Tools (Find & Replace + Date/Time Shift)
+    meta_tools_tab: u8,
+    meta_find_buf: TextFieldBuffer,
+    meta_replace_buf: TextFieldBuffer,
+    meta_find_case_sensitive: bool,
+    meta_find_whole_word: bool,
+    meta_find_use_regex: bool,
+    meta_find_all_visible: bool,
+    meta_find_fields: FindReplaceFields,
+    meta_tools_preview_key: Option<(usize, usize, FindReplaceOptions)>,
+    meta_tools_preview_cached: Result<(usize, usize, Vec<FindReplacePreviewItem>), String>,
+    shift_days_buf: TextFieldBuffer,
+    shift_hours_buf: TextFieldBuffer,
+    shift_minutes_buf: TextFieldBuffer,
+    shift_seconds_buf: TextFieldBuffer,
+
+    // Visual Similarity state
+    fingerprints: HashMap<PathBuf, VisualFingerprint>,
+    similarity_ref: Option<PathBuf>,
+    similarity_scores: HashMap<PathBuf, f32>,
+    is_analyzing_similarity: bool,
+    similarity_done: usize,
+    similarity_total: usize,
+    similarity_gen: u64,
+
+    // Face recognition state
+    pub(crate) face_db: FaceDatabase,
+    pub(crate) known_people: KnownPeopleDatabase,
+    pub(crate) face_similarity_threshold: f32,
+    pub(crate) auto_match_known_people: bool,
+    pub(crate) face_tiled_detection: bool,
+    pub(crate) is_downloading_face_models: bool,
+    pub(crate) face_model_download_status: Option<String>,
+    face_model_download_cancel: Arc<AtomicBool>,
+    face_avatars: HashMap<u64, Arc<RenderImage>>,
+    face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
+    face_rename_buf: TextFieldBuffer,
+    is_scanning_faces: bool,
+    face_scan_dir: Option<PathBuf>,
+    face_scan_cancel: Arc<AtomicBool>,
+    face_scan_done: usize,
+    face_scan_total: usize,
+    face_scan_failed: usize,
+    manual_face_draw_mode: bool,
+    manual_face_drag_start: Option<(f32, f32)>,
+    manual_face_drag_curr: Option<(f32, f32)>,
+    merge_source_cluster: Option<u64>,
+    expanded_face_cluster: Option<u64>,
+    expanded_face_filter: FaceGroupFilter,
+    expanded_face_search: TextFieldBuffer,
+    selected_face_detections: HashSet<u64>,
+    selected_face_groups: HashSet<u64>,
+    face_move_picker_open: bool,
+
+    // Team Manager & Assignment Rosters state
+    team_store: TeamStore,
+    selected_team_id: Option<String>,
+    team_search_buf: TextFieldBuffer,
+    team_new_name: TextFieldBuffer,
+    team_new_code: TextFieldBuffer,
+    team_new_category: TextFieldBuffer,
+    team_new_org: TextFieldBuffer,
+    team_show_new_form: bool,
+    team_member_num: TextFieldBuffer,
+    team_member_name: TextFieldBuffer,
+    team_member_role: TextFieldBuffer,
+    team_bulk_import_buf: TextFieldBuffer,
+    team_show_bulk_import: bool,
+
+    // Scopes (Waveform / Parade / Vectorscope / Histogram) & HDR Telemetry
+    scope_mode: ScopeMode,
+    scope_scale: ScopeScale,
+    scope_image: Option<Arc<RenderImage>>,
+    develop_expanded_scopes: Vec<ScopeMode>,
+    develop_scope_order: Vec<ScopeMode>,
+    develop_multi_scope_images: HashMap<ScopeMode, Arc<RenderImage>>,
+    hdr_stats: HdrStats,
+    hdr_visualize_headroom: bool,
+
+    // Planning Workspace state (3.0.0-beta.9/10)
+    mission_store: MissionPlanStore,
+    planning_displayed_year: i32,
+    planning_displayed_month: u32,
+    planning_window_start: chrono::NaiveDate,
+    planning_visible_days: usize,
+    planning_selected_mission_id: Option<String>,
+    planning_snap_interval: PlanningSnapInterval,
+    planning_hours_mode: PlanningTimelineHoursMode,
+    mission_title_buf: TextFieldBuffer,
+    mission_headline_buf: TextFieldBuffer,
+    mission_desc_buf: TextFieldBuffer,
+    mission_city_buf: TextFieldBuffer,
+    mission_state_buf: TextFieldBuffer,
+    mission_country_buf: TextFieldBuffer,
+    mission_country_code_buf: TextFieldBuffer,
+    mission_venue_buf: TextFieldBuffer,
+    mission_gps_buf: TextFieldBuffer,
+    mission_map_search_buf: TextFieldBuffer,
+    mission_add_kw_buf: TextFieldBuffer,
+    mission_add_person_buf: TextFieldBuffer,
+    mission_contact_name_buf: TextFieldBuffer,
+    mission_contact_email_buf: TextFieldBuffer,
+    mission_contact_phone_buf: TextFieldBuffer,
+    mission_notes_buf: TextFieldBuffer,
+
+    // Shared Interactive Map & Reverse Geocoding state (Inspector, Review, Planning, OSINT Analysis)
+    map_tiles: HashMap<(MapTileStyle, u8, u32, u32), Arc<RenderImage>>,
+    map_tile_order: VecDeque<(MapTileStyle, u8, u32, u32)>,
+    map_tiles_inflight: HashSet<(MapTileStyle, u8, u32, u32)>,
+    map_style: MapTileStyle,
+    geocode_cache: HashMap<String, ReverseGeocodeResult>,
+    geocode_inflight: HashSet<String>,
+    geocode_last_error: Option<String>,
+    map_drag: Option<MapDragState>,
+    // Inspector & Review GPS Map
+    show_inspector_gps_map: bool,
+    show_review_gps_map: bool,
+    inspector_map_center: (f64, f64),
+    inspector_map_zoom: u8,
+    inspector_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    gps_map_search_buf: TextFieldBuffer,
+    // Planning Map
+    planning_map_open: bool,
+    planning_map_center: (f64, f64),
+    planning_map_zoom: u8,
+    planning_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    // OSINT Analysis Map & SHA-256 cache
+    analysis_map_center: (f64, f64),
+    analysis_map_zoom: u8,
+    analysis_map_split: bool,
+    analysis_map_show_folder_pins: bool,
+    analysis_map_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_map_hover_coord: Option<(f64, f64)>,
+    analysis_probed_coord: Option<(f64, f64)>,
+    analysis_sha256_cache: HashMap<PathBuf, String>,
+    analysis_sha256_inflight: HashSet<PathBuf>,
+
+    // Deliver Workspace state (3.0.0-beta.9/10)
+    deliver_scope: DeliverSelectionScope,
+
+    // Analysis Workspace state (3.0.0-beta.9/10)
+    analysis_mode: AnalysisWorkspaceMode,
+    analysis_channel: AnalysisPixelChannel,
+    analysis_view_mode: AnalysisPixelViewMode,
+    analysis_compare: bool,
+    analysis_loupe: bool,
+    analysis_sweep_center: u8,
+    analysis_inspector_tab: AnalysisInspectorTab,
+    analysis_scope_mode: ScopeMode,
+    analysis_region: Option<[f32; 4]>,
+    analysis_region_drag_start: Option<(f32, f32)>,
+    analysis_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_hover_sample: Option<(u32, u32, u8, u8, u8, u8)>,
+    analysis_rendered_image: Option<Arc<RenderImage>>,
+    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8)>,
+    analysis_scope_image: Option<Arc<RenderImage>>,
+    analysis_notes: AnalysisNotesStore,
+    analysis_note_buf: TextFieldBuffer,
+
+    // Active editor state & macOS EDR hardware presentation
+    edr_host: Option<Rc<MacEdrPhotoHost>>,
+    hdr_preview_cache: HashMap<PathBuf, Arc<LinearImage>>,
+    rendered_hdr_linear: Option<Arc<LinearImage>>,
+    edit_load_gen: u64,
+    editing_path: Option<PathBuf>,
+    working: Option<DecodedWorking>,
+    working_proxy_960: Option<LinearImage>,
+    edit_base_cache: Option<EditBaseCache>,
+    is_developing_raw: bool,
+    rendered_preview: Option<Arc<RenderImage>>,
+    // Appendable background Auto Draft queue + unsure-frame review flags
+    auto_draft_queue: Arc<Mutex<VecDeque<PathBuf>>>,
+    is_running_auto_draft: bool,
+    auto_draft_cancel: Arc<AtomicBool>,
+    auto_draft_done: usize,
+    auto_draft_total: usize,
+    auto_draft_unsure: HashSet<PathBuf>,
+    last_edit_ms: f32,
+    show_before: bool,
+    show_before_split: bool,
+    before_split_x: f32,
+    show_clipping_overlay: bool,
+    gamut_proof_target: GamutProofTarget,
+    gamut_oob_pct: f32,
+    wb_eyedropper_active: bool,
+    // Speed Edit (keyboard hold + canvas drag / pinned HUD in Edit mode)
+    speed_edit_pinned: bool,
+    speed_edit_param: SliderParam,
+    speed_edit_held_key: Option<String>,
+    speed_edit_hold_adjusted: bool,
+    speed_edit_drag: Option<(f32, f32)>,
+
+    // Develop panel sections, HSL, Curves, Versions, Interactive Crop & Selective Copy/Paste
+    active_curve_channel: CurveChannel,
+    active_hsl_channel: usize,
+    show_hsl_panel: bool,
+    show_film_panel: bool,
+    show_watermarks_panel: bool,
+    selected_wm_layer_id: Option<u64>,
+    wm_layer_text_buf: TextFieldBuffer,
+    show_split_tone_panel: bool,
+    show_versions_panel: bool,
+    new_version_name_buf: TextFieldBuffer,
+    selective_edit_mask: SelectiveEditMask,
+    show_selective_paste_panel: bool,
+    crop_drag_kind: Option<CropDragKind>,
+    crop_drag_start: Option<(f32, f32, CropRect)>,
+    slider_numeric_buf: TextFieldBuffer,
+    slider_numeric_param: Option<SliderParam>,
+
+    // Non-destructive Local Mask Layers state (Edit mode)
+    selected_layer_id: Option<u64>,
+    show_crop_panel: bool,
+    show_mask_overlay: bool,
+    brush_painting: bool,
+    brush_erase: bool,
+    brush_size: f32,
+    brush_hardness: f32,
+    brush_flow: f32,
+    layer_canvas_dragging: bool,
+    layer_drag_start: Option<(f32, f32)>,
+    edit_cursor_local: Option<(f32, f32)>,
+    edit_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
+
+    // Slider & Tone Curve drag state
+    slider_bounds: HashMap<SliderParam, Rc<Cell<Bounds<Pixels>>>>,
+    active_drag: Option<ActiveSliderDrag>,
+    tone_curve_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tone_curve_drag: Option<usize>,
+
+    // Activity & Status
+    context_menu: Option<PhotoContextMenu>,
+    show_sidebar_activity: bool,
+    activity_text: String,
+    activity_log: VecDeque<ActivityLogEntry>,
+    pub(crate) status_message: String,
+}
+
+
+impl PhotoApp {
+    pub fn new(initial_dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+
+        let mut slider_bounds = HashMap::new();
+        for param in SliderParam::all_params() {
+            slider_bounds.insert(param, Rc::new(Cell::new(Bounds::default())));
+        }
+
+        let rename_recipes = load_rename_recipes();
+        let rename_recipe = rename_recipes.first().cloned().unwrap_or_default();
+        let export_presets = load_export_presets();
+        let export_preset = export_presets.first().cloned().unwrap_or_default();
+        let ingest_config = IngestConfig::default();
+        let upload_destinations = load_upload_destinations();
+        let active_upload = upload_destinations.first().cloned().unwrap_or_default();
+        let team_store = load_team_store();
+        let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
+        let ws = load_workspace_settings();
+        let restored_tabs: Vec<PathBuf> = ws
+            .open_tabs
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect();
+        let restored_tab_idx = ws
+            .active_tab_index
+            .min(restored_tabs.len().saturating_sub(1));
+        let startup_dir = initial_dir.or_else(|| {
+            if ws.reopen_last_folder {
+                restored_tabs
+                    .get(restored_tab_idx)
+                    .cloned()
+                    .or_else(|| ws.last_dir.clone().filter(|p| p.is_dir()))
+            } else {
+                None
+            }
+        });
+        let shortcut_profile = load_shortcut_profile();
+        let legacy_keyword_tree = load_keyword_tree();
+        let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
+        let known_people = KnownPeopleDatabase::load();
+        let mission_store = load_mission_store();
+        let today = chrono::Local::now().date_naive();
+        let initial_mission_id = mission_store
+            .missions_in_window(today, 7)
+            .first()
+            .copied()
+            .or_else(|| mission_store.missions.first())
+            .map(|m| m.id.clone());
+        let analysis_notes = load_analysis_notes();
+        let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
+        let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
+
+        let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let mut app = Self {
+            focus_handle,
+            decoder: Arc::new(RawlerDecoder::new()),
+            meta_writer_tx: spawn_metadata_writer_thread(
+                Arc::clone(&meta_write_error),
+                Arc::clone(&xmp_baselines),
+            ),
+            meta_write_error,
+            xmp_baselines,
+            confirm_quit_while_busy: false,
+            mode: ViewMode::Browser,
+            sidebar_before_focused: None,
+            settings_window: None,
+            show_sidebar: ws.show_sidebar,
+            show_inspector: ws.show_inspector,
+            show_face_bar: ws.show_face_bar,
+            show_loupe_hud: true,
+            show_face_boxes: ws.show_face_boxes_in_loupe,
+            show_shortcuts_help: false,
+            show_raw_metadata_modal: false,
+            show_quick_template_modal: false,
+            quick_template_query: TextFieldBuffer::single_line(""),
+            quick_template_cursor: 0,
+            assigning_template_shortcut: None,
+            show_sidebar_scopes: ws.show_sidebar_scopes,
+            auto_advance: ws.auto_advance,
+            pair_raw_jpeg: ws.pair_raw_jpeg,
+            auto_save_metadata: ws.auto_save_metadata,
+            reopen_last_folder: ws.reopen_last_folder,
+            browser_scroll_handle: ScrollHandle::new(),
+            active_drawer: ActiveDrawer::None,
+            toolbar_popover: ToolbarPopover::None,
+            framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            meta_filter_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            sort_field_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            thumb_card_width: ws.thumb_card_width.clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX),
+            thumb_slider_bounds: Rc::new(Cell::new(Bounds::default())),
+            thumb_slider_dragging: false,
+            thumb_fill: ws.thumb_fill,
+            show_format_badge: ws.show_format_badge,
+            show_filename: ws.show_filename,
+            grid_width: Rc::new(Cell::new(820.0)),
+            loupe_viewport_size: Rc::new(Cell::new((960.0, 640.0))),
+            favorites: load_favorites(),
+            subfolders: Vec::new(),
+            locations: list_system_locations(),
+            filter_colors: HashSet::new(),
+            filter_min_rating: 0,
+            star_filter_mode: StarFilterMode::AtLeast,
+            filter_face_cluster: None,
+            quick_filter: QuickFilter::All,
+            sort_field: SortField::from_key(&ws.sort_field),
+            sort_ascending: ws.sort_ascending,
+            search_input: TextFieldBuffer::single_line(""),
+            color_filter_bounds: Rc::new(Cell::new(Bounds::default())),
+            color_filter_drag: None,
+            star_filter_bounds: Rc::new(Cell::new(Bounds::default())),
+            star_filter_drag: None,
+            current_dir: None,
+            browser_tabs: restored_tabs,
+            active_tab_index: restored_tab_idx,
+            browser_split_mode: BrowserSplitMode::Single,
+            secondary_pane: SecondaryBrowserPane::new(),
+            shortcut_profile,
+            photos: Vec::new(),
+            paired_raw_indices: HashSet::new(),
+            paired_jpeg_indices: HashSet::new(),
+            selected_indices: BTreeSet::new(),
+            primary_index: None,
+            compare_select_index: None,
+            compare_candidate_index: None,
+            compare_sub_mode: CompareSubMode::SelectCandidate,
+            compare_layout: CompareLayout::SideBySide,
+            compare_wipe_x: 0.5,
+            compare_wipe_dragging: false,
+            compare_wipe_bounds: Rc::new(Cell::new(Bounds::default())),
+            compare_sync_pan: true,
+            compare_cand_pan_x: 0.0,
+            compare_cand_pan_y: 0.0,
+            pan_drag_is_candidate: false,
+            compare_burst_indices: Vec::new(),
+            compare_eliminated_stack: Vec::new(),
+            compare_version_photo: None,
+            compare_version_previews: HashMap::new(),
+            compare_version_gen: 0,
+            browser_undo_stack: Vec::new(),
+            browser_redo_stack: Vec::new(),
+            folder_trash_items: Vec::new(),
+            confirm_empty_trash: false,
+            thumbnails: HashMap::new(),
+            failed_thumbnails: HashSet::new(),
+            preview_cache: HashMap::new(),
+            preview_order: Vec::new(),
+            preview_inflight: HashSet::new(),
+            loupe_load_gen: 0,
+            metadata_map: HashMap::new(),
+            technical_map: HashMap::new(),
+            edits: HashMap::new(),
+            copied_edits: None,
+            edit_undo_stack: HashMap::new(),
+            edit_redo_stack: HashMap::new(),
+            drag_start_edits: None,
+            thumb_load_gen: 0,
+            thumb_loaded_count: 0,
+            zoom_level: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            pan_drag_start: None,
+            active_input: None,
+            variable_target_field: InputFieldId::Description,
+            form: MetadataForm::default(),
+            copied_metadata: None,
+            expand_editorial_extra: false,
+            expand_contact: false,
+            expand_loc_created: false,
+            expand_loc_shown: false,
+            show_inspector_editorial_extra: ws.show_inspector_editorial_extra,
+            show_inspector_contact: ws.show_inspector_contact,
+            show_inspector_loc_created: ws.show_inspector_loc_created,
+            show_inspector_loc_shown: ws.show_inspector_loc_shown,
+            custom_vars: load_custom_variables(),
+            default_creator: ws.default_creator.clone(),
+            default_copyright: ws.default_copyright.clone(),
+            default_credit: ws.default_credit.clone(),
+            default_source: ws.default_source.clone(),
+            default_rights_usage_terms: ws.default_rights_usage_terms.clone(),
+            default_caption_writer: ws.default_caption_writer.clone(),
+            default_digital_source_type: ws.default_digital_source_type,
+            new_var_key: TextFieldBuffer::single_line(""),
+            new_var_value: TextFieldBuffer::single_line(""),
+            templates: load_templates(),
+            new_template_name: TextFieldBuffer::single_line(""),
+            editing_template_index: None,
+            keyword_tree: legacy_keyword_tree,
+            structured_keyword_lists,
+            active_keyword_list_idx: 0,
+            include_parent_keyword: ws.include_parent_keywords,
+            include_keyword_synonyms: ws.include_keyword_synonyms,
+            keywords_show_media_topics: false,
+            keyword_filter_buf: TextFieldBuffer::single_line(""),
+            new_kw_cat: TextFieldBuffer::single_line(""),
+            new_kw_tag: TextFieldBuffer::single_line(""),
+            rename_pattern_buf: TextFieldBuffer::single_line(rename_recipe.pattern.clone()),
+            rename_find_buf: TextFieldBuffer::single_line(rename_recipe.find.clone()),
+            rename_replace_buf: TextFieldBuffer::single_line(rename_recipe.replace.clone()),
+            rename_start_seq_buf: TextFieldBuffer::single_line(rename_recipe.start_seq.to_string()),
+            rename_recipe_name_buf: TextFieldBuffer::single_line(""),
+            cached_rename_plan: Vec::new(),
+            rename_plan_dirty: true,
+            rename_recipes,
+            rename_recipe,
+            export_filename_buf: TextFieldBuffer::single_line(
+                export_preset.filename_pattern.clone(),
+            ),
+            export_watermark_buf: TextFieldBuffer::single_line(
+                export_preset.watermark_text.clone(),
+            ),
+            export_preset_name_buf: TextFieldBuffer::single_line(""),
+            export_presets,
+            export_preset,
+            ingest_subfolder_buf: TextFieldBuffer::single_line(
+                ingest_config.subfolder_pattern.clone(),
+            ),
+            ingest_rename_buf: TextFieldBuffer::single_line(ingest_config.rename_pattern.clone()),
+            ingest_start_seq_buf: TextFieldBuffer::single_line(
+                ingest_config.start_sequence.to_string(),
+            ),
+            ingest_config,
+            ingest_sources: Vec::new(),
+            ingest_sample_meta: None,
+            is_ingesting: false,
+            ingest_cancel: Arc::new(AtomicBool::new(false)),
+            upload_dest_name_buf: TextFieldBuffer::single_line(active_upload.name.clone()),
+            upload_target_buf: TextFieldBuffer::single_line(active_upload.target.clone()),
+            upload_username_buf: TextFieldBuffer::single_line(active_upload.username.clone()),
+            upload_password_buf: TextFieldBuffer::single_line(active_upload.password.clone()),
+            show_upload_password: false,
+            is_testing_upload: false,
+            upload_test_result: None,
+            upload_destinations,
+            upload_dest_index: 0,
+            uploaded_tracker: UploadedTracker::default(),
+            is_uploading: false,
+            upload_cancel: Arc::new(AtomicBool::new(false)),
+            meta_tools_tab: 0,
+            meta_find_buf: TextFieldBuffer::single_line(""),
+            meta_replace_buf: TextFieldBuffer::single_line(""),
+            meta_find_case_sensitive: false,
+            meta_find_whole_word: false,
+            meta_find_use_regex: false,
+            meta_find_all_visible: false,
+            meta_find_fields: FindReplaceFields::all(),
+            meta_tools_preview_key: None,
+            meta_tools_preview_cached: Ok((0, 0, Vec::new())),
+            shift_days_buf: TextFieldBuffer::single_line("0"),
+            shift_hours_buf: TextFieldBuffer::single_line("0"),
+            shift_minutes_buf: TextFieldBuffer::single_line("0"),
+            shift_seconds_buf: TextFieldBuffer::single_line("0"),
+            fingerprints: HashMap::new(),
+            similarity_ref: None,
+            similarity_scores: HashMap::new(),
+            is_analyzing_similarity: false,
+            similarity_done: 0,
+            similarity_total: 0,
+            similarity_gen: 0,
+            face_db: FaceDatabase::new(),
+            known_people,
+            face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
+            auto_match_known_people: ws.auto_match_known_people,
+            face_tiled_detection: ws.face_tiled_detection,
+            is_downloading_face_models: false,
+            face_model_download_status: None,
+            face_model_download_cancel: Arc::new(AtomicBool::new(false)),
+            face_avatars: HashMap::new(),
+            face_detection_avatars: HashMap::new(),
+            face_rename_buf: TextFieldBuffer::single_line(""),
+            is_scanning_faces: false,
+            face_scan_dir: None,
+            face_scan_cancel: Arc::new(AtomicBool::new(false)),
+            face_scan_done: 0,
+            face_scan_total: 0,
+            face_scan_failed: 0,
+            manual_face_draw_mode: false,
+            manual_face_drag_start: None,
+            manual_face_drag_curr: None,
+            merge_source_cluster: None,
+            expanded_face_cluster: None,
+            expanded_face_filter: FaceGroupFilter::All,
+            expanded_face_search: TextFieldBuffer::single_line(""),
+            selected_face_detections: HashSet::new(),
+            selected_face_groups: HashSet::new(),
+            face_move_picker_open: false,
+            team_store,
+            selected_team_id,
+            team_search_buf: TextFieldBuffer::single_line(""),
+            team_new_name: TextFieldBuffer::single_line(""),
+            team_new_code: TextFieldBuffer::single_line(""),
+            team_new_category: TextFieldBuffer::single_line(""),
+            team_new_org: TextFieldBuffer::single_line(""),
+            team_show_new_form: false,
+            team_member_num: TextFieldBuffer::single_line(""),
+            team_member_name: TextFieldBuffer::single_line(""),
+            team_member_role: TextFieldBuffer::single_line(""),
+            team_bulk_import_buf: TextFieldBuffer::multi_line(""),
+            team_show_bulk_import: false,
+            scope_mode: ScopeMode::Waveform,
+            scope_scale: ScopeScale::Sdr,
+            scope_image: None,
+            develop_expanded_scopes,
+            develop_scope_order,
+            develop_multi_scope_images: HashMap::new(),
+            hdr_stats: HdrStats::default(),
+            hdr_visualize_headroom: false,
+            mission_store,
+            planning_displayed_year: chrono::Datelike::year(&today),
+            planning_displayed_month: chrono::Datelike::month(&today),
+            planning_window_start: today,
+            planning_visible_days: 7,
+            planning_selected_mission_id: initial_mission_id,
+            planning_snap_interval: PlanningSnapInterval::FifteenMinutes,
+            planning_hours_mode: PlanningTimelineHoursMode::Daytime,
+            mission_title_buf: TextFieldBuffer::single_line(""),
+            mission_headline_buf: TextFieldBuffer::single_line(""),
+            mission_desc_buf: TextFieldBuffer::multi_line(""),
+            mission_city_buf: TextFieldBuffer::single_line(""),
+            mission_state_buf: TextFieldBuffer::single_line(""),
+            mission_country_buf: TextFieldBuffer::single_line(""),
+            mission_country_code_buf: TextFieldBuffer::single_line(""),
+            mission_venue_buf: TextFieldBuffer::single_line(""),
+            mission_gps_buf: TextFieldBuffer::single_line(""),
+            mission_map_search_buf: TextFieldBuffer::single_line(""),
+            mission_add_kw_buf: TextFieldBuffer::single_line(""),
+            mission_add_person_buf: TextFieldBuffer::single_line(""),
+            mission_contact_name_buf: TextFieldBuffer::single_line(""),
+            mission_contact_email_buf: TextFieldBuffer::single_line(""),
+            mission_contact_phone_buf: TextFieldBuffer::single_line(""),
+            mission_notes_buf: TextFieldBuffer::multi_line(""),
+            map_tiles: HashMap::new(),
+            map_tile_order: VecDeque::new(),
+            map_tiles_inflight: HashSet::new(),
+            map_style: MapTileStyle::Dark,
+            geocode_cache: load_geocode_cache(),
+            geocode_inflight: HashSet::new(),
+            geocode_last_error: None,
+            map_drag: None,
+            show_inspector_gps_map: true,
+            show_review_gps_map: false,
+            inspector_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            inspector_map_zoom: 13,
+            inspector_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            gps_map_search_buf: TextFieldBuffer::single_line(""),
+            planning_map_open: true,
+            planning_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            planning_map_zoom: 12,
+            planning_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
+            analysis_map_zoom: 14,
+            analysis_map_split: true,
+            analysis_map_show_folder_pins: true,
+            analysis_map_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_map_hover_coord: None,
+            analysis_probed_coord: None,
+            analysis_sha256_cache: HashMap::new(),
+            analysis_sha256_inflight: HashSet::new(),
+            deliver_scope: DeliverSelectionScope::Selected,
+            analysis_mode: AnalysisWorkspaceMode::PixelAnalysis,
+            analysis_channel: AnalysisPixelChannel::Rgb,
+            analysis_view_mode: AnalysisPixelViewMode::Normal,
+            analysis_compare: false,
+            analysis_loupe: false,
+            analysis_sweep_center: 128,
+            analysis_inspector_tab: AnalysisInspectorTab::Evidence,
+            analysis_scope_mode: ScopeMode::Waveform,
+            analysis_region: None,
+            analysis_region_drag_start: None,
+            analysis_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_hover_sample: None,
+            analysis_rendered_image: None,
+            analysis_rendered_key: None,
+            analysis_scope_image: None,
+            analysis_notes,
+            analysis_note_buf: TextFieldBuffer::single_line(""),
+            edr_host: MacEdrPhotoHost::attach(window).map(Rc::new),
+            hdr_preview_cache: HashMap::new(),
+            rendered_hdr_linear: None,
+            edit_load_gen: 0,
+            editing_path: None,
+            working: None,
+            working_proxy_960: None,
+            edit_base_cache: None,
+            is_developing_raw: false,
+            rendered_preview: None,
+            auto_draft_queue: Arc::new(Mutex::new(VecDeque::new())),
+            is_running_auto_draft: false,
+            auto_draft_cancel: Arc::new(AtomicBool::new(false)),
+            auto_draft_done: 0,
+            auto_draft_total: 0,
+            auto_draft_unsure: HashSet::new(),
+            last_edit_ms: 0.0,
+            show_before: false,
+            show_before_split: false,
+            before_split_x: 0.5,
+            show_clipping_overlay: false,
+            gamut_proof_target: GamutProofTarget::Off,
+            gamut_oob_pct: 0.0,
+            wb_eyedropper_active: false,
+            speed_edit_pinned: false,
+            speed_edit_param: SliderParam::Exposure,
+            speed_edit_held_key: None,
+            speed_edit_hold_adjusted: false,
+            speed_edit_drag: None,
+            active_curve_channel: CurveChannel::Rgb,
+            active_hsl_channel: 0,
+            show_hsl_panel: false,
+            show_film_panel: false,
+            show_watermarks_panel: false,
+            selected_wm_layer_id: None,
+            wm_layer_text_buf: TextFieldBuffer::single_line(""),
+            show_split_tone_panel: false,
+            show_versions_panel: false,
+            new_version_name_buf: TextFieldBuffer::single_line(""),
+            selective_edit_mask: SelectiveEditMask::default(),
+            show_selective_paste_panel: false,
+            crop_drag_kind: None,
+            crop_drag_start: None,
+            slider_numeric_buf: TextFieldBuffer::single_line(""),
+            slider_numeric_param: None,
+            selected_layer_id: None,
+            show_crop_panel: false,
+            show_mask_overlay: false,
+            brush_painting: false,
+            brush_erase: false,
+            brush_size: 20.0,
+            brush_hardness: 50.0,
+            brush_flow: 100.0,
+            layer_canvas_dragging: false,
+            layer_drag_start: None,
+            edit_cursor_local: None,
+            edit_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
+            slider_bounds,
+            active_drag: None,
+            tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
+            tone_curve_drag: None,
+            context_menu: None,
+            show_sidebar_activity: false,
+            activity_text: "Idle".to_string(),
+            activity_log: VecDeque::new(),
+            status_message:
+                "Open a folder of RAW/JPEG/JXL photos or click Demo to explore IPTC/XMP, variables & faces."
+                    .to_string(),
+        };
+
+        app.sync_mission_editor_buffers();
+
+        if let Some(dir) = startup_dir {
+            app.load_directory(dir, window, cx);
+        }
+
+        app
+    }
+
+    fn log_activity(&mut self, msg: impl Into<String>, is_error: bool) {
+        let message = msg.into();
+        if message.trim().is_empty() {
+            return;
+        }
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        self.activity_log.push_front(ActivityLogEntry {
+            time,
+            message,
+            is_error,
+        });
+        while self.activity_log.len() > 40 {
+            self.activity_log.pop_back();
+        }
+    }
+
+    pub(crate) fn export_workspace_settings(&self) -> WorkspaceSettings {
+        WorkspaceSettings {
+            last_dir: self.current_dir.clone(),
+            thumb_card_width: self.thumb_card_width,
+            thumb_fill: self.thumb_fill,
+            show_filename: self.show_filename,
+            show_format_badge: self.show_format_badge,
+            show_sidebar: self.show_sidebar,
+            show_inspector: self.show_inspector,
+            show_face_bar: self.show_face_bar,
+            show_sidebar_scopes: self.show_sidebar_scopes,
+            auto_advance: self.auto_advance,
+            pair_raw_jpeg: self.pair_raw_jpeg,
+            auto_save_metadata: self.auto_save_metadata,
+            sort_field: self.sort_field.as_key().to_string(),
+            sort_ascending: self.sort_ascending,
+            reopen_last_folder: self.reopen_last_folder,
+            include_parent_keywords: self.include_parent_keyword,
+            include_keyword_synonyms: self.include_keyword_synonyms,
+            face_similarity_threshold: self.face_similarity_threshold,
+            auto_match_known_people: self.auto_match_known_people,
+            show_face_boxes_in_loupe: self.show_face_boxes,
+            face_tiled_detection: self.face_tiled_detection,
+            default_creator: self.default_creator.clone(),
+            default_copyright: self.default_copyright.clone(),
+            default_credit: self.default_credit.clone(),
+            default_source: self.default_source.clone(),
+            default_rights_usage_terms: self.default_rights_usage_terms.clone(),
+            default_caption_writer: self.default_caption_writer.clone(),
+            default_digital_source_type: self.default_digital_source_type,
+            open_tabs: self.browser_tabs.clone(),
+            active_tab_index: self.active_tab_index,
+            show_inspector_editorial_extra: self.show_inspector_editorial_extra,
+            show_inspector_contact: self.show_inspector_contact,
+            show_inspector_loc_created: self.show_inspector_loc_created,
+            show_inspector_loc_shown: self.show_inspector_loc_shown,
+            develop_expanded_scopes: ScopeMode::encode_develop_expanded(&self.develop_expanded_scopes),
+            develop_scope_order: ScopeMode::encode_develop_order(&self.develop_scope_order),
+        }
+    }
+
+    pub(crate) fn save_workspace_settings(&self) {
+        save_workspace_settings(&self.export_workspace_settings());
+    }
+
+    /// Open (or focus & switch tab in) the native macOS-style Settings window.
+    pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(tab, None, cx);
+    }
+
+    pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(SettingsTab::Templates, Some(tpl_idx), cx);
+    }
+
+    fn open_settings_window_inner(
+        &mut self,
+        tab: SettingsTab,
+        template_idx: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.settings_window {
+            let ok = handle
+                .update(cx, |win_view, window, cx| {
+                    if let Some(idx) = template_idx {
+                        win_view.open_template_at(idx, cx);
+                    } else {
+                        win_view.select_tab(tab, cx);
+                    }
+                    window.activate_window();
+                })
+                .is_ok();
+            if ok {
+                return;
+            }
+            self.settings_window = None;
+        }
+
+        let app_entity = cx.entity();
+        let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Settings — Aagedal Photo Agent".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.0), px(14.0))),
+            }),
+            app_owns_titlebar_drag: true,
+            ..Default::default()
+        };
+        let open_task = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Settings — Aagedal Photo Agent");
+            cx.new(|cx| SettingsWindow::new(app_entity, tab, template_idx, window, cx))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(handle) = open_task.await {
+                let _ = this.update(cx, |app, _| {
+                    app.settings_window = Some(handle);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn active_photo_metadata_snapshot(&self) -> PhotoMetadata {
+        if let Some(idx) = self.primary_index
+            && let Some(entry) = self.photos.get(idx)
+            && let Some(meta) = self.metadata_map.get(&entry.path)
+        {
+            return meta.clone();
+        }
+        self.form.to_snapshot_metadata()
+    }
+
+    pub(crate) fn stamp_metadata_defaults_to_selection(&mut self, cx: &mut Context<Self>) -> usize {
+        let targets: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices_in_display_order()
+        };
+        let mut stamped = 0usize;
+        for (seq, idx) in targets.into_iter().enumerate() {
+            let Some(entry) = self.photos.get(idx) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+            let meta = self.metadata_map.entry(path.clone()).or_default();
+            let snap = meta.clone();
+            let vctx = VariableContext {
+                photo_path: &path,
+                metadata: &snap,
+                technical: &tech,
+                custom_vars: &self.custom_vars,
+                sequence_index: seq + 1,
+            };
+            let mut changed = false;
+            if meta.creators.is_empty() && !self.default_creator.trim().is_empty() {
+                meta.creators = self
+                    .default_creator
+                    .split(',')
+                    .map(|s| resolve_variables(s.trim(), &vctx))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                changed = true;
+            }
+            if meta.copyright.trim().is_empty() && !self.default_copyright.trim().is_empty() {
+                meta.copyright = resolve_variables(&self.default_copyright, &vctx);
+                changed = true;
+            }
+            if meta.credit.trim().is_empty() && !self.default_credit.trim().is_empty() {
+                meta.credit = resolve_variables(&self.default_credit, &vctx);
+                changed = true;
+            }
+            if meta.source.trim().is_empty() && !self.default_source.trim().is_empty() {
+                meta.source = resolve_variables(&self.default_source, &vctx);
+                changed = true;
+            }
+            if meta.rights_usage_terms.trim().is_empty()
+                && !self.default_rights_usage_terms.trim().is_empty()
+            {
+                meta.rights_usage_terms =
+                    resolve_variables(&self.default_rights_usage_terms, &vctx);
+                changed = true;
+            }
+            if meta.caption_writer.trim().is_empty()
+                && !self.default_caption_writer.trim().is_empty()
+            {
+                meta.caption_writer = resolve_variables(&self.default_caption_writer, &vctx);
+                changed = true;
+            }
+            if meta.digital_source_type == DigitalSourceType::None
+                && self.default_digital_source_type != DigitalSourceType::None
+            {
+                meta.digital_source_type = self.default_digital_source_type;
+                changed = true;
+            }
+            if changed {
+                meta.has_saved_metadata = meta.has_descriptive_content();
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+                stamped += 1;
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!("Stamped default metadata onto {stamped} photo(s)");
+        cx.notify();
+        stamped
+    }
+
+    pub(crate) fn current_dir_snapshot(&self) -> Option<PathBuf> {
+        self.current_dir.clone()
+    }
+
+    pub(crate) fn finalize_lightroom_import(
+        &mut self,
+        catalog: &crate::lightroom::LightroomCatalog,
+        opts: &crate::lightroom::LightroomImportOptions,
+        report: &mut crate::lightroom::LightroomApplyReport,
+        cx: &mut Context<Self>,
+    ) {
+        // 1. Import hierarchical keyword tree into Structured Keywords
+        if opts.import_keywords_tree
+            && let Some(kw_list) = crate::lightroom::build_structured_keyword_list(catalog)
+        {
+            let count = kw_list.count_nodes();
+            if let Some(existing) = self
+                .structured_keyword_lists
+                .iter_mut()
+                .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
+            {
+                *existing = kw_list;
+            } else {
+                self.structured_keyword_lists.push(kw_list);
+            }
+            save_structured_keyword_lists(&self.structured_keyword_lists);
+            report.keyword_nodes_imported = count;
+        }
+
+        // 2. Add existing catalog root folders to sidebar Favorites
+        if opts.add_roots_to_favorites {
+            let mut added = 0usize;
+            for root in &catalog.roots {
+                if !root.exists_on_disk {
+                    continue;
+                }
+                let already = self.favorites.iter().any(|f| f == &root.path);
+                if !already {
+                    self.favorites.push(root.path.clone());
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                save_favorites(&self.favorites);
+            }
+            report.favorites_added = added;
+        }
+
+        // 3. Reload metadata & edits in memory for any updated photos in the currently open folder
+        if !report.updated_paths.is_empty() {
+            let updated_set: HashSet<&PathBuf> = report.updated_paths.iter().collect();
+            let matching_in_open: Vec<PathBuf> = self
+                .photos
+                .iter()
+                .filter(|p| updated_set.contains(&p.path))
+                .map(|p| p.path.clone())
+                .collect();
+            for path in matching_in_open {
+                let bundle = read_metadata(&path);
+                self.metadata_map.insert(path.clone(), bundle.metadata);
+                if let Some(ed) = bundle.edits {
+                    self.edits.insert(path.clone(), ed);
+                }
+                let rev = sidecar_xmp_revision(&path);
+                if let Ok(mut map) = self.xmp_baselines.lock() {
+                    map.insert(path, rev);
+                }
+            }
+            self.sync_form_from_selection();
+        }
+
+        self.status_message = format!(
+            "Lightroom import ({}): {} photo(s) updated, {} keyword terms, {} favorite(s) added",
+            catalog.catalog_name,
+            report.photos_updated,
+            report.keyword_nodes_imported,
+            report.favorites_added
+        );
+        self.log_activity(self.status_message.clone(), report.photos_failed > 0);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_structured_metadata_batch(
+        &mut self,
+        batch: &StructuredMetadataBatch,
+        preview: &StructuredImportPreview,
+        mode: MetadataImportMergeMode,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut updated = 0usize;
+        for m in &preview.matched {
+            let Some(row) = batch.rows.get(m.row_index) else {
+                continue;
+            };
+            let Some(entry) = self.photos.get(m.photo_index) else {
+                continue;
+            };
+            let path = entry.path.clone();
+            let meta = self.metadata_map.entry(path.clone()).or_default();
+            if row.apply_to(meta, mode) > 0 {
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+                updated += 1;
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!(
+            "Structured metadata import: updated {updated} photo(s) from {}",
+            batch.source_name
+        );
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+        updated
+    }
+
+    pub(crate) fn build_app_backup_bundle(&self) -> AppBackupBundle {
+        AppBackupBundle {
+            version: 1,
+            exported_at: chrono::Local::now().to_rfc3339(),
+            workspace_settings: self.export_workspace_settings(),
+            templates: self.templates.clone(),
+            custom_vars: self.custom_vars.clone(),
+            structured_keyword_lists: self.structured_keyword_lists.clone(),
+            team_store: self.team_store.clone(),
+            known_people: self.known_people.clone(),
+            export_presets: self.export_presets.clone(),
+            favorites: self.favorites.clone(),
+        }
+    }
+
+    pub(crate) fn restore_app_backup_bundle(
+        &mut self,
+        bundle: AppBackupBundle,
+        cx: &mut Context<Self>,
+    ) {
+        if !bundle.templates.is_empty() {
+            self.templates = bundle.templates;
+            save_templates(&self.templates);
+        }
+        if !bundle.custom_vars.is_empty() {
+            self.custom_vars = bundle.custom_vars;
+            save_custom_variables(&self.custom_vars);
+        }
+        if !bundle.structured_keyword_lists.is_empty() {
+            self.structured_keyword_lists = bundle.structured_keyword_lists;
+            save_structured_keyword_lists(&self.structured_keyword_lists);
+        }
+        if !bundle.team_store.teams.is_empty() {
+            self.team_store = bundle.team_store;
+            save_team_store(&self.team_store);
+        }
+        if !bundle.known_people.people.is_empty() {
+            self.known_people = bundle.known_people;
+            self.known_people.save();
+        }
+        if !bundle.export_presets.is_empty() {
+            self.export_presets = bundle.export_presets;
+            save_export_presets(&self.export_presets);
+        }
+        if !bundle.favorites.is_empty() {
+            self.favorites = bundle.favorites;
+            save_favorites(&self.favorites);
+        }
+        let ws = bundle.workspace_settings;
+        self.default_creator = ws.default_creator;
+        self.default_copyright = ws.default_copyright;
+        self.default_credit = ws.default_credit;
+        self.default_source = ws.default_source;
+        self.default_rights_usage_terms = ws.default_rights_usage_terms;
+        self.default_caption_writer = ws.default_caption_writer;
+        self.default_digital_source_type = ws.default_digital_source_type;
+        self.include_parent_keyword = ws.include_parent_keywords;
+        self.include_keyword_synonyms = ws.include_keyword_synonyms;
+        self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.18, 0.96);
+        self.auto_match_known_people = ws.auto_match_known_people;
+        self.face_tiled_detection = ws.face_tiled_detection;
+        self.save_workspace_settings();
+        self.status_message = "Restored complete Aagedal Photo Agent backup".to_string();
+        self.log_activity(self.status_message.clone(), false);
+        cx.notify();
+    }
+
+    pub(crate) fn save_cluster_to_known_people(
+        &mut self,
+        cluster_id: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cluster_id) else {
+            return false;
+        };
+        let Some(name) = cluster.name.clone() else {
+            return false;
+        };
+        let emb = self
+            .face_db
+            .cluster_centroid(cluster_id)
+            .unwrap_or_default();
+        let count = cluster.face_ids.len().max(1);
+        self.known_people.upsert_from_cluster(&name, emb, count);
+        self.known_people.save();
+        self.status_message = format!("Saved '{name}' to global Known People library");
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn save_all_named_clusters_to_known_people(&mut self, cx: &mut Context<Self>) -> usize {
+        let named: Vec<(u64, String, usize)> = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| !c.ignored)
+            .filter_map(|c| c.name.clone().map(|n| (c.id, n, c.face_ids.len())))
+            .collect();
+        let mut saved = 0usize;
+        for (cid, name, count) in named {
+            let emb = self.face_db.cluster_centroid(cid).unwrap_or_default();
+            self.known_people.upsert_from_cluster(&name, emb, count.max(1));
+            saved += 1;
+        }
+        if saved > 0 {
+            self.known_people.save();
+            self.status_message = format!("Saved {saved} named person(s) to Known People library");
+            cx.notify();
+        }
+        saved
+    }
+
+    pub(crate) fn match_folder_against_known_people(&mut self, cx: &mut Context<Self>) -> usize {
+        let matched = self
+            .face_db
+            .match_against_known_people(&self.known_people, self.face_similarity_threshold);
+        if matched > 0 {
+            if let Some(d) = &self.current_dir {
+                let _ = self.face_db.save(d);
+            }
+            self.status_message = format!("Auto-matched {matched} face group(s) from Known People");
+            self.log_activity(self.status_message.clone(), false);
+            cx.notify();
+        }
+        matched
+    }
+
+    pub(crate) fn recluster_unnamed_faces(&mut self, cx: &mut Context<Self>) -> usize {
+        let created = self
+            .face_db
+            .recluster_unnamed(self.face_similarity_threshold);
+        if let Some(d) = &self.current_dir {
+            let _ = self.face_db.save(d);
+        }
+        self.selected_face_groups.clear();
+        self.status_message = format!(
+            "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",
+            self.face_similarity_threshold * 100.0
+        );
+        cx.notify();
+        created
+    }
+
+    fn apply_structured_entry_to_selection(
+        &mut self,
+        entry: &FlattenedKeywordEntry,
+        cx: &mut Context<Self>,
+    ) {
+        let targets: Vec<usize> = if self.selected_indices.is_empty() {
+            self.primary_index.into_iter().collect()
+        } else {
+            self.selected_indices_in_display_order()
+        };
+        if targets.is_empty() || entry.non_exportable {
+            return;
+        }
+        let inc_parents = self.include_parent_keyword;
+        let inc_syns = self.include_keyword_synonyms;
+        let mut added_any = false;
+        for idx in &targets {
+            if let Some(photo) = self.photos.get(*idx) {
+                let path = photo.path.clone();
+                let meta = self.metadata_map.entry(path.clone()).or_default();
+                if toggle_structured_entry(meta, entry, inc_parents, inc_syns) {
+                    added_any = true;
+                }
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write(path, meta_clone, ed);
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = if added_any {
+            format!("Added keyword '{}' to {} photo(s)", entry.name, targets.len())
+        } else {
+            format!(
+                "Removed keyword '{}' from {} photo(s)",
+                entry.name,
+                targets.len()
+            )
+        };
+        cx.notify();
+    }
+
+    /// Queue an asynchronous metadata/XMP write onto the dedicated coalescing background thread
+    /// so rating (`0–5`), labeling (`6–9`), and metadata saves have ZERO UI-thread disk latency.
+    fn enqueue_metadata_write(&self, path: PathBuf, metadata: PhotoMetadata, edits: Option<EditSettings>) {
+        let _ = self.meta_writer_tx.send(MetadataWriterMsg::Write(Box::new(MetadataWriteJob {
+            path,
+            metadata,
+            edits,
+        })));
+    }
+
+    /// Synchronously wait (up to 3 seconds) for queued background metadata writes to complete.
+    fn drain_metadata_writer(&self) {
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if self.meta_writer_tx.send(MetadataWriterMsg::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(3));
+        }
+    }
+
+    /// Returns a human-readable list of active background jobs that would be interrupted by quitting.
+    fn active_background_jobs_summary(&self) -> Option<String> {
+        let mut active = Vec::new();
+        if self.is_ingesting {
+            active.push("Ingest");
+        }
+        if self.is_uploading {
+            active.push("Upload");
+        }
+        if self.is_scanning_faces {
+            active.push("Face Scan");
+        }
+        if self.is_running_auto_draft {
+            active.push("Auto Draft");
+        }
+        if self.is_downloading_face_models {
+            active.push("Face Model Download");
+        }
+        if self.is_analyzing_similarity {
+            active.push("Similarity Analysis");
+        }
+        if active.is_empty() {
+            None
+        } else {
+            Some(active.join(", "))
+        }
+    }
+
+    /// Guarded Quit handler: warns once if background work is in flight, flushes dirty edits and
+    /// metadata, drains queued writes, and exits cleanly.
+    fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(jobs) = self.active_background_jobs_summary()
+            && !self.confirm_quit_while_busy
+        {
+            self.confirm_quit_while_busy = true;
+            self.status_message = format!(
+                "Background work running ({jobs}). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel."
+            );
+            cx.notify();
+            return;
+        }
+        self.confirm_quit_while_busy = false;
+        if self.mode == ViewMode::Edit {
+            self.flush_current_edits_sync();
+        } else if self.form.dirty {
+            self.apply_form_to_selection(false, cx);
+        }
+        self.drain_metadata_writer();
+        cx.quit();
+    }
+
+    /// Commit an active edit drag (slider, tone curve, crop, or layer canvas): push undo entry,
+    /// invalidate preview cache, persist XMP, and reprocess full working resolution.
+    fn finish_edit_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.drag_start_edits.take()
+            && let Some(path) = self.editing_path.clone()
+        {
+            self.push_edit_undo(&path, prev);
+            self.invalidate_preview_cache(&path, window);
+        }
+        self.persist_current_edits_to_xmp();
+        self.reprocess_preview(window, cx);
+    }
+
+    fn toggle_drawer(&mut self, drawer: ActiveDrawer, cx: &mut Context<Self>) {
+        self.active_drawer = if self.active_drawer == drawer {
+            ActiveDrawer::None
+        } else {
+            drawer
+        };
+        cx.notify();
+    }
+
+    /// Refresh the cached Batch Find & Replace preview only when inputs or target count change.
+    fn refresh_meta_tools_preview(&mut self) {
+        if self.active_drawer != ActiveDrawer::MetadataTools || self.meta_tools_tab != 0 {
+            return;
+        }
+        let fr_opts = self.build_find_replace_options();
+        let target_indices = self.metadata_tools_target_indices();
+        let key = (target_indices.len(), self.metadata_map.len(), fr_opts.clone());
+        if self.meta_tools_preview_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.meta_tools_preview_cached = if fr_opts.find.is_empty() {
+            Ok((0, 0, Vec::new()))
+        } else {
+            let empty_meta = PhotoMetadata::default();
+            let rows: Vec<(&str, &PhotoMetadata)> = target_indices
+                .iter()
+                .filter_map(|&idx| self.photos.get(idx))
+                .map(|e| {
+                    let m = self.metadata_map.get(&e.path).unwrap_or(&empty_meta);
+                    (e.file_name.as_str(), m)
+                })
+                .collect();
+            preview_find_replace(rows, &fr_opts, 6).map_err(|e| e.to_string())
+        };
+        self.meta_tools_preview_key = Some(key);
+    }
+
+}
+
+impl Render for PhotoApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
+            self.refresh_rename_plan();
+        }
+        self.refresh_meta_tools_preview();
+        // Immediately hide the native macOS EDR Metal layer whenever we are not actively
+        // presenting an HDR image in Edit or Loupe (so Browser/Modals/Popovers are never covered).
+        if let Some(ref host) = self.edr_host {
+            let keep_edr = match self.mode {
+                ViewMode::Edit => self.active_edit_edr_linear().is_some(),
+                ViewMode::Loupe => self
+                    .primary_index
+                    .and_then(|i| self.photos.get(i))
+                    .and_then(|e| self.active_loupe_edr_linear(&e.path))
+                    .is_some(),
+                _ => false,
+            };
+            if !keep_edr {
+                host.set_hidden(true);
+            }
+        }
+        div()
+            .id("root-app")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG_CANVAS))
+            .text_color(rgb(TEXT_PRIMARY))
+            // Native macOS / Cross-Platform Application Menu Bar Actions
+            .on_action(cx.listener(|app, _: &menu_actions::Quit, _, cx| {
+                app.request_quit(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
+                app.open_folder_picker(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LoadDemo, window, cx| {
+                app.load_demo_samples(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::RefreshFolder, window, cx| {
+                if let Some(dir) = app.current_dir.clone() {
+                    app.load_directory(dir, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleIngest, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Ingest, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleExport, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Export, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::QuickExport, window, cx| {
+                app.export_selected_photo(window, cx);
+            }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ExportMetadataCsv, window, cx| {
+                    app.export_selection_csv(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ExportContactSheet, window, cx| {
+                    app.export_selection_contact_sheet(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleUpload, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Upload, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleRename, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Rename, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::MoveToTrash, window, cx| {
+                app.trash_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTrash, _, cx| {
+                app.refresh_folder_trash();
+                app.toggle_drawer(ActiveDrawer::Trash, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Undo, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.undo_edit(window, cx);
+                } else {
+                    app.undo_browser_action(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Redo, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.redo_edit(window, cx);
+                } else {
+                    app.redo_browser_action(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SelectAll, window, cx| {
+                app.select_all_visible(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::DeselectOthers, window, cx| {
+                app.deselect_others(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyMetadata, _, cx| {
+                app.copied_metadata = Some(app.form.to_snapshot_metadata());
+                app.status_message = "Copied IPTC metadata".to_string();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::PasteMetadata, _, cx| {
+                app.paste_copied_metadata_to_selection(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyEdits, _, cx| {
+                app.copy_edits_from_selection(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::PasteEdits, window, cx| {
+                app.paste_edits_to_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyImagePaths, _, cx| {
+                app.copy_selected_image_paths(false, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::AutoTone, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.apply_auto_tone(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ResetEdits, window, cx| {
+                app.reset_current_edits(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleBeforeAfter, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.show_before = !app.show_before;
+                    app.reprocess_preview(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleClippingOverlay, window, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.show_clipping_overlay = !app.show_clipping_overlay;
+                    app.reprocess_preview(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewPlanning, _, cx| {
+                app.open_planning_workspace(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewBrowser, _, cx| {
+                app.return_to_organize_workspace(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewDeliver, _, cx| {
+                app.open_deliver_workspace(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewAnalysis, window, cx| {
+                app.open_analysis_workspace(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewLoupe, window, cx| {
+                if let Some(idx) = app
+                    .primary_index
+                    .or_else(|| app.visible_indices().first().copied())
+                {
+                    app.open_in_loupe(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewCaption, window, cx| {
+                if let Some(idx) = app
+                    .primary_index
+                    .or_else(|| app.visible_indices().first().copied())
+                {
+                    app.open_in_caption(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewCompare, window, cx| {
+                app.open_in_compare(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewFaces, window, cx| {
+                let initial = app.filter_face_cluster;
+                app.open_expanded_face_view(initial, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewEdit, window, cx| {
+                if let Some(idx) = app
+                    .primary_index
+                    .or_else(|| app.visible_indices().first().copied())
+                {
+                    app.reset_zoom_pan();
+                    app.open_in_editor(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleSidebar, _, cx| {
+                app.show_sidebar = !app.show_sidebar;
+                app.save_workspace_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleInspector, _, cx| {
+                app.show_inspector = !app.show_inspector;
+                app.save_workspace_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleFaceBar, _, cx| {
+                app.show_face_bar = !app.show_face_bar;
+                app.save_workspace_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::TogglePairRawJpeg, window, cx| {
+                app.pair_raw_jpeg = !app.pair_raw_jpeg;
+                app.save_workspace_settings();
+                app.prune_selection_to_visible(window);
+                app.status_message = if app.pair_raw_jpeg {
+                    "RAW+JPEG stacking enabled".to_string()
+                } else {
+                    "RAW+JPEG stacking disabled".to_string()
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SortBySimilarity, window, cx| {
+                app.activate_similarity_sort(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ClearFilters, _, cx| {
+                app.clear_all_filters(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate0, window, cx| {
+                app.set_rating_for_selection(0, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate1, window, cx| {
+                app.set_rating_for_selection(1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate2, window, cx| {
+                app.set_rating_for_selection(2, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate3, window, cx| {
+                app.set_rating_for_selection(3, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate4, window, cx| {
+                app.set_rating_for_selection(4, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::Rate5, window, cx| {
+                app.set_rating_for_selection(5, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleReject, window, cx| {
+                app.toggle_reject_for_selection(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelNone, window, cx| {
+                app.set_color_for_selection(ColorLabel::None, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelRed, window, cx| {
+                app.set_color_for_selection(ColorLabel::Red, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelOrange, window, cx| {
+                app.set_color_for_selection(ColorLabel::Orange, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelYellow, window, cx| {
+                app.set_color_for_selection(ColorLabel::Yellow, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelGreen, window, cx| {
+                app.set_color_for_selection(ColorLabel::Green, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelCyan, window, cx| {
+                app.set_color_for_selection(ColorLabel::Cyan, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelBlue, window, cx| {
+                app.set_color_for_selection(ColorLabel::Blue, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelPurple, window, cx| {
+                app.set_color_for_selection(ColorLabel::Purple, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelPink, window, cx| {
+                app.set_color_for_selection(ColorLabel::Pink, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::LabelGray, window, cx| {
+                app.set_color_for_selection(ColorLabel::Gray, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleAutoAdvance, _, cx| {
+                app.auto_advance = !app.auto_advance;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::SaveMetadata, _, cx| {
+                if app.mode == ViewMode::Edit {
+                    app.persist_current_edits_to_xmp();
+                    app.status_message = "Saved edits to photo's XMP".to_string();
+                    cx.notify();
+                } else {
+                    app.apply_form_to_selection(false, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::SaveAndExpandMetadata, _, cx| {
+                    app.apply_form_to_selection(true, cx);
+                }),
+            )
+            .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousMetadata, _, cx| {
+                app.copy_previous_photo_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::FixNextMetadataIssue, window, cx| {
+                app.jump_to_next_metadata_issue(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleVariables, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Variables, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::QuickApplyTemplate, _, cx| {
+                app.open_quick_template_modal(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTemplates, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Templates, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleKeywords, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Keywords, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ToggleTeams, _, cx| {
+                app.toggle_drawer(ActiveDrawer::Teams, cx);
+            }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ToggleMetadataTools, _, cx| {
+                    app.active_drawer = if app.active_drawer == ActiveDrawer::MetadataTools {
+                        ActiveDrawer::None
+                    } else {
+                        ActiveDrawer::MetadataTools
+                    };
+                    cx.notify();
+                }),
+            )
+            .on_action(cx.listener(|app, _: &menu_actions::ScanFaces, window, cx| {
+                app.show_face_bar = true;
+                app.scan_faces_in_folder(window, cx);
+            }))
+            .on_action(
+                cx.listener(|app, _: &menu_actions::ToggleExpandedFaces, window, cx| {
+                    if app.mode == ViewMode::Faces {
+                        app.mode = ViewMode::Browser;
+                        cx.notify();
+                    } else {
+                        let initial = app.filter_face_cluster;
+                        app.open_expanded_face_view(initial, window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|app, _: &menu_actions::ApplyFaces, _, cx| {
+                app.apply_named_faces_to_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenSettings, _, cx| {
+                app.open_settings_window(SettingsTab::General, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenTemplateEditor, _, cx| {
+                app.open_settings_window(SettingsTab::Templates, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenStructuredImport, _, cx| {
+                app.open_settings_window(SettingsTab::StructuredImport, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ImportLightroomCatalog, _, cx| {
+                app.open_settings_window(SettingsTab::StructuredImport, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {
+                app.open_settings_window(SettingsTab::Faces, cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ShowShortcuts, _, cx| {
+                app.show_shortcuts_help = !app.show_shortcuts_help;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_, _: &menu_actions::MinimizeWindow, window, _| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_, _: &menu_actions::ZoomWindow, window, _| {
+                window.zoom_window();
+            }))
+            .on_key_down(cx.listener(|app, ev, window, cx| {
+                app.handle_key_down(ev, window, cx);
+            }))
+            .on_key_up(cx.listener(|app, ev, window, cx| {
+                app.handle_key_up(ev, window, cx);
+            }))
+            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
+                app.update_edit_cursor_local(ev.position, cx);
+                if app.speed_edit_held_key.is_some() && app.mode == ViewMode::Edit {
+                    let mx: f32 = ev.position.x.into();
+                    let param = app.speed_edit_param;
+                    let (start_x, start_val) = match app.speed_edit_drag {
+                        Some(pair) => pair,
+                        None => {
+                            let v = app.slider_current_value(param);
+                            app.speed_edit_drag = Some((mx, v));
+                            (mx, v)
+                        }
+                    };
+                    if (mx - start_x).abs() >= 1.5 {
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.speed_edit_hold_adjusted = true;
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    }
+                    return;
+                }
+                if let Some((start_x, start_val)) = app.speed_edit_drag {
+                    if ev.dragging() && app.mode == ViewMode::Edit {
+                        let mx: f32 = ev.position.x.into();
+                        let param = app.speed_edit_param;
+                        let new_val = compute_speed_edit_value(
+                            param,
+                            start_val,
+                            mx - start_x,
+                            ev.modifiers.shift,
+                        );
+                        app.set_slider_value(param, new_val, false, window, cx);
+                    } else {
+                        app.speed_edit_drag = None;
+                        app.commit_speed_edit_gesture(window, cx);
+                    }
+                    return;
+                }
+                if app.color_filter_drag.is_some() {
+                    if ev.dragging() {
+                        app.handle_color_filter_drag_move(ev.position.x, cx);
+                    } else {
+                        app.color_filter_drag = None;
+                    }
+                } else if app.star_filter_drag.is_some() {
+                    if ev.dragging() {
+                        app.handle_star_filter_drag_move(ev.position.x, cx);
+                    } else {
+                        app.star_filter_drag = None;
+                    }
+                } else if app.thumb_slider_dragging {
+                    if ev.dragging() {
+                        app.apply_thumb_slider_pointer(ev.position.x, cx);
+                    } else {
+                        app.thumb_slider_dragging = false;
+                    }
+                } else if let Some(pt_idx) = app.tone_curve_drag {
+                    if ev.dragging() {
+                        let val =
+                            tone_curve_y_from_pointer(app.tone_curve_bounds.get(), ev.position.y);
+                        let c = app.active_curve_channel;
+                        app.update_current_edits(
+                            |s| s.curve_for_channel_mut(c)[pt_idx] = val,
+                            false,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        app.tone_curve_drag = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                } else if let Some(drag) = app.active_drag.clone() {
+                    if ev.dragging() {
+                        app.apply_slider_pointer(
+                            drag.param,
+                            drag.bounds,
+                            ev.position.x,
+                            false,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        app.active_drag = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                } else if app.crop_drag_kind.is_some() {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        if let Some((vx, vy)) = app.map_edit_viewport_point(mx, my) {
+                            app.update_interactive_crop_drag(vx, vy, cx);
+                        }
+                    } else {
+                        app.crop_drag_kind = None;
+                        app.crop_drag_start = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                } else if app.layer_canvas_dragging {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        if let Some(pt) = app.map_edit_viewport_point(mx, my) {
+                            let kind = app.selected_layer_id.and_then(|lid| {
+                                app.current_edits()
+                                    .layers
+                                    .iter()
+                                    .find(|l| l.id == lid)
+                                    .map(|l| l.kind)
+                            });
+                            match kind {
+                                Some(MaskKind::Brush) => {
+                                    app.paint_brush_stroke_to(pt, window, cx);
+                                }
+                                Some(_) => {
+                                    if let Some(start) = app.layer_drag_start {
+                                        app.update_shape_layer_drag(start, pt, window, cx);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    } else {
+                        app.layer_canvas_dragging = false;
+                        app.layer_drag_start = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                } else if app.manual_face_drag_start.is_some() {
+                    if ev.dragging() {
+                        let b = app.edit_viewport_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let bh: f32 = b.size.height.into();
+                        if bw > 4.0 && bh > 4.0 {
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            app.manual_face_drag_curr = Some((
+                                ((mx - ox) / bw).clamp(0.0, 1.0),
+                                ((my - oy) / bh).clamp(0.0, 1.0),
+                            ));
+                            cx.notify();
+                        }
+                    } else {
+                        app.commit_manual_face_drag(cx);
+                    }
+                } else if app.compare_wipe_dragging {
+                    if ev.dragging() {
+                        let b = app.compare_wipe_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let ox: f32 = b.origin.x.into();
+                        let mx: f32 = ev.position.x.into();
+                        if bw > 20.0 {
+                            app.compare_wipe_x = ((mx - ox) / bw).clamp(0.05, 0.95);
+                            cx.notify();
+                        }
+                    } else {
+                        app.compare_wipe_dragging = false;
+                    }
+                } else if let Some(ref mut drag) = app.map_drag {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        let dx = (mx - drag.start_x) as f64;
+                        let dy = (my - drag.start_y) as f64;
+                        if dx.abs() > 3.5 || dy.abs() > 3.5 {
+                            drag.moved = true;
+                        }
+                        if drag.moved {
+                            let panel = drag.panel;
+                            let start_lat = drag.start_lat;
+                            let start_lon = drag.start_lon;
+                            let (_, z) = app.map_center_zoom(panel);
+                            let (wx, wy) = lat_lon_to_world_px(start_lat, start_lon, z);
+                            let (nlat, nlon) = world_px_to_lat_lon(wx - dx, wy - dy, z);
+                            app.set_map_center_zoom(panel, (nlat, nlon), z);
+                            cx.notify();
+                        }
+                    } else {
+                        app.map_drag = None;
+                    }
+                } else if app.mode == ViewMode::Analysis
+                    && app.analysis_mode == AnalysisWorkspaceMode::OsintEvidence
+                {
+                    let b = app.analysis_map_bounds.get();
+                    let bw: f32 = b.size.width.into();
+                    let bh: f32 = b.size.height.into();
+                    let ox: f32 = b.origin.x.into();
+                    let oy: f32 = b.origin.y.into();
+                    let mx: f32 = ev.position.x.into();
+                    let my: f32 = ev.position.y.into();
+                    if bw > 20.0
+                        && bh > 20.0
+                        && mx >= ox
+                        && mx <= ox + bw
+                        && my >= oy
+                        && my <= oy + bh
+                    {
+                        let ((clat, clon), z) = app.map_center_zoom(MapPanelId::Analysis);
+                        let coord = viewport_px_to_lat_lon(
+                            clat,
+                            clon,
+                            z,
+                            bw as f64,
+                            bh as f64,
+                            (mx - ox) as f64,
+                            (my - oy) as f64,
+                        );
+                        app.analysis_map_hover_coord = Some(coord);
+                        cx.notify();
+                    } else if app.analysis_map_hover_coord.take().is_some() {
+                        cx.notify();
+                    }
+                } else if let Some((sx, sy)) = app.analysis_region_drag_start {
+                    if ev.dragging() {
+                        let b = app.analysis_viewport_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let bh: f32 = b.size.height.into();
+                        if bw > 10.0 && bh > 10.0 {
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                            let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                            app.analysis_region = Some([sx, sy, nx, ny]);
+                            cx.notify();
+                        }
+                    } else {
+                        app.analysis_region_drag_start = None;
+                        app.refresh_analysis_render(window);
+                        cx.notify();
+                    }
+                } else if app.mode == ViewMode::Analysis && app.analysis_loupe {
+                    let b = app.analysis_viewport_bounds.get();
+                    let bw: f32 = b.size.width.into();
+                    let bh: f32 = b.size.height.into();
+                    let ox: f32 = b.origin.x.into();
+                    let oy: f32 = b.origin.y.into();
+                    let mx: f32 = ev.position.x.into();
+                    let my: f32 = ev.position.y.into();
+                    if bw > 10.0 && bh > 10.0 && mx >= ox && mx <= ox + bw && my >= oy && my <= oy + bh {
+                        let nx = ((mx - ox) / bw).clamp(0.0, 0.9999);
+                        let ny = ((my - oy) / bh).clamp(0.0, 0.9999);
+                        if let Some(idx) = app.primary_index
+                            && let Some(entry) = app.photos.get(idx)
+                            && let Some(thumb) = app.thumbnails.get(&entry.path)
+                        {
+                            let px_x = (nx * thumb.width as f32) as u32;
+                            let px_y = (ny * thumb.height as f32) as u32;
+                            let off = ((px_y * thumb.width + px_x) * 4) as usize;
+                            if off + 3 < thumb.bgra.len() {
+                                let cb = thumb.bgra[off];
+                                let cg = thumb.bgra[off + 1];
+                                let cr = thumb.bgra[off + 2];
+                                let cy = ((54u32 * cr as u32 + 183u32 * cg as u32 + 19u32 * cb as u32)
+                                    >> 8) as u8;
+                                app.analysis_hover_sample = Some((px_x, px_y, cr, cg, cb, cy));
+                                cx.notify();
+                            }
+                        }
+                    } else if app.analysis_hover_sample.take().is_some() {
+                        cx.notify();
+                    }
+                } else if let Some((sx, sy, spx, spy)) = app.pan_drag_start {
+                    if ev.dragging() && app.zoom_level > 1.05 {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        let nx = (spx + (mx - sx)).clamp(-1600.0, 1600.0);
+                        let ny = (spy + (my - sy)).clamp(-1200.0, 1200.0);
+                        if app.pan_drag_is_candidate && !app.compare_sync_pan {
+                            app.compare_cand_pan_x = nx;
+                            app.compare_cand_pan_y = ny;
+                        } else {
+                            app.pan_x = nx;
+                            app.pan_y = ny;
+                        }
+                        cx.notify();
+                    } else {
+                        app.pan_drag_start = None;
+                        app.pan_drag_is_candidate = false;
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _ev: &MouseUpEvent, window, cx| {
+                    app.color_filter_drag = None;
+                    app.star_filter_drag = None;
+                    if app.thumb_slider_dragging {
+                        app.thumb_slider_dragging = false;
+                        app.save_workspace_settings();
+                    }
+                    app.pan_drag_start = None;
+                    app.pan_drag_is_candidate = false;
+                    app.compare_wipe_dragging = false;
+                    if app.layer_canvas_dragging {
+                        app.layer_canvas_dragging = false;
+                        app.layer_drag_start = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                    if app.crop_drag_kind.take().is_some() {
+                        app.crop_drag_start = None;
+                        app.finish_edit_drag(window, cx);
+                    }
+                    if let Some(drag) = app.map_drag.take() {
+                        if !drag.moved {
+                            let b = app.map_bounds_cell(drag.panel).get();
+                            let bw: f32 = b.size.width.into();
+                            let bh: f32 = b.size.height.into();
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = _ev.position.x.into();
+                            let my: f32 = _ev.position.y.into();
+                            if bw > 20.0
+                                && bh > 20.0
+                                && mx >= ox
+                                && mx <= ox + bw
+                                && my >= oy
+                                && my <= oy + bh
+                            {
+                                let ((clat, clon), z) = app.map_center_zoom(drag.panel);
+                                let (lat, lon) = viewport_px_to_lat_lon(
+                                    clat,
+                                    clon,
+                                    z,
+                                    bw as f64,
+                                    bh as f64,
+                                    (mx - ox) as f64,
+                                    (my - oy) as f64,
+                                );
+                                app.handle_map_click_coord(drag.panel, lat, lon, cx);
+                            }
+                        }
+                    }
+                    if app.analysis_region_drag_start.take().is_some() {
+                        if let Some(reg) = app.analysis_region
+                            && ((reg[2] - reg[0]).abs() < 0.015 || (reg[3] - reg[1]).abs() < 0.015)
+                        {
+                            app.analysis_region = None;
+                        }
+                        app.refresh_analysis_render(window);
+                        cx.notify();
+                    }
+                    if app.manual_face_drag_start.is_some() {
+                        app.commit_manual_face_drag(cx);
+                    }
+                    if app.tone_curve_drag.take().is_some() {
+                        app.finish_edit_drag(window, cx);
+                    }
+                    if app.speed_edit_drag.take().is_some() && app.speed_edit_held_key.is_none() {
+                        app.commit_speed_edit_gesture(window, cx);
+                    }
+                    if app.active_drag.take().is_some() {
+                        app.finish_edit_drag(window, cx);
+                    }
+                }),
+            )
+            .child(self.render_top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .overflow_hidden()
+                    .when(self.show_sidebar, |row| {
+                        row.child(self.render_workspace_sidebar(cx))
+                    })
+                    .child(match self.mode {
+                        ViewMode::Planning => self.render_planning_center(cx).into_any_element(),
+                        ViewMode::Browser => self.render_browser_center(cx).into_any_element(),
+                        ViewMode::Loupe => self.render_loupe_center(cx).into_any_element(),
+                        ViewMode::Caption => self.render_caption_center(cx).into_any_element(),
+                        ViewMode::Compare => self.render_compare_center(cx).into_any_element(),
+                        ViewMode::Deliver => self.render_deliver_center(cx).into_any_element(),
+                        ViewMode::Analysis => self.render_analysis_center(cx).into_any_element(),
+                        ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
+                        ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
+                    })
+                    .children(self.render_drawer(cx))
+                    .when(
+                        self.show_inspector
+                            && !matches!(
+                                self.mode,
+                                ViewMode::Planning
+                                    | ViewMode::Caption
+                                    | ViewMode::Deliver
+                                    | ViewMode::Analysis
+                                    | ViewMode::Faces
+                            ),
+                        |row| {
+                            row.child(match self.mode {
+                                ViewMode::Edit => self.render_edit_inspector(cx).into_any_element(),
+                                ViewMode::Browser
+                                | ViewMode::Loupe
+                                | ViewMode::Compare
+                                | ViewMode::Planning
+                                | ViewMode::Caption
+                                | ViewMode::Deliver
+                                | ViewMode::Analysis
+                                | ViewMode::Faces => {
+                                    self.render_metadata_inspector(cx).into_any_element()
+                                }
+                            })
+                        },
+                    ),
+            )
+            .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
+                col.child(self.render_status_bar(cx))
+            })
+            .children(self.render_toolbar_popover(cx))
+            .children(self.render_context_menu(cx))
+            .children(self.render_shortcuts_modal(cx))
+            .children(self.render_raw_metadata_modal(cx))
+            .children(self.render_quick_template_modal(cx))
+    }
+}
+
+#[cfg(test)]
+mod toolbar_drag_tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn color_slot_and_star_scrub_hit_testing() {
+        let color_bounds = Bounds::new(point(px(100.0), px(10.0)), size(px(155.0), px(26.0)));
+        assert_eq!(color_slot_from_x(color_bounds, px(102.0), 10), Some(0));
+        assert_eq!(color_slot_from_x(color_bounds, px(120.0), 10), Some(1));
+        assert_eq!(color_slot_from_x(color_bounds, px(250.0), 10), Some(9));
+        assert_eq!(color_slot_from_x(color_bounds, px(50.0), 10), Some(0));
+        assert_eq!(color_slot_from_x(color_bounds, px(400.0), 10), Some(9));
+
+        let star_bounds = Bounds::new(point(px(300.0), px(10.0)), size(px(77.5), px(26.0)));
+        assert_eq!(star_from_x(star_bounds, px(295.0)), 0);
+        assert_eq!(star_from_x(star_bounds, px(305.0)), 1);
+        assert_eq!(star_from_x(star_bounds, px(338.0)), 3);
+        assert_eq!(star_from_x(star_bounds, px(375.0)), 5);
+        assert_eq!(star_from_x(star_bounds, px(420.0)), 5);
+    }
+
+    #[test]
+    fn tone_curve_hit_and_vertical_mapping() {
+        let bounds = Bounds::new(point(px(20.0), px(40.0)), size(px(200.0), px(120.0)));
+        assert_eq!(tone_curve_hit(bounds, point(px(20.0), px(160.0))), (0, 0.0));
+        assert_eq!(tone_curve_hit(bounds, point(px(120.0), px(100.0))), (2, 0.5));
+        assert_eq!(tone_curve_hit(bounds, point(px(220.0), px(40.0))), (4, 1.0));
+        assert_eq!(tone_curve_y_from_pointer(bounds, px(10.0)), 1.0);
+        assert_eq!(tone_curve_y_from_pointer(bounds, px(220.0)), 0.0);
+    }
+
+    #[test]
+    fn multiselect_metadata_form_never_clobbers_untouched_fields() {
+        let mut a = PhotoMetadata::default();
+        a.headline = "Summit Opening".to_string();
+        a.description = "Leaders arrive in Oslo.".to_string();
+        a.copyright = "© 2026 Agency".to_string();
+        a.keywords = vec!["summit".to_string(), "oslo".to_string()];
+
+        let mut b = PhotoMetadata::default();
+        b.headline = "Press Conference".to_string();
+        b.description = "Spokesperson answers questions.".to_string();
+        b.copyright = "© 2026 Agency".to_string();
+        b.keywords = vec!["summit".to_string(), "press".to_string()];
+
+        let mut form = MetadataForm::default();
+        form.load_from_selection(&[a.clone(), b.clone()]);
+
+        // Differing fields are flagged mixed; identical fields are populated
+        assert!(form.mixed.contains(&InputFieldId::Headline));
+        assert!(form.mixed.contains(&InputFieldId::Description));
+        assert!(!form.mixed.contains(&InputFieldId::Copyright));
+        assert_eq!(form.copyright.value, "© 2026 Agency");
+
+        // User edits ONLY City and adds a keyword + removes "summit"
+        form.loc_created_city.set_value("Oslo");
+        form.mark_touched(InputFieldId::LocCreatedCity);
+        form.add_keyword_in_form("nordic");
+        form.remove_keyword_in_form("summit");
+
+        form.write_into(&mut a, true);
+        form.write_into(&mut b, true);
+
+        // Untouched differing fields must stay intact on both photos!
+        assert_eq!(a.headline, "Summit Opening");
+        assert_eq!(b.headline, "Press Conference");
+        assert_eq!(a.description, "Leaders arrive in Oslo.");
+        assert_eq!(b.description, "Spokesperson answers questions.");
+        // Touched field applied to both
+        assert_eq!(a.location_created.city, "Oslo");
+        assert_eq!(b.location_created.city, "Oslo");
+        // Tag delta merged cleanly without erasing unique tags
+        assert_eq!(a.keywords, vec!["oslo".to_string(), "nordic".to_string()]);
+        assert_eq!(b.keywords, vec!["press".to_string(), "nordic".to_string()]);
+    }
+
+    #[test]
+    fn multi_frame_compare_grid_and_elimination_work() {
+        assert_eq!(compare_grid_dims(1), (1, 1));
+        assert_eq!(compare_grid_dims(2), (2, 1));
+        assert_eq!(compare_grid_dims(3), (3, 1));
+        assert_eq!(compare_grid_dims(4), (2, 2));
+        assert_eq!(compare_grid_dims(6), (3, 2));
+        assert_eq!(compare_grid_dims(9), (3, 3));
+        assert_eq!(compare_grid_dims(12), (4, 3));
+
+        let mut frames = vec![10, 11, 12];
+        let mut undo = Vec::new();
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 11), Some(12));
+        assert_eq!(frames, vec![10, 12]);
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 12), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Never eliminates the final winning frame
+        assert_eq!(eliminate_compare_frame(&mut frames, &mut undo, 10), Some(10));
+        assert_eq!(frames, vec![10]);
+        // Undo restores the last eliminated frame
+        assert_eq!(undo_eliminate_compare_frame(&mut frames, &mut undo), Some(12));
+        assert_eq!(frames, vec![10, 12]);
+    }
+
+    #[test]
+    fn speed_edit_key_mapping_and_drag_math_work() {
+        let bare = ShortcutModifiers::default();
+        let alt = ShortcutModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd = ShortcutModifiers {
+            primary: true,
+            ..Default::default()
+        };
+
+        assert_eq!(speed_edit_hold_param("q", bare), Some(SliderParam::Exposure));
+        assert_eq!(speed_edit_hold_param("y", bare), Some(SliderParam::Temperature));
+        assert_eq!(speed_edit_hold_param("l", bare), Some(SliderParam::Clarity));
+        assert_eq!(speed_edit_hold_param("n", bare), Some(SliderParam::LumaNR));
+        // Never collides with existing bare Edit shortcuts like A (Auto Tone) or R (Reset)
+        assert_eq!(speed_edit_hold_param("a", bare), None);
+        assert_eq!(speed_edit_hold_param("r", bare), None);
+        assert_eq!(speed_edit_hold_param("q", cmd), None);
+        // Alt+letter covers the full Speed Edit palette
+        assert_eq!(speed_edit_hold_param("h", alt), Some(SliderParam::Highlights));
+        assert_eq!(speed_edit_hold_param("s", alt), Some(SliderParam::Shadows));
+        assert_eq!(speed_edit_hold_param("r", alt), Some(SliderParam::HighlightRecovery));
+        assert_eq!(speed_edit_pinned_param("t"), Some(SliderParam::Temperature));
+
+        // Dragging 240 px on Exposure (-5..5, span 10) moves +5.0 EV; fine mode (Shift) is 4x finer (+1.25 EV)
+        let normal = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, false);
+        let fine = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, true);
+        assert!((normal - 5.0).abs() < 1e-4, "normal={normal}");
+        assert!((fine - 1.25).abs() < 1e-4, "fine={fine}");
+
+        // Clamping holds at slider bounds
+        let clamped = compute_speed_edit_value(SliderParam::Contrast, 80.0, 400.0, false);
+        assert!((clamped - 100.0).abs() < 1e-4);
+
+        // Scroll math moves smoothly in the scroll direction
+        let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
+        assert!((scrolled - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn split_pane_transfer_copies_and_moves_photo_with_xmp_sidecar() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_split_pane_transfer_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir_a = base.join("folder_a");
+        let dir_b = base.join("folder_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let src = dir_a.join("IMG_1001.CR3");
+        let src_xmp = dir_a.join("IMG_1001.xmp");
+        std::fs::write(&src, b"RAW-DATA").unwrap();
+        std::fs::write(&src_xmp, b"<x:xmpmeta/>").unwrap();
+
+        // Copy preserves source and copies sidecar
+        let copied = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
+        assert!(src.is_file() && src_xmp.is_file());
+        assert_eq!(copied, dir_b.join("IMG_1001.CR3"));
+        assert!(dir_b.join("IMG_1001.xmp").is_file());
+
+        // Second copy avoids overwriting existing file via `_1` suffix + matching sidecar
+        let copied2 = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
+        assert_eq!(copied2, dir_b.join("IMG_1001_1.CR3"));
+        assert!(dir_b.join("IMG_1001_1.xmp").is_file());
+
+        // Move transfers both photo and sidecar out of source folder
+        let moved = transfer_photo_with_sidecars(&src, &dir_b, true).unwrap();
+        assert!(!src.exists() && !src_xmp.exists());
+        assert_eq!(moved, dir_b.join("IMG_1001_2.CR3"));
+        assert!(dir_b.join("IMG_1001_2.xmp").is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn beta10_workspace_tabs_and_focused_sidebar_rules() {
+        assert_eq!(ViewMode::Planning.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Planning));
+        assert_eq!(ViewMode::Browser.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Organize));
+        assert_eq!(ViewMode::Edit.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Develop));
+        assert_eq!(ViewMode::Caption.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Review));
+        assert_eq!(ViewMode::Deliver.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Deliver));
+        assert_eq!(ViewMode::Analysis.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Analysis));
+        assert_eq!(ViewMode::Loupe.primary_workspace_tab(), None);
+        assert_eq!(ViewMode::Compare.primary_workspace_tab(), None);
+        assert_eq!(ViewMode::Faces.primary_workspace_tab(), None);
+
+        // Focused workspaces auto-collapse left sidebar; Planning/Organize/Develop keep it
+        assert!(!ViewMode::Planning.uses_focused_workspace());
+        assert!(!ViewMode::Browser.uses_focused_workspace());
+        assert!(!ViewMode::Edit.uses_focused_workspace());
+        assert!(ViewMode::Caption.uses_focused_workspace());
+        assert!(ViewMode::Deliver.uses_focused_workspace());
+        assert!(ViewMode::Analysis.uses_focused_workspace());
+        assert!(ViewMode::Compare.uses_focused_workspace());
+    }
+
+    #[test]
+    fn beta10_develop_multi_scope_encode_decode_roundtrip() {
+        assert_eq!(
+            ScopeMode::decode_develop_expanded("waveform,vectorscope"),
+            vec![ScopeMode::Waveform, ScopeMode::Vectorscope]
+        );
+        assert_eq!(ScopeMode::decode_develop_expanded("none"), Vec::<ScopeMode>::new());
+        assert_eq!(ScopeMode::encode_develop_expanded(&[]), "none");
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&[ScopeMode::Parade, ScopeMode::Waveform]),
+            "waveform,parade"
+        );
+        assert_eq!(
+            ScopeMode::decode_develop_order("chromaticity,parade"),
+            vec![
+                ScopeMode::Chromaticity,
+                ScopeMode::Parade,
+                ScopeMode::Waveform,
+                ScopeMode::Vectorscope,
+            ]
+        );
+    }
+}

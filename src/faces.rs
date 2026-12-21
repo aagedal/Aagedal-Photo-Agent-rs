@@ -1,12 +1,14 @@
 use crate::decoder::bgra8_to_render_image;
 use crate::face_models::{
     EMBEDDING_VERSION_AURAFACE_V1, EMBEDDING_VERSION_LEGACY, FaceLandmarks, RawFaceDetection,
-    align_face_112, detect_faces_scrfd, embed_face_auraface, estimate_face_quality,
+    align_face_112, detect_faces_scrfd_rgb, embed_face_auraface, estimate_face_quality,
     nms_raw_detections,
 };
 use gpui::RenderImage;
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, RgbImage};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -271,6 +273,14 @@ impl FaceDatabase {
         self.failed_photos.remove(photo_name);
         self.scanned_photos.insert(photo_name.to_string());
 
+        // Precompute running unnormalized embedding sum per cluster in O(D) once;
+        // cosine_similarity is scale-invariant, so updating on match is O(dim) instead of O(C*D).
+        let mut cluster_sums: HashMap<u64, Vec<f32>> = if candidates.is_empty() {
+            HashMap::new()
+        } else {
+            self.all_cluster_embedding_sums()
+        };
+
         let mut added = 0usize;
         for cand in candidates {
             let is_neural = cand.embedding_version >= EMBEDDING_VERSION_AURAFACE_V1
@@ -288,10 +298,15 @@ impl FaceDatabase {
                 .find(|d| d.photo_name == photo_name && face_box_iou(d.bbox, cand.bbox) >= 0.45)
             {
                 if is_neural && existing.embedding.len() < 256 {
+                    let upgraded_cid = existing.cluster_id;
                     existing.embedding = cand.embedding;
                     existing.quality_score = cand.quality_score;
                     existing.landmarks = cand.landmarks;
                     existing.confidence = cand.confidence;
+                    // Refresh upgraded cluster's sum vector
+                    if let Some(cent) = self.cluster_centroid(upgraded_cid) {
+                        cluster_sums.insert(upgraded_cid, cent);
+                    }
                 }
                 continue;
             }
@@ -300,11 +315,11 @@ impl FaceDatabase {
             let mut best_cid: Option<(u64, f32)> = None;
             if !cand.embedding.is_empty() {
                 for cluster in &self.clusters {
-                    if let Some(centroid) = self.cluster_centroid(cluster.id) {
-                        if centroid.len() != cand.embedding.len() {
+                    if let Some(sum_vec) = cluster_sums.get(&cluster.id) {
+                        if sum_vec.len() != cand.embedding.len() {
                             continue;
                         }
-                        let sim = cosine_similarity(&cand.embedding, &centroid);
+                        let sim = cosine_similarity(&cand.embedding, sum_vec);
                         if sim >= eff_threshold
                             && best_cid.map(|(_, b)| sim > b).unwrap_or(true)
                         {
@@ -368,6 +383,21 @@ impl FaceDatabase {
                     cid
                 }
             };
+
+            if !cand.embedding.is_empty() {
+                cluster_sums
+                    .entry(cluster_id)
+                    .and_modify(|sum| {
+                        if sum.len() == cand.embedding.len() {
+                            for (dst, &src) in sum.iter_mut().zip(cand.embedding.iter()) {
+                                *dst += src;
+                            }
+                        } else {
+                            *sum = cand.embedding.clone();
+                        }
+                    })
+                    .or_insert_with(|| cand.embedding.clone());
+            }
 
             self.detections.push(FaceDetection {
                 id: face_id,
@@ -854,18 +884,55 @@ impl FaceDatabase {
         db
     }
 
+    /// Compute unnormalized embedding sums for every cluster in a single O(D) pass.
+    fn all_cluster_embedding_sums(&self) -> HashMap<u64, Vec<f32>> {
+        let mut sums: HashMap<u64, Vec<f32>> = HashMap::with_capacity(self.clusters.len());
+        for d in &self.detections {
+            if d.embedding.is_empty() {
+                continue;
+            }
+            sums.entry(d.cluster_id)
+                .and_modify(|acc| {
+                    if acc.len() == d.embedding.len() {
+                        for (dst, &src) in acc.iter_mut().zip(d.embedding.iter()) {
+                            *dst += src;
+                        }
+                    }
+                })
+                .or_insert_with(|| d.embedding.clone());
+        }
+        sums
+    }
+
+    /// Compute normalized average embedding centroids for all clusters in a single O(D) pass.
+    pub fn all_cluster_centroids(&self) -> HashMap<u64, Vec<f32>> {
+        let mut sums = self.all_cluster_embedding_sums();
+        for v in sums.values_mut() {
+            normalize_vec(v);
+        }
+        sums
+    }
+
     /// Compute the normalized average embedding centroid for `cluster_id`.
     pub fn cluster_centroid(&self, cluster_id: u64) -> Option<Vec<f32>> {
-        let embs: Vec<&[f32]> = self
-            .detections
-            .iter()
-            .filter(|d| d.cluster_id == cluster_id && !d.embedding.is_empty())
-            .map(|d| d.embedding.as_slice())
-            .collect();
-        if embs.is_empty() {
+        let mut acc: Vec<f32> = Vec::new();
+        for d in &self.detections {
+            if d.cluster_id != cluster_id || d.embedding.is_empty() {
+                continue;
+            }
+            if acc.is_empty() {
+                acc = d.embedding.clone();
+            } else if acc.len() == d.embedding.len() {
+                for (dst, &src) in acc.iter_mut().zip(d.embedding.iter()) {
+                    *dst += src;
+                }
+            }
+        }
+        if acc.is_empty() {
             return None;
         }
-        Some(average_embedding(&embs))
+        normalize_vec(&mut acc);
+        Some(acc)
     }
 
     /// Merge multiple clusters into `target_id` in one batch operation.
@@ -887,7 +954,8 @@ impl FaceDatabase {
         min_similarity: f32,
         limit: usize,
     ) -> Vec<(u64, f32)> {
-        let Some(ref_centroid) = self.cluster_centroid(cluster_id) else {
+        let centroids = self.all_cluster_centroids();
+        let Some(ref_centroid) = centroids.get(&cluster_id) else {
             return Vec::new();
         };
         let mut scored: Vec<(u64, f32)> = self
@@ -895,8 +963,8 @@ impl FaceDatabase {
             .iter()
             .filter(|c| c.id != cluster_id && !c.ignored)
             .filter_map(|c| {
-                let cent = self.cluster_centroid(c.id)?;
-                let sim = cosine_similarity(&ref_centroid, &cent);
+                let cent = centroids.get(&c.id)?;
+                let sim = cosine_similarity(ref_centroid, cent);
                 if sim >= min_similarity {
                     Some((c.id, sim))
                 } else {
@@ -963,58 +1031,147 @@ impl FaceDatabase {
             std::mem::swap(&mut high_q, &mut low_q);
         }
 
-        // Pass 1: Deterministic average-linkage agglomerative clustering on high-quality faces
-        let mut groups: Vec<Vec<usize>> = high_q.iter().map(|&i| vec![i]).collect();
-        // Precompute pairwise similarity matrix for O(N^2) average-linkage merges
+        // Pass 1: Deterministic UPGMA (average-linkage agglomerative) clustering on high-quality faces.
+        // Uses Lance-Williams recurrence + nearest-neighbor cache for O(N^2) total complexity.
         let m = high_q.len();
         let mut sim_mat = vec![0.0f32; m * m];
-        for a in 0..m {
-            let ea = &self.detections[high_q[a]].embedding;
-            for b in (a + 1)..m {
-                let eb = &self.detections[high_q[b]].embedding;
-                let s = if !ea.is_empty() && ea.len() == eb.len() {
-                    cosine_similarity(ea, eb)
-                } else {
-                    0.0
-                };
-                sim_mat[a * m + b] = s;
-                sim_mat[b * m + a] = s;
-            }
-        }
-        // Track membership using indices into `high_q` (0..m)
-        let mut hq_groups: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
-        loop {
-            let mut best_pair: Option<(usize, usize, f32)> = None;
-            let ng = hq_groups.len();
-            for ga in 0..ng {
-                for gb in (ga + 1)..ng {
-                    let mut sum = 0.0f32;
-                    let cnt = (hq_groups[ga].len() * hq_groups[gb].len()) as f32;
-                    for &ia in &hq_groups[ga] {
-                        let row = ia * m;
-                        for &ib in &hq_groups[gb] {
-                            sum += sim_mat[row + ib];
+        if m >= 32 {
+            let dets = &self.detections;
+            let hq = &high_q;
+            sim_mat
+                .par_chunks_mut(m)
+                .enumerate()
+                .for_each(|(a, row)| {
+                    let ea = &dets[hq[a]].embedding;
+                    if ea.is_empty() {
+                        return;
+                    }
+                    for b in 0..m {
+                        if a == b {
+                            continue;
+                        }
+                        let eb = &dets[hq[b]].embedding;
+                        if ea.len() == eb.len() {
+                            row[b] = cosine_similarity(ea, eb);
                         }
                     }
-                    let avg = sum / cnt.max(1.0);
-                    if avg >= eff_thresh
-                        && best_pair.map(|(_, _, b)| avg > b).unwrap_or(true)
-                    {
-                        best_pair = Some((ga, gb, avg));
-                    }
+                });
+        } else {
+            for a in 0..m {
+                let ea = &self.detections[high_q[a]].embedding;
+                for b in (a + 1)..m {
+                    let eb = &self.detections[high_q[b]].embedding;
+                    let s = if !ea.is_empty() && ea.len() == eb.len() {
+                        cosine_similarity(ea, eb)
+                    } else {
+                        0.0
+                    };
+                    sim_mat[a * m + b] = s;
+                    sim_mat[b * m + a] = s;
                 }
-            }
-            if let Some((ga, gb, _)) = best_pair {
-                let merged = hq_groups.remove(gb);
-                hq_groups[ga].extend(merged);
-            } else {
-                break;
             }
         }
 
-        groups.clear();
-        for g in hq_groups {
-            groups.push(g.into_iter().map(|local_i| high_q[local_i]).collect());
+        // Maintain active cluster slots (0..m), their members, and cached best active neighbor.
+        let mut hq_groups: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
+        let mut active: Vec<bool> = vec![true; m];
+        let mut active_list: Vec<usize> = (0..m).collect();
+        let mut best_nbr: Vec<(usize, f32)> = vec![(usize::MAX, f32::NEG_INFINITY); m];
+
+        let find_best_nbr = |i: usize, active_list: &[usize], sim_mat: &[f32]| -> (usize, f32) {
+            let row = i * m;
+            let mut best_j = usize::MAX;
+            let mut best_s = f32::NEG_INFINITY;
+            for &j in active_list {
+                if j == i {
+                    continue;
+                }
+                let s = sim_mat[row + j];
+                if s > best_s || (s == best_s && j < best_j) {
+                    best_s = s;
+                    best_j = j;
+                }
+            }
+            (best_j, best_s)
+        };
+
+        for &i in &active_list {
+            best_nbr[i] = find_best_nbr(i, &active_list, &sim_mat);
+        }
+
+        while active_list.len() > 1 {
+            let mut best_pair: Option<(usize, usize, f32)> = None;
+            for &ga in &active_list {
+                let (gb, avg) = best_nbr[ga];
+                if gb == usize::MAX || !active[gb] || avg < eff_thresh {
+                    continue;
+                }
+                let (lo, hi) = if ga < gb { (ga, gb) } else { (gb, ga) };
+                let better = match best_pair {
+                    None => true,
+                    Some((prev_lo, prev_hi, prev_s)) => {
+                        avg > prev_s || (avg == prev_s && (lo, hi) < (prev_lo, prev_hi))
+                    }
+                };
+                if better {
+                    best_pair = Some((lo, hi, avg));
+                }
+            }
+
+            let Some((ga, gb, _)) = best_pair else {
+                break;
+            };
+
+            let na = hq_groups[ga].len() as f32;
+            let nb = hq_groups[gb].len() as f32;
+            let inv_n = 1.0 / (na + nb);
+
+            let merged = std::mem::take(&mut hq_groups[gb]);
+            hq_groups[ga].extend(merged);
+            active[gb] = false;
+            if let Some(pos) = active_list.iter().position(|&x| x == gb) {
+                active_list.swap_remove(pos);
+            }
+
+            // Lance-Williams exact average-linkage update: O(active_list.len())
+            let row_a = ga * m;
+            let row_b = gb * m;
+            let mut ga_best_j = usize::MAX;
+            let mut ga_best_s = f32::NEG_INFINITY;
+            for &k in &active_list {
+                if k == ga {
+                    continue;
+                }
+                let new_s = (sim_mat[row_a + k] * na + sim_mat[row_b + k] * nb) * inv_n;
+                sim_mat[row_a + k] = new_s;
+                sim_mat[k * m + ga] = new_s;
+                if new_s > ga_best_s || (new_s == ga_best_s && k < ga_best_j) {
+                    ga_best_s = new_s;
+                    ga_best_j = k;
+                }
+            }
+            best_nbr[ga] = (ga_best_j, ga_best_s);
+
+            // Refresh affected nearest neighbors
+            for &k in &active_list {
+                if k == ga {
+                    continue;
+                }
+                let (cur_j, cur_s) = best_nbr[k];
+                let s_ga = sim_mat[k * m + ga];
+                if cur_j == ga || cur_j == gb {
+                    best_nbr[k] = find_best_nbr(k, &active_list, &sim_mat);
+                } else if s_ga > cur_s || (s_ga == cur_s && ga < cur_j) {
+                    best_nbr[k] = (ga, s_ga);
+                }
+            }
+        }
+
+        let mut groups: Vec<Vec<usize>> = Vec::with_capacity(active_list.len());
+        for (slot, g) in hq_groups.into_iter().enumerate() {
+            if active[slot] && !g.is_empty() {
+                groups.push(g.into_iter().map(|local_i| high_q[local_i]).collect());
+            }
         }
 
         // Compute normalized centroid & pick highest-quality representative for each Pass-1 group
@@ -1125,13 +1282,17 @@ impl FaceDatabase {
             .filter(|c| !c.ignored && c.name.is_none())
             .map(|c| c.id)
             .collect();
+        if unnamed_ids.is_empty() {
+            return 0;
+        }
 
+        let centroids = self.all_cluster_centroids();
         let mut matches: Vec<(u64, String)> = Vec::new();
         for cid in unnamed_ids {
-            let Some(cent) = self.cluster_centroid(cid) else {
+            let Some(cent) = centroids.get(&cid) else {
                 continue;
             };
-            if let Some((person, _sim)) = known.find_best_match(&cent, threshold) {
+            if let Some((person, _sim)) = known.find_best_match(cent, threshold) {
                 matches.push((cid, person.name.clone()));
             }
         }
@@ -1264,21 +1425,34 @@ impl KnownPeopleDatabase {
         let is_neural = embedding.len() >= 256;
         let eff_thresh = effective_similarity_threshold(threshold, is_neural);
 
-        let mut scored: Vec<(&KnownPerson, f32)> = self
-            .people
-            .iter()
-            .filter(|p| !p.embedding.is_empty() && p.embedding.len() == embedding.len())
-            .map(|p| (p, cosine_similarity(embedding, &p.embedding)))
-            .collect();
-        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut best: Option<(&KnownPerson, f32)> = None;
+        let mut second_sim: Option<f32> = None;
+        for p in &self.people {
+            if p.embedding.is_empty() || p.embedding.len() != embedding.len() {
+                continue;
+            }
+            let sim = cosine_similarity(embedding, &p.embedding);
+            match best {
+                None => best = Some((p, sim)),
+                Some((_, best_sim)) if sim > best_sim => {
+                    second_sim = Some(best_sim);
+                    best = Some((p, sim));
+                }
+                _ => {
+                    if second_sim.is_none_or(|s| sim > s) {
+                        second_sim = Some(sim);
+                    }
+                }
+            }
+        }
 
-        let (best_person, best_sim) = *scored.first()?;
+        let (best_person, best_sim) = best?;
         if best_sim < eff_thresh {
             return None;
         }
         // Ambiguity-gap guard (matching SwiftUI FaceRecognitionDefaults.knownPeopleMinConfidenceGap = 0.04)
-        if let Some((_, second_sim)) = scored.get(1)
-            && (best_sim - *second_sim) < KNOWN_PEOPLE_MIN_SIMILARITY_GAP
+        if let Some(sec) = second_sim
+            && (best_sim - sec) < KNOWN_PEOPLE_MIN_SIMILARITY_GAP
         {
             return None;
         }
@@ -1319,40 +1493,37 @@ pub fn detect_faces_in_image_with_options(
     tiled: bool,
 ) -> Vec<DetectedFaceCandidate> {
     let max_dim = if tiled { 4096 } else { 2048 };
-    let work = if img.width().max(img.height()) > max_dim {
-        img.thumbnail(max_dim, max_dim)
+    let work: Cow<'_, DynamicImage> = if img.width().max(img.height()) > max_dim {
+        Cow::Owned(img.thumbnail(max_dim, max_dim))
     } else {
-        img.clone()
+        Cow::Borrowed(img)
     };
     let (w, h) = work.dimensions();
     if w < 24 || h < 24 {
         return Vec::new();
     }
 
-    let raw_dets: Vec<RawFaceDetection> =
-        if let Some(scrfd) = detect_faces_scrfd(&work, 0.50, tiled) {
-            scrfd
-        } else {
-            #[cfg(target_os = "macos")]
-            {
-                match apple_vision::detect_faces_vision(&work, tiled) {
-                    Some(dets) => dets,
-                    None => detect_faces_heuristic(&work)
-                        .into_iter()
-                        .map(|(b, c)| RawFaceDetection {
-                            x: b.x,
-                            y: b.y,
-                            w: b.w,
-                            h: b.h,
-                            confidence: c,
-                            landmarks: None,
-                        })
-                        .collect(),
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                detect_faces_heuristic(&work)
+    // Borrow RGB8 zero-copy when already RGB8, otherwise convert at most once across SCRFD + alignment
+    let mut owned_rgb: Option<RgbImage> = None;
+    let scrfd_dets = if crate::face_models::is_model_installed(&crate::face_models::SCRFD_10G_SPEC)
+    {
+        let rgb_ref: &RgbImage = match work.as_rgb8() {
+            Some(r) => r,
+            None => owned_rgb.get_or_insert_with(|| work.to_rgb8()),
+        };
+        detect_faces_scrfd_rgb(rgb_ref, 0.50, tiled)
+    } else {
+        None
+    };
+
+    let raw_dets: Vec<RawFaceDetection> = if let Some(scrfd) = scrfd_dets {
+        scrfd
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            match apple_vision::detect_faces_vision(&work, tiled) {
+                Some(dets) => dets,
+                None => detect_faces_heuristic(&work)
                     .into_iter()
                     .map(|(b, c)| RawFaceDetection {
                         x: b.x,
@@ -1362,16 +1533,34 @@ pub fn detect_faces_in_image_with_options(
                         confidence: c,
                         landmarks: None,
                     })
-                    .collect()
+                    .collect(),
             }
-        };
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            detect_faces_heuristic(&work)
+                .into_iter()
+                .map(|(b, c)| RawFaceDetection {
+                    x: b.x,
+                    y: b.y,
+                    w: b.w,
+                    h: b.h,
+                    confidence: c,
+                    landmarks: None,
+                })
+                .collect()
+        }
+    };
 
     if raw_dets.is_empty() {
         return Vec::new();
     }
 
     let filtered = nms_raw_detections(raw_dets, 0.45);
-    let rgb = work.to_rgb8();
+    let rgb: &RgbImage = match work.as_rgb8() {
+        Some(r) => r,
+        None => owned_rgb.get_or_insert_with(|| work.to_rgb8()),
+    };
     let max_faces = if tiled { 48 } else { 32 };
 
     let mut results: Vec<DetectedFaceCandidate> = filtered
@@ -2132,13 +2321,19 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
     }
-    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-    let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
-    let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if na < 1e-6 || nb < 1e-6 {
+    let mut dot = 0.0f32;
+    let mut na2 = 0.0f32;
+    let mut nb2 = 0.0f32;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        dot += x * y;
+        na2 += x * x;
+        nb2 += y * y;
+    }
+    let denom = (na2 * nb2).sqrt();
+    if denom < 1e-12 {
         0.0
     } else {
-        dot / (na * nb)
+        dot / denom
     }
 }
 

@@ -1,0 +1,894 @@
+use super::super::*;
+
+impl PhotoApp {
+    pub(super) fn render_drawer_teams(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+                let selected_id = self
+                    .selected_team_id
+                    .clone()
+                    .filter(|id| self.team_store.teams.iter().any(|t| &t.id == id))
+                    .or_else(|| self.team_store.teams.first().map(|t| t.id.clone()));
+                let selected_team = selected_id
+                    .as_deref()
+                    .and_then(|id| self.team_store.teams.iter().find(|t| t.id == id))
+                    .cloned();
+                let roster_q = self.team_search_buf.value.trim().to_ascii_lowercase();
+                let bulk_preview_count = parse_roster_lines(&self.team_bulk_import_buf.value).len();
+                let active_face_filter = self.filter_face_cluster;
+
+                div()
+                    .id("drawer-teams")
+                    .w(px(396.0))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(BG_SURFACE))
+                    .border_l_1()
+                    .border_color(rgb(ACCENT_BLUE))
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    // Header
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::TEAM_USERS, 15.0, 0x93c5fd))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Team Manager & Rosters"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("btn-team-new-toggle")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(if self.team_show_new_form {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.team_show_new_form = !app.team_show_new_form;
+                                                if app.team_show_new_form {
+                                                    app.active_input =
+                                                        Some(InputFieldId::TeamNewName);
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("+ New Team"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-close-teams-drawer")
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.active_drawer = ActiveDrawer::None;
+                                                cx.notify();
+                                            }))
+                                            .child("Close ✕"),
+                                    ),
+                            ),
+                    )
+                    // Usage hint + Active assignment teams summary
+                    .child({
+                        let active_names: Vec<String> = self
+                            .team_store
+                            .active_teams()
+                            .into_iter()
+                            .map(|t| {
+                                if !t.short_code.is_empty() {
+                                    format!("{} ({})", t.name, t.short_code)
+                                } else {
+                                    t.name.clone()
+                                }
+                            })
+                            .collect();
+                        let active_line = if active_names.is_empty() {
+                            "No active teams starred — click ☆ next to a team for #number lookup."
+                                .to_string()
+                        } else {
+                            format!("Active: {}", active_names.join(" · "))
+                        };
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_sm()
+                            .bg(rgb(0x1b2434))
+                            .border_1()
+                            .border_color(rgb(0x2d4061))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(0xfde68a))
+                                    .child(active_line),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .child("Type '9', '#9', or 'nor9' in Person Shown or Face Rename, or '\\nor9\\' in Captions + Cmd/Ctrl+Shift+S."),
+                            )
+                    })
+                    // Collapsible New Team form
+                    .when(self.team_show_new_form, |col| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Create New Team / Roster"),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamNewName,
+                                    &self.team_new_name,
+                                    "Team Name (e.g. Rosenborg BK)",
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().w(px(92.0)).child(self.render_text_box(
+                                            InputFieldId::TeamNewCode,
+                                            &self.team_new_code,
+                                            "Code (RBK)",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::TeamNewCategory,
+                                            &self.team_new_category,
+                                            "Sport / Category",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamNewOrg,
+                                    &self.team_new_org,
+                                    "IPTC Organisation (optional)",
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("btn-team-create-cancel")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_SURFACE))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.team_show_new_form = false;
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-team-create-submit")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.create_team_from_form(cx);
+                                                }))
+                                                .child("Create Team"),
+                                        ),
+                                ),
+                        )
+                    })
+                    // Teams list
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(self.team_store.teams.iter().enumerate().map(|(i, team)| {
+                                let tid = team.id.clone();
+                                let tid_act = team.id.clone();
+                                let tid_del = team.id.clone();
+                                let is_sel = selected_id.as_deref() == Some(team.id.as_str());
+                                let is_active = self.team_store.is_active(&team.id);
+                                let sc = team.short_code.clone();
+                                let count = team.members.len();
+
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("team-row-{i}"))))
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(if is_sel {
+                                        rgb(0x233046)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if is_sel {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.selected_team_id = Some(tid.clone());
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("team-act-{i}"),
+                                                    )))
+                                                    .px_1()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .text_color(if is_active {
+                                                        rgb(0xfbbf24)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Toggle Active Assignment Team (enables #number lookup)",
+                                                    ))
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        let now_on =
+                                                            app.team_store.toggle_active(&tid_act);
+                                                        save_team_store(&app.team_store);
+                                                        app.status_message = if now_on {
+                                                            "Activated team for current assignment"
+                                                                .to_string()
+                                                        } else {
+                                                            "Deactivated team".to_string()
+                                                        };
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if is_active { "★" } else { "☆" }),
+                                            )
+                                            .when(!sc.is_empty(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .px_1()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2a2a33))
+                                                        .text_size(px(9.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(sc),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(team.name.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{count}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("team-del-{i}"),
+                                                    )))
+                                                    .px_1()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if app.team_store.delete_team(&tid_del) {
+                                                            save_team_store(&app.team_store);
+                                                            if app.selected_team_id.as_deref()
+                                                                == Some(tid_del.as_str())
+                                                            {
+                                                                app.selected_team_id = app
+                                                                    .team_store
+                                                                    .teams
+                                                                    .first()
+                                                                    .map(|t| t.id.clone());
+                                                            }
+                                                            app.status_message =
+                                                                "Deleted team".to_string();
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child("×"),
+                                            ),
+                                    )
+                            })),
+                    )
+                    // Selected Team Roster Editor
+                    .when_some(selected_team, |col, team| {
+                        let tid = team.id.clone();
+                        let tid_apply = team.id.clone();
+                        let tid_tsv = team.id.clone();
+                        let tid_import = team.id.clone();
+                        let sc = team.short_code.clone();
+                        let filtered_members: Vec<(usize, TeamMember)> = team
+                            .members
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| {
+                                if roster_q.is_empty() {
+                                    true
+                                } else {
+                                    m.name.to_ascii_lowercase().contains(&roster_q)
+                                        || m.number.to_ascii_lowercase().contains(&roster_q)
+                                        || m.role.to_ascii_lowercase().contains(&roster_q)
+                                        || m.effective_code(&sc).contains(&roster_q)
+                                }
+                            })
+                            .map(|(i, m)| (i, m.clone()))
+                            .collect();
+
+                        col.child(
+                            div()
+                                .mt_1()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(format!(
+                                                            "{} Roster ({})",
+                                                            team.name,
+                                                            team.members.len()
+                                                        )),
+                                                )
+                                                .when(!team.organization.is_empty() || !team.category.is_empty(), |c| {
+                                                    c.child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!(
+                                                                "{}{}",
+                                                                team.category,
+                                                                if !team.organization.is_empty() {
+                                                                    if team.category.is_empty() {
+                                                                        team.organization.clone()
+                                                                    } else {
+                                                                        format!(" · {}", team.organization)
+                                                                    }
+                                                                } else {
+                                                                    String::new()
+                                                                }
+                                                            )),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-apply-meta")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x1f3254))
+                                                        .border_1()
+                                                        .border_color(rgb(ACCENT_BLUE))
+                                                        .hover(|s| s.bg(rgb(0x28416e)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Stamp team Organisation & Keywords onto selected photo(s)",
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.apply_team_metadata_to_selection(
+                                                                    &tid_apply, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child("Apply Org"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-copy-tsv")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Copy roster as Photo Mechanic TSV code replacements",
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                if let Some(tsv) = app
+                                                                    .team_store
+                                                                    .export_team_tsv(&tid_tsv)
+                                                                {
+                                                                    cx.write_to_clipboard(
+                                                                        ClipboardItem::new_string(
+                                                                            tsv,
+                                                                        ),
+                                                                    );
+                                                                    app.status_message =
+                                                                        "Copied team roster TSV to clipboard"
+                                                                            .to_string();
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        ))
+                                                        .child("TSV"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-team-bulk-toggle")
+                                                        .px_1p5()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(if self.team_show_bulk_import {
+                                                            rgb(0x283a56)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.team_show_bulk_import =
+                                                                !app.team_show_bulk_import;
+                                                            if app.team_show_bulk_import {
+                                                                app.active_input = Some(
+                                                                    InputFieldId::TeamBulkImport,
+                                                                );
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Import"),
+                                                ),
+                                        ),
+                                )
+                                // Collapsible Bulk Import multiline box
+                                .when(self.team_show_bulk_import, |c| {
+                                    c.child(
+                                        div()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child("Paste one member per line: '9, Name, Role' or '9 Name' or TSV"),
+                                            )
+                                            .child(self.render_text_box(
+                                                InputFieldId::TeamBulkImport,
+                                                &self.team_bulk_import_buf,
+                                                "9, Erling Braut Haaland, Forward\n10, Martin Ødegaard, Midfielder",
+                                                true,
+                                                cx,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(TEXT_SECONDARY))
+                                                            .child(format!(
+                                                                "{bulk_preview_count} member(s) detected"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("btn-team-bulk-run")
+                                                            .px_2p5()
+                                                            .py_1()
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_BLUE))
+                                                            .text_xs()
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    let raw = app
+                                                                        .team_bulk_import_buf
+                                                                        .value
+                                                                        .clone();
+                                                                    let n = app
+                                                                        .team_store
+                                                                        .import_roster_text(
+                                                                            &tid_import, &raw,
+                                                                        );
+                                                                    if n > 0 {
+                                                                        save_team_store(
+                                                                            &app.team_store,
+                                                                        );
+                                                                        app.team_bulk_import_buf
+                                                                            .clear();
+                                                                        app.team_show_bulk_import =
+                                                                            false;
+                                                                        app.status_message = format!(
+                                                                            "Imported {n} roster member(s)"
+                                                                        );
+                                                                    }
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child("Import Roster"),
+                                                    ),
+                                            ),
+                                    )
+                                })
+                                // Quick Add Member inline inputs
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(div().w(px(46.0)).child(self.render_text_box(
+                                            InputFieldId::TeamMemberNum,
+                                            &self.team_member_num,
+                                            "#",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::TeamMemberName,
+                                            &self.team_member_name,
+                                            "Full Name (Enter)",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().w(px(88.0)).child(self.render_text_box(
+                                            InputFieldId::TeamMemberRole,
+                                            &self.team_member_role,
+                                            "Role",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(
+                                            div()
+                                                .id("btn-team-add-member")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_xs()
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.add_team_member_from_form(cx);
+                                                }))
+                                                .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
+                                        ),
+                                )
+                                // Search filter inside roster
+                                .child(self.render_text_box(
+                                    InputFieldId::TeamSearch,
+                                    &self.team_search_buf,
+                                    "Filter roster by #, name, role, or code…",
+                                    false,
+                                    cx,
+                                ))
+                                // Roster member rows
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(filtered_members.into_iter().map(
+                                            |(orig_idx, member)| {
+                                                let tid_rm = tid.clone();
+                                                let name_add = member.name.clone();
+                                                let name_face = member.name.clone();
+                                                let eff_code = member.effective_code(&sc);
+                                                let num_str = member.number.clone();
+                                                let role_str = member.role.clone();
+
+                                                div()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .when(!num_str.is_empty(), |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .min_w(px(24.0))
+                                                                        .px_1()
+                                                                        .py(px(1.0))
+                                                                        .rounded_sm()
+                                                                        .bg(rgb(0x283246))
+                                                                        .flex()
+                                                                        .justify_center()
+                                                                        .text_size(px(10.0))
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(rgb(0x93c5fd))
+                                                                        .child(num_str),
+                                                                )
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .flex()
+                                                                    .flex_col()
+                                                                    .child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .text_color(rgb(
+                                                                                TEXT_PRIMARY,
+                                                                            ))
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .child(
+                                                                                member.name.clone(),
+                                                                            ),
+                                                                    )
+                                                                    .when(
+                                                                        !role_str.is_empty()
+                                                                            || !eff_code.is_empty(),
+                                                                        |c| {
+                                                                            c.child(
+                                                                                div()
+                                                                                    .text_size(px(
+                                                                                        9.5,
+                                                                                    ))
+                                                                                    .text_color(rgb(
+                                                                                        TEXT_MUTED,
+                                                                                    ))
+                                                                                    .child(format!(
+                                                                                        "{}{}",
+                                                                                        role_str,
+                                                                                        if !eff_code.is_empty() {
+                                                                                            if role_str.is_empty() {
+                                                                                                eff_code.clone()
+                                                                                            } else {
+                                                                                                format!(" · {eff_code}")
+                                                                                            }
+                                                                                        } else {
+                                                                                            String::new()
+                                                                                        }
+                                                                                    )),
+                                                                            )
+                                                                        },
+                                                                    ),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id(ElementId::Name(
+                                                                        SharedString::from(format!(
+                                                                            "team-add-per-{orig_idx}"
+                                                                        )),
+                                                                    ))
+                                                                    .px_1p5()
+                                                                    .py(px(2.0))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x28233a))
+                                                                    .border_1()
+                                                                    .border_color(rgb(0x5b4699))
+                                                                    .hover(|s| s.bg(rgb(0x3a3257)))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(0xd8b4fe))
+                                                                    .cursor_pointer()
+                                                                    .tooltip(make_tooltip(
+                                                                        "Add to Person Shown on selected photo(s)",
+                                                                    ))
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, _, cx| {
+                                                                            app.form
+                                                                                .add_person_in_form(
+                                                                                    &name_add,
+                                                                                );
+                                                                            app.status_message = format!(
+                                                                                "Added '{}' to Person Shown",
+                                                                                name_add
+                                                                            );
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                    .child("+ Person"),
+                                                            )
+                                                            .when_some(
+                                                                active_face_filter,
+                                                                |row, fcid| {
+                                                                    row.child(
+                                                                        div()
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "team-name-face-{orig_idx}"
+                                                                                    ),
+                                                                                ),
+                                                                            ))
+                                                                            .px_1p5()
+                                                                            .py(px(2.0))
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(0x1f3254))
+                                                                            .hover(|s| {
+                                                                                s.bg(rgb(0x28416e))
+                                                                            })
+                                                                            .text_size(px(9.5))
+                                                                            .text_color(rgb(
+                                                                                0xbfdbfe,
+                                                                            ))
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip(
+                                                                                "Name the active face group as this person",
+                                                                            ))
+                                                                            .on_click(cx.listener(
+                                                                                move |app, _, window, cx| {
+                                                                                    app.rename_cluster_with_team_lookup(
+                                                                                        fcid,
+                                                                                        &name_face,
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ))
+                                                                            .child("Face"),
+                                                                    )
+                                                                },
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id(ElementId::Name(
+                                                                        SharedString::from(format!(
+                                                                            "team-rm-mem-{orig_idx}"
+                                                                        )),
+                                                                    ))
+                                                                    .px_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_MUTED))
+                                                                    .hover(|s| {
+                                                                        s.text_color(rgb(0xe5484d))
+                                                                    })
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, _, cx| {
+                                                                            if app
+                                                                                .team_store
+                                                                                .remove_member(
+                                                                                    &tid_rm,
+                                                                                    orig_idx,
+                                                                                )
+                                                                            {
+                                                                                save_team_store(
+                                                                                    &app.team_store,
+                                                                                );
+                                                                                cx.notify();
+                                                                            }
+                                                                        },
+                                                                    ))
+                                                                    .child("×"),
+                                                            ),
+                                                    )
+                                            },
+                                        )),
+                                ),
+                        )
+                    })
+                    .into_any_element()
+    }
+}

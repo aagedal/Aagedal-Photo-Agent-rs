@@ -52,17 +52,19 @@ pub struct XmpExportOptions<'a> {
 
 #[derive(Default)]
 struct NsStack {
-    frames: Vec<BTreeMap<String, String>>,
+    frames: Vec<Option<BTreeMap<String, String>>>,
 }
 
 impl NsStack {
     fn push_from_start(&mut self, e: &BytesStart<'_>) {
-        let mut frame = BTreeMap::new();
+        let mut frame: Option<BTreeMap<String, String>> = None;
         for attr in e.attributes().flatten() {
             let key = String::from_utf8_lossy(attr.key.as_ref());
             if let Some(prefix) = key.strip_prefix("xmlns:") {
                 let val = String::from_utf8_lossy(&attr.value).into_owned();
-                frame.insert(prefix.to_string(), val);
+                frame
+                    .get_or_insert_with(BTreeMap::new)
+                    .insert(prefix.to_string(), val);
             }
         }
         self.frames.push(frame);
@@ -76,7 +78,7 @@ impl NsStack {
         let Some((prefix, local)) = qname.split_once(':') else {
             return ("", qname);
         };
-        for frame in self.frames.iter().rev() {
+        for frame in self.frames.iter().rev().flatten() {
             if let Some(uri) = frame.get(prefix) {
                 return (uri.as_str(), local);
             }
@@ -412,7 +414,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     if local == "li" {
                         let parent = parent_property(&stack);
                         if matches!(
-                            parent.as_ref().map(|(u, l)| (u.as_str(), l.as_str())),
+                            parent,
                             Some((NS_IPTC_EXT, "CvTermName") | ("", "CvTermName"))
                         ) {
                             if let Some(term) = cur_cv_term.as_mut()
@@ -425,7 +427,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                             }
                         } else {
                             apply_list_item(
-                                parent.as_ref().map(|(u, l)| (u.as_str(), l.as_str())),
+                                parent,
                                 &text,
                                 current_lang.as_deref(),
                                 &mut result.metadata,
@@ -542,7 +544,7 @@ fn is_direct_struct_container(stack: &[(String, String)], ctx: StructContext) ->
     let Some((uri, loc)) = parent_property(stack) else {
         return false;
     };
-    struct_context_for(&uri, &loc) == Some(ctx)
+    struct_context_for(uri, loc) == Some(ctx)
 }
 
 fn flush_struct_item(
@@ -642,10 +644,10 @@ fn parse_element_attributes(
     }
 }
 
-fn parent_property(stack: &[(String, String)]) -> Option<(String, String)> {
+fn parent_property(stack: &[(String, String)]) -> Option<(&str, &str)> {
     for (uri, loc) in stack.iter().rev() {
         if !matches!(loc.as_str(), "li" | "Bag" | "Seq" | "Alt" | "Description") {
-            return Some((uri.clone(), loc.clone()));
+            return Some((uri.as_str(), loc.as_str()));
         }
     }
     None

@@ -296,9 +296,9 @@ impl TeamStore {
                     0
                 } else if !num_lc.is_empty() && num_lc == q_no_hash {
                     if active { 0 } else { 2 }
-                } else if !eff_code.is_empty() && eff_code.starts_with(&q) {
-                    if active { 1 } else { 3 }
-                } else if name_lc.starts_with(&q) {
+                } else if (!eff_code.is_empty() && eff_code.starts_with(&q))
+                    || name_lc.starts_with(&q)
+                {
                     if active { 1 } else { 3 }
                 } else if name_lc.contains(&q)
                     || (!sc.is_empty() && sc.contains(&q))

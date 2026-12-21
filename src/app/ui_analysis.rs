@@ -1,0 +1,1621 @@
+use super::*;
+
+impl PhotoApp {
+    // -------------------------------------------------------------------------
+    // Primary Workspace 6: Image Analysis & OSINT Geolocation
+    //   Minimal Icon Header + Left Rail (GPS/C2PA badges) + Pixel / OSINT Map Canvas + Right Inspector
+    // -------------------------------------------------------------------------
+
+    pub(super) fn render_analysis_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let visible = self.visible_indices();
+        let primary_idx = self.primary_index.or_else(|| visible.first().copied());
+        let active_entry = primary_idx.and_then(|i| self.photos.get(i));
+        let vp_bounds_cell = self.analysis_viewport_bounds.clone();
+        let active_gps = self.primary_photo_gps();
+
+        // Compact icon-first Analysis Header Bar
+        let header = div()
+            .h(px(44.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            // Left: Mode segmented icon toggle + mode-specific icon tools
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    // Pixel Analysis | OSINT & Evidence
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .p(px(2.0))
+                            .rounded_md()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .children(AnalysisWorkspaceMode::ALL.into_iter().map(|am| {
+                                let active = self.analysis_mode == am;
+                                let (ic, tip) = match am {
+                                    AnalysisWorkspaceMode::PixelAnalysis => (
+                                        icons::CONTRAST_HALF,
+                                        "Pixel Analysis — RGB channels, ELA residual, Sobel edges, noise, false color IRE",
+                                    ),
+                                    AnalysisWorkspaceMode::OsintEvidence => (
+                                        icons::GLOBE_LOCATE,
+                                        "OSINT & Evidence — interactive geolocation map, reverse geocoding & provenance verification",
+                                    ),
+                                };
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "an-mode-{am:?}"
+                                    ))))
+                                    .h(px(26.0))
+                                    .px_2()
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x232328)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.analysis_mode = am;
+                                        if am == AnalysisWorkspaceMode::OsintEvidence {
+                                            if app.analysis_inspector_tab == AnalysisInspectorTab::Scopes {
+                                                app.analysis_inspector_tab = AnalysisInspectorTab::Evidence;
+                                            }
+                                            app.sync_analysis_geo_for_primary(cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(
+                                        ic,
+                                        13.0,
+                                        if active { 0xffffff } else { TEXT_SECONDARY },
+                                    ))
+                                    .when(active, |d| {
+                                        d.child(match am {
+                                            AnalysisWorkspaceMode::PixelAnalysis => "Pixel",
+                                            AnalysisWorkspaceMode::OsintEvidence => "OSINT",
+                                        })
+                                    })
+                            })),
+                    )
+                    // Pixel Analysis Icon Controls
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
+                        let ch_col = match self.analysis_channel {
+                            AnalysisPixelChannel::Rgb => TEXT_PRIMARY,
+                            AnalysisPixelChannel::Red => 0xf87171,
+                            AnalysisPixelChannel::Green => 0x4ade80,
+                            AnalysisPixelChannel::Blue => 0x60a5fa,
+                            AnalysisPixelChannel::Luma => 0xd4d4d8,
+                        };
+                        let view_short = match self.analysis_view_mode {
+                            AnalysisPixelViewMode::Normal => None,
+                            AnalysisPixelViewMode::ErrorLevel => Some("ELA"),
+                            AnalysisPixelViewMode::EdgeSobel => Some("EDGE"),
+                            AnalysisPixelViewMode::NoiseResidual => Some("NOISE"),
+                            AnalysisPixelViewMode::LevelSweep => Some("SWP"),
+                            AnalysisPixelViewMode::FalseColor => Some("IRE"),
+                        };
+                        r.child(
+                            div()
+                                .id("an-channel-cycle")
+                                .h(px(26.0))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(if self.analysis_channel != AnalysisPixelChannel::Rgb {
+                                    rgb(ch_col)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(ch_col))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(format!(
+                                    "Channel: {} (click to cycle RGB / R / G / B / Luma)",
+                                    self.analysis_channel.label()
+                                )))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.analysis_channel = app.analysis_channel.next();
+                                    app.refresh_analysis_render(window);
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::LAYERS, 12.5, ch_col))
+                                .when(self.analysis_channel != AnalysisPixelChannel::Rgb, |d| {
+                                    d.child(match self.analysis_channel {
+                                        AnalysisPixelChannel::Red => "R",
+                                        AnalysisPixelChannel::Green => "G",
+                                        AnalysisPixelChannel::Blue => "B",
+                                        AnalysisPixelChannel::Luma => "Y",
+                                        AnalysisPixelChannel::Rgb => "",
+                                    })
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("an-view-cycle")
+                                .h(px(26.0))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(
+                                    if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    },
+                                )
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(format!(
+                                    "Forensic View: {} (click to cycle Normal / ELA / Edge / Noise / Sweep / IRE)",
+                                    self.analysis_view_mode.label()
+                                )))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.analysis_view_mode = app.analysis_view_mode.next();
+                                    app.refresh_analysis_render(window);
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::EYE, 12.5, TEXT_PRIMARY))
+                                .when_some(view_short, |d, tag| d.child(tag)),
+                        )
+                        .when(self.analysis_view_mode == AnalysisPixelViewMode::LevelSweep, |row| {
+                            row.child(
+                                div()
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x232328))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .id("an-sweep-down")
+                                            .size(px(18.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Level Sweep −16"))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.analysis_sweep_center =
+                                                    app.analysis_sweep_center.saturating_sub(16);
+                                                app.refresh_analysis_render(window);
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::MINUS_SMALL, 11.0, TEXT_PRIMARY)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("an-sweep-val")
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .tooltip(make_tooltip("Level Sweep luminance center (0–255)"))
+                                            .child(format!("{}", self.analysis_sweep_center)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("an-sweep-up")
+                                            .size(px(18.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Level Sweep +16"))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.analysis_sweep_center =
+                                                    app.analysis_sweep_center.saturating_add(16);
+                                                app.refresh_analysis_render(window);
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_PRIMARY)),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("an-compare-toggle")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_compare {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_compare {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Split Compare: Original vs Analyzed"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_compare = !app.analysis_compare;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::SPLIT_COMPARE, 13.0, TEXT_PRIMARY)),
+                        )
+                        .child(
+                            div()
+                                .id("an-loupe-toggle")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_loupe {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_loupe {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Pixel Sampler Loupe — hover image for RGB & Luma readout"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_loupe = !app.analysis_loupe;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::CROSSHAIR, 13.0, TEXT_PRIMARY)),
+                        )
+                        .when(self.analysis_region.is_some(), |r| {
+                            r.child(
+                                div()
+                                    .id("an-clear-region")
+                                    .size(px(26.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x1f3640))
+                                    .border_1()
+                                    .border_color(rgb(0x22d3ee))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Clear Scope Region (Esc)"))
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.analysis_region = None;
+                                        app.refresh_analysis_render(window);
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CLOSE_X, 11.5, 0x67e8f9)),
+                            )
+                        })
+                    })
+                    // OSINT Geolocation Map Icon Controls
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::OsintEvidence, |r| {
+                        r.child(
+                            div()
+                                .id("an-osint-split")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_map_split {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_map_split {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Toggle Photo + Map split workspace"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_map_split = !app.analysis_map_split;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::SPLIT_RIGHT, 13.0, TEXT_PRIMARY)),
+                        )
+                        .child(
+                            div()
+                                .id("an-osint-folder-pins")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_map_show_folder_pins {
+                                    rgb(0x1b333a)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_map_show_folder_pins {
+                                    rgb(0x22d3ee)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Show all geotagged folder photos on map"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_map_show_folder_pins = !app.analysis_map_show_folder_pins;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::MAP_PIN,
+                                    13.0,
+                                    if self.analysis_map_show_folder_pins {
+                                        0x22d3ee
+                                    } else {
+                                        TEXT_SECONDARY
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id("an-osint-revgeo")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Refresh reverse geocode (OpenStreetMap Nominatim)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    if let Some((lat, lon)) = app
+                                        .analysis_probed_coord
+                                        .or_else(|| app.primary_photo_gps().map(|(a, b, _)| (a, b)))
+                                    {
+                                        app.request_reverse_geocode(lat, lon, None, None, true, cx);
+                                    }
+                                }))
+                                .child(icons::icon(icons::REFINE, 12.5, 0x93c5fd)),
+                        )
+                    }),
+            )
+            // Right: Zoom + Close icon
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
+                        r.child(
+                            div()
+                                .id("an-zoom-fit")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Reset Zoom to Fit (Esc)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.reset_zoom_pan();
+                                    cx.notify();
+                                }))
+                                .child(format!("{:.0}%", self.zoom_level * 100.0)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("an-close")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Return to Organize Workspace (Esc)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.return_to_organize_workspace(cx);
+                            }))
+                            .child(icons::icon(icons::CLOSE_X, 13.0, TEXT_PRIMARY)),
+                    ),
+            );
+
+        // Left Vertical Image Rail (104px) with GPS + C2PA status dots and tooltips
+        let image_rail = div()
+            .id("analysis-image-rail")
+            .w(px(104.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x18181c))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .overflow_y_scroll()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(visible.iter().copied().filter_map(|idx| {
+                let entry = self.photos.get(idx)?;
+                let active = primary_idx == Some(idx);
+                let thumb = self.thumbnails.get(&entry.path);
+                let meta_i = self.metadata_map.get(&entry.path);
+                let tech_i = self.technical_map.get(&entry.path);
+                let has_gps = meta_i
+                    .and_then(|m| m.gps_latitude)
+                    .or_else(|| tech_i.and_then(|t| t.gps_latitude))
+                    .is_some();
+                let has_c2pa = tech_i.map(|t| t.has_c2pa).unwrap_or(false);
+                let rail_tip = format!(
+                    "{}{}{}",
+                    entry.file_name,
+                    if has_gps { " · GPS" } else { "" },
+                    if has_c2pa { " · C2PA" } else { "" }
+                );
+                Some(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("an-rail-{idx}"))))
+                        .p(px(3.0))
+                        .rounded_sm()
+                        .bg(if active {
+                            rgb(0x24344e)
+                        } else {
+                            rgb(0x1f1f24)
+                        })
+                        .border_1()
+                        .border_color(if active {
+                            rgb(ACCENT_BLUE)
+                        } else {
+                            rgb(0x2b2b33)
+                        })
+                        .cursor_pointer()
+                        .tooltip(make_tooltip(rail_tip))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.selected_indices.clear();
+                            app.selected_indices.insert(idx);
+                            app.primary_index = Some(idx);
+                            app.sync_form_from_selection();
+                            app.analysis_region = None;
+                            app.reset_zoom_pan();
+                            app.refresh_analysis_render(window);
+                            app.sync_analysis_geo_for_primary(cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(60.0))
+                                .rounded_sm()
+                                .overflow_hidden()
+                                .bg(rgb(0x101012))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(thumb, |d, t| {
+                                    d.child(
+                                        img(t.image.clone())
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                })
+                                .when(has_gps || has_c2pa, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(3.0))
+                                            .right(px(3.0))
+                                            .flex()
+                                            .gap(px(2.0))
+                                            .when(has_gps, |r| {
+                                                r.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x22c55e))
+                                                        .border_1()
+                                                        .border_color(rgb(0x0b1016)),
+                                                )
+                                            })
+                                            .when(has_c2pa, |r| {
+                                                r.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x14b8a6))
+                                                        .border_1()
+                                                        .border_color(rgb(0x0b1016)),
+                                                )
+                                            }),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(9.5))
+                                .text_color(if active {
+                                    rgb(0xffffff)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .child(entry.file_name.clone()),
+                        ),
+                )
+            }));
+
+        // Center Workspace (Pixel Canvas OR OSINT Interactive Map) + Right Inspector
+        let body_detail = if let Some(entry) = active_entry {
+            let path = entry.path.clone();
+            let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+            let sha_opt = self.analysis_sha256_cache.get(&path).map(String::as_str);
+            let active_coord = active_gps.map(|(lat, lon, _)| (lat, lon));
+            let active_geo = active_coord
+                .map(|(lat, lon)| geocode_cache_key(lat, lon))
+                .and_then(|k| self.geocode_cache.get(&k))
+                .cloned();
+            let probed_geo = self
+                .analysis_probed_coord
+                .map(|(lat, lon)| geocode_cache_key(lat, lon))
+                .and_then(|k| self.geocode_cache.get(&k))
+                .cloned();
+            let findings = build_evidence_findings(
+                &path,
+                &meta,
+                &tech,
+                sha_opt,
+                active_geo.as_ref(),
+            );
+            let orig_img = self.thumbnails.get(&path).map(|t| t.image.clone());
+            let analyzed_img = self.analysis_rendered_image.clone().or_else(|| orig_img.clone());
+            let path_key = path.to_string_lossy().to_string();
+            let notes_list: Vec<String> = self
+                .analysis_notes
+                .notes_by_path
+                .get(&path_key)
+                .cloned()
+                .unwrap_or_default();
+
+            let canvas_area = if self.analysis_mode == AnalysisWorkspaceMode::OsintEvidence {
+                // Collect secondary folder pins for other geotagged photos
+                let secondary_pins: Vec<(usize, f64, f64, String)> = if self.analysis_map_show_folder_pins {
+                    visible
+                        .iter()
+                        .copied()
+                        .filter(|&i| Some(i) != primary_idx)
+                        .filter_map(|i| {
+                            let e = self.photos.get(i)?;
+                            let m = self.metadata_map.get(&e.path);
+                            let t = self.technical_map.get(&e.path);
+                            let lat = m.and_then(|x| x.gps_latitude).or_else(|| t.and_then(|x| x.gps_latitude))?;
+                            let lon = m.and_then(|x| x.gps_longitude).or_else(|| t.and_then(|x| x.gps_longitude))?;
+                            let cap = t.and_then(|x| x.captured.as_deref()).unwrap_or("");
+                            let tip = if cap.is_empty() {
+                                format!("{} · {lat:.4}, {lon:.4}", e.file_name)
+                            } else {
+                                format!("{} · {cap} · {lat:.4}, {lon:.4}", e.file_name)
+                            };
+                            Some((i, lat, lon, tip))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+                let readout_geo = probed_geo.as_ref().or(active_geo.as_ref());
+                let probed_coord = self.analysis_probed_coord;
+
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(rgb(0x101013))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .p_2p5()
+                            .flex()
+                            .gap_2p5()
+                            .when(self.analysis_map_split, |row| {
+                                row.child(
+                                    div()
+                                        .w(relative(0.42))
+                                        .h_full()
+                                        .rounded_md()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x131317))
+                                        .border_1()
+                                        .border_color(rgb(0x282830))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .p_2()
+                                        .when_some(orig_img.clone(), |d, im| {
+                                            d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                        }),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.render_interactive_map(
+                                        MapPanelId::Analysis,
+                                        None,
+                                        active_coord,
+                                        &secondary_pins,
+                                        probed_coord,
+                                        cx,
+                                    ))
+                                    // Floating status pill when photo lacks embedded GPS or when probing a coordinate
+                                    .when(active_coord.is_none() && probed_coord.is_none(), |c| {
+                                        c.child(
+                                            div()
+                                                .id("osint-no-gps-pill")
+                                                .absolute()
+                                                .top(px(8.0))
+                                                .left(px(8.0))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x18181ee0))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .tooltip(make_tooltip(
+                                                    "No embedded GPS on active photo — click anywhere on the map to probe & reverse-geocode, or click a cyan folder pin",
+                                                ))
+                                                .child("No GPS · click map to probe"),
+                                        )
+                                    })
+                                    .when_some(probed_coord, |c, (plat, plon)| {
+                                        let probed_geo_apply = probed_geo.clone();
+                                        c.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(8.0))
+                                                .left(px(8.0))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x241d15e8))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_ORANGE))
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .text_xs()
+                                                .text_color(rgb(0xfdba74))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .child(format!("{plat:.5}, {plon:.5}"))
+                                                .child(
+                                                    div()
+                                                        .id("osint-stamp-probe-gps")
+                                                        .size(px(18.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x3a2614))
+                                                        .hover(|s| s.bg(rgb(ACCENT_ORANGE)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Write probed GPS (+ reverse-geocoded location) to active photo",
+                                                        ))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            if let Some(idx) = app.primary_index
+                                                                && let Some(e) = app.photos.get(idx)
+                                                            {
+                                                                let p = e.path.clone();
+                                                                let m = app.metadata_map.entry(p.clone()).or_default();
+                                                                m.gps_latitude = Some(plat);
+                                                                m.gps_longitude = Some(plon);
+                                                                if let Some(ref g) = probed_geo_apply {
+                                                                    g.apply_to_location(&mut m.location_created, false);
+                                                                }
+                                                                let updated = m.clone();
+                                                                let ed = app.edits.get(&p).cloned();
+                                                                app.enqueue_metadata_write(p, updated, ed);
+                                                                app.sync_form_from_selection();
+                                                                app.analysis_probed_coord = None;
+                                                                app.status_message = format!("Stamped GPS {plat:.5}, {plon:.5}");
+                                                                cx.notify();
+                                                            }
+                                                        }))
+                                                        .child(icons::icon(icons::CHECK, 10.5, 0xffffff)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("osint-clear-probe")
+                                                        .size(px(18.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Clear probed pin"))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.analysis_probed_coord = None;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
+                                                ),
+                                        )
+                                    }),
+                            ),
+                    )
+                    // OSINT Bottom Geolocation Bar
+                    .child(
+                        div()
+                            .h(px(28.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .px_3()
+                            .bg(rgb(0x18181c))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(if let Some((hlat, hlon)) = self.analysis_map_hover_coord {
+                                        format!("{}  ·  Cursor {hlat:.5}, {hlon:.5}", entry.file_name)
+                                    } else if let Some((lat, lon, alt)) = active_gps {
+                                        let a = alt.map(|v| format!(" · {v:.0}m")).unwrap_or_default();
+                                        format!("{}  ·  {lat:.5}, {lon:.5}{a}", entry.file_name)
+                                    } else {
+                                        entry.file_name.clone()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("osint-bottom-place")
+                                    .flex_shrink_0()
+                                    .text_color(rgb(0x93c5fd))
+                                    .tooltip(make_tooltip(
+                                        readout_geo
+                                            .map(|g| g.display_name.clone())
+                                            .unwrap_or_else(|| "Click map or refresh icon to reverse geocode".to_string()),
+                                    ))
+                                    .child(
+                                        readout_geo
+                                            .map(|g| g.short_label())
+                                            .unwrap_or_else(|| "—".to_string()),
+                                    ),
+                            ),
+                    )
+            } else {
+                // Pixel Analysis Canvas
+                let show_mode_badge = self.analysis_view_mode != AnalysisPixelViewMode::Normal
+                    || self.analysis_channel != AnalysisPixelChannel::Rgb
+                    || self.analysis_compare;
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(rgb(0x101013))
+                    .child(
+                        div()
+                            .id("analysis-canvas-viewport")
+                            .flex_1()
+                            .w_full()
+                            .relative()
+                            .overflow_hidden()
+                            .p_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .cursor_crosshair()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                    let b = app.analysis_viewport_bounds.get();
+                                    let bw: f32 = b.size.width.into();
+                                    let bh: f32 = b.size.height.into();
+                                    if bw > 10.0 && bh > 10.0 {
+                                        let ox: f32 = b.origin.x.into();
+                                        let oy: f32 = b.origin.y.into();
+                                        let mx: f32 = ev.position.x.into();
+                                        let my: f32 = ev.position.y.into();
+                                        let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                                        let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                                        app.analysis_region_drag_start = Some((nx, ny));
+                                        app.analysis_region = Some([nx, ny, nx, ny]);
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        vp_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .when(self.analysis_compare, |vp| {
+                                vp.child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when_some(orig_img.clone(), |d, im| {
+                                            d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top_2()
+                                                .left_2()
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x161618d8))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child("Original"),
+                                        ),
+                                )
+                                .child(div().w(px(1.0)).h_full().bg(rgb(0x2e2e36)))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when_some(analyzed_img, |d, im| {
+                                        d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                    })
+                                    .when(show_mode_badge, |c| {
+                                        c.child(
+                                            div()
+                                                .id("an-mode-badge")
+                                                .absolute()
+                                                .top_2()
+                                                .left_2()
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x161618d8))
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    self.analysis_view_mode.label(),
+                                                    self.analysis_channel.label()
+                                                )),
+                                        )
+                                    }),
+                            )
+                            .when_some(self.analysis_region, |vp, reg| {
+                                let x0 = reg[0].min(reg[2]).clamp(0.0, 1.0);
+                                let y0 = reg[1].min(reg[3]).clamp(0.0, 1.0);
+                                let w = (reg[2] - reg[0]).abs().clamp(0.005, 1.0 - x0);
+                                let h = (reg[3] - reg[1]).abs().clamp(0.005, 1.0 - y0);
+                                vp.child(
+                                    div()
+                                        .absolute()
+                                        .left(relative(x0))
+                                        .top(relative(y0))
+                                        .w(relative(w))
+                                        .h(relative(h))
+                                        .bg(rgba(0x22d3ee22))
+                                        .border_2()
+                                        .border_color(rgb(0x22d3ee)),
+                                )
+                            }),
+                    )
+                    // Minimal Bottom Readout Bar (help text hidden in tooltip)
+                    .child(
+                        div()
+                            .h(px(28.0))
+                            .w_full()
+                            .flex_shrink_0()
+                            .px_3()
+                            .bg(rgb(0x18181c))
+                            .border_t_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(if let Some((px_x, px_y, r, g, b, y)) = self.analysis_hover_sample {
+                                format!(
+                                    "{}  ·  ({px_x}, {px_y}) RGB({r},{g},{b}) Y:{y}",
+                                    entry.file_name
+                                )
+                            } else {
+                                entry.file_name.clone()
+                            })
+                            .child(
+                                div()
+                                    .id("an-scope-src-badge")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .tooltip(make_tooltip(if self.analysis_region.is_some() {
+                                        "Scope source: dragged sub-region (Esc to clear)"
+                                    } else {
+                                        "Scope source: full image — drag anywhere on image to scope a sub-region"
+                                    }))
+                                    .child(icons::icon(icons::BOX_DASHED, 11.0, TEXT_MUTED))
+                                    .child(if let Some(reg) = self.analysis_region {
+                                        let rw = ((reg[2] - reg[0]).abs() * 100.0).round();
+                                        let rh = ((reg[3] - reg[1]).abs() * 100.0).round();
+                                        format!("{rw:.0}×{rh:.0}%")
+                                    } else {
+                                        "Full".to_string()
+                                    }),
+                            ),
+                    )
+            };
+
+            // Right Analysis Inspector (308px): Icon-tabbed Evidence | Scopes | Metadata | Notes
+            let has_warnings = findings
+                .iter()
+                .any(|f| f.severity == EvidenceSeverity::Warning);
+            let inspector = div()
+                .w(px(308.0))
+                .h_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_l_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                // 4-icon tab bar with tooltips
+                .child(
+                    div()
+                        .p_2()
+                        .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(rgb(0x2d2d33))
+                        .flex()
+                        .gap_1()
+                        .children(AnalysisInspectorTab::ALL.into_iter().map(|tab| {
+                            let active = self.analysis_inspector_tab == tab;
+                            let (ic, tip) = match tab {
+                                AnalysisInspectorTab::Evidence => (
+                                    icons::SHIELD_CHECK,
+                                    "Forensic Evidence & Geolocation Verification".to_string(),
+                                ),
+                                AnalysisInspectorTab::Scopes => {
+                                    (icons::WAVEFORM, "Video Scopes".to_string())
+                                }
+                                AnalysisInspectorTab::Metadata => (
+                                    icons::STRUCTURED_DOC,
+                                    "Structured Geolocation & Provenance Metadata".to_string(),
+                                ),
+                                AnalysisInspectorTab::Notes => (
+                                    icons::PEN_LINE,
+                                    format!("Investigation Notes ({})", notes_list.len()),
+                                ),
+                            };
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "an-tab-{tab:?}"
+                                ))))
+                                .relative()
+                                .flex_1()
+                                .h(px(26.0))
+                                .rounded_sm()
+                                .bg(if active {
+                                    rgb(0x283a56)
+                                } else {
+                                    rgb(0x222227)
+                                })
+                                .border_1()
+                                .border_color(if active {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(0x2e2e36)
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.0))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(tip))
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.analysis_inspector_tab = tab;
+                                    if tab == AnalysisInspectorTab::Scopes {
+                                        app.refresh_analysis_render(window);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    ic,
+                                    13.0,
+                                    if active { 0xffffff } else { TEXT_SECONDARY },
+                                ))
+                                .when(
+                                    tab == AnalysisInspectorTab::Evidence && has_warnings,
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .size(px(5.0))
+                                                .rounded_full()
+                                                .bg(rgb(ACCENT_ORANGE)),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    tab == AnalysisInspectorTab::Notes && !notes_list.is_empty(),
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(format!("{}", notes_list.len())),
+                                        )
+                                    },
+                                )
+                        })),
+                )
+                // Active tab content
+                .child(
+                    div()
+                        .id("an-inspector-scroll")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(match self.analysis_inspector_tab {
+                            AnalysisInspectorTab::Evidence => {
+                                let geo_for_actions = active_geo.clone();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .children(findings.into_iter().enumerate().map(|(fi, f)| {
+                                        let (bg, border, title_col) = match f.severity {
+                                            EvidenceSeverity::Ok => (0x16291d, ACCENT_GREEN, 0x86efac),
+                                            EvidenceSeverity::Warning => {
+                                                (0x312314, ACCENT_ORANGE, 0xfdba74)
+                                            }
+                                            EvidenceSeverity::Info => (0x212127, BORDER_SUBTLE, TEXT_PRIMARY),
+                                        };
+                                        let is_gps = f.title == "GPS";
+                                        let is_geo = f.title == "Geolocation";
+                                        let tip = f.tooltip.unwrap_or_else(|| f.detail.clone());
+                                        let geo_c1 = geo_for_actions.clone();
+                                        let geo_c2 = geo_for_actions.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!("an-ev-{fi}"))))
+                                            .p_2()
+                                            .rounded_md()
+                                            .bg(rgb(bg))
+                                            .border_1()
+                                            .border_color(rgb(border))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .tooltip(make_tooltip(tip))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(title_col))
+                                                            .child(f.title),
+                                                    )
+                                                    // Inline icon actions on GPS / Geolocation cards
+                                                    .when(is_gps, |r| {
+                                                        r.when_some(active_coord, |row, (lat, lon)| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(px(3.0))
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-copy-gps")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Copy GPS coordinates"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                cx.write_to_clipboard(ClipboardItem::new_string(format!("{lat:.6}, {lon:.6}")));
+                                                                                app.status_message = format!("Copied GPS {lat:.5}, {lon:.5}");
+                                                                                cx.notify();
+                                                                            }))
+                                                                            .child(icons::icon(icons::COPY, 10.5, TEXT_SECONDARY)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-focus-map")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Focus on OSINT Map"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.analysis_mode = AnalysisWorkspaceMode::OsintEvidence;
+                                                                                app.analysis_map_center = (lat, lon);
+                                                                                app.request_reverse_geocode(lat, lon, None, None, false, cx);
+                                                                                cx.notify();
+                                                                            }))
+                                                                            .child(icons::icon(icons::CROSSHAIR, 10.5, 0x93c5fd)),
+                                                                    ),
+                                                            )
+                                                        })
+                                                    })
+                                                    .when(is_geo, |r| {
+                                                        r.when_some(geo_c1, |row, g1| {
+                                                            let g2 = geo_c2.unwrap_or_else(|| g1.clone());
+                                                            row.child(
+                                                                div()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(px(3.0))
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-apply-loc-created")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Created"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.apply_geocode_to_primary_photo(&g1, false, cx);
+                                                                            }))
+                                                                            .child(icons::icon(icons::CHECK, 10.5, 0x86efac)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id("an-ev-apply-loc-shown")
+                                                                            .size(px(18.0))
+                                                                            .rounded_sm()
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Shown"))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.apply_geocode_to_primary_photo(&g2, true, cx);
+                                                                            }))
+                                                                            .child(icons::icon(icons::MAP_PIN, 10.5, 0x93c5fd)),
+                                                                    ),
+                                                            )
+                                                        })
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(f.detail),
+                                            )
+                                    }))
+                                    .into_any_element()
+                            }
+                            AnalysisInspectorTab::Scopes => div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .children(
+                                            [
+                                                (ScopeMode::Waveform, "W", "Luma Waveform"),
+                                                (ScopeMode::Parade, "P", "RGB Parade"),
+                                                (ScopeMode::Vectorscope, "V", "Vectorscope"),
+                                                (ScopeMode::Chromaticity, "CIE", "CIE 1931 Chromaticity"),
+                                                (ScopeMode::Histogram, "H", "RGB Histogram"),
+                                            ]
+                                            .into_iter()
+                                            .map(|(sm, lbl, tip)| {
+                                                let active = self.analysis_scope_mode == sm;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "an-sc-{sm:?}"
+                                                    ))))
+                                                    .flex_1()
+                                                    .py(px(3.5))
+                                                    .rounded_sm()
+                                                    .bg(if active {
+                                                        rgb(BG_CARD_HOVER)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(if active {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(tip))
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.analysis_scope_mode = sm;
+                                                        app.refresh_analysis_render(window);
+                                                        cx.notify();
+                                                    }))
+                                                    .child(lbl)
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("an-scope-box")
+                                        .w_full()
+                                        .h(px(210.0))
+                                        .rounded_md()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x0b0b0d))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .tooltip(make_tooltip(if self.analysis_region.is_some() {
+                                            "Analyzing dragged region selection (Esc to clear)"
+                                        } else {
+                                            "Analyzing full image — drag on canvas to scope a sub-region"
+                                        }))
+                                        .child(match &self.analysis_scope_image {
+                                            Some(sc) => img(sc.clone())
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain)
+                                                .into_any_element(),
+                                            None => div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("—")
+                                                .into_any_element(),
+                                        }),
+                                )
+                                .into_any_element(),
+                            AnalysisInspectorTab::Metadata => {
+                                let kv_row = |k: &'static str, v: String| {
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .py(px(2.0))
+                                        .border_b_1()
+                                        .border_color(rgb(0x282830))
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(k),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(v),
+                                        )
+                                };
+                                let fmt_loc = |l: &crate::metadata::LocationInfo| -> String {
+                                    let parts: Vec<&str> = [
+                                        l.sublocation.trim(),
+                                        l.city.trim(),
+                                        l.state.trim(),
+                                        l.country.trim(),
+                                        l.country_code.trim(),
+                                    ]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                    if parts.is_empty() {
+                                        "—".to_string()
+                                    } else {
+                                        parts.join(", ")
+                                    }
+                                };
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child("GEOLOCATION & PROVENANCE"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("an-open-raw-json")
+                                                    .size(px(22.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip("Inspect Full Raw EXIF/XMP/IPTC JSON"))
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.show_raw_metadata_modal = true;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(icons::icon(icons::VARIABLES, 12.0, 0x93c5fd)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .p_2()
+                                            .rounded_md()
+                                            .bg(rgb(0x212127))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(kv_row(
+                                                "GPS",
+                                                active_gps
+                                                    .map(|(lat, lon, alt)| {
+                                                        let a = alt.map(|v| format!(" · {v:.0}m")).unwrap_or_default();
+                                                        format!("{lat:.5}, {lon:.5}{a}")
+                                                    })
+                                                    .unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Geocode",
+                                                active_geo
+                                                    .as_ref()
+                                                    .map(|g| g.short_label())
+                                                    .unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row("Created", fmt_loc(&meta.location_created)))
+                                            .child(kv_row("Shown", fmt_loc(&meta.location_shown)))
+                                            .child(kv_row(
+                                                "Source",
+                                                meta.digital_source_type.label().to_string(),
+                                            ))
+                                            .child(kv_row(
+                                                "Camera",
+                                                tech.camera.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Lens",
+                                                tech.lens.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Serial",
+                                                tech.serial_number.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Software",
+                                                tech.software.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Captured",
+                                                tech.captured.clone().unwrap_or_else(|| "—".to_string()),
+                                            ))
+                                            .child(kv_row(
+                                                "Creator",
+                                                {
+                                                    let c = meta.creators_semicolon();
+                                                    if c.is_empty() { "—".to_string() } else { c }
+                                                },
+                                            )),
+                                    )
+                                    .into_any_element()
+                            }
+                            AnalysisInspectorTab::Notes => {
+                                let pk_rm = path_key.clone();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(self.render_text_box(
+                                        InputFieldId::AnalysisNewNote,
+                                        &self.analysis_note_buf,
+                                        "Add note…",
+                                        false,
+                                        cx,
+                                    ))
+                                    .children(notes_list.into_iter().enumerate().map(|(ni, note)| {
+                                        let key_del = pk_rm.clone();
+                                        div()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .bg(rgb(0x222228))
+                                            .border_1()
+                                            .border_color(rgb(0x30303a))
+                                            .flex()
+                                            .items_start()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(note),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "an-rm-note-{ni}"
+                                                    ))))
+                                                    .flex_shrink_0()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip("Delete note"))
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if let Some(list) = app
+                                                            .analysis_notes
+                                                            .notes_by_path
+                                                            .get_mut(&key_del)
+                                                            && ni < list.len()
+                                                        {
+                                                            list.remove(ni);
+                                                            save_analysis_notes(&app.analysis_notes);
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child(icons::icon(icons::CLOSE_X, 10.5, TEXT_MUTED)),
+                                            )
+                                    }))
+                                    .into_any_element()
+                            }
+                        }),
+                );
+
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .overflow_hidden()
+                .child(image_rail)
+                .child(canvas_area)
+                .child(inspector)
+                .into_any_element()
+        } else {
+            div()
+                .id("an-empty-state")
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .tooltip(make_tooltip(
+                    "Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation",
+                ))
+                .child(icons::icon(icons::SHIELD_CHECK, 24.0, TEXT_MUTED))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child("No Photo Selected"),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(BG_CANVAS))
+            .child(header)
+            .child(body_detail)
+    }
+
+}

@@ -10,17 +10,53 @@ use anyhow::{Context, Result, anyhow};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 const PNG_XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
 
 /// Read embedded EXIF (`eXIf`), ICC (`iCCP`), CICP (`cICP`), C2PA (`caBX`), and XMP (`iTXt`
-/// compressed or uncompressed) + dimensions from a PNG file.
+/// compressed or uncompressed) + dimensions from a PNG file, seeking past multi-MB `IDAT` chunks.
 pub fn read_png_metadata(path: &Path) -> Result<MetadataBundle> {
-    let bytes = std::fs::read(path).with_context(|| format!("read png {}", path.display()))?;
-    parse_png_bytes(&bytes)
+    let file = File::open(path).with_context(|| format!("open png {}", path.display()))?;
+    let mut r = BufReader::with_capacity(32 * 1024, file);
+    let mut sig = [0u8; 8];
+    r.read_exact(&mut sig)
+        .with_context(|| format!("read png signature {}", path.display()))?;
+    if sig != PNG_SIGNATURE {
+        return Err(anyhow!("not a PNG file"));
+    }
+
+    let mut filtered = Vec::with_capacity(16 * 1024);
+    filtered.extend_from_slice(&PNG_SIGNATURE);
+
+    let mut hdr = [0u8; 8];
+    while r.read_exact(&mut hdr).is_ok() {
+        let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let chunk_type = &hdr[4..8];
+        let keep = matches!(
+            chunk_type,
+            b"IHDR" | b"eXIf" | b"iCCP" | b"cICP" | b"sRGB" | b"caBX" | b"iTXt" | b"IEND"
+        );
+        if keep && len <= 32 * 1024 * 1024 {
+            filtered.extend_from_slice(&hdr);
+            let old = filtered.len();
+            filtered.resize(old + len + 4, 0);
+            if r.read_exact(&mut filtered[old..]).is_err() {
+                filtered.truncate(old - 8);
+                break;
+            }
+        } else if r.seek(SeekFrom::Current(len as i64 + 4)).is_err() {
+            break;
+        }
+        if chunk_type == b"IEND" {
+            break;
+        }
+    }
+
+    parse_png_bytes(&filtered)
 }
 
 pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {

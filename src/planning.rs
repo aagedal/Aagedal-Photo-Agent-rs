@@ -429,6 +429,7 @@ pub fn place_day_clips(missions: &[&PlannedMission]) -> (Vec<PlacedMissionClip>,
 }
 
 /// Snap a raw minute value to the given snap interval, magnetically snapping to nearby neighbor edges.
+#[allow(dead_code)]
 pub fn snap_minute_magnetic(
     raw_minute: i32,
     snap_minutes: i32,

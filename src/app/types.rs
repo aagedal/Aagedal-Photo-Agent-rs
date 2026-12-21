@@ -1,0 +1,1977 @@
+use super::*;
+
+pub(super) const THUMB_MAX_EDGE: u32 = 380;
+pub(super) const WORKING_MAX_EDGE: u32 = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum BrowserSplitMode {
+    #[default]
+    Single,
+    SideBySide,
+    Stacked,
+}
+
+#[allow(dead_code)]
+impl BrowserSplitMode {
+    const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Single => "1-Pane",
+            Self::SideBySide => "Split H",
+            Self::Stacked => "Split V",
+        }
+    }
+}
+
+pub(super) struct SecondaryBrowserPane {
+    pub(super) dir: Option<PathBuf>,
+    pub(super) photos: Vec<PhotoEntry>,
+    pub(super) thumbnails: HashMap<PathBuf, ThumbnailEntry>,
+    pub(super) selected_indices: BTreeSet<usize>,
+    pub(super) primary_index: Option<usize>,
+    pub(super) scroll_handle: ScrollHandle,
+    pub(super) load_gen: u64,
+}
+
+impl SecondaryBrowserPane {
+    pub(super) fn new() -> Self {
+        Self {
+            dir: None,
+            photos: Vec::new(),
+            thumbnails: HashMap::new(),
+            selected_indices: BTreeSet::new(),
+            primary_index: None,
+            scroll_handle: ScrollHandle::new(),
+            load_gen: 0,
+        }
+    }
+}
+
+/// Copy or move a photo plus its adjacent `.xmp` / `.ext.xmp` / `.edits.json` sidecars into
+/// `dest_dir`, avoiding same-folder clobbering by auto-suffixing collisions (`_1`, `_2`, ...).
+pub(super) fn transfer_photo_with_sidecars(
+    src_photo: &Path,
+    dest_dir: &Path,
+    move_file: bool,
+) -> std::io::Result<PathBuf> {
+    if !dest_dir.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("destination folder not found: {}", dest_dir.display()),
+        ));
+    }
+    let file_name = src_photo.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source has no file name")
+    })?;
+    let mut dst_photo = dest_dir.join(file_name);
+    if dst_photo == src_photo {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "source and destination folders are identical",
+        ));
+    }
+    if dst_photo.exists() {
+        let stem = src_photo
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("photo");
+        let ext = src_photo.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let mut n = 1usize;
+        loop {
+            let candidate = if ext.is_empty() {
+                dest_dir.join(format!("{stem}_{n}"))
+            } else {
+                dest_dir.join(format!("{stem}_{n}.{ext}"))
+            };
+            if !candidate.exists() {
+                dst_photo = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    let copy_or_move = |src: &Path, dst: &Path| -> std::io::Result<()> {
+        if move_file {
+            match std::fs::rename(src, dst) {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    std::fs::copy(src, dst)?;
+                    std::fs::remove_file(src)?;
+                    Ok(())
+                }
+            }
+        } else {
+            std::fs::copy(src, dst)?;
+            Ok(())
+        }
+    };
+
+    copy_or_move(src_photo, &dst_photo)?;
+
+    // Keep adjacent XMP & legacy .edits.json sidecars synchronized with the transferred photo
+    let src_xmp = crate::metadata::sidecar_xmp_path(src_photo);
+    if src_xmp.is_file() {
+        let dst_xmp = crate::metadata::sidecar_xmp_path(&dst_photo);
+        let _ = copy_or_move(&src_xmp, &dst_xmp);
+    }
+    let src_alt_xmp = crate::metadata::alt_sidecar_xmp_path(src_photo);
+    if src_alt_xmp.is_file() {
+        let dst_alt_xmp = crate::metadata::alt_sidecar_xmp_path(&dst_photo);
+        let _ = copy_or_move(&src_alt_xmp, &dst_alt_xmp);
+    }
+    let src_edits = EditSettings::sidecar_path(src_photo);
+    if src_edits.is_file() {
+        let dst_edits = EditSettings::sidecar_path(&dst_photo);
+        let _ = copy_or_move(&src_edits, &dst_edits);
+    }
+
+    Ok(dst_photo)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum CompareSubMode {
+    #[default]
+    SelectCandidate,
+    MultiFrame,
+    Versions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum CompareLayout {
+    #[default]
+    SideBySide,
+    Stacked,
+    Wipe,
+}
+
+impl CompareLayout {
+    pub(super) const ALL: [Self; 3] = [Self::SideBySide, Self::Stacked, Self::Wipe];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::SideBySide => "Side-by-Side",
+            Self::Stacked => "Stacked",
+            Self::Wipe => "Wipe",
+        }
+    }
+}
+
+pub(super) enum BrowserUndoAction {
+    Trash(TrashBatch),
+    MetadataBatch {
+        label: String,
+        before: Vec<(PathBuf, PhotoMetadata)>,
+        after: Vec<(PathBuf, PhotoMetadata)>,
+    },
+}
+
+/// Adaptive `(cols, rows)` grid layout for 1..=12 side-by-side compare frames.
+pub(super) fn compare_grid_dims(count: usize) -> (usize, usize) {
+    match count {
+        0 | 1 => (1, 1),
+        2 => (2, 1),
+        3 => (3, 1),
+        4 => (2, 2),
+        5 | 6 => (3, 2),
+        7..=9 => (3, 3),
+        _ => (4, 3),
+    }
+}
+
+/// Remove `target` from a multi-frame burst elimination list (preserving at least 1 winner).
+pub(super) fn eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+    target: usize,
+) -> Option<usize> {
+    if frames.len() <= 1 {
+        return frames.first().copied();
+    }
+    let pos = frames.iter().position(|&i| i == target)?;
+    frames.remove(pos);
+    undo_stack.push(target);
+    let next_pos = pos.min(frames.len().saturating_sub(1));
+    frames.get(next_pos).copied()
+}
+
+/// Restore the most recently eliminated frame in a burst elimination session.
+pub(super) fn undo_eliminate_compare_frame(
+    frames: &mut Vec<usize>,
+    undo_stack: &mut Vec<usize>,
+) -> Option<usize> {
+    let restored = undo_stack.pop()?;
+    if !frames.contains(&restored) && frames.len() < 12 {
+        frames.push(restored);
+    }
+    Some(restored)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimaryWorkspaceTab {
+    Planning,
+    Organize,
+    Develop,
+    Review,
+    Deliver,
+    Analysis,
+}
+
+impl PrimaryWorkspaceTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Planning => "Planning",
+            Self::Organize => "Organize",
+            Self::Develop => "Develop",
+            Self::Review => "Review",
+            Self::Deliver => "Deliver",
+            Self::Analysis => "Analysis",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeliverSelectionScope {
+    #[default]
+    Selected,
+    Rated,
+    AllVisible,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Planning,
+    Browser,
+    Loupe,
+    Compare,
+    Caption,
+    Deliver,
+    Analysis,
+    Faces,
+    Edit,
+}
+
+impl ViewMode {
+    pub(super) fn shortcut_context(self) -> ShortcutContext {
+        match self {
+            Self::Planning => ShortcutContext::Planning,
+            Self::Browser => ShortcutContext::Browser,
+            Self::Loupe => ShortcutContext::Loupe,
+            Self::Compare => ShortcutContext::Compare,
+            Self::Caption => ShortcutContext::Caption,
+            Self::Deliver => ShortcutContext::Deliver,
+            Self::Analysis => ShortcutContext::Analysis,
+            Self::Faces => ShortcutContext::Faces,
+            Self::Edit => ShortcutContext::Edit,
+        }
+    }
+
+    /// Primary 6-tab toolbar highlight matching SwiftUI 3.0.0-beta.10 `MainViewMode.primaryWorkspaceTab`.
+    pub(super) fn primary_workspace_tab(self) -> Option<PrimaryWorkspaceTab> {
+        match self {
+            Self::Planning => Some(PrimaryWorkspaceTab::Planning),
+            Self::Browser => Some(PrimaryWorkspaceTab::Organize),
+            Self::Edit => Some(PrimaryWorkspaceTab::Develop),
+            Self::Caption => Some(PrimaryWorkspaceTab::Review),
+            Self::Deliver => Some(PrimaryWorkspaceTab::Deliver),
+            Self::Analysis => Some(PrimaryWorkspaceTab::Analysis),
+            Self::Loupe | Self::Compare | Self::Faces => None,
+        }
+    }
+
+    /// Workspaces that auto-collapse the left sidebar for maximum canvas focus (SwiftUI `usesFocusedWorkspace`).
+    pub(super) fn uses_focused_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StarFilterMode {
+    #[default]
+    AtLeast,
+    Exact,
+    Unrated,
+}
+
+impl StarFilterMode {
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::AtLeast => Self::Exact,
+            Self::Exact => Self::Unrated,
+            Self::Unrated => Self::AtLeast,
+        }
+    }
+
+    pub(super) fn badge(self) -> &'static str {
+        match self {
+            Self::AtLeast => "≥",
+            Self::Exact => "=",
+            Self::Unrated => "0★",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickFilter {
+    All,
+    RawOnly,
+    EditedOnly,
+    HasMetadata,
+    MissingCaption,
+    HasFaces,
+    HasC2pa,
+    UploadedOnly,
+    RejectedOnly,
+}
+
+impl QuickFilter {
+    pub(super) const ALL: [QuickFilter; 9] = [
+        Self::All,
+        Self::RawOnly,
+        Self::EditedOnly,
+        Self::HasMetadata,
+        Self::MissingCaption,
+        Self::HasFaces,
+        Self::HasC2pa,
+        Self::UploadedOnly,
+        Self::RejectedOnly,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "All Images",
+            Self::RawOnly => "RAW Only",
+            Self::EditedOnly => "Edited Only",
+            Self::HasMetadata => "Has Metadata",
+            Self::MissingCaption => "Missing Caption",
+            Self::HasFaces => "Has Detected Faces",
+            Self::HasC2pa => "Has C2PA Credentials",
+            Self::UploadedOnly => "Uploaded / Delivered",
+            Self::RejectedOnly => "Rejected Flagged",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortField {
+    Name,
+    DateAdded,
+    Date,
+    Rating,
+    Size,
+    Similarity,
+}
+
+impl SortField {
+    pub(super) const ALL: [SortField; 6] = [
+        Self::Name,
+        Self::DateAdded,
+        Self::Date,
+        Self::Rating,
+        Self::Size,
+        Self::Similarity,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::DateAdded => "Date Added",
+            Self::Date => "Date Captured",
+            Self::Rating => "Rating",
+            Self::Size => "File Size",
+            Self::Similarity => "Similarity",
+        }
+    }
+
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::Name => Self::DateAdded,
+            Self::DateAdded => Self::Date,
+            Self::Date => Self::Rating,
+            Self::Rating => Self::Size,
+            Self::Size => Self::Similarity,
+            Self::Similarity => Self::Name,
+        }
+    }
+
+    pub(super) fn as_key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::DateAdded => "date_added",
+            Self::Date => "date",
+            Self::Rating => "rating",
+            Self::Size => "size",
+            Self::Similarity => "name",
+        }
+    }
+
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            "date_added" => Self::DateAdded,
+            "date" => Self::Date,
+            "rating" => Self::Rating,
+            "size" => Self::Size,
+            _ => Self::Name,
+        }
+    }
+}
+
+pub(super) const THUMB_WIDTH_MIN: f32 = 132.0;
+pub(super) const THUMB_WIDTH_MAX: f32 = 340.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarPopover {
+    None,
+    Framing,
+    MetaFilter,
+    SortField,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PhotoContextMenu {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) photo_index: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveDrawer {
+    None,
+    Variables,
+    Templates,
+    Keywords,
+    Teams,
+    MetadataTools,
+    Rename,
+    Export,
+    Ingest,
+    Upload,
+    Trash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceGroupFilter {
+    All,
+    Named,
+    Unnamed,
+    Singletons,
+    Hidden,
+}
+
+impl FaceGroupFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Named,
+        Self::Unnamed,
+        Self::Singletons,
+        Self::Hidden,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Named => "Named",
+            Self::Unnamed => "Unnamed",
+            Self::Singletons => "Singletons",
+            Self::Hidden => "Hidden",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InputFieldId {
+    Search,
+    Headline,
+    Title,
+    Description,
+    ExtendedDescription,
+    DateCreated,
+    Urgency,
+    AddKeyword,
+    AddPerson,
+    Copyright,
+    Creator,
+    RightsUsageTerms,
+    WebStatement,
+    Credit,
+    Source,
+    Event,
+    Instructions,
+    JobId,
+    CaptionWriter,
+    CreatorJobTitle,
+    OrganisationInImage,
+    DigitalImageGuid,
+    ImageSupplierImageId,
+    ContactEmail,
+    ContactPhone,
+    ContactWebsite,
+    ContactCity,
+    ContactCountry,
+    LocCreatedSublocation,
+    LocCreatedCity,
+    LocCreatedState,
+    LocCreatedCountry,
+    LocCreatedCountryCode,
+    LocShownSublocation,
+    LocShownCity,
+    LocShownState,
+    LocShownCountry,
+    LocShownCountryCode,
+    GpsLat,
+    GpsLon,
+    NewVarKey,
+    NewVarValue,
+    NewTemplateName,
+    QuickTemplateFilter,
+    RenameFaceCluster(u64),
+    ExpandedFaceSearch,
+    TeamSearch,
+    TeamNewName,
+    TeamNewCode,
+    TeamNewCategory,
+    TeamNewOrg,
+    TeamMemberNum,
+    TeamMemberName,
+    TeamMemberRole,
+    TeamBulkImport,
+    RenamePattern,
+    RenameFind,
+    RenameReplace,
+    RenameStartSeq,
+    RenameRecipeName,
+    ExportFilenamePattern,
+    ExportWatermarkText,
+    ExportPresetName,
+    KeywordFilter,
+    NewKeywordCategory,
+    NewKeywordTag,
+    IngestSubfolder,
+    IngestRenamePattern,
+    IngestStartSeq,
+    UploadDestName,
+    UploadTarget,
+    UploadUsername,
+    UploadPassword,
+    MetaFindText,
+    MetaReplaceText,
+    ShiftDays,
+    ShiftHours,
+    ShiftMinutes,
+    ShiftSeconds,
+    NewVersionName,
+    WatermarkLayerText,
+    SliderNumeric(SliderParam),
+    // Planning Mission Editor inputs
+    MissionTitle,
+    MissionHeadline,
+    MissionDescription,
+    MissionCity,
+    MissionState,
+    MissionCountry,
+    MissionCountryCode,
+    MissionVenue,
+    MissionGpsCoords,
+    MissionMapSearch,
+    MissionAddKeyword,
+    MissionAddPerson,
+    MissionContactName,
+    MissionContactEmail,
+    MissionContactPhone,
+    MissionNotes,
+    // Inspector / Review GPS Map Search
+    GpsMapSearch,
+    // Analysis Notes input
+    AnalysisNewNote,
+}
+
+impl InputFieldId {
+    pub(super) fn display_label(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Title => "Title (Object Name)",
+            Self::Description => "Description / Caption",
+            Self::ExtendedDescription => "Extended Description (Alt)",
+            Self::DateCreated => "Date Created",
+            Self::Urgency => "Urgency (1-8)",
+            Self::AddKeyword => "Add Keyword",
+            Self::AddPerson => "Add Person",
+            Self::Copyright => "Copyright",
+            Self::Creator => "Creator",
+            Self::RightsUsageTerms => "Usage Terms",
+            Self::WebStatement => "Web Statement of Rights",
+            Self::Credit => "Credit",
+            Self::Source => "Source",
+            Self::Event => "Event",
+            Self::Instructions => "Instructions",
+            Self::JobId => "Job ID",
+            Self::CaptionWriter => "Caption Writer",
+            Self::CreatorJobTitle => "Creator Job Title",
+            Self::OrganisationInImage => "Organisation Shown",
+            Self::DigitalImageGuid => "Digital Image GUID",
+            Self::ImageSupplierImageId => "Supplier Image ID",
+            Self::LocCreatedCity => "City",
+            Self::LocCreatedSublocation => "Sublocation",
+            Self::LocCreatedState => "State",
+            Self::LocCreatedCountry => "Country",
+            Self::LocCreatedCountryCode => "Country Code",
+            Self::LocShownCity => "Shown City",
+            Self::LocShownSublocation => "Shown Sublocation",
+            Self::LocShownCountry => "Shown Country",
+            Self::RenamePattern => "Rename Pattern",
+            Self::ExportFilenamePattern => "Export Filename",
+            Self::ExportWatermarkText => "Watermark Text",
+            Self::IngestSubfolder => "Ingest Subfolder",
+            Self::IngestRenamePattern => "Ingest Filename",
+            _ => "Active Field",
+        }
+    }
+
+    pub(super) fn supports_variables(self) -> bool {
+        matches!(
+            self,
+            Self::Headline
+                | Self::Title
+                | Self::Description
+                | Self::ExtendedDescription
+                | Self::AddKeyword
+                | Self::Copyright
+                | Self::Creator
+                | Self::RightsUsageTerms
+                | Self::WebStatement
+                | Self::Credit
+                | Self::Source
+                | Self::Event
+                | Self::Instructions
+                | Self::JobId
+                | Self::CaptionWriter
+                | Self::CreatorJobTitle
+                | Self::OrganisationInImage
+                | Self::DigitalImageGuid
+                | Self::ImageSupplierImageId
+                | Self::LocCreatedSublocation
+                | Self::LocCreatedCity
+                | Self::LocCreatedState
+                | Self::LocCreatedCountry
+                | Self::LocCreatedCountryCode
+                | Self::LocShownSublocation
+                | Self::LocShownCity
+                | Self::LocShownState
+                | Self::LocShownCountry
+                | Self::LocShownCountryCode
+                | Self::RenamePattern
+                | Self::ExportFilenamePattern
+                | Self::ExportWatermarkText
+                | Self::IngestSubfolder
+                | Self::IngestRenamePattern
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CropDragKind {
+    Move,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SliderParam {
+    Temperature,
+    Tint,
+    Saturation,
+    Vibrance,
+    Density,
+    Exposure,
+    Contrast,
+    Highlights,
+    Shadows,
+    Whites,
+    Blacks,
+    HighlightRecovery,
+    Sharpness,
+    Clarity,
+    Dehaze,
+    LumaNR,
+    ChromaNR,
+    // Geometry & Film / Color Grading
+    Straighten,
+    VignetteAmount,
+    VignetteMidpoint,
+    VignetteFeather,
+    GrainAmount,
+    GrainSize,
+    Halation,
+    Bloom,
+    EdgeBlur,
+    SplitShadowHue,
+    SplitShadowSat,
+    SplitHighlightHue,
+    SplitHighlightSat,
+    SplitBalance,
+    // Per-channel HSL (active channel)
+    HslHue(usize),
+    HslSat(usize),
+    HslLum(usize),
+    // HDR headroom
+    HdrHeadroom,
+    // Local layer & tool sliders
+    LayerOpacity,
+    LayerFeather,
+    LayerCornerRadius,
+    BrushSize,
+    BrushHardness,
+    BrushFlow,
+    AnonBlurRadius,
+    AnonMosaicSize,
+}
+
+impl SliderParam {
+    pub(super) fn all_params() -> Vec<SliderParam> {
+        let mut out = vec![
+            Self::Temperature,
+            Self::Tint,
+            Self::Saturation,
+            Self::Vibrance,
+            Self::Density,
+            Self::Exposure,
+            Self::Contrast,
+            Self::Highlights,
+            Self::Shadows,
+            Self::Whites,
+            Self::Blacks,
+            Self::HighlightRecovery,
+            Self::Sharpness,
+            Self::Clarity,
+            Self::Dehaze,
+            Self::LumaNR,
+            Self::ChromaNR,
+            Self::Straighten,
+            Self::VignetteAmount,
+            Self::VignetteMidpoint,
+            Self::VignetteFeather,
+            Self::GrainAmount,
+            Self::GrainSize,
+            Self::Halation,
+            Self::Bloom,
+            Self::EdgeBlur,
+            Self::SplitShadowHue,
+            Self::SplitShadowSat,
+            Self::SplitHighlightHue,
+            Self::SplitHighlightSat,
+            Self::SplitBalance,
+            Self::HdrHeadroom,
+            Self::LayerOpacity,
+            Self::LayerFeather,
+            Self::LayerCornerRadius,
+            Self::BrushSize,
+            Self::BrushHardness,
+            Self::BrushFlow,
+            Self::AnonBlurRadius,
+            Self::AnonMosaicSize,
+        ];
+        for i in 0..8 {
+            out.push(Self::HslHue(i));
+            out.push(Self::HslSat(i));
+            out.push(Self::HslLum(i));
+        }
+        out
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Temperature => "WB Temp",
+            Self::Tint => "Tint",
+            Self::Saturation => "Saturation",
+            Self::Vibrance => "Vibrance",
+            Self::Density => "Density",
+            Self::Exposure => "Exposure",
+            Self::Contrast => "Contrast",
+            Self::Highlights => "Highlights",
+            Self::Shadows => "Shadows",
+            Self::Whites => "Whites",
+            Self::Blacks => "Blacks",
+            Self::HighlightRecovery => "Highlight Recovery",
+            Self::Sharpness => "Sharpness",
+            Self::Clarity => "Clarity",
+            Self::Dehaze => "Dehaze",
+            Self::LumaNR => "Luma NR",
+            Self::ChromaNR => "Chroma NR",
+            Self::Straighten => "Straighten",
+            Self::VignetteAmount => "Vignette",
+            Self::VignetteMidpoint => "Midpoint",
+            Self::VignetteFeather => "Feather",
+            Self::GrainAmount => "Film Grain",
+            Self::GrainSize => "Grain Size",
+            Self::Halation => "Halation",
+            Self::Bloom => "Bloom",
+            Self::EdgeBlur => "Edge Blur",
+            Self::SplitShadowHue => "Shadow Hue",
+            Self::SplitShadowSat => "Shadow Sat",
+            Self::SplitHighlightHue => "Highlight Hue",
+            Self::SplitHighlightSat => "Highlight Sat",
+            Self::SplitBalance => "Balance",
+            Self::HdrHeadroom => "HDR Headroom",
+            Self::HslHue(_) => "Hue",
+            Self::HslSat(_) => "Saturation",
+            Self::HslLum(_) => "Luminance",
+            Self::LayerOpacity => "Opacity",
+            Self::LayerFeather => "Feather",
+            Self::LayerCornerRadius => "Corner Radius",
+            Self::BrushSize => "Size",
+            Self::BrushHardness => "Hardness",
+            Self::BrushFlow => "Flow",
+            Self::AnonBlurRadius => "Blur Radius",
+            Self::AnonMosaicSize => "Mosaic Size",
+        }
+    }
+
+    pub(super) fn range(self) -> (f32, f32) {
+        match self {
+            Self::Exposure => (-5.0, 5.0),
+            Self::HdrHeadroom => (0.5, 4.0),
+            Self::Straighten => (-45.0, 45.0),
+            Self::SplitShadowHue | Self::SplitHighlightHue => (0.0, 360.0),
+            Self::HighlightRecovery
+            | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
+            | Self::VignetteMidpoint
+            | Self::VignetteFeather
+            | Self::GrainAmount
+            | Self::GrainSize
+            | Self::Halation
+            | Self::Bloom
+            | Self::EdgeBlur
+            | Self::SplitShadowSat
+            | Self::SplitHighlightSat => (0.0, 100.0),
+            Self::LayerOpacity
+            | Self::LayerFeather
+            | Self::LayerCornerRadius
+            | Self::BrushHardness
+            | Self::BrushFlow => {
+                (0.0, 100.0)
+            }
+            Self::BrushSize => (2.0, 100.0),
+            Self::AnonBlurRadius => (1.0, 40.0),
+            Self::AnonMosaicSize => (4.0, 64.0),
+            _ => (-100.0, 100.0),
+        }
+    }
+
+    pub(super) fn default_value(self) -> f32 {
+        match self {
+            Self::LayerOpacity | Self::BrushFlow => 100.0,
+            Self::LayerFeather => 45.0,
+            Self::BrushSize => 20.0,
+            Self::BrushHardness => 50.0,
+            Self::AnonBlurRadius => 18.0,
+            Self::AnonMosaicSize => 28.0,
+            Self::VignetteMidpoint | Self::VignetteFeather => 50.0,
+            Self::GrainSize => 25.0,
+            Self::SplitShadowHue => 220.0,
+            Self::SplitHighlightHue => 40.0,
+            Self::HdrHeadroom => 2.0,
+            _ => 0.0,
+        }
+    }
+
+    pub(super) fn is_tool_slider(self) -> bool {
+        matches!(self, Self::BrushSize | Self::BrushHardness | Self::BrushFlow)
+    }
+
+    pub(super) fn get(self, s: &EditSettings) -> f32 {
+        match self {
+            Self::Temperature => s.temperature,
+            Self::Tint => s.tint,
+            Self::Saturation => s.saturation,
+            Self::Vibrance => s.vibrance,
+            Self::Density => s.density,
+            Self::Exposure => s.exposure,
+            Self::Contrast => s.contrast,
+            Self::Highlights => s.highlights,
+            Self::Shadows => s.shadows,
+            Self::Whites => s.whites,
+            Self::Blacks => s.blacks,
+            Self::HighlightRecovery => s.highlight_recovery,
+            Self::Sharpness => s.sharpness,
+            Self::Clarity => s.clarity,
+            Self::Dehaze => s.dehaze,
+            Self::LumaNR => s.luma_noise_reduction,
+            Self::ChromaNR => s.chroma_noise_reduction,
+            Self::Straighten => s.straighten_degrees,
+            Self::VignetteAmount => s.vignette_amount,
+            Self::VignetteMidpoint => s.vignette_midpoint,
+            Self::VignetteFeather => s.vignette_feather,
+            Self::GrainAmount => s.grain_amount,
+            Self::GrainSize => s.grain_size,
+            Self::Halation => s.halation,
+            Self::Bloom => s.bloom,
+            Self::EdgeBlur => s.edge_blur,
+            Self::SplitShadowHue => s.split_shadow_hue,
+            Self::SplitShadowSat => s.split_shadow_sat,
+            Self::SplitHighlightHue => s.split_highlight_hue,
+            Self::SplitHighlightSat => s.split_highlight_sat,
+            Self::SplitBalance => s.split_balance,
+            Self::HdrHeadroom => s.hdr_headroom_stops,
+            Self::HslHue(i) => s.hsl.get(i).map(|h| h.hue).unwrap_or(0.0),
+            Self::HslSat(i) => s.hsl.get(i).map(|h| h.saturation).unwrap_or(0.0),
+            Self::HslLum(i) => s.hsl.get(i).map(|h| h.luminance).unwrap_or(0.0),
+            _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn set(self, s: &mut EditSettings, value: f32) {
+        let (min, max) = self.range();
+        let clamped = value.clamp(min, max);
+        let rounded = match self {
+            Self::Exposure => (clamped * 100.0).round() / 100.0,
+            Self::Straighten | Self::HdrHeadroom => (clamped * 10.0).round() / 10.0,
+            _ => clamped.round(),
+        };
+        match self {
+            Self::Temperature => s.temperature = rounded,
+            Self::Tint => s.tint = rounded,
+            Self::Saturation => s.saturation = rounded,
+            Self::Vibrance => s.vibrance = rounded,
+            Self::Density => s.density = rounded,
+            Self::Exposure => s.exposure = rounded,
+            Self::Contrast => s.contrast = rounded,
+            Self::Highlights => s.highlights = rounded,
+            Self::Shadows => s.shadows = rounded,
+            Self::Whites => s.whites = rounded,
+            Self::Blacks => s.blacks = rounded,
+            Self::HighlightRecovery => s.highlight_recovery = rounded,
+            Self::Sharpness => s.sharpness = rounded,
+            Self::Clarity => s.clarity = rounded,
+            Self::Dehaze => s.dehaze = rounded,
+            Self::LumaNR => s.luma_noise_reduction = rounded,
+            Self::ChromaNR => s.chroma_noise_reduction = rounded,
+            Self::Straighten => s.straighten_degrees = rounded,
+            Self::VignetteAmount => s.vignette_amount = rounded,
+            Self::VignetteMidpoint => s.vignette_midpoint = rounded,
+            Self::VignetteFeather => s.vignette_feather = rounded,
+            Self::GrainAmount => s.grain_amount = rounded,
+            Self::GrainSize => s.grain_size = rounded,
+            Self::Halation => s.halation = rounded,
+            Self::Bloom => s.bloom = rounded,
+            Self::EdgeBlur => s.edge_blur = rounded,
+            Self::SplitShadowHue => s.split_shadow_hue = rounded,
+            Self::SplitShadowSat => s.split_shadow_sat = rounded,
+            Self::SplitHighlightHue => s.split_highlight_hue = rounded,
+            Self::SplitHighlightSat => s.split_highlight_sat = rounded,
+            Self::SplitBalance => s.split_balance = rounded,
+            Self::HdrHeadroom => s.hdr_headroom_stops = rounded,
+            Self::HslHue(i) => {
+                if let Some(h) = s.hsl.get_mut(i) {
+                    h.hue = rounded;
+                }
+            }
+            Self::HslSat(i) => {
+                if let Some(h) = s.hsl.get_mut(i) {
+                    h.saturation = rounded;
+                }
+            }
+            Self::HslLum(i) => {
+                if let Some(h) = s.hsl.get_mut(i) {
+                    h.luminance = rounded;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn get_layer(self, l: &MaskLayer) -> f32 {
+        match self {
+            Self::Temperature => l.temperature,
+            Self::Tint => l.tint,
+            Self::Exposure => l.exposure,
+            Self::Contrast => l.contrast,
+            Self::Highlights => l.highlights,
+            Self::Shadows => l.shadows,
+            Self::Whites => l.whites,
+            Self::Blacks => l.blacks,
+            Self::Saturation => l.saturation,
+            Self::Vibrance => l.vibrance,
+            Self::Clarity => l.clarity,
+            Self::Dehaze => l.dehaze,
+            Self::Sharpness => l.sharpness,
+            Self::LayerOpacity => (l.opacity * 100.0).round(),
+            Self::LayerFeather => (l.feather * 100.0).round(),
+            Self::LayerCornerRadius => (l.corner_radius * 100.0).round(),
+            Self::AnonBlurRadius => l.anon_blur_radius,
+            Self::AnonMosaicSize => l.anon_mosaic_size,
+            _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn set_layer(self, l: &mut MaskLayer, value: f32) {
+        let (min, max) = self.range();
+        let clamped = value.clamp(min, max);
+        let rounded = match self {
+            Self::Exposure => (clamped * 100.0).round() / 100.0,
+            _ => clamped.round(),
+        };
+        match self {
+            Self::Temperature => l.temperature = rounded,
+            Self::Tint => l.tint = rounded,
+            Self::Exposure => l.exposure = rounded,
+            Self::Contrast => l.contrast = rounded,
+            Self::Highlights => l.highlights = rounded,
+            Self::Shadows => l.shadows = rounded,
+            Self::Whites => l.whites = rounded,
+            Self::Blacks => l.blacks = rounded,
+            Self::Saturation => l.saturation = rounded,
+            Self::Vibrance => l.vibrance = rounded,
+            Self::Clarity => l.clarity = rounded,
+            Self::Dehaze => l.dehaze = rounded,
+            Self::Sharpness => l.sharpness = rounded,
+            Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
+            Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
+            Self::LayerCornerRadius => l.corner_radius = (rounded / 100.0).clamp(0.0, 1.0),
+            Self::AnonBlurRadius => l.anon_blur_radius = rounded,
+            Self::AnonMosaicSize => l.anon_mosaic_size = rounded,
+            _ => {}
+        }
+    }
+
+    pub(super) fn format_value(self, value: f32) -> String {
+        match self {
+            Self::Temperature => {
+                let k = (temperature_slider_to_kelvin(value) / 50.0).round() as u32 * 50;
+                format!("{k} K")
+            }
+            Self::Exposure => {
+                if value > 0.005 {
+                    format!("+{value:.2}")
+                } else if value < -0.005 {
+                    format!("{value:.2}")
+                } else {
+                    "0.00".to_string()
+                }
+            }
+            Self::Straighten => format!("{value:+.1}°"),
+            Self::HdrHeadroom => {
+                let nits = (203.0 * 2.0f32.powf(value.clamp(0.5, 4.0))).round() as u32;
+                format!("+{value:.1} EV ({nits})")
+            }
+            Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
+            Self::LayerOpacity
+            | Self::LayerFeather
+            | Self::LayerCornerRadius
+            | Self::BrushSize
+            | Self::BrushHardness
+            | Self::BrushFlow => format!("{}%", value.round() as i32),
+            Self::AnonBlurRadius
+            | Self::AnonMosaicSize
+            | Self::HighlightRecovery
+            | Self::Sharpness
+            | Self::LumaNR
+            | Self::ChromaNR
+            | Self::VignetteMidpoint
+            | Self::VignetteFeather
+            | Self::GrainAmount
+            | Self::GrainSize
+            | Self::Halation
+            | Self::Bloom
+            | Self::EdgeBlur
+            | Self::SplitShadowSat
+            | Self::SplitHighlightSat => format!("{}", value.round() as i32),
+            _ => {
+                let v = value.round() as i32;
+                if v > 0 {
+                    format!("+{v}")
+                } else {
+                    format!("{v}")
+                }
+            }
+        }
+    }
+
+    pub(super) fn track_tint(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Temperature => Some((0x3b72c4, 0xd49a3a)),
+            Self::Tint => Some((0x3ea668, 0xb84aa8)),
+            Self::Saturation | Self::Vibrance => Some((0x4a4a55, 0xb57c3b)),
+            Self::HslHue(i) | Self::HslSat(i) | Self::HslLum(i) => {
+                let c = HSL_CHANNEL_HEX.get(i).copied().unwrap_or(0x6b7280);
+                Some((0x3a3a44, c))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct ActiveSliderDrag {
+    pub(super) param: SliderParam,
+    pub(super) bounds: Bounds<Pixels>,
+}
+
+/// Core develop sliders exposed in the Speed Edit HUD (key badge, short chip label, param).
+pub(super) const SPEED_EDIT_SLOTS: &[(&str, &str, SliderParam)] = &[
+    ("E", "Exp", SliderParam::Exposure),
+    ("C", "Con", SliderParam::Contrast),
+    ("H", "High", SliderParam::Highlights),
+    ("S", "Shad", SliderParam::Shadows),
+    ("W", "Wht", SliderParam::Whites),
+    ("B", "Blk", SliderParam::Blacks),
+    ("T", "Temp", SliderParam::Temperature),
+    ("Y", "Tint", SliderParam::Tint),
+    ("V", "Vib", SliderParam::Vibrance),
+    ("U", "Sat", SliderParam::Saturation),
+    ("L", "Clar", SliderParam::Clarity),
+    ("N", "NR", SliderParam::LumaNR),
+];
+
+/// Map a key-down event in Edit mode to a zero-conflict Speed Edit hold parameter.
+///
+/// Bare keys `Q` (Exposure), `Y` (WB Temp), `L` (Clarity), `N` (Luma NR) never collide with
+/// existing Edit shortcuts, and `Alt + <letter>` covers the full Speed Edit palette.
+pub(super) fn speed_edit_hold_param(key: &str, mods: ShortcutModifiers) -> Option<SliderParam> {
+    if mods.primary || mods.control {
+        return None;
+    }
+    let k = key.to_ascii_lowercase();
+    if mods.alt {
+        return match k.as_str() {
+            "e" => Some(SliderParam::Exposure),
+            "c" => Some(SliderParam::Contrast),
+            "h" => Some(SliderParam::Highlights),
+            "s" => Some(SliderParam::Shadows),
+            "w" => Some(SliderParam::Whites),
+            "b" => Some(SliderParam::Blacks),
+            "t" => Some(SliderParam::Temperature),
+            "y" => Some(SliderParam::Tint),
+            "v" => Some(SliderParam::Vibrance),
+            "u" => Some(SliderParam::Saturation),
+            "l" => Some(SliderParam::Clarity),
+            "r" => Some(SliderParam::HighlightRecovery),
+            _ => None,
+        };
+    }
+    if !mods.shift {
+        return match k.as_str() {
+            "q" => Some(SliderParam::Exposure),
+            "y" => Some(SliderParam::Temperature),
+            "l" => Some(SliderParam::Clarity),
+            "n" => Some(SliderParam::LumaNR),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Map a single letter key to a Speed Edit parameter while the Pinned Speed Edit HUD is active.
+pub(super) fn speed_edit_pinned_param(key: &str) -> Option<SliderParam> {
+    match key.to_ascii_lowercase().as_str() {
+        "e" => Some(SliderParam::Exposure),
+        "c" => Some(SliderParam::Contrast),
+        "h" => Some(SliderParam::Highlights),
+        "s" => Some(SliderParam::Shadows),
+        "w" => Some(SliderParam::Whites),
+        "b" => Some(SliderParam::Blacks),
+        "t" => Some(SliderParam::Temperature),
+        "y" => Some(SliderParam::Tint),
+        "v" => Some(SliderParam::Vibrance),
+        "u" => Some(SliderParam::Saturation),
+        "l" => Some(SliderParam::Clarity),
+        "n" => Some(SliderParam::LumaNR),
+        "r" => Some(SliderParam::HighlightRecovery),
+        _ => None,
+    }
+}
+
+/// Compute a new slider value from horizontal canvas drag delta (`fine = true` gives 4× precision).
+pub(super) fn compute_speed_edit_value(param: SliderParam, start_val: f32, delta_px: f32, fine: bool) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 1920.0 } else { 480.0 };
+    (start_val + (delta_px / px_for_full_range) * span).clamp(min, max)
+}
+
+/// Compute a new slider value from mouse-wheel / trackpad scroll delta while Speed Edit is active.
+pub(super) fn compute_speed_edit_scroll_value(
+    param: SliderParam,
+    cur_val: f32,
+    delta_px: f32,
+    fine: bool,
+) -> f32 {
+    let (min, max) = param.range();
+    let span = (max - min).max(1e-4);
+    let px_for_full_range = if fine { 3200.0 } else { 800.0 };
+    (cur_val + (delta_px / px_for_full_range) * span).clamp(min, max)
+}
+
+pub(super) struct SimpleTooltip {
+    pub(super) text: SharedString,
+}
+
+impl Render for SimpleTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py(px(4.0))
+            .max_w(px(300.0))
+            .rounded_md()
+            .bg(rgb(0x282830))
+            .border_1()
+            .border_color(rgb(0x484856))
+            .shadow_md()
+            .text_size(px(11.0))
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(self.text.clone())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MapPanelId {
+    Inspector,
+    Planning,
+    Analysis,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct MapDragState {
+    pub(super) panel: MapPanelId,
+    pub(super) start_x: f32,
+    pub(super) start_y: f32,
+    pub(super) start_lat: f64,
+    pub(super) start_lon: f64,
+    pub(super) moved: bool,
+}
+
+pub(super) fn make_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+    let text = text.into();
+    move |_window, cx| {
+        let t = text.clone();
+        cx.new(|_| SimpleTooltip { text: t }).into()
+    }
+}
+
+pub(super) struct EditBaseCache {
+    pub(super) path: Option<PathBuf>,
+    pub(super) global_key: EditSettings,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) bgra: Vec<u8>,
+}
+
+pub(super) struct ThumbnailEntry {
+    pub(super) image: Arc<RenderImage>,
+    pub(super) bgra: Vec<u8>,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
+/// Editable form state in the right Metadata Inspector & Caption Workspace (single or safe multi-select batch editing).
+pub(super) struct MetadataForm {
+    pub(super) headline: TextFieldBuffer,
+    pub(super) title: TextFieldBuffer,
+    pub(super) description: TextFieldBuffer,
+    pub(super) extended_description: TextFieldBuffer,
+    pub(super) date_created: TextFieldBuffer,
+    pub(super) urgency: TextFieldBuffer,
+    pub(super) add_keyword: TextFieldBuffer,
+    pub(super) add_person: TextFieldBuffer,
+    pub(super) keywords: Vec<String>,
+    pub(super) person_shown: Vec<String>,
+    pub(super) copyright: TextFieldBuffer,
+    pub(super) creator: TextFieldBuffer,
+    pub(super) rights_usage_terms: TextFieldBuffer,
+    pub(super) web_statement: TextFieldBuffer,
+    pub(super) credit: TextFieldBuffer,
+    pub(super) source: TextFieldBuffer,
+    pub(super) event: TextFieldBuffer,
+    pub(super) instructions: TextFieldBuffer,
+    pub(super) job_id: TextFieldBuffer,
+    pub(super) caption_writer: TextFieldBuffer,
+    pub(super) creator_job_title: TextFieldBuffer,
+    pub(super) organisation_in_image: TextFieldBuffer,
+    pub(super) digital_image_guid: TextFieldBuffer,
+    pub(super) image_supplier_image_id: TextFieldBuffer,
+    pub(super) contact_email: TextFieldBuffer,
+    pub(super) contact_phone: TextFieldBuffer,
+    pub(super) contact_website: TextFieldBuffer,
+    pub(super) contact_city: TextFieldBuffer,
+    pub(super) contact_country: TextFieldBuffer,
+    pub(super) loc_created_sublocation: TextFieldBuffer,
+    pub(super) loc_created_city: TextFieldBuffer,
+    pub(super) loc_created_state: TextFieldBuffer,
+    pub(super) loc_created_country: TextFieldBuffer,
+    pub(super) loc_created_country_code: TextFieldBuffer,
+    pub(super) loc_shown_sublocation: TextFieldBuffer,
+    pub(super) loc_shown_city: TextFieldBuffer,
+    pub(super) loc_shown_state: TextFieldBuffer,
+    pub(super) loc_shown_country: TextFieldBuffer,
+    pub(super) loc_shown_country_code: TextFieldBuffer,
+    pub(super) digital_source_type: DigitalSourceType,
+    pub(super) gps_lat: TextFieldBuffer,
+    pub(super) gps_lon: TextFieldBuffer,
+    pub(super) dirty: bool,
+    // Safe multi-selection tracking: prevents overwriting untouched fields across batch selections!
+    pub(super) is_multi: bool,
+    pub(super) mixed: HashSet<InputFieldId>,
+    pub(super) touched: HashSet<InputFieldId>,
+    pub(super) touched_digital_source: bool,
+    pub(super) added_keywords: Vec<String>,
+    pub(super) removed_keywords: Vec<String>,
+    pub(super) added_persons: Vec<String>,
+    pub(super) removed_persons: Vec<String>,
+}
+
+impl Default for MetadataForm {
+    fn default() -> Self {
+        Self {
+            headline: TextFieldBuffer::single_line(""),
+            title: TextFieldBuffer::single_line(""),
+            description: TextFieldBuffer::multi_line(""),
+            extended_description: TextFieldBuffer::multi_line(""),
+            date_created: TextFieldBuffer::single_line(""),
+            urgency: TextFieldBuffer::single_line(""),
+            add_keyword: TextFieldBuffer::single_line(""),
+            add_person: TextFieldBuffer::single_line(""),
+            keywords: Vec::new(),
+            person_shown: Vec::new(),
+            copyright: TextFieldBuffer::single_line(""),
+            creator: TextFieldBuffer::single_line(""),
+            rights_usage_terms: TextFieldBuffer::multi_line(""),
+            web_statement: TextFieldBuffer::single_line(""),
+            credit: TextFieldBuffer::single_line(""),
+            source: TextFieldBuffer::single_line(""),
+            event: TextFieldBuffer::single_line(""),
+            instructions: TextFieldBuffer::single_line(""),
+            job_id: TextFieldBuffer::single_line(""),
+            caption_writer: TextFieldBuffer::single_line(""),
+            creator_job_title: TextFieldBuffer::single_line(""),
+            organisation_in_image: TextFieldBuffer::single_line(""),
+            digital_image_guid: TextFieldBuffer::single_line(""),
+            image_supplier_image_id: TextFieldBuffer::single_line(""),
+            contact_email: TextFieldBuffer::single_line(""),
+            contact_phone: TextFieldBuffer::single_line(""),
+            contact_website: TextFieldBuffer::single_line(""),
+            contact_city: TextFieldBuffer::single_line(""),
+            contact_country: TextFieldBuffer::single_line(""),
+            loc_created_sublocation: TextFieldBuffer::single_line(""),
+            loc_created_city: TextFieldBuffer::single_line(""),
+            loc_created_state: TextFieldBuffer::single_line(""),
+            loc_created_country: TextFieldBuffer::single_line(""),
+            loc_created_country_code: TextFieldBuffer::single_line(""),
+            loc_shown_sublocation: TextFieldBuffer::single_line(""),
+            loc_shown_city: TextFieldBuffer::single_line(""),
+            loc_shown_state: TextFieldBuffer::single_line(""),
+            loc_shown_country: TextFieldBuffer::single_line(""),
+            loc_shown_country_code: TextFieldBuffer::single_line(""),
+            digital_source_type: DigitalSourceType::None,
+            gps_lat: TextFieldBuffer::single_line(""),
+            gps_lon: TextFieldBuffer::single_line(""),
+            dirty: false,
+            is_multi: false,
+            mixed: HashSet::new(),
+            touched: HashSet::new(),
+            touched_digital_source: false,
+            added_keywords: Vec::new(),
+            removed_keywords: Vec::new(),
+            added_persons: Vec::new(),
+            removed_persons: Vec::new(),
+        }
+    }
+}
+
+impl MetadataForm {
+    pub(super) fn reset_batch_tracking(&mut self) {
+        self.mixed.clear();
+        self.touched.clear();
+        self.touched_digital_source = false;
+        self.added_keywords.clear();
+        self.removed_keywords.clear();
+        self.added_persons.clear();
+        self.removed_persons.clear();
+        self.dirty = false;
+    }
+
+    pub(super) fn mark_touched(&mut self, field: InputFieldId) {
+        self.touched.insert(field);
+        self.mixed.remove(&field);
+        self.dirty = true;
+    }
+
+    pub(super) fn add_keyword_in_form(&mut self, kw: &str) -> bool {
+        let trimmed = kw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.removed_keywords
+            .retain(|k| !k.eq_ignore_ascii_case(trimmed));
+        if !self
+            .added_keywords
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(trimmed))
+        {
+            self.added_keywords.push(trimmed.to_string());
+        }
+        if !self
+            .keywords
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(trimmed))
+        {
+            self.keywords.push(trimmed.to_string());
+            self.dirty = true;
+            return true;
+        }
+        self.dirty = true;
+        false
+    }
+
+    pub(super) fn remove_keyword_in_form(&mut self, kw: &str) {
+        self.keywords.retain(|k| !k.eq_ignore_ascii_case(kw));
+        self.added_keywords.retain(|k| !k.eq_ignore_ascii_case(kw));
+        if !self
+            .removed_keywords
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(kw))
+        {
+            self.removed_keywords.push(kw.to_string());
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn add_person_in_form(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.removed_persons
+            .retain(|p| !p.eq_ignore_ascii_case(trimmed));
+        if !self
+            .added_persons
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(trimmed))
+        {
+            self.added_persons.push(trimmed.to_string());
+        }
+        if !self
+            .person_shown
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(trimmed))
+        {
+            self.person_shown.push(trimmed.to_string());
+            self.dirty = true;
+            return true;
+        }
+        self.dirty = true;
+        false
+    }
+
+    pub(super) fn remove_person_in_form(&mut self, name: &str) {
+        self.person_shown.retain(|p| !p.eq_ignore_ascii_case(name));
+        self.added_persons.retain(|p| !p.eq_ignore_ascii_case(name));
+        if !self
+            .removed_persons
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(name))
+        {
+            self.removed_persons.push(name.to_string());
+        }
+        self.dirty = true;
+    }
+
+    /// Flush any uncommitted comma-separated entries sitting inside `add_keyword` / `add_person`
+    /// so pressing `Cmd+S` never drops what the user just typed.
+    pub(super) fn commit_pending_chip_inputs(&mut self) {
+        let kw_raw = self.add_keyword.value.clone();
+        if !kw_raw.trim().is_empty() {
+            for part in kw_raw.split(',') {
+                self.add_keyword_in_form(part);
+            }
+            self.add_keyword.clear();
+        }
+        let p_raw = self.add_person.value.clone();
+        if !p_raw.trim().is_empty() {
+            for part in p_raw.split(',') {
+                self.add_person_in_form(part);
+            }
+            self.add_person.clear();
+        }
+    }
+
+    pub(super) fn load_from(&mut self, meta: &PhotoMetadata) {
+        self.is_multi = false;
+        self.reset_batch_tracking();
+        self.headline.set_value(meta.headline.clone());
+        self.title.set_value(meta.title.clone());
+        self.description.set_value(meta.description.clone());
+        self.extended_description
+            .set_value(meta.extended_description.clone());
+        self.date_created
+            .set_value(meta.date_created.clone().unwrap_or_default());
+        self.urgency.set_value(
+            meta.urgency.map(|u| u.to_string()).unwrap_or_default(),
+        );
+        self.add_keyword.clear();
+        self.add_person.clear();
+        self.keywords = meta.keywords.clone();
+        self.person_shown = meta.person_shown.clone();
+        self.copyright.set_value(meta.copyright.clone());
+        self.creator.set_value(meta.creators_semicolon());
+        self.rights_usage_terms
+            .set_value(meta.rights_usage_terms.clone());
+        self.web_statement.set_value(meta.web_statement.clone());
+        self.credit.set_value(meta.credit.clone());
+        self.source.set_value(meta.source.clone());
+        self.event.set_value(meta.event.clone());
+        self.instructions.set_value(meta.instructions.clone());
+        self.job_id.set_value(meta.job_id.clone());
+        self.caption_writer.set_value(meta.caption_writer.clone());
+        self.creator_job_title
+            .set_value(meta.creator_job_title.clone());
+        self.organisation_in_image
+            .set_value(meta.organisation_in_image.join("; "));
+        self.digital_image_guid
+            .set_value(meta.digital_image_guid.clone());
+        self.image_supplier_image_id
+            .set_value(meta.image_supplier_image_id.clone());
+        self.contact_email.set_value(meta.contact.email.clone());
+        self.contact_phone.set_value(meta.contact.phone.clone());
+        self.contact_website.set_value(meta.contact.website.clone());
+        self.contact_city.set_value(meta.contact.city.clone());
+        self.contact_country.set_value(meta.contact.country.clone());
+        self.loc_created_sublocation
+            .set_value(meta.location_created.sublocation.clone());
+        self.loc_created_city
+            .set_value(meta.location_created.city.clone());
+        self.loc_created_state
+            .set_value(meta.location_created.state.clone());
+        self.loc_created_country
+            .set_value(meta.location_created.country.clone());
+        self.loc_created_country_code
+            .set_value(meta.location_created.country_code.clone());
+        self.loc_shown_sublocation
+            .set_value(meta.location_shown.sublocation.clone());
+        self.loc_shown_city
+            .set_value(meta.location_shown.city.clone());
+        self.loc_shown_state
+            .set_value(meta.location_shown.state.clone());
+        self.loc_shown_country
+            .set_value(meta.location_shown.country.clone());
+        self.loc_shown_country_code
+            .set_value(meta.location_shown.country_code.clone());
+        self.digital_source_type = meta.digital_source_type;
+        self.gps_lat.set_value(
+            meta.gps_latitude
+                .map(|v| format!("{v:.6}"))
+                .unwrap_or_default(),
+        );
+        self.gps_lon.set_value(
+            meta.gps_longitude
+                .map(|v| format!("{v:.6}"))
+                .unwrap_or_default(),
+        );
+    }
+
+    /// Load a multi-photo selection safely: shared identical values display normally while differing
+    /// fields clear and enter `self.mixed` (`<Multiple Values>`), so editing one field never clobbers others!
+    pub(super) fn load_from_selection(&mut self, metas: &[PhotoMetadata]) {
+        if metas.is_empty() {
+            self.load_from(&PhotoMetadata::default());
+            return;
+        }
+        if metas.len() == 1 {
+            self.load_from(&metas[0]);
+            return;
+        }
+        self.is_multi = true;
+        self.reset_batch_tracking();
+        self.add_keyword.clear();
+        self.add_person.clear();
+
+        let first = &metas[0];
+        let mut load_field = |id: InputFieldId, buf: &mut TextFieldBuffer, getter: fn(&PhotoMetadata) -> String| {
+            let v0 = getter(first);
+            let all_same = metas.iter().skip(1).all(|m| getter(m) == v0);
+            if all_same {
+                buf.set_value(v0);
+            } else {
+                buf.clear();
+                self.mixed.insert(id);
+            }
+        };
+
+        load_field(InputFieldId::Headline, &mut self.headline, |m| m.headline.clone());
+        load_field(InputFieldId::Title, &mut self.title, |m| m.title.clone());
+        load_field(InputFieldId::Description, &mut self.description, |m| m.description.clone());
+        load_field(
+            InputFieldId::ExtendedDescription,
+            &mut self.extended_description,
+            |m| m.extended_description.clone(),
+        );
+        load_field(InputFieldId::DateCreated, &mut self.date_created, |m| {
+            m.date_created.clone().unwrap_or_default()
+        });
+        load_field(InputFieldId::Urgency, &mut self.urgency, |m| {
+            m.urgency.map(|u| u.to_string()).unwrap_or_default()
+        });
+        load_field(InputFieldId::Copyright, &mut self.copyright, |m| m.copyright.clone());
+        load_field(InputFieldId::Creator, &mut self.creator, |m| m.creators_semicolon());
+        load_field(InputFieldId::RightsUsageTerms, &mut self.rights_usage_terms, |m| {
+            m.rights_usage_terms.clone()
+        });
+        load_field(InputFieldId::WebStatement, &mut self.web_statement, |m| {
+            m.web_statement.clone()
+        });
+        load_field(InputFieldId::Credit, &mut self.credit, |m| m.credit.clone());
+        load_field(InputFieldId::Source, &mut self.source, |m| m.source.clone());
+        load_field(InputFieldId::Event, &mut self.event, |m| m.event.clone());
+        load_field(InputFieldId::Instructions, &mut self.instructions, |m| m.instructions.clone());
+        load_field(InputFieldId::JobId, &mut self.job_id, |m| m.job_id.clone());
+        load_field(InputFieldId::CaptionWriter, &mut self.caption_writer, |m| {
+            m.caption_writer.clone()
+        });
+        load_field(InputFieldId::CreatorJobTitle, &mut self.creator_job_title, |m| {
+            m.creator_job_title.clone()
+        });
+        load_field(
+            InputFieldId::OrganisationInImage,
+            &mut self.organisation_in_image,
+            |m| m.organisation_in_image.join("; "),
+        );
+        load_field(
+            InputFieldId::DigitalImageGuid,
+            &mut self.digital_image_guid,
+            |m| m.digital_image_guid.clone(),
+        );
+        load_field(
+            InputFieldId::ImageSupplierImageId,
+            &mut self.image_supplier_image_id,
+            |m| m.image_supplier_image_id.clone(),
+        );
+        load_field(InputFieldId::ContactEmail, &mut self.contact_email, |m| m.contact.email.clone());
+        load_field(InputFieldId::ContactPhone, &mut self.contact_phone, |m| m.contact.phone.clone());
+        load_field(InputFieldId::ContactWebsite, &mut self.contact_website, |m| {
+            m.contact.website.clone()
+        });
+        load_field(InputFieldId::ContactCity, &mut self.contact_city, |m| m.contact.city.clone());
+        load_field(InputFieldId::ContactCountry, &mut self.contact_country, |m| {
+            m.contact.country.clone()
+        });
+        load_field(
+            InputFieldId::LocCreatedSublocation,
+            &mut self.loc_created_sublocation,
+            |m| m.location_created.sublocation.clone(),
+        );
+        load_field(InputFieldId::LocCreatedCity, &mut self.loc_created_city, |m| {
+            m.location_created.city.clone()
+        });
+        load_field(InputFieldId::LocCreatedState, &mut self.loc_created_state, |m| {
+            m.location_created.state.clone()
+        });
+        load_field(InputFieldId::LocCreatedCountry, &mut self.loc_created_country, |m| {
+            m.location_created.country.clone()
+        });
+        load_field(
+            InputFieldId::LocCreatedCountryCode,
+            &mut self.loc_created_country_code,
+            |m| m.location_created.country_code.clone(),
+        );
+        load_field(
+            InputFieldId::LocShownSublocation,
+            &mut self.loc_shown_sublocation,
+            |m| m.location_shown.sublocation.clone(),
+        );
+        load_field(InputFieldId::LocShownCity, &mut self.loc_shown_city, |m| {
+            m.location_shown.city.clone()
+        });
+        load_field(InputFieldId::LocShownState, &mut self.loc_shown_state, |m| {
+            m.location_shown.state.clone()
+        });
+        load_field(InputFieldId::LocShownCountry, &mut self.loc_shown_country, |m| {
+            m.location_shown.country.clone()
+        });
+        load_field(
+            InputFieldId::LocShownCountryCode,
+            &mut self.loc_shown_country_code,
+            |m| m.location_shown.country_code.clone(),
+        );
+        load_field(InputFieldId::GpsLat, &mut self.gps_lat, |m| {
+            m.gps_latitude.map(|v| format!("{v:.6}")).unwrap_or_default()
+        });
+        load_field(InputFieldId::GpsLon, &mut self.gps_lon, |m| {
+            m.gps_longitude.map(|v| format!("{v:.6}")).unwrap_or_default()
+        });
+
+        let same_dst = metas
+            .iter()
+            .skip(1)
+            .all(|m| m.digital_source_type == first.digital_source_type);
+        self.digital_source_type = if same_dst {
+            first.digital_source_type
+        } else {
+            DigitalSourceType::None
+        };
+
+        // Show intersection (shared keywords/persons present across ALL selected photos)
+        self.keywords = first
+            .keywords
+            .iter()
+            .filter(|kw| {
+                metas
+                    .iter()
+                    .skip(1)
+                    .all(|m| m.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)))
+            })
+            .cloned()
+            .collect();
+        self.person_shown = first
+            .person_shown
+            .iter()
+            .filter(|p| {
+                metas
+                    .iter()
+                    .skip(1)
+                    .all(|m| m.person_shown.iter().any(|q| q.eq_ignore_ascii_case(p)))
+            })
+            .cloned()
+            .collect();
+    }
+
+    pub(super) fn write_into(&self, target: &mut PhotoMetadata, batch_mode: bool) {
+        let should_write = |id: InputFieldId| -> bool {
+            !batch_mode || self.touched.contains(&id)
+        };
+        if should_write(InputFieldId::Headline) {
+            target.headline = self.headline.value.clone();
+        }
+        if should_write(InputFieldId::Title) {
+            target.title = self.title.value.clone();
+        }
+        if should_write(InputFieldId::Description) {
+            target.description = self.description.value.clone();
+        }
+        if should_write(InputFieldId::ExtendedDescription) {
+            target.extended_description = self.extended_description.value.clone();
+        }
+        if should_write(InputFieldId::DateCreated) {
+            let trimmed = self.date_created.value.trim();
+            target.date_created = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if should_write(InputFieldId::Urgency) {
+            target.urgency = self
+                .urgency
+                .value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|&u| (1..=8).contains(&u));
+        }
+        if !batch_mode {
+            target.keywords = self.keywords.clone();
+            target.person_shown = self.person_shown.clone();
+        } else {
+            for kw in &self.removed_keywords {
+                target.keywords.retain(|k| !k.eq_ignore_ascii_case(kw));
+            }
+            for kw in &self.added_keywords {
+                target.add_keyword(kw);
+            }
+            for p in &self.removed_persons {
+                target.person_shown.retain(|q| !q.eq_ignore_ascii_case(p));
+            }
+            for p in &self.added_persons {
+                target.add_person(p);
+            }
+        }
+        if should_write(InputFieldId::Copyright) {
+            target.copyright = self.copyright.value.clone();
+        }
+        if should_write(InputFieldId::Creator) {
+            target.set_creators_semicolon(&self.creator.value);
+        }
+        if should_write(InputFieldId::RightsUsageTerms) {
+            target.rights_usage_terms = self.rights_usage_terms.value.clone();
+        }
+        if should_write(InputFieldId::WebStatement) {
+            target.web_statement = self.web_statement.value.clone();
+        }
+        if should_write(InputFieldId::Credit) {
+            target.credit = self.credit.value.clone();
+        }
+        if should_write(InputFieldId::Source) {
+            target.source = self.source.value.clone();
+        }
+        if should_write(InputFieldId::Event) {
+            target.event = self.event.value.clone();
+        }
+        if should_write(InputFieldId::Instructions) {
+            target.instructions = self.instructions.value.clone();
+        }
+        if should_write(InputFieldId::JobId) {
+            target.job_id = self.job_id.value.clone();
+        }
+        if should_write(InputFieldId::CaptionWriter) {
+            target.caption_writer = self.caption_writer.value.clone();
+        }
+        if should_write(InputFieldId::CreatorJobTitle) {
+            target.creator_job_title = self.creator_job_title.value.clone();
+        }
+        if should_write(InputFieldId::OrganisationInImage) {
+            target.organisation_in_image = self
+                .organisation_in_image
+                .value
+                .split(';')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        if should_write(InputFieldId::DigitalImageGuid) {
+            target.digital_image_guid = self.digital_image_guid.value.clone();
+        }
+        if should_write(InputFieldId::ImageSupplierImageId) {
+            target.image_supplier_image_id = self.image_supplier_image_id.value.clone();
+        }
+        if should_write(InputFieldId::ContactEmail) {
+            target.contact.email = self.contact_email.value.clone();
+        }
+        if should_write(InputFieldId::ContactPhone) {
+            target.contact.phone = self.contact_phone.value.clone();
+        }
+        if should_write(InputFieldId::ContactWebsite) {
+            target.contact.website = self.contact_website.value.clone();
+        }
+        if should_write(InputFieldId::ContactCity) {
+            target.contact.city = self.contact_city.value.clone();
+        }
+        if should_write(InputFieldId::ContactCountry) {
+            target.contact.country = self.contact_country.value.clone();
+        }
+        if should_write(InputFieldId::LocCreatedSublocation) {
+            target.location_created.sublocation = self.loc_created_sublocation.value.clone();
+        }
+        if should_write(InputFieldId::LocCreatedCity) {
+            target.location_created.city = self.loc_created_city.value.clone();
+        }
+        if should_write(InputFieldId::LocCreatedState) {
+            target.location_created.state = self.loc_created_state.value.clone();
+        }
+        if should_write(InputFieldId::LocCreatedCountry) {
+            target.location_created.country = self.loc_created_country.value.clone();
+        }
+        if should_write(InputFieldId::LocCreatedCountryCode) {
+            target.location_created.country_code = self.loc_created_country_code.value.clone();
+        }
+        if should_write(InputFieldId::LocShownSublocation) {
+            target.location_shown.sublocation = self.loc_shown_sublocation.value.clone();
+        }
+        if should_write(InputFieldId::LocShownCity) {
+            target.location_shown.city = self.loc_shown_city.value.clone();
+        }
+        if should_write(InputFieldId::LocShownState) {
+            target.location_shown.state = self.loc_shown_state.value.clone();
+        }
+        if should_write(InputFieldId::LocShownCountry) {
+            target.location_shown.country = self.loc_shown_country.value.clone();
+        }
+        if should_write(InputFieldId::LocShownCountryCode) {
+            target.location_shown.country_code = self.loc_shown_country_code.value.clone();
+        }
+        if !batch_mode || self.touched_digital_source {
+            target.digital_source_type = self.digital_source_type;
+        }
+        if should_write(InputFieldId::GpsLat) || should_write(InputFieldId::GpsLon) {
+            if let (Ok(lat), Ok(lon)) = (
+                self.gps_lat.value.trim().parse::<f64>(),
+                self.gps_lon.value.trim().parse::<f64>(),
+            ) {
+                target.gps_latitude = Some(lat);
+                target.gps_longitude = Some(lon);
+            } else if !batch_mode
+                && self.gps_lat.value.trim().is_empty()
+                && self.gps_lon.value.trim().is_empty()
+            {
+                target.gps_latitude = None;
+                target.gps_longitude = None;
+            }
+        }
+        target.has_saved_metadata = target.has_descriptive_content();
+    }
+
+    pub(super) fn to_snapshot_metadata(&self) -> PhotoMetadata {
+        let mut m = PhotoMetadata::default();
+        self.write_into(&mut m, false);
+        m
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StarFilterDrag {
+    pub(super) start_star: u8,
+    pub(super) dragged: bool,
+}
+
+pub(super) fn color_slot_from_x(bounds: Bounds<Pixels>, mouse_x: Pixels, count: usize) -> Option<usize> {
+    let w: f32 = bounds.size.width.into();
+    if w <= 1.0 || count == 0 {
+        return None;
+    }
+    let x: f32 = mouse_x.into();
+    let left: f32 = bounds.origin.x.into();
+    let t = ((x - left) / w).clamp(0.0, 0.999_9);
+    Some(((t * count as f32).floor() as usize).min(count - 1))
+}
+
+pub(super) fn star_from_x(bounds: Bounds<Pixels>, mouse_x: Pixels) -> u8 {
+    let w: f32 = bounds.size.width.into();
+    if w <= 1.0 {
+        return 0;
+    }
+    let x: f32 = mouse_x.into();
+    let left: f32 = bounds.origin.x.into();
+    if x < left {
+        return 0;
+    }
+    let t = ((x - left) / w).clamp(0.0, 0.999_9);
+    ((t * 5.0).floor() as u8 + 1).clamp(1, 5)
+}
+
+pub(super) fn tone_curve_hit(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> (usize, f32) {
+    let bx: f32 = bounds.origin.x.into();
+    let by: f32 = bounds.origin.y.into();
+    let bw: f32 = bounds.size.width.into();
+    let bh: f32 = bounds.size.height.into();
+    let mx: f32 = pos.x.into();
+    let my: f32 = pos.y.into();
+    let nx = if bw > 1.0 {
+        ((mx - bx) / bw).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let ny = if bh > 1.0 {
+        (1.0 - (my - by) / bh).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let idx = (nx * 4.0).round().clamp(0.0, 4.0) as usize;
+    (idx, ny)
+}
+
+pub(super) fn tone_curve_y_from_pointer(bounds: Bounds<Pixels>, mouse_y: Pixels) -> f32 {
+    let by: f32 = bounds.origin.y.into();
+    let bh: f32 = bounds.size.height.into();
+    let my: f32 = mouse_y.into();
+    if bh <= 1.0 {
+        return 0.5;
+    }
+    (1.0 - (my - by) / bh).clamp(0.0, 1.0)
+}
+

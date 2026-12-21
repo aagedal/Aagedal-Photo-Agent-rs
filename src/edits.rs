@@ -1631,13 +1631,113 @@ pub fn compute_wb_from_neutral_rgb(r: f32, g: f32, b: f32) -> (f32, f32) {
     (temp.round(), tint.round())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScopeMode {
     Waveform,
     Parade,
     Vectorscope,
     Chromaticity,
     Histogram,
+}
+
+impl ScopeMode {
+    /// The 4 multi-scope cards displayed in the Develop sidebar (matching SwiftUI 3.0.0-beta.10).
+    pub const DEVELOP_DEFAULT_ORDER: [Self; 4] = [
+        Self::Waveform,
+        Self::Vectorscope,
+        Self::Parade,
+        Self::Chromaticity,
+    ];
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Waveform => "waveform",
+            Self::Parade => "parade",
+            Self::Vectorscope => "vectorscope",
+            Self::Chromaticity => "chromaticity",
+            Self::Histogram => "histogram",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s.trim() {
+            "waveform" => Some(Self::Waveform),
+            "parade" => Some(Self::Parade),
+            "vectorscope" => Some(Self::Vectorscope),
+            "chromaticity" => Some(Self::Chromaticity),
+            "histogram" => Some(Self::Histogram),
+            _ => None,
+        }
+    }
+
+    pub fn full_label(self) -> &'static str {
+        match self {
+            Self::Waveform => "Waveform",
+            Self::Parade => "RGB Parade",
+            Self::Vectorscope => "Vectorscope",
+            Self::Chromaticity => "Chromaticity",
+            Self::Histogram => "Histogram",
+        }
+    }
+
+    pub fn decode_develop_expanded(raw: &str) -> Vec<Self> {
+        let trimmed = raw.trim();
+        if trimmed == "none" {
+            return Vec::new();
+        }
+        let mut parsed = Vec::new();
+        for tok in trimmed.split(',') {
+            if let Some(m) = Self::from_key(tok)
+                && Self::DEVELOP_DEFAULT_ORDER.contains(&m)
+                && !parsed.contains(&m)
+            {
+                parsed.push(m);
+            }
+        }
+        if parsed.is_empty() {
+            vec![Self::Waveform, Self::Vectorscope]
+        } else {
+            parsed
+        }
+    }
+
+    pub fn encode_develop_expanded(modes: &[Self]) -> String {
+        if modes.is_empty() {
+            return "none".to_string();
+        }
+        Self::DEVELOP_DEFAULT_ORDER
+            .iter()
+            .filter(|m| modes.contains(m))
+            .map(|m| m.as_key())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn decode_develop_order(raw: &str) -> Vec<Self> {
+        let mut result = Vec::new();
+        for tok in raw.split(',') {
+            if let Some(m) = Self::from_key(tok)
+                && Self::DEVELOP_DEFAULT_ORDER.contains(&m)
+                && !result.contains(&m)
+            {
+                result.push(m);
+            }
+        }
+        for fallback in Self::DEVELOP_DEFAULT_ORDER {
+            if !result.contains(&fallback) {
+                result.push(fallback);
+            }
+        }
+        result
+    }
+
+    pub fn encode_develop_order(order: &[Self]) -> String {
+        order
+            .iter()
+            .map(|m| m.as_key())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 }
 
 /// Target color gamut for interactive Gamut Clipping Soft-Proof overlay.

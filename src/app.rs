@@ -1,3 +1,8 @@
+use crate::analysis::{
+    AnalysisInspectorTab, AnalysisNotesStore, AnalysisPixelChannel, AnalysisPixelViewMode,
+    AnalysisWorkspaceMode, EvidenceSeverity, build_evidence_findings, crop_bgra8_region,
+    load_analysis_notes, render_analysis_bgra8, save_analysis_notes,
+};
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
@@ -39,6 +44,11 @@ use crate::metadata_tools::{
     CompiledFindPattern, DateTimeOffset, FindReplaceFields, FindReplaceOptions,
     apply_date_shift_to_metadata, apply_find_replace_with_pattern, effective_timestamp,
     preview_find_replace, shift_timestamp_string,
+};
+use crate::planning::{
+    MissionColorPreset, MissionPlanStore, PlannedMission, PlanningSnapInterval,
+    PlanningTimelineHoursMode, load_mission_store, monday_first_month_cells, month_title,
+    parse_mission_hex, place_day_clips, save_mission_store, shift_month,
 };
 use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
@@ -417,11 +427,45 @@ fn undo_eliminate_compare_frame(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimaryWorkspaceTab {
+    Planning,
+    Organize,
+    Develop,
+    Review,
+    Deliver,
+    Analysis,
+}
+
+impl PrimaryWorkspaceTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Planning => "Planning",
+            Self::Organize => "Organize",
+            Self::Develop => "Develop",
+            Self::Review => "Review",
+            Self::Deliver => "Deliver",
+            Self::Analysis => "Analysis",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeliverSelectionScope {
+    #[default]
+    Selected,
+    Rated,
+    AllVisible,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
+    Planning,
     Browser,
     Loupe,
     Compare,
     Caption,
+    Deliver,
+    Analysis,
     Faces,
     Edit,
 }
@@ -429,13 +473,37 @@ pub enum ViewMode {
 impl ViewMode {
     fn shortcut_context(self) -> ShortcutContext {
         match self {
+            Self::Planning => ShortcutContext::Planning,
             Self::Browser => ShortcutContext::Browser,
             Self::Loupe => ShortcutContext::Loupe,
             Self::Compare => ShortcutContext::Compare,
             Self::Caption => ShortcutContext::Caption,
+            Self::Deliver => ShortcutContext::Deliver,
+            Self::Analysis => ShortcutContext::Analysis,
             Self::Faces => ShortcutContext::Faces,
             Self::Edit => ShortcutContext::Edit,
         }
+    }
+
+    /// Primary 6-tab toolbar highlight matching SwiftUI 3.0.0-beta.10 `MainViewMode.primaryWorkspaceTab`.
+    fn primary_workspace_tab(self) -> Option<PrimaryWorkspaceTab> {
+        match self {
+            Self::Planning => Some(PrimaryWorkspaceTab::Planning),
+            Self::Browser => Some(PrimaryWorkspaceTab::Organize),
+            Self::Edit => Some(PrimaryWorkspaceTab::Develop),
+            Self::Caption => Some(PrimaryWorkspaceTab::Review),
+            Self::Deliver => Some(PrimaryWorkspaceTab::Deliver),
+            Self::Analysis => Some(PrimaryWorkspaceTab::Analysis),
+            Self::Loupe | Self::Compare | Self::Faces => None,
+        }
+    }
+
+    /// Workspaces that auto-collapse the left sidebar for maximum canvas focus (SwiftUI `usesFocusedWorkspace`).
+    fn uses_focused_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver
+        )
     }
 }
 
@@ -716,6 +784,21 @@ pub enum InputFieldId {
     NewVersionName,
     WatermarkLayerText,
     SliderNumeric(SliderParam),
+    // Planning Mission Editor inputs
+    MissionTitle,
+    MissionHeadline,
+    MissionDescription,
+    MissionCity,
+    MissionCountry,
+    MissionVenue,
+    MissionAddKeyword,
+    MissionAddPerson,
+    MissionContactName,
+    MissionContactEmail,
+    MissionContactPhone,
+    MissionNotes,
+    // Analysis Notes input
+    AnalysisNewNote,
 }
 
 impl InputFieldId {
@@ -2097,6 +2180,7 @@ pub struct PhotoApp {
 
     // Layout & navigation
     mode: ViewMode,
+    sidebar_before_focused: Option<bool>,
     pub(crate) settings_window: Option<WindowHandle<SettingsWindow>>,
     pub(crate) show_sidebar: bool,
     pub(crate) show_inspector: bool,
@@ -2351,8 +2435,55 @@ pub struct PhotoApp {
     scope_mode: ScopeMode,
     scope_scale: ScopeScale,
     scope_image: Option<Arc<RenderImage>>,
+    develop_expanded_scopes: Vec<ScopeMode>,
+    develop_scope_order: Vec<ScopeMode>,
+    develop_multi_scope_images: HashMap<ScopeMode, Arc<RenderImage>>,
     hdr_stats: HdrStats,
     hdr_visualize_headroom: bool,
+
+    // Planning Workspace state (3.0.0-beta.9/10)
+    mission_store: MissionPlanStore,
+    planning_displayed_year: i32,
+    planning_displayed_month: u32,
+    planning_window_start: chrono::NaiveDate,
+    planning_visible_days: usize,
+    planning_selected_mission_id: Option<String>,
+    planning_snap_interval: PlanningSnapInterval,
+    planning_hours_mode: PlanningTimelineHoursMode,
+    mission_title_buf: TextFieldBuffer,
+    mission_headline_buf: TextFieldBuffer,
+    mission_desc_buf: TextFieldBuffer,
+    mission_city_buf: TextFieldBuffer,
+    mission_country_buf: TextFieldBuffer,
+    mission_venue_buf: TextFieldBuffer,
+    mission_add_kw_buf: TextFieldBuffer,
+    mission_add_person_buf: TextFieldBuffer,
+    mission_contact_name_buf: TextFieldBuffer,
+    mission_contact_email_buf: TextFieldBuffer,
+    mission_contact_phone_buf: TextFieldBuffer,
+    mission_notes_buf: TextFieldBuffer,
+
+    // Deliver Workspace state (3.0.0-beta.9/10)
+    deliver_scope: DeliverSelectionScope,
+
+    // Analysis Workspace state (3.0.0-beta.9/10)
+    analysis_mode: AnalysisWorkspaceMode,
+    analysis_channel: AnalysisPixelChannel,
+    analysis_view_mode: AnalysisPixelViewMode,
+    analysis_compare: bool,
+    analysis_loupe: bool,
+    analysis_sweep_center: u8,
+    analysis_inspector_tab: AnalysisInspectorTab,
+    analysis_scope_mode: ScopeMode,
+    analysis_region: Option<[f32; 4]>,
+    analysis_region_drag_start: Option<(f32, f32)>,
+    analysis_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_hover_sample: Option<(u32, u32, u8, u8, u8, u8)>,
+    analysis_rendered_image: Option<Arc<RenderImage>>,
+    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8)>,
+    analysis_scope_image: Option<Arc<RenderImage>>,
+    analysis_notes: AnalysisNotesStore,
+    analysis_note_buf: TextFieldBuffer,
 
     // Active editor state & macOS EDR hardware presentation
     edr_host: Option<Rc<MacEdrPhotoHost>>,
@@ -2475,6 +2606,17 @@ impl PhotoApp {
         let legacy_keyword_tree = load_keyword_tree();
         let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
         let known_people = KnownPeopleDatabase::load();
+        let mission_store = load_mission_store();
+        let today = chrono::Local::now().date_naive();
+        let initial_mission_id = mission_store
+            .missions_in_window(today, 7)
+            .first()
+            .copied()
+            .or_else(|| mission_store.missions.first())
+            .map(|m| m.id.clone());
+        let analysis_notes = load_analysis_notes();
+        let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
+        let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
 
         let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
@@ -2490,6 +2632,7 @@ impl PhotoApp {
             xmp_baselines,
             confirm_quit_while_busy: false,
             mode: ViewMode::Browser,
+            sidebar_before_focused: None,
             settings_window: None,
             show_sidebar: ws.show_sidebar,
             show_inspector: ws.show_inspector,
@@ -2720,8 +2863,49 @@ impl PhotoApp {
             scope_mode: ScopeMode::Waveform,
             scope_scale: ScopeScale::Sdr,
             scope_image: None,
+            develop_expanded_scopes,
+            develop_scope_order,
+            develop_multi_scope_images: HashMap::new(),
             hdr_stats: HdrStats::default(),
             hdr_visualize_headroom: false,
+            mission_store,
+            planning_displayed_year: chrono::Datelike::year(&today),
+            planning_displayed_month: chrono::Datelike::month(&today),
+            planning_window_start: today,
+            planning_visible_days: 7,
+            planning_selected_mission_id: initial_mission_id,
+            planning_snap_interval: PlanningSnapInterval::FifteenMinutes,
+            planning_hours_mode: PlanningTimelineHoursMode::Daytime,
+            mission_title_buf: TextFieldBuffer::single_line(""),
+            mission_headline_buf: TextFieldBuffer::single_line(""),
+            mission_desc_buf: TextFieldBuffer::multi_line(""),
+            mission_city_buf: TextFieldBuffer::single_line(""),
+            mission_country_buf: TextFieldBuffer::single_line(""),
+            mission_venue_buf: TextFieldBuffer::single_line(""),
+            mission_add_kw_buf: TextFieldBuffer::single_line(""),
+            mission_add_person_buf: TextFieldBuffer::single_line(""),
+            mission_contact_name_buf: TextFieldBuffer::single_line(""),
+            mission_contact_email_buf: TextFieldBuffer::single_line(""),
+            mission_contact_phone_buf: TextFieldBuffer::single_line(""),
+            mission_notes_buf: TextFieldBuffer::multi_line(""),
+            deliver_scope: DeliverSelectionScope::Selected,
+            analysis_mode: AnalysisWorkspaceMode::PixelAnalysis,
+            analysis_channel: AnalysisPixelChannel::Rgb,
+            analysis_view_mode: AnalysisPixelViewMode::Normal,
+            analysis_compare: false,
+            analysis_loupe: false,
+            analysis_sweep_center: 128,
+            analysis_inspector_tab: AnalysisInspectorTab::Evidence,
+            analysis_scope_mode: ScopeMode::Waveform,
+            analysis_region: None,
+            analysis_region_drag_start: None,
+            analysis_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_hover_sample: None,
+            analysis_rendered_image: None,
+            analysis_rendered_key: None,
+            analysis_scope_image: None,
+            analysis_notes,
+            analysis_note_buf: TextFieldBuffer::single_line(""),
             edr_host: MacEdrPhotoHost::attach(window).map(Rc::new),
             hdr_preview_cache: HashMap::new(),
             rendered_hdr_linear: None,
@@ -2791,6 +2975,8 @@ impl PhotoApp {
                     .to_string(),
         };
 
+        app.sync_mission_editor_buffers();
+
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
@@ -2850,6 +3036,8 @@ impl PhotoApp {
             show_inspector_contact: self.show_inspector_contact,
             show_inspector_loc_created: self.show_inspector_loc_created,
             show_inspector_loc_shown: self.show_inspector_loc_shown,
+            develop_expanded_scopes: ScopeMode::encode_develop_expanded(&self.develop_expanded_scopes),
+            develop_scope_order: ScopeMode::encode_develop_order(&self.develop_scope_order),
         }
     }
 
@@ -4855,8 +5043,16 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
-            ViewMode::Browser | ViewMode::Compare | ViewMode::Faces => {
+            ViewMode::Browser
+            | ViewMode::Compare
+            | ViewMode::Faces
+            | ViewMode::Planning
+            | ViewMode::Deliver
+            | ViewMode::Analysis => {
                 self.refresh_scope_from_selection(window);
+                if self.mode == ViewMode::Analysis {
+                    self.refresh_analysis_render(window);
+                }
                 cx.notify();
             }
         }
@@ -4899,8 +5095,15 @@ impl PhotoApp {
                 self.refresh_scope_from_selection(window);
                 cx.notify();
             }
-            ViewMode::Browser | ViewMode::Faces => {
+            ViewMode::Browser
+            | ViewMode::Faces
+            | ViewMode::Planning
+            | ViewMode::Deliver
+            | ViewMode::Analysis => {
                 self.refresh_scope_from_selection(window);
+                if self.mode == ViewMode::Analysis {
+                    self.refresh_analysis_render(window);
+                }
                 cx.notify();
             }
         }
@@ -4970,7 +5173,7 @@ impl PhotoApp {
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
-        self.mode = ViewMode::Loupe;
+        self.set_main_view_mode(ViewMode::Loupe);
         self.show_before = false;
         self.active_input = None;
         self.context_menu = None;
@@ -4991,7 +5194,7 @@ impl PhotoApp {
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
-        self.mode = ViewMode::Caption;
+        self.set_main_view_mode(ViewMode::Caption);
         self.show_before = false;
         self.context_menu = None;
         self.reset_zoom_pan();
@@ -5227,7 +5430,7 @@ impl PhotoApp {
         self.selected_indices.clear();
         self.selected_indices.insert(cand_idx);
         self.primary_index = Some(cand_idx);
-        self.mode = ViewMode::Compare;
+        self.set_main_view_mode(ViewMode::Compare);
         self.active_input = None;
         self.context_menu = None;
         self.reset_zoom_pan();
@@ -5386,7 +5589,7 @@ impl PhotoApp {
         let path = self.photos[idx].path.clone();
         let cur_edits = self.edits.get(&path).cloned().unwrap_or_default();
 
-        self.mode = ViewMode::Compare;
+        self.set_main_view_mode(ViewMode::Compare);
         self.compare_sub_mode = CompareSubMode::Versions;
         self.primary_index = Some(idx);
         self.selected_indices.clear();
@@ -5724,6 +5927,22 @@ impl PhotoApp {
     }
 
     fn update_scope_image(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
+        if self.mode == ViewMode::Edit {
+            let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
+            for mode in expanded {
+                let (sw, sh) = match mode {
+                    ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
+                    _ => (240, 180),
+                };
+                let scope_bgra = render_scope_bgra8(bgra, w, h, mode, sw, sh);
+                if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
+                    && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
+                }
+            }
+            return;
+        }
         let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 240, 240);
         if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
             && let Some(old) = self.scope_image.replace(Arc::new(img))
@@ -5739,6 +5958,29 @@ impl PhotoApp {
         window: &mut Window,
     ) {
         self.hdr_stats = HdrStats::from_linear(linear);
+        if self.mode == ViewMode::Edit {
+            let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
+            for mode in expanded {
+                let (sw, sh) = match mode {
+                    ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
+                    _ => (240, 180),
+                };
+                let scope_bgra = render_hdr_scope_bgra8(
+                    linear,
+                    mode,
+                    self.scope_scale,
+                    hdr_headroom_stops,
+                    sw,
+                    sh,
+                );
+                if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
+                    && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
+                }
+            }
+            return;
+        }
         let scope_bgra = render_hdr_scope_bgra8(
             linear,
             self.scope_mode,
@@ -5749,6 +5991,357 @@ impl PhotoApp {
         );
         if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
             && let Some(old) = self.scope_image.replace(Arc::new(img))
+        {
+            let _ = window.drop_image(old);
+        }
+    }
+
+    /// Unified SwiftUI 3.0.0-beta.10 workspace transition: atomically collapses the left sidebar
+    /// when entering focused workspaces (`Review`, `Deliver`, `Analysis`, `Compare`) and restores
+    /// the prior sidebar visibility when returning to `Planning`, `Organize`, or `Develop`.
+    fn set_main_view_mode(&mut self, new_mode: ViewMode) {
+        let old_focused = self.mode.uses_focused_workspace();
+        let new_focused = new_mode.uses_focused_workspace();
+        if !old_focused && new_focused {
+            self.sidebar_before_focused = Some(self.show_sidebar);
+            self.show_sidebar = false;
+        } else if old_focused && !new_focused {
+            let restored = self.sidebar_before_focused.take().unwrap_or(true);
+            self.show_sidebar = restored;
+        }
+        self.mode = new_mode;
+        self.toolbar_popover = ToolbarPopover::None;
+    }
+
+    fn return_to_organize_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        if self.mode == ViewMode::Caption {
+            self.maybe_auto_save_dirty_form(cx);
+        }
+        self.set_main_view_mode(ViewMode::Browser);
+        self.reset_zoom_pan();
+        cx.notify();
+    }
+
+    fn open_planning_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        if self.mode == ViewMode::Caption {
+            self.maybe_auto_save_dirty_form(cx);
+        }
+        if self.planning_selected_mission_id.is_none() {
+            self.planning_selected_mission_id = self
+                .mission_store
+                .missions_in_window(self.planning_window_start, self.planning_visible_days)
+                .first()
+                .copied()
+                .or_else(|| self.mission_store.missions.first())
+                .map(|m| m.id.clone());
+        }
+        self.sync_mission_editor_buffers();
+        self.set_main_view_mode(ViewMode::Planning);
+        self.active_input = None;
+        cx.notify();
+    }
+
+    fn open_deliver_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        if self.mode == ViewMode::Caption {
+            self.maybe_auto_save_dirty_form(cx);
+        }
+        // Smart default scope matching SwiftUI DeliverWorkspaceView.init
+        if !self.selected_indices.is_empty() {
+            self.deliver_scope = DeliverSelectionScope::Selected;
+        } else {
+            let has_rated = self.visible_indices().iter().any(|&i| {
+                self.photos
+                    .get(i)
+                    .and_then(|p| self.metadata_map.get(&p.path))
+                    .map(|m| m.rating > 0)
+                    .unwrap_or(false)
+            });
+            self.deliver_scope = if has_rated {
+                DeliverSelectionScope::Rated
+            } else {
+                DeliverSelectionScope::AllVisible
+            };
+        }
+        self.set_main_view_mode(ViewMode::Deliver);
+        self.active_input = None;
+        cx.notify();
+    }
+
+    fn open_analysis_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        if self.mode == ViewMode::Caption {
+            self.maybe_auto_save_dirty_form(cx);
+        }
+        if self.primary_index.is_none() {
+            if let Some(first) = self.visible_indices().first().copied() {
+                self.primary_index = Some(first);
+                self.selected_indices.clear();
+                self.selected_indices.insert(first);
+                self.sync_form_from_selection();
+            }
+        }
+        self.set_main_view_mode(ViewMode::Analysis);
+        self.reset_zoom_pan();
+        self.active_input = None;
+        self.refresh_analysis_render(window);
+        cx.notify();
+    }
+
+    fn toggle_develop_scope(&mut self, mode: ScopeMode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pos) = self.develop_expanded_scopes.iter().position(|&m| m == mode) {
+            self.develop_expanded_scopes.remove(pos);
+        } else {
+            self.develop_expanded_scopes.push(mode);
+        }
+        self.save_workspace_settings();
+        if self.mode == ViewMode::Edit && self.working.is_some() {
+            self.reprocess_preview(window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn move_develop_scope(&mut self, mode: ScopeMode, delta: isize, cx: &mut Context<Self>) {
+        if let Some(idx) = self.develop_scope_order.iter().position(|&m| m == mode) {
+            let new_idx = (idx as isize + delta)
+                .clamp(0, self.develop_scope_order.len().saturating_sub(1) as isize)
+                as usize;
+            if new_idx != idx {
+                let item = self.develop_scope_order.remove(idx);
+                self.develop_scope_order.insert(new_idx, item);
+                self.save_workspace_settings();
+                cx.notify();
+            }
+        }
+    }
+
+    fn select_mission(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.planning_selected_mission_id = id;
+        self.sync_mission_editor_buffers();
+        self.active_input = None;
+        cx.notify();
+    }
+
+    fn sync_mission_editor_buffers(&mut self) {
+        let Some(id) = self.planning_selected_mission_id.as_deref() else {
+            return;
+        };
+        let Some(m) = self.mission_store.mission(id).cloned() else {
+            return;
+        };
+        self.mission_title_buf.set_value(&m.title);
+        self.mission_headline_buf.set_value(&m.metadata.headline);
+        self.mission_desc_buf.set_value(&m.metadata.description);
+        self.mission_city_buf
+            .set_value(&m.metadata.location_created.city);
+        self.mission_country_buf
+            .set_value(&m.metadata.location_created.country);
+        self.mission_venue_buf
+            .set_value(&m.metadata.location_created.sublocation);
+        self.mission_contact_name_buf.set_value(&m.contact.name);
+        self.mission_contact_email_buf.set_value(&m.contact.email);
+        self.mission_contact_phone_buf.set_value(&m.contact.phone);
+        self.mission_notes_buf.set_value(&m.shoot_notes);
+    }
+
+    fn commit_mission_editor_buffers(&mut self, edited_field: InputFieldId) {
+        let Some(id) = self.planning_selected_mission_id.clone() else {
+            return;
+        };
+        if let Some(m) = self.mission_store.mission_mut(&id) {
+            match edited_field {
+                InputFieldId::MissionTitle => {
+                    let prev_title = m.title.clone();
+                    m.title = self.mission_title_buf.value.clone();
+                    if m.metadata.headline.trim().is_empty() || m.metadata.headline == prev_title {
+                        m.metadata.headline = m.title.clone();
+                        self.mission_headline_buf.set_value(&m.metadata.headline);
+                    }
+                }
+                InputFieldId::MissionHeadline => {
+                    let prev_hl = m.metadata.headline.clone();
+                    m.metadata.headline = self.mission_headline_buf.value.clone();
+                    // Sync clip title live when editing Headline (3.0.0-beta.9)
+                    if m.title.trim().is_empty()
+                        || m.title == "New Mission"
+                        || m.title == prev_hl
+                    {
+                        m.title = m.metadata.headline.clone();
+                        self.mission_title_buf.set_value(&m.title);
+                    }
+                }
+                InputFieldId::MissionDescription => {
+                    m.metadata.description = self.mission_desc_buf.value.clone();
+                }
+                InputFieldId::MissionCity => {
+                    m.metadata.location_created.city = self.mission_city_buf.value.clone();
+                }
+                InputFieldId::MissionCountry => {
+                    m.metadata.location_created.country = self.mission_country_buf.value.clone();
+                }
+                InputFieldId::MissionVenue => {
+                    m.metadata.location_created.sublocation = self.mission_venue_buf.value.clone();
+                }
+                InputFieldId::MissionContactName => {
+                    m.contact.name = self.mission_contact_name_buf.value.clone();
+                }
+                InputFieldId::MissionContactEmail => {
+                    m.contact.email = self.mission_contact_email_buf.value.clone();
+                }
+                InputFieldId::MissionContactPhone => {
+                    m.contact.phone = self.mission_contact_phone_buf.value.clone();
+                }
+                InputFieldId::MissionNotes => {
+                    m.shoot_notes = self.mission_notes_buf.value.clone();
+                }
+                _ => {}
+            }
+            save_mission_store(&self.mission_store);
+        }
+    }
+
+    fn create_mission_on_day(
+        &mut self,
+        day: chrono::NaiveDate,
+        start_minute: i32,
+        end_minute: i32,
+        title: &str,
+        color: MissionColorPreset,
+        keywords: &[&str],
+        cx: &mut Context<Self>,
+    ) {
+        let mut m = PlannedMission::default();
+        m.title = title.to_string();
+        m.date = day.format("%Y-%m-%d").to_string();
+        m.start_minute = start_minute.clamp(0, 23 * 60 + 30);
+        m.end_minute = end_minute.clamp(m.start_minute + 30, 24 * 60);
+        m.color_hex = color.hex().to_string();
+        m.metadata.keywords = keywords.iter().map(|s| s.to_string()).collect();
+        let id = m.id.clone();
+        self.mission_store.upsert(m);
+        save_mission_store(&self.mission_store);
+        self.select_mission(Some(id), cx);
+    }
+
+    fn apply_mission_to_current_folder(&mut self, mission_id: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.current_dir.clone() else {
+            return;
+        };
+        self.mission_store.link_folder(mission_id, &dir);
+        save_mission_store(&self.mission_store);
+        if let Some(m) = self.mission_store.mission(mission_id) {
+            let title = m.display_title();
+            self.status_message = format!("Linked mission '{title}' to active folder");
+        }
+        cx.notify();
+    }
+
+    fn stamp_mission_metadata_to_selection(&mut self, mission_id: &str, cx: &mut Context<Self>) {
+        let Some(m) = self.mission_store.mission(mission_id).cloned() else {
+            return;
+        };
+        let targets: Vec<usize> = if !self.selected_indices.is_empty() {
+            self.selected_indices.iter().copied().collect()
+        } else {
+            self.visible_indices()
+        };
+        if targets.is_empty() {
+            self.status_message = "Open a folder with photos to apply mission metadata".to_string();
+            cx.notify();
+            return;
+        }
+        for idx in &targets {
+            if let Some(entry) = self.photos.get(*idx) {
+                let meta = self.metadata_map.entry(entry.path.clone()).or_default();
+                if !m.metadata.headline.trim().is_empty() {
+                    meta.headline = m.metadata.headline.clone();
+                }
+                if !m.metadata.description.trim().is_empty() {
+                    meta.description = m.metadata.description.clone();
+                }
+                if !m.metadata.location_created.city.trim().is_empty() {
+                    meta.location_created.city = m.metadata.location_created.city.clone();
+                }
+                if !m.metadata.location_created.country.trim().is_empty() {
+                    meta.location_created.country = m.metadata.location_created.country.clone();
+                }
+                if !m.metadata.location_created.sublocation.trim().is_empty() {
+                    meta.location_created.sublocation = m.metadata.location_created.sublocation.clone();
+                }
+                for kw in &m.metadata.keywords {
+                    if !meta.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
+                        meta.keywords.push(kw.clone());
+                    }
+                }
+                let updated = meta.clone();
+                let edits_opt = self.edits.get(&entry.path).cloned();
+                self.enqueue_metadata_write(entry.path.clone(), updated, edits_opt);
+            }
+        }
+        self.sync_form_from_selection();
+        self.status_message = format!(
+            "Applied mission '{}' metadata to {} photo(s)",
+            m.display_title(),
+            targets.len()
+        );
+        cx.notify();
+    }
+
+    fn refresh_analysis_render(&mut self, window: &mut Window) {
+        let Some(idx) = self.primary_index else {
+            return;
+        };
+        let Some(entry) = self.photos.get(idx) else {
+            return;
+        };
+        let path = entry.path.clone();
+        let Some(thumb) = self.thumbnails.get(&path) else {
+            return;
+        };
+        let key = (
+            path.clone(),
+            self.analysis_view_mode,
+            self.analysis_channel,
+            self.analysis_sweep_center,
+        );
+        if self.analysis_rendered_key.as_ref() != Some(&key) {
+            let analyzed = render_analysis_bgra8(
+                &thumb.bgra,
+                thumb.width,
+                thumb.height,
+                self.analysis_view_mode,
+                self.analysis_channel,
+                self.analysis_sweep_center,
+            );
+            if let Some(img) = bgra8_to_render_image(thumb.width, thumb.height, analyzed)
+                && let Some(old) = self.analysis_rendered_image.replace(Arc::new(img))
+            {
+                let _ = window.drop_image(old);
+            }
+            self.analysis_rendered_key = Some(key);
+        }
+
+        // Update Analysis Scope (full image or selected region)
+        let (scope_src, sw, sh) = if let Some(region) = self.analysis_region {
+            crop_bgra8_region(&thumb.bgra, thumb.width, thumb.height, region)
+        } else {
+            (thumb.bgra.clone(), thumb.width, thumb.height)
+        };
+        let scope_bgra =
+            render_scope_bgra8(&scope_src, sw, sh, self.analysis_scope_mode, 240, 180);
+        if let Some(img) = bgra8_to_render_image(240, 180, scope_bgra)
+            && let Some(old) = self.analysis_scope_image.replace(Arc::new(img))
         {
             let _ = window.drop_image(old);
         }
@@ -6053,7 +6646,11 @@ impl PhotoApp {
                         self.ensure_preview_loaded(s0, false, window, cx);
                     }
                 }
-                ViewMode::Browser | ViewMode::Faces => {}
+                ViewMode::Browser
+                | ViewMode::Faces
+                | ViewMode::Planning
+                | ViewMode::Deliver
+                | ViewMode::Analysis => {}
             }
         }
 
@@ -6840,7 +7437,7 @@ impl PhotoApp {
         } else {
             self.maybe_auto_save_dirty_form(cx);
         }
-        self.mode = ViewMode::Faces;
+        self.set_main_view_mode(ViewMode::Faces);
         self.expanded_face_cluster = cluster_id;
         self.selected_face_detections.clear();
         self.face_move_picker_open = false;
@@ -7201,7 +7798,7 @@ impl PhotoApp {
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
-        self.mode = ViewMode::Edit;
+        self.set_main_view_mode(ViewMode::Edit);
         self.show_before = false;
         self.active_input = None;
         self.selected_layer_id = None;
@@ -10166,6 +10763,19 @@ impl PhotoApp {
             InputFieldId::NewVersionName => &mut self.new_version_name_buf,
             InputFieldId::WatermarkLayerText => &mut self.wm_layer_text_buf,
             InputFieldId::SliderNumeric(_) => &mut self.slider_numeric_buf,
+            InputFieldId::MissionTitle => &mut self.mission_title_buf,
+            InputFieldId::MissionHeadline => &mut self.mission_headline_buf,
+            InputFieldId::MissionDescription => &mut self.mission_desc_buf,
+            InputFieldId::MissionCity => &mut self.mission_city_buf,
+            InputFieldId::MissionCountry => &mut self.mission_country_buf,
+            InputFieldId::MissionVenue => &mut self.mission_venue_buf,
+            InputFieldId::MissionAddKeyword => &mut self.mission_add_kw_buf,
+            InputFieldId::MissionAddPerson => &mut self.mission_add_person_buf,
+            InputFieldId::MissionContactName => &mut self.mission_contact_name_buf,
+            InputFieldId::MissionContactEmail => &mut self.mission_contact_email_buf,
+            InputFieldId::MissionContactPhone => &mut self.mission_contact_phone_buf,
+            InputFieldId::MissionNotes => &mut self.mission_notes_buf,
+            InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
         })
     }
 
@@ -10215,6 +10825,19 @@ impl PhotoApp {
                 | InputFieldId::NewVersionName
                 | InputFieldId::WatermarkLayerText
                 | InputFieldId::SliderNumeric(_)
+                | InputFieldId::MissionTitle
+                | InputFieldId::MissionHeadline
+                | InputFieldId::MissionDescription
+                | InputFieldId::MissionCity
+                | InputFieldId::MissionCountry
+                | InputFieldId::MissionVenue
+                | InputFieldId::MissionAddKeyword
+                | InputFieldId::MissionAddPerson
+                | InputFieldId::MissionContactName
+                | InputFieldId::MissionContactEmail
+                | InputFieldId::MissionContactPhone
+                | InputFieldId::MissionNotes
+                | InputFieldId::AnalysisNewNote
         )
     }
 
@@ -11103,6 +11726,20 @@ impl PhotoApp {
                         self.sync_ingest_from_inputs();
                     } else if field_id == InputFieldId::WatermarkLayerText {
                         self.sync_active_watermark_text(window, cx);
+                    } else if matches!(
+                        field_id,
+                        InputFieldId::MissionTitle
+                            | InputFieldId::MissionHeadline
+                            | InputFieldId::MissionDescription
+                            | InputFieldId::MissionCity
+                            | InputFieldId::MissionCountry
+                            | InputFieldId::MissionVenue
+                            | InputFieldId::MissionContactName
+                            | InputFieldId::MissionContactEmail
+                            | InputFieldId::MissionContactPhone
+                            | InputFieldId::MissionNotes
+                    ) {
+                        self.commit_mission_editor_buffers(field_id);
                     }
                     cx.notify();
                 }
@@ -11270,7 +11907,10 @@ impl PhotoApp {
                 | ViewMode::Compare
                 | ViewMode::Caption
                 | ViewMode::Faces
-                | ViewMode::Edit => {
+                | ViewMode::Edit
+                | ViewMode::Planning
+                | ViewMode::Deliver
+                | ViewMode::Analysis => {
                     let target = self
                         .primary_index
                         .or_else(|| self.visible_indices().first().copied());
@@ -11279,7 +11919,7 @@ impl PhotoApp {
                     }
                 }
                 ViewMode::Loupe => {
-                    self.mode = ViewMode::Browser;
+                    self.set_main_view_mode(ViewMode::Browser);
                     self.reset_zoom_pan();
                     cx.notify();
                 }
@@ -11287,7 +11927,7 @@ impl PhotoApp {
             ShortcutAction::OpenCaption => {
                 if self.mode == ViewMode::Caption {
                     self.maybe_auto_save_dirty_form(cx);
-                    self.mode = ViewMode::Browser;
+                    self.set_main_view_mode(ViewMode::Browser);
                     self.reset_zoom_pan();
                     cx.notify();
                 } else {
@@ -11314,13 +11954,13 @@ impl PhotoApp {
                 } else {
                     self.maybe_auto_save_dirty_form(cx);
                 }
-                self.mode = ViewMode::Browser;
+                self.set_main_view_mode(ViewMode::Browser);
                 self.reset_zoom_pan();
                 cx.notify();
             }
             ShortcutAction::ToggleCompare => {
                 if self.mode == ViewMode::Compare {
-                    self.mode = ViewMode::Browser;
+                    self.set_main_view_mode(ViewMode::Browser);
                     self.reset_zoom_pan();
                     cx.notify();
                 } else {
@@ -11376,6 +12016,10 @@ impl PhotoApp {
                     self.expanded_face_cluster = None;
                     self.selected_face_detections.clear();
                     cx.notify();
+                } else if self.mode == ViewMode::Analysis && self.analysis_region.is_some() {
+                    self.analysis_region = None;
+                    self.refresh_analysis_render(window);
+                    cx.notify();
                 } else if self.zoom_level > 1.05 {
                     self.reset_zoom_pan();
                     self.status_message = "Zoom: Fit".to_string();
@@ -11386,7 +12030,7 @@ impl PhotoApp {
                     } else {
                         self.maybe_auto_save_dirty_form(cx);
                     }
-                    self.mode = ViewMode::Browser;
+                    self.set_main_view_mode(ViewMode::Browser);
                     cx.notify();
                 }
             }
@@ -12026,6 +12670,69 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
+            InputFieldId::MissionAddKeyword => {
+                let kw = self.mission_add_kw_buf.value.trim().to_string();
+                if !kw.is_empty()
+                    && let Some(id) = self.planning_selected_mission_id.clone()
+                    && let Some(m) = self.mission_store.mission_mut(&id)
+                {
+                    if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(&kw)) {
+                        m.metadata.keywords.push(kw);
+                        save_mission_store(&self.mission_store);
+                    }
+                    self.mission_add_kw_buf.clear();
+                }
+                cx.notify();
+            }
+            InputFieldId::MissionAddPerson => {
+                let person = self.mission_add_person_buf.value.trim().to_string();
+                if !person.is_empty()
+                    && let Some(id) = self.planning_selected_mission_id.clone()
+                    && let Some(m) = self.mission_store.mission_mut(&id)
+                {
+                    if !m
+                        .prioritized_people
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&person))
+                    {
+                        m.prioritized_people.push(person);
+                        save_mission_store(&self.mission_store);
+                    }
+                    self.mission_add_person_buf.clear();
+                }
+                cx.notify();
+            }
+            InputFieldId::AnalysisNewNote => {
+                let note = self.analysis_note_buf.value.trim().to_string();
+                if !note.is_empty()
+                    && let Some(idx) = self.primary_index
+                    && let Some(entry) = self.photos.get(idx)
+                {
+                    let key = entry.path.to_string_lossy().to_string();
+                    self.analysis_notes
+                        .notes_by_path
+                        .entry(key)
+                        .or_default()
+                        .push(note);
+                    save_analysis_notes(&self.analysis_notes);
+                    self.analysis_note_buf.clear();
+                }
+                cx.notify();
+            }
+            InputFieldId::MissionTitle
+            | InputFieldId::MissionHeadline
+            | InputFieldId::MissionDescription
+            | InputFieldId::MissionCity
+            | InputFieldId::MissionCountry
+            | InputFieldId::MissionVenue
+            | InputFieldId::MissionContactName
+            | InputFieldId::MissionContactEmail
+            | InputFieldId::MissionContactPhone
+            | InputFieldId::MissionNotes => {
+                self.commit_mission_editor_buffers(field_id);
+                self.active_input = None;
+                cx.notify();
+            }
             InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText => {
                 self.sync_export_preset_from_inputs();
                 self.active_input = None;
@@ -12291,13 +12998,6 @@ impl PhotoApp {
         const TB_PILL_BORDER: u32 = 0x3d3d45;
         const TB_DIVIDER: u32 = 0x2d2d33;
 
-        let folder_name = self
-            .current_dir
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("Aagedal Photo Agent")
-            .to_string();
-
         let frame_pop = self.toolbar_popover == ToolbarPopover::Framing;
         let meta_pop = self.toolbar_popover == ToolbarPopover::MetaFilter;
         let sort_pop = self.toolbar_popover == ToolbarPopover::SortField;
@@ -12337,43 +13037,95 @@ impl PhotoApp {
             .tooltip(make_tooltip("Toggle Sidebar (B)"))
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
-        let view_seg_btn = |id: &'static str,
-                            svg_data: &'static [u8],
-                            tip: &'static str,
-                            active: bool,
-                            cx_handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+        let has_visible_photo = !self.visible_indices().is_empty();
+        let active_primary_tab = self.mode.primary_workspace_tab();
+        let show_full_browser_filters = self.mode == ViewMode::Browser;
+        let show_shared_detail_filters = matches!(
+            self.mode,
+            ViewMode::Browser | ViewMode::Edit | ViewMode::Caption | ViewMode::Deliver
+        );
+        let show_right_inspector_toggle = matches!(
+            self.mode,
+            ViewMode::Browser | ViewMode::Loupe | ViewMode::Compare | ViewMode::Edit
+        );
+
+        let primary_tab_btn = |tab: PrimaryWorkspaceTab,
+                               disabled: bool,
+                               cx: &mut Context<Self>| {
+            let is_selected = active_primary_tab == Some(tab);
             div()
-                .id(id)
-                .w(px(34.0))
-                .h(px(26.0))
+                .id(ElementId::Name(SharedString::from(format!(
+                    "tb-primary-{tab:?}"
+                ))))
+                .h(px(28.0))
+                .px(px(11.0))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
-                .bg(if active {
-                    rgb(TB_PILL_ACTIVE)
+                .flex_shrink_0()
+                .bg(if is_selected {
+                    rgb(ACCENT_BLUE)
                 } else {
-                    rgb(TB_SEG_BG)
+                    rgb(0x00000000)
                 })
-                .when(active, |d| d.border_1().border_color(rgb(0x4b74b8)))
-                .hover(|s| {
-                    s.bg(if active {
-                        rgb(0x2c4670)
-                    } else {
-                        rgb(TB_PILL_HOVER)
+                .when(!disabled, |d| {
+                    d.cursor_pointer().hover(move |s| {
+                        s.bg(if is_selected {
+                            rgb(0x2563eb)
+                        } else {
+                            rgb(TB_PILL_HOVER)
+                        })
                     })
                 })
-                .tooltip(make_tooltip(tip))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.toolbar_popover = ToolbarPopover::None;
-                    cx_handler(app, window, cx);
-                }))
-                .child(icons::icon(
-                    svg_data,
-                    15.0,
-                    if active { 0xdbeafe } else { TEXT_SECONDARY },
-                ))
+                .text_xs()
+                .font_weight(if is_selected {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                })
+                .text_color(if is_selected {
+                    rgb(0xffffff)
+                } else if disabled {
+                    rgb(0x5a5a66)
+                } else {
+                    rgb(TEXT_PRIMARY)
+                })
+                .when(!disabled, |d| {
+                    d.on_click(cx.listener(move |app, _, window, cx| {
+                        app.toolbar_popover = ToolbarPopover::None;
+                        match tab {
+                            PrimaryWorkspaceTab::Planning => app.open_planning_workspace(cx),
+                            PrimaryWorkspaceTab::Organize => app.return_to_organize_workspace(cx),
+                            PrimaryWorkspaceTab::Develop => {
+                                if app.mode != ViewMode::Edit {
+                                    if let Some(idx) = app
+                                        .primary_index
+                                        .or_else(|| app.visible_indices().first().copied())
+                                    {
+                                        app.reset_zoom_pan();
+                                        app.open_in_editor(idx, window, cx);
+                                    }
+                                }
+                            }
+                            PrimaryWorkspaceTab::Review => {
+                                if app.mode != ViewMode::Caption {
+                                    if let Some(idx) = app
+                                        .primary_index
+                                        .or_else(|| app.visible_indices().first().copied())
+                                    {
+                                        app.open_in_caption(idx, window, cx);
+                                    }
+                                }
+                            }
+                            PrimaryWorkspaceTab::Deliver => app.open_deliver_workspace(cx),
+                            PrimaryWorkspaceTab::Analysis => {
+                                app.open_analysis_workspace(window, cx);
+                            }
+                        }
+                    }))
+                })
+                .child(tab.label())
         };
 
         let start_titlebar_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut gpui::App| {
@@ -12463,40 +13215,12 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(8.0))
                     .overflow_hidden()
-                    // Folder Title (draggable titlebar area)
+                    // Six-Stage Primary Workspace Switcher (3.0.0-beta.10):
+                    // Planning · Organize · Develop · Review · Deliver · Analysis
                     .child(
                         div()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .flex_shrink_0()
-                            .max_w(px(220.0))
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_mouse_down(MouseButton::Left, start_titlebar_drag)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(folder_name),
-                            ),
-                    )
-                    // Flexible draggable window titlebar space
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(12.0))
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_mouse_down(MouseButton::Left, start_titlebar_drag),
-                    )
-                    // View Mode Segmented Controller (Browser Grid | Loupe | Compare | Edit)
-                    .child(
-                        div()
-                            .id("tb-view-segmented")
-                            .h(px(32.0))
+                            .id("tb-primary-workspaces")
+                            .h(px(34.0))
                             .px(px(3.0))
                             .rounded_full()
                             .bg(rgb(TB_SEG_BG))
@@ -12506,533 +13230,513 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(2.0))
                             .flex_shrink_0()
-                            .child(view_seg_btn(
-                                "tb-mode-browser",
-                                icons::VIEW_GRID,
-                                "Browser Grid (G)",
-                                self.mode == ViewMode::Browser,
-                                Box::new(|app, _, cx| {
-                                    if app.mode == ViewMode::Edit {
-                                        app.persist_current_edits_to_xmp();
-                                    }
-                                    app.mode = ViewMode::Browser;
-                                    app.reset_zoom_pan();
+                            .child(primary_tab_btn(PrimaryWorkspaceTab::Planning, false, cx))
+                            .child(primary_tab_btn(PrimaryWorkspaceTab::Organize, false, cx))
+                            .child(primary_tab_btn(
+                                PrimaryWorkspaceTab::Develop,
+                                !has_visible_photo,
+                                cx,
+                            ))
+                            .child(primary_tab_btn(
+                                PrimaryWorkspaceTab::Review,
+                                !has_visible_photo,
+                                cx,
+                            ))
+                            .child(primary_tab_btn(PrimaryWorkspaceTab::Deliver, false, cx))
+                            .child(primary_tab_btn(PrimaryWorkspaceTab::Analysis, false, cx)),
+                    )
+                    // Back pill when in secondary view modes (Loupe / Compare / Face Groups)
+                    .when(active_primary_tab.is_none(), |row| {
+                        let secondary_label = match self.mode {
+                            ViewMode::Loupe => "Loupe",
+                            ViewMode::Compare => "Compare",
+                            ViewMode::Faces => "Face Groups",
+                            _ => "Back",
+                        };
+                        row.child(
+                            div()
+                                .id("tb-back-to-organize")
+                                .h(px(30.0))
+                                .px(px(10.0))
+                                .rounded_full()
+                                .bg(rgb(TB_PILL_BG))
+                                .border_1()
+                                .border_color(rgb(TB_PILL_BORDER))
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.return_to_organize_workspace(cx);
+                                }))
+                                .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_SECONDARY))
+                                .child(format!("{secondary_label} · Back")),
+                        )
+                    })
+                    // Flexible draggable window titlebar space
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(12.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, start_titlebar_drag),
+                    )
+                    // Aspect / Framing & Display Options Dropdown (Organize only)
+                    .when(show_full_browser_filters, |row| {
+                        row.child(
+                            div()
+                                .id("tb-framing-menu")
+                                .relative()
+                                .h(px(32.0))
+                                .px(px(9.0))
+                                .rounded_full()
+                                .bg(if frame_pop {
+                                    rgb(TB_PILL_ACTIVE)
+                                } else {
+                                    rgb(TB_PILL_BG)
+                                })
+                                .border_1()
+                                .border_color(if frame_pop {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(TB_PILL_BORDER)
+                                })
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .flex_shrink_0()
+                                .tooltip(make_tooltip("Thumbnail Framing & Panels"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toolbar_popover =
+                                        if app.toolbar_popover == ToolbarPopover::Framing {
+                                            ToolbarPopover::None
+                                        } else {
+                                            ToolbarPopover::Framing
+                                        };
                                     cx.notify();
-                                }),
-                            ))
-                            .child(view_seg_btn(
-                                "tb-mode-loupe",
-                                icons::PHOTO_FRAME,
-                                "Loupe Preview (Space)",
-                                self.mode == ViewMode::Loupe,
-                                Box::new(|app, window, cx| {
-                                    if let Some(idx) = app
-                                        .primary_index
-                                        .or_else(|| app.visible_indices().first().copied())
-                                    {
-                                        app.open_in_loupe(idx, window, cx);
-                                    }
-                                }),
-                            ))
-                            .child(view_seg_btn(
-                                "tb-mode-compare",
-                                icons::VIEW_COMPARE,
-                                "Side-by-Side Compare (C)",
-                                self.mode == ViewMode::Compare,
-                                Box::new(|app, window, cx| {
-                                    app.open_in_compare(window, cx);
-                                }),
-                            ))
-                            .child(view_seg_btn(
-                                "tb-mode-caption",
-                                icons::META_FILTER_CIRCLE,
-                                "Caption Workspace (Shift+C)",
-                                self.mode == ViewMode::Caption,
-                                Box::new(|app, window, cx| {
-                                    if let Some(idx) = app
-                                        .primary_index
-                                        .or_else(|| app.visible_indices().first().copied())
-                                    {
-                                        app.open_in_caption(idx, window, cx);
-                                    }
-                                }),
-                            ))
-                            .child(view_seg_btn(
-                                "tb-mode-faces",
-                                icons::FACE_SCAN,
-                                "Face Groups View (Shift+F)",
-                                self.mode == ViewMode::Faces,
-                                Box::new(|app, window, cx| {
-                                    if app.mode == ViewMode::Faces {
-                                        app.mode = ViewMode::Browser;
-                                        cx.notify();
-                                    } else {
-                                        let initial = app.filter_face_cluster;
-                                        app.open_expanded_face_view(initial, window, cx);
-                                    }
-                                }),
-                            ))
-                            .child(view_seg_btn(
-                                "tb-mode-edit",
-                                icons::SLIDERS,
-                                "Edit / Develop (D)",
-                                self.mode == ViewMode::Edit,
-                                Box::new(|app, window, cx| {
-                                    if app.mode == ViewMode::Edit {
-                                        return;
-                                    }
-                                    if let Some(idx) = app
-                                        .primary_index
-                                        .or_else(|| app.visible_indices().first().copied())
-                                    {
-                                        app.reset_zoom_pan();
-                                        app.open_in_editor(idx, window, cx);
-                                    }
-                                }),
-                            )),
-                    )
-                    // Aspect / Framing & Display Options Dropdown
-                    .child(
-                        div()
-                            .id("tb-framing-menu")
-                            .relative()
-                            .h(px(32.0))
-                            .px(px(9.0))
-                            .rounded_full()
-                            .bg(if frame_pop {
-                                rgb(TB_PILL_ACTIVE)
-                            } else {
-                                rgb(TB_PILL_BG)
-                            })
-                            .border_1()
-                            .border_color(if frame_pop {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .flex_shrink_0()
-                            .tooltip(make_tooltip("Thumbnail Framing & Panels"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toolbar_popover =
-                                    if app.toolbar_popover == ToolbarPopover::Framing {
-                                        ToolbarPopover::None
-                                    } else {
-                                        ToolbarPopover::Framing
-                                    };
-                                cx.notify();
-                            }))
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| {
-                                        framing_bounds_cell.set(bounds);
-                                    },
-                                    |_, _, _, _| {},
+                                }))
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            framing_bounds_cell.set(bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
                                 )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(icons::icon(icons::ASPECT_RATIO, 15.0, TEXT_PRIMARY))
-                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                    )
-                    // Unified Multi-Color Label + Star Rating Filter Capsule (click or drag to paint/scrub)
-                    .child(
-                        div()
-                            .id("tb-filter-capsule")
-                            .h(px(32.0))
-                            .px(px(8.0))
-                            .rounded_full()
-                            .bg(rgb(TB_PILL_BG))
-                            .border_1()
-                            .border_color(if any_color_filter || self.filter_min_rating > 0 {
-                                rgb(0x525260)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .flex()
-                            .items_center()
-                            .flex_shrink_0()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            // Contiguous 10-slot color label strip (None + 9 colors; click or drag across dots)
-                            .child(
-                                div()
-                                    .id("tb-color-filter-strip")
-                                    .h(px(26.0))
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|app, ev: &MouseDownEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            app.toolbar_popover = ToolbarPopover::None;
-                                            if let Some(idx) = color_slot_from_x(
-                                                app.color_filter_bounds.get(),
-                                                ev.position.x,
-                                                ColorLabel::ALL.len(),
-                                            ) {
-                                                let color = ColorLabel::ALL[idx];
-                                                let paint_on = !app.filter_colors.contains(&color);
-                                                app.apply_color_filter_range(idx, idx, paint_on);
-                                                app.color_filter_drag = Some((paint_on, idx));
-                                                app.prune_selection_to_visible(window);
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .child(
-                                        canvas(
-                                            move |bounds, _, _| {
-                                                color_bounds_cell.set(bounds);
-                                            },
-                                            |_, _, _, _| {},
+                                .child(icons::icon(icons::ASPECT_RATIO, 15.0, TEXT_PRIMARY))
+                                .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                        )
+                    })
+                    // Shared Filter & Sort Controls (Organize, Develop, Review, Deliver)
+                    .when(show_shared_detail_filters, |row| {
+                        row.child(
+                            // Unified Multi-Color Label + Star Rating Filter Capsule
+                            div()
+                                .id("tb-filter-capsule")
+                                .h(px(32.0))
+                                .px(px(8.0))
+                                .rounded_full()
+                                .bg(rgb(TB_PILL_BG))
+                                .border_1()
+                                .border_color(if any_color_filter || self.filter_min_rating > 0 {
+                                    rgb(0x525260)
+                                } else {
+                                    rgb(TB_PILL_BORDER)
+                                })
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                // Contiguous 10-slot color label strip
+                                .child(
+                                    div()
+                                        .id("tb-color-filter-strip")
+                                        .h(px(26.0))
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                app.toolbar_popover = ToolbarPopover::None;
+                                                if let Some(idx) = color_slot_from_x(
+                                                    app.color_filter_bounds.get(),
+                                                    ev.position.x,
+                                                    ColorLabel::ALL.len(),
+                                                ) {
+                                                    let color = ColorLabel::ALL[idx];
+                                                    let paint_on = !app.filter_colors.contains(&color);
+                                                    app.apply_color_filter_range(idx, idx, paint_on);
+                                                    app.color_filter_drag = Some((paint_on, idx));
+                                                    app.prune_selection_to_visible(window);
+                                                    cx.notify();
+                                                }
+                                            }),
                                         )
-                                        .absolute()
-                                        .inset_0(),
-                                    )
-                                    .children(ColorLabel::ALL.iter().copied().map(|color| {
-                                        let active = self.filter_colors.contains(&color);
-                                        let dimmed = any_color_filter && !active;
-                                        div()
-                                            .w(px(15.5))
-                                            .h_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(if color == ColorLabel::None {
-                                                div()
-                                                    .size(px(11.0))
-                                                    .rounded_full()
-                                                    .border_2()
-                                                    .border_color(if active {
-                                                        rgb(0xffffff)
-                                                    } else if any_color_filter {
-                                                        rgb(0x4b4b54)
-                                                    } else {
-                                                        rgb(0x747480)
-                                                    })
-                                            } else {
-                                                div()
-                                                    .size(px(11.5))
-                                                    .rounded_full()
-                                                    .bg(rgb(color.rgb_hex()))
-                                                    .when(dimmed, |d| d.opacity(0.32))
-                                                    .when(active, |d| {
-                                                        d.border_2().border_color(rgb(0xffffff))
-                                                    })
-                                            })
-                                    })),
-                            )
-                            // Star filter operator toggle (`≥` / `=` / `0★`)
-                            .child(
-                                div()
-                                    .id("tb-star-filter-mode")
-                                    .ml(px(4.0))
-                                    .px(px(4.0))
-                                    .py(px(1.0))
-                                    .rounded_sm()
-                                    .bg(if self.star_filter_mode != StarFilterMode::AtLeast {
-                                        rgb(TB_PILL_ACTIVE)
-                                    } else {
-                                        rgb(0x232328)
-                                    })
-                                    .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                                    .text_xs()
-                                    .text_color(if self.star_filter_mode != StarFilterMode::AtLeast {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Star filter mode: ≥ At Least / = Exact / 0★ Unrated"))
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.star_filter_mode = app.star_filter_mode.next();
-                                        if app.star_filter_mode == StarFilterMode::Unrated {
-                                            app.filter_min_rating = 0;
-                                        }
-                                        app.prune_selection_to_visible(window);
-                                        cx.notify();
-                                    }))
-                                    .child(self.star_filter_mode.badge()),
-                            )
-                            // Contiguous 5-slot star rating strip (click to toggle or drag across 0..=5 stars)
-                            .child(
-                                div()
-                                    .id("tb-star-filter-strip")
-                                    .ml(px(2.0))
-                                    .h(px(26.0))
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|app, ev: &MouseDownEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            app.toolbar_popover = ToolbarPopover::None;
-                                            if app.star_filter_mode == StarFilterMode::Unrated {
-                                                app.star_filter_mode = StarFilterMode::AtLeast;
-                                            }
-                                            let star =
-                                                star_from_x(app.star_filter_bounds.get(), ev.position.x)
-                                                    .max(1);
-                                            app.filter_min_rating =
-                                                if app.filter_min_rating == star {
-                                                    0
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    color_bounds_cell.set(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .children(ColorLabel::ALL.iter().copied().map(|color| {
+                                            let active = self.filter_colors.contains(&color);
+                                            let dimmed = any_color_filter && !active;
+                                            div()
+                                                .w(px(15.5))
+                                                .h_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(if color == ColorLabel::None {
+                                                    div()
+                                                        .size(px(11.0))
+                                                        .rounded_full()
+                                                        .border_2()
+                                                        .border_color(if active {
+                                                            rgb(0xffffff)
+                                                        } else if any_color_filter {
+                                                            rgb(0x4b4b54)
+                                                        } else {
+                                                            rgb(0x747480)
+                                                        })
                                                 } else {
-                                                    star
-                                                };
-                                            app.star_filter_drag = Some(StarFilterDrag {
-                                                start_star: star,
-                                                dragged: false,
-                                            });
+                                                    div()
+                                                        .size(px(11.5))
+                                                        .rounded_full()
+                                                        .bg(rgb(color.rgb_hex()))
+                                                        .when(dimmed, |d| d.opacity(0.32))
+                                                        .when(active, |d| {
+                                                            d.border_2().border_color(rgb(0xffffff))
+                                                        })
+                                                })
+                                        })),
+                                )
+                                // Star filter operator toggle (`≥` / `=` / `0★`)
+                                .child(
+                                    div()
+                                        .id("tb-star-filter-mode")
+                                        .ml(px(4.0))
+                                        .px(px(4.0))
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(if self.star_filter_mode != StarFilterMode::AtLeast {
+                                            rgb(TB_PILL_ACTIVE)
+                                        } else {
+                                            rgb(0x232328)
+                                        })
+                                        .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                        .text_xs()
+                                        .text_color(if self.star_filter_mode != StarFilterMode::AtLeast {
+                                            rgb(0x93c5fd)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Star filter mode: ≥ At Least / = Exact / 0★ Unrated"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.star_filter_mode = app.star_filter_mode.next();
+                                            if app.star_filter_mode == StarFilterMode::Unrated {
+                                                app.filter_min_rating = 0;
+                                            }
                                             app.prune_selection_to_visible(window);
                                             cx.notify();
-                                        }),
-                                    )
-                                    .child(
-                                        canvas(
-                                            move |bounds, _, _| {
-                                                star_bounds_cell.set(bounds);
-                                            },
-                                            |_, _, _, _| {},
-                                        )
-                                        .absolute()
-                                        .inset_0(),
-                                    )
-                                    .children((1u8..=5).map(|star| {
-                                        let active = self.filter_min_rating >= star;
-                                        div()
-                                            .w(px(15.5))
-                                            .h_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(if active {
-                                                icons::icon(icons::STAR_FILLED, 12.5, ACCENT_STAR)
-                                            } else {
-                                                icons::icon(icons::STAR_OUTLINE, 12.5, 0x7a7a88)
-                                            })
-                                    })),
-                            ),
-                    )
-                    // Metadata / Quick Filter Dropdown (circle lines icon + chevron)
-                    .child(
-                        div()
-                            .id("tb-meta-filter")
-                            .relative()
-                            .h(px(32.0))
-                            .px(px(9.0))
-                            .rounded_full()
-                            .bg(if meta_pop || meta_filter_active {
-                                rgb(TB_PILL_ACTIVE)
-                            } else {
-                                rgb(TB_PILL_BG)
-                            })
-                            .border_1()
-                            .border_color(if meta_filter_active {
-                                rgb(ACCENT_ORANGE)
-                            } else if meta_pop {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .flex_shrink_0()
-                            .tooltip(make_tooltip("Metadata & Quick Filters"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toolbar_popover =
-                                    if app.toolbar_popover == ToolbarPopover::MetaFilter {
-                                        ToolbarPopover::None
-                                    } else {
-                                        ToolbarPopover::MetaFilter
-                                    };
-                                cx.notify();
-                            }))
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| {
-                                        meta_bounds_cell.set(bounds);
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(icons::icon(
-                                icons::META_FILTER_CIRCLE,
-                                15.0,
-                                if meta_filter_active {
-                                    ACCENT_ORANGE
-                                } else {
-                                    TEXT_PRIMARY
-                                },
-                            ))
-                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                    )
-                    // Sort Direction Circle Button
-                    .child(
-                        div()
-                            .id("btn-sort-dir")
-                            .size(px(32.0))
-                            .rounded_full()
-                            .bg(rgb(TB_PILL_BG))
-                            .border_1()
-                            .border_color(rgb(TB_PILL_BORDER))
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .tooltip(make_tooltip("Reverse Sort Order (Shift+S)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.sort_ascending = !app.sort_ascending;
-                                app.save_workspace_settings();
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                if self.sort_ascending {
-                                    icons::ARROW_UP
-                                } else {
-                                    icons::ARROW_DOWN
-                                },
-                                14.0,
-                                TEXT_PRIMARY,
-                            )),
-                    )
-                    // Sort Field Dropdown Capsule ("Name ▾", "Date Added ▾", ...)
-                    .child(
-                        div()
-                            .id("btn-sort-field")
-                            .relative()
-                            .h(px(32.0))
-                            .px(px(11.0))
-                            .rounded_full()
-                            .bg(if sort_pop || self.sort_field == SortField::Similarity {
-                                rgb(TB_PILL_ACTIVE)
-                            } else {
-                                rgb(TB_PILL_BG)
-                            })
-                            .border_1()
-                            .border_color(if sort_pop || self.sort_field == SortField::Similarity {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toolbar_popover =
-                                    if app.toolbar_popover == ToolbarPopover::SortField {
-                                        ToolbarPopover::None
-                                    } else {
-                                        ToolbarPopover::SortField
-                                    };
-                                cx.notify();
-                            }))
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| {
-                                        sort_bounds_cell.set(bounds);
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .whitespace_nowrap()
-                                    .child(sort_display_label),
-                            )
-                            .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                    )
-                    // Search Capsule
-                    .child(
-                        div()
-                            .id("tb-search-pill")
-                            .h(px(32.0))
-                            .w(px(164.0))
-                            .px(px(10.0))
-                            .rounded_full()
-                            .bg(rgb(0x26262a))
-                            .border_1()
-                            .border_color(if search_focused {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(TB_PILL_BORDER)
-                            })
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_shrink_0()
-                            .cursor_text()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_input = Some(InputFieldId::Search);
-                                app.toolbar_popover = ToolbarPopover::None;
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                icons::SEARCH,
-                                13.0,
-                                if search_focused {
-                                    TEXT_PRIMARY
-                                } else {
-                                    TEXT_MUTED
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_xs()
-                                    .text_color(if search_has_text || search_focused {
-                                        rgb(TEXT_PRIMARY)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .child(if !search_has_text && !search_focused {
-                                        "Search".to_string()
-                                    } else {
-                                        self.search_input.display_with_caret(search_focused)
-                                    }),
-                            )
-                            .when(search_has_text, |row| {
-                                row.child(
-                                    div()
-                                        .id("btn-clear-search")
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.search_input.clear();
-                                            cx.notify();
                                         }))
-                                        .child("×"),
+                                        .child(self.star_filter_mode.badge()),
                                 )
-                            }),
-                    )
+                                // Contiguous 5-slot star rating strip
+                                .child(
+                                    div()
+                                        .id("tb-star-filter-strip")
+                                        .ml(px(2.0))
+                                        .h(px(26.0))
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                app.toolbar_popover = ToolbarPopover::None;
+                                                if app.star_filter_mode == StarFilterMode::Unrated {
+                                                    app.star_filter_mode = StarFilterMode::AtLeast;
+                                                }
+                                                let star =
+                                                    star_from_x(app.star_filter_bounds.get(), ev.position.x)
+                                                        .max(1);
+                                                app.filter_min_rating =
+                                                    if app.filter_min_rating == star {
+                                                        0
+                                                    } else {
+                                                        star
+                                                    };
+                                                app.star_filter_drag = Some(StarFilterDrag {
+                                                    start_star: star,
+                                                    dragged: false,
+                                                });
+                                                app.prune_selection_to_visible(window);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    star_bounds_cell.set(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .children((1u8..=5).map(|star| {
+                                            let active = self.filter_min_rating >= star;
+                                            div()
+                                                .w(px(15.5))
+                                                .h_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(if active {
+                                                    icons::icon(icons::STAR_FILLED, 12.5, ACCENT_STAR)
+                                                } else {
+                                                    icons::icon(icons::STAR_OUTLINE, 12.5, 0x7a7a88)
+                                                })
+                                        })),
+                                ),
+                        )
+                        // Metadata / Quick Filter Dropdown
+                        .child(
+                            div()
+                                .id("tb-meta-filter")
+                                .relative()
+                                .h(px(32.0))
+                                .px(px(9.0))
+                                .rounded_full()
+                                .bg(if meta_pop || meta_filter_active {
+                                    rgb(TB_PILL_ACTIVE)
+                                } else {
+                                    rgb(TB_PILL_BG)
+                                })
+                                .border_1()
+                                .border_color(if meta_filter_active {
+                                    rgb(ACCENT_ORANGE)
+                                } else if meta_pop {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(TB_PILL_BORDER)
+                                })
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .flex_shrink_0()
+                                .tooltip(make_tooltip("Metadata & Quick Filters"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toolbar_popover =
+                                        if app.toolbar_popover == ToolbarPopover::MetaFilter {
+                                            ToolbarPopover::None
+                                        } else {
+                                            ToolbarPopover::MetaFilter
+                                        };
+                                    cx.notify();
+                                }))
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            meta_bounds_cell.set(bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(icons::icon(
+                                    icons::META_FILTER_CIRCLE,
+                                    15.0,
+                                    if meta_filter_active {
+                                        ACCENT_ORANGE
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                ))
+                                .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                        )
+                        // Sort Direction Circle Button
+                        .child(
+                            div()
+                                .id("btn-sort-dir")
+                                .size(px(32.0))
+                                .rounded_full()
+                                .bg(rgb(TB_PILL_BG))
+                                .border_1()
+                                .border_color(rgb(TB_PILL_BORDER))
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .tooltip(make_tooltip("Reverse Sort Order (Shift+S)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.sort_ascending = !app.sort_ascending;
+                                    app.save_workspace_settings();
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    if self.sort_ascending {
+                                        icons::ARROW_UP
+                                    } else {
+                                        icons::ARROW_DOWN
+                                    },
+                                    14.0,
+                                    TEXT_PRIMARY,
+                                )),
+                        )
+                        // Sort Field Dropdown Capsule
+                        .child(
+                            div()
+                                .id("btn-sort-field")
+                                .relative()
+                                .h(px(32.0))
+                                .px(px(11.0))
+                                .rounded_full()
+                                .bg(if sort_pop || self.sort_field == SortField::Similarity {
+                                    rgb(TB_PILL_ACTIVE)
+                                } else {
+                                    rgb(TB_PILL_BG)
+                                })
+                                .border_1()
+                                .border_color(
+                                    if sort_pop || self.sort_field == SortField::Similarity {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(TB_PILL_BORDER)
+                                    },
+                                )
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toolbar_popover =
+                                        if app.toolbar_popover == ToolbarPopover::SortField {
+                                            ToolbarPopover::None
+                                        } else {
+                                            ToolbarPopover::SortField
+                                        };
+                                    cx.notify();
+                                }))
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            sort_bounds_cell.set(bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .whitespace_nowrap()
+                                        .child(sort_display_label),
+                                )
+                                .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
+                        )
+                    })
+                    // Search Capsule (Organize only)
+                    .when(show_full_browser_filters, |row| {
+                        row.child(
+                            div()
+                                .id("tb-search-pill")
+                                .h(px(32.0))
+                                .w(px(164.0))
+                                .px(px(10.0))
+                                .rounded_full()
+                                .bg(rgb(0x26262a))
+                                .border_1()
+                                .border_color(if search_focused {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(TB_PILL_BORDER)
+                                })
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .cursor_text()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.active_input = Some(InputFieldId::Search);
+                                    app.toolbar_popover = ToolbarPopover::None;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::SEARCH,
+                                    13.0,
+                                    if search_focused {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_MUTED
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_xs()
+                                        .text_color(if search_has_text || search_focused {
+                                            rgb(TEXT_PRIMARY)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .child(if !search_has_text && !search_focused {
+                                            "Search".to_string()
+                                        } else {
+                                            self.search_input.display_with_caret(search_focused)
+                                        }),
+                                )
+                                .when(search_has_text, |row| {
+                                    row.child(
+                                        div()
+                                            .id("btn-clear-search")
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.search_input.clear();
+                                                cx.notify();
+                                            }))
+                                            .child("×"),
+                                    )
+                                }),
+                        )
+                    })
                     // Settings Window Gear Button (Cmd/Ctrl+,)
                     .child(
                         div()
@@ -13056,41 +13760,43 @@ impl PhotoApp {
                             .child(icons::icon(icons::SETTINGS, 15.0, TEXT_PRIMARY)),
                     )
                     // Right Inspector Toggle Button (Cmd/Ctrl+I)
-                    .child(
-                        div()
-                            .id("tb-btn-inspector")
-                            .size(px(32.0))
-                            .rounded_full()
-                            .bg(if self.show_inspector {
-                                rgb(TB_PILL_BG)
-                            } else {
-                                rgb(0x252529)
-                            })
-                            .border_1()
-                            .border_color(rgb(TB_PILL_BORDER))
-                            .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .tooltip(make_tooltip("Toggle Right Inspector (⌘I)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_inspector = !app.show_inspector;
-                                app.toolbar_popover = ToolbarPopover::None;
-                                app.save_workspace_settings();
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                icons::INSPECTOR_RIGHT,
-                                15.0,
-                                if self.show_inspector {
-                                    TEXT_PRIMARY
+                    .when(show_right_inspector_toggle, |row| {
+                        row.child(
+                            div()
+                                .id("tb-btn-inspector")
+                                .size(px(32.0))
+                                .rounded_full()
+                                .bg(if self.show_inspector {
+                                    rgb(TB_PILL_BG)
                                 } else {
-                                    TEXT_MUTED
-                                },
-                            )),
-                    ),
+                                    rgb(0x252529)
+                                })
+                                .border_1()
+                                .border_color(rgb(TB_PILL_BORDER))
+                                .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .tooltip(make_tooltip("Toggle Right Inspector (⌘I)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_inspector = !app.show_inspector;
+                                    app.toolbar_popover = ToolbarPopover::None;
+                                    app.save_workspace_settings();
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::INSPECTOR_RIGHT,
+                                    15.0,
+                                    if self.show_inspector {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_MUTED
+                                    },
+                                )),
+                        )
+                    }),
             )
     }
 
@@ -13403,6 +14109,837 @@ impl PhotoApp {
                         .child(content),
                 ),
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // Context-Aware Workspace Left Sidebar (3.0.0-beta.10):
+    //   Planning -> Mini month calendar + Window missions + Quick mission presets
+    //   Develop  -> Collapsible & reorderable multi-scope live sidebar + EXIF
+    //   Default  -> Favorites + Locations + Trash + Activity + Single Scope + EXIF
+    // -------------------------------------------------------------------------
+
+    fn render_workspace_sidebar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.mode {
+            ViewMode::Planning => self.render_planning_sidebar(cx).into_any_element(),
+            ViewMode::Edit => self.render_develop_scopes_sidebar(cx).into_any_element(),
+            _ => self.render_left_sidebar(cx).into_any_element(),
+        }
+    }
+
+    fn render_develop_scopes_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let primary_path = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.path.clone());
+        let tech = primary_path
+            .as_ref()
+            .and_then(|p| self.technical_map.get(p))
+            .cloned()
+            .unwrap_or_default();
+        let res_str = tech.oriented_resolution(None);
+        let size_str = if tech.file_size_bytes > 0 {
+            if tech.file_size_bytes >= 1024 * 1024 {
+                Some(format!(
+                    "{:.1} MB",
+                    tech.file_size_bytes as f64 / (1024.0 * 1024.0)
+                ))
+            } else {
+                Some(format!("{} KB", tech.file_size_bytes / 1024))
+            }
+        } else {
+            None
+        };
+        let is_hdr_scale = self.scope_scale != ScopeScale::Sdr;
+        let ordered_scopes = self.develop_scope_order.clone();
+        let scope_count = ordered_scopes.len();
+
+        let tech_row = |id_suffix: &'static str,
+                        label: &'static str,
+                        val: Option<String>,
+                        cx: &mut Context<Self>| {
+            val.map(|v| {
+                let v_copy = v.clone();
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "dev-tech-{id_suffix}"
+                    ))))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .px(px(2.0))
+                    .py(px(0.5))
+                    .rounded_sm()
+                    .text_size(px(10.0))
+                    .line_height(px(13.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x26262c)))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
+                        app.status_message = format!("Copied {label}: {v_copy}");
+                        cx.notify();
+                    }))
+                    .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(v),
+                    )
+            })
+        };
+
+        div()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1b1b1e))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            // Top: Collapsible & Reorderable Multi-Scope Stack
+            .child(
+                div()
+                    .id("develop-multi-scopes-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    // Dynamic range scale selector (SDR / +Stops / PQ Nits)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children(ScopeScale::ALL.into_iter().map(|sc_scale| {
+                                let active = self.scope_scale == sc_scale;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "dev-sc-scale-{sc_scale:?}"
+                                    ))))
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(9.5))
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        if sc_scale == ScopeScale::Sdr {
+                                            rgb(BG_CARD_HOVER)
+                                        } else {
+                                            rgb(0x1f3652)
+                                        }
+                                    } else {
+                                        rgb(BG_SIDEBAR)
+                                    })
+                                    .border_1()
+                                    .border_color(if active && sc_scale != ScopeScale::Sdr {
+                                        rgb(0x38bdf8)
+                                    } else {
+                                        rgb(0x2d2d35)
+                                    })
+                                    .text_color(if active {
+                                        if sc_scale == ScopeScale::Sdr {
+                                            rgb(TEXT_PRIMARY)
+                                        } else {
+                                            rgb(0x7dd3fc)
+                                        }
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.scope_scale = sc_scale;
+                                        if app.working.is_some() {
+                                            app.reprocess_preview(window, cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(sc_scale.label())
+                            })),
+                    )
+                    // Individual Collapsible + Reorderable Scope Cards
+                    .children(ordered_scopes.into_iter().enumerate().map(|(pos, mode)| {
+                        let expanded = self.develop_expanded_scopes.contains(&mode);
+                        let card_h = match mode {
+                            ScopeMode::Vectorscope => 196.0,
+                            ScopeMode::Chromaticity => 184.0,
+                            _ => 152.0,
+                        };
+                        let scope_img = self.develop_multi_scope_images.get(&mode).cloned();
+                        let show_scale_badge =
+                            expanded && matches!(mode, ScopeMode::Waveform | ScopeMode::Parade);
+
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "dev-scope-card-{mode:?}"
+                            ))))
+                            .flex_shrink_0()
+                            .rounded_md()
+                            .bg(rgb(0x212126))
+                            .border_1()
+                            .border_color(rgb(0x303038))
+                            .flex()
+                            .flex_col()
+                            // Card header: chevron + label + SDR/HDR badge + reorder controls
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(5.5))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "dev-scope-toggle-{mode:?}"
+                                            ))))
+                                            .flex_1()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.toggle_develop_scope(mode, window, cx);
+                                            }))
+                                            .child(icons::icon(
+                                                if expanded {
+                                                    icons::CHEVRON_DOWN
+                                                } else {
+                                                    icons::CHEVRON_RIGHT
+                                                },
+                                                9.5,
+                                                TEXT_SECONDARY,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(if expanded {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .child(mode.full_label()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .when(show_scale_badge, |r| {
+                                                r.child(
+                                                    div()
+                                                        .px_1()
+                                                        .py(px(0.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2a2a32))
+                                                        .text_size(px(9.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(if is_hdr_scale {
+                                                            rgb(ACCENT_ORANGE)
+                                                        } else {
+                                                            rgb(TEXT_SECONDARY)
+                                                        })
+                                                        .child(if is_hdr_scale { "HDR" } else { "SDR" }),
+                                                )
+                                            })
+                                            .when(pos > 0, |r| {
+                                                r.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("dev-scope-up-{mode:?}"),
+                                                        )))
+                                                        .px(px(2.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Move scope up"))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            app.move_develop_scope(mode, -1, cx);
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::CHEVRON_UP,
+                                                            9.0,
+                                                            TEXT_MUTED,
+                                                        )),
+                                                )
+                                            })
+                                            .when(pos + 1 < scope_count, |r| {
+                                                r.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("dev-scope-down-{mode:?}"),
+                                                        )))
+                                                        .px(px(2.0))
+                                                        .rounded_sm()
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Move scope down"))
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            app.move_develop_scope(mode, 1, cx);
+                                                        }))
+                                                        .child(icons::icon(
+                                                            icons::CHEVRON_DOWN,
+                                                            9.0,
+                                                            TEXT_MUTED,
+                                                        )),
+                                                )
+                                            })
+                                            .child(icons::icon(
+                                                icons::DRAG_HANDLE,
+                                                10.0,
+                                                0x52525e,
+                                            )),
+                                    ),
+                            )
+                            .when(expanded, |card| {
+                                card.child(
+                                    div()
+                                        .mx(px(5.0))
+                                        .mb(px(5.0))
+                                        .h(px(card_h))
+                                        .rounded_sm()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x0b0b0d))
+                                        .border_1()
+                                        .border_color(rgb(0x282830))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(match scope_img {
+                                            Some(sc) => img(sc)
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain)
+                                                .into_any_element(),
+                                            None => div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Rendering…")
+                                                .into_any_element(),
+                                        }),
+                                )
+                            })
+                    }))
+                    // Compact HDR peak telemetry footer
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(2.0))
+                            .text_size(px(9.5))
+                            .child(
+                                div()
+                                    .text_color(if self.hdr_stats.peak_stops > 0.05 {
+                                        rgb(0x7dd3fc)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .child(if self.hdr_stats.peak_stops > 0.05 {
+                                        format!(
+                                            "Peak +{:.1} EV ({:.0} nits)",
+                                            self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
+                                        )
+                                    } else {
+                                        format!("Peak {:.0} nits (SDR)", self.hdr_stats.peak_nits)
+                                    }),
+                            )
+                            .child(div().text_color(rgb(TEXT_MUTED)).child(
+                                if self.hdr_stats.hdr_pixel_pct >= 0.1 {
+                                    format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                } else {
+                                    "0–100%".to_string()
+                                },
+                            )),
+                    ),
+            )
+            // Bottom pinned Technical EXIF Inspector
+            .child(
+                div()
+                    .id("dev-sidebar-exif")
+                    .flex_shrink_0()
+                    .max_h(px(210.0))
+                    .overflow_y_scroll()
+                    .border_t_1()
+                    .border_color(rgb(0x2d2d33))
+                    .p_2p5()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.5))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .mb(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(9.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("TECHNICAL EXIF"),
+                            )
+                            .child(
+                                div()
+                                    .id("dev-btn-raw-json")
+                                    .px_1p5()
+                                    .py(px(0.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(9.0))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_raw_metadata_modal = true;
+                                        cx.notify();
+                                    }))
+                                    .child("Raw JSON"),
+                            ),
+                    )
+                    .children(tech_row("cam", "Camera", tech.camera, cx))
+                    .children(tech_row("lens", "Lens", tech.lens, cx))
+                    .children(tech_row("cap", "Captured", tech.captured, cx))
+                    .children(tech_row("fl", "Focal", tech.focal_length, cx))
+                    .children(tech_row("ap", "Aperture", tech.aperture, cx))
+                    .children(tech_row("sh", "Shutter", tech.shutter, cx))
+                    .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                    .children(tech_row("res", "Resolution", res_str, cx))
+                    .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                    .children(tech_row("sz", "File Size", size_str, cx)),
+            )
+    }
+
+    fn render_planning_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let today = chrono::Local::now().date_naive();
+        let year = self.planning_displayed_year;
+        let month = self.planning_displayed_month;
+        let cells = monday_first_month_cells(year, month);
+        let window_start = self.planning_window_start;
+        let window_end = window_start + chrono::Duration::days(self.planning_visible_days as i64);
+        let selected_day = self
+            .planning_selected_mission_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .and_then(|m| m.parsed_date());
+        let window_missions: Vec<PlannedMission> = self
+            .mission_store
+            .missions_in_window(window_start, self.planning_visible_days)
+            .into_iter()
+            .cloned()
+            .collect();
+
+        let quick_preset_btn = |id: &'static str,
+                                title: &'static str,
+                                color: MissionColorPreset,
+                                kws: &'static [&'static str],
+                                cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .w_full()
+                .px_2()
+                .py(px(5.0))
+                .rounded_md()
+                .bg(rgb(0x212126))
+                .border_1()
+                .border_color(rgb(0x34343e))
+                .hover(|s| s.bg(rgb(0x2a2a32)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.create_mission_on_day(
+                        app.planning_window_start,
+                        12 * 60,
+                        15 * 60,
+                        title,
+                        color,
+                        kws,
+                        cx,
+                    );
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(div().size(px(7.0)).rounded_full().bg(rgb(color.rgb())))
+                        .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child(title)),
+                )
+                .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child("+"))
+        };
+
+        div()
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1b1b1e))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_hidden()
+            // Mini Month Calendar (Monday-first)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .id("plan-cal-prev")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let (ny, nm) = shift_month(
+                                            app.planning_displayed_year,
+                                            app.planning_displayed_month,
+                                            -1,
+                                        );
+                                        app.planning_displayed_year = ny;
+                                        app.planning_displayed_month = nm;
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CHEVRON_LEFT, 10.0, TEXT_PRIMARY)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(month_title(year, month)),
+                            )
+                            .child(
+                                div()
+                                    .id("plan-cal-next")
+                                    .size(px(22.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let (ny, nm) = shift_month(
+                                            app.planning_displayed_year,
+                                            app.planning_displayed_month,
+                                            1,
+                                        );
+                                        app.planning_displayed_year = ny;
+                                        app.planning_displayed_month = nm;
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_PRIMARY)),
+                            ),
+                    )
+                    // Weekday headers (M T W T F S S)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .children(["M", "T", "W", "T", "F", "S", "S"].into_iter().map(|wd| {
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(10.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(wd)
+                            })),
+                    )
+                    // Calendar rows (7 columns per week)
+                    .children(cells.chunks(7).enumerate().map(|(wi, week)| {
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!("plan-wk-{wi}"))))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .children(week.iter().enumerate().map(|(di, maybe_date)| {
+                                if let Some(d) = *maybe_date {
+                                    let is_today = d == today;
+                                    let is_sel = selected_day == Some(d);
+                                    let in_win = d >= window_start && d < window_end;
+                                    let has_m = self.mission_store.has_missions_on_day(d);
+                                    let day_num = chrono::Datelike::day(&d);
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-day-{wi}-{di}"
+                                        ))))
+                                        .flex_1()
+                                        .h(px(24.0))
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(if is_sel {
+                                            rgb(ACCENT_BLUE)
+                                        } else if in_win {
+                                            rgb(0x1f2f49)
+                                        } else {
+                                            rgb(0x1b1b1e)
+                                        })
+                                        .when(is_today && !is_sel, |c| {
+                                            c.border_1().border_color(rgb(ACCENT_BLUE))
+                                        })
+                                        .hover(|s| {
+                                            s.bg(if is_sel {
+                                                rgb(0x2563eb)
+                                            } else {
+                                                rgb(BG_CARD_HOVER)
+                                            })
+                                        })
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.planning_window_start = d;
+                                            if let Some(first) =
+                                                app.mission_store.missions_on_day(d).first()
+                                            {
+                                                let id = first.id.clone();
+                                                app.select_mission(Some(id), cx);
+                                            } else {
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(if is_sel {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(TEXT_PRIMARY)
+                                                })
+                                                .child(format!("{day_num}")),
+                                        )
+                                        .when(has_m, |c| {
+                                            c.child(
+                                                div()
+                                                    .size(px(3.5))
+                                                    .rounded_full()
+                                                    .bg(if is_sel {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(0x22d3ee)
+                                                    }),
+                                            )
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    div().flex_1().h(px(24.0)).into_any_element()
+                                }
+                            }))
+                    }))
+                    // Legend
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(9.5))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().size(px(5.0)).rounded_full().bg(rgb(0x22d3ee)))
+                                    .child("Planned"),
+                            )
+                            .child(
+                                div()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .child("Today"),
+                            ),
+                    ),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
+            // Missions in visible day window
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(format!("THIS {}-DAY WINDOW", self.planning_visible_days)),
+                    )
+                    .child(
+                        div()
+                            .id("plan-window-missions-scroll")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .when(window_missions.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("No missions planned in this window. Click + Mission or a preset below."),
+                                )
+                            })
+                            .children(window_missions.into_iter().enumerate().map(|(i, m)| {
+                                let is_sel =
+                                    self.planning_selected_mission_id.as_deref() == Some(&m.id);
+                                let id_click = m.id.clone();
+                                let col_hex = parse_mission_hex(&m.color_hex);
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-side-m-{i}"
+                                    ))))
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(if is_sel {
+                                        rgb(0x20314c)
+                                    } else {
+                                        rgb(0x212126)
+                                    })
+                                    .border_1()
+                                    .border_color(if is_sel {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x2e2e36)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x28364e)))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.select_mission(Some(id_click.clone()), cx);
+                                    }))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .size(px(7.5))
+                                                            .flex_shrink_0()
+                                                            .rounded_full()
+                                                            .bg(rgb(col_hex)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(m.display_title()),
+                                                    ),
+                                            )
+                                            .when(m.is_ingested(), |r| {
+                                                r.child(icons::icon(
+                                                    icons::CHECK,
+                                                    10.0,
+                                                    ACCENT_GREEN,
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(m.sidebar_subtitle()),
+                                    )
+                            })),
+                    ),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
+            // Quick Mission Presets
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("QUICK MISSION PRESETS"),
+                    )
+                    .child(quick_preset_btn(
+                        "plan-preset-sports",
+                        "Sports Match",
+                        MissionColorPreset::Blue,
+                        &["sports"],
+                        cx,
+                    ))
+                    .child(quick_preset_btn(
+                        "plan-preset-press",
+                        "Press Briefing",
+                        MissionColorPreset::Teal,
+                        &["news", "press"],
+                        cx,
+                    ))
+                    .child(quick_preset_btn(
+                        "plan-preset-portrait",
+                        "Editorial Portrait",
+                        MissionColorPreset::Purple,
+                        &["portrait", "editorial"],
+                        cx,
+                    )),
+            )
     }
 
     // -------------------------------------------------------------------------
@@ -15257,87 +16794,355 @@ impl PhotoApp {
             .into_any_element()
     }
 
+    fn render_browser_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs: Vec<(usize, String, bool)> = if !self.browser_tabs.is_empty() {
+            self.browser_tabs
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let label = p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Folder")
+                        .to_string();
+                    (i, label, i == self.active_tab_index)
+                })
+                .collect()
+        } else {
+            let label = self
+                .current_dir
+                .as_ref()
+                .and_then(|p| p.file_name().and_then(|s| s.to_str()))
+                .unwrap_or("No Folder")
+                .to_string();
+            vec![(0, label, true)]
+        };
+        let can_close_tabs = self.browser_tabs.len() > 1;
+        let is_split = self.browser_split_mode != BrowserSplitMode::Single;
+
+        div()
+            .id("browser-always-tab-bar")
+            .h(px(28.0))
+            .w_full()
+            .flex_shrink_0()
+            .bg(rgb(0x1d1d21))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .overflow_hidden()
+            // Left: Folder Tabs + New Tab (+)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .children(tabs.into_iter().map(|(ti, label, active)| {
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "browser-tab-{ti}"
+                            ))))
+                            .h_full()
+                            .min_w(px(76.0))
+                            .max_w(px(196.0))
+                            .px(px(10.0))
+                            .relative()
+                            .bg(if active {
+                                rgb(0x222c3d)
+                            } else {
+                                rgb(0x1d1d21)
+                            })
+                            .hover(|s| {
+                                s.bg(if active {
+                                    rgb(0x263348)
+                                } else {
+                                    rgb(0x25252b)
+                                })
+                            })
+                            .border_r_1()
+                            .border_color(rgb(0x2d2d33))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                if ti < app.browser_tabs.len() {
+                                    app.switch_browser_tab(ti, window, cx);
+                                }
+                            }))
+                            .child(icons::icon(
+                                icons::FOLDER,
+                                11.5,
+                                if active { ACCENT_BLUE } else { TEXT_SECONDARY },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_xs()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if active {
+                                        rgb(TEXT_PRIMARY)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .child(label),
+                            )
+                            .when(can_close_tabs, |tab| {
+                                tab.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "browser-tab-close-{ti}"
+                                        ))))
+                                        .flex_shrink_0()
+                                        .px(px(2.0))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.close_browser_tab(ti, window, cx);
+                                        }))
+                                        .child("×"),
+                                )
+                            })
+                            // Active tab accent bottom indicator bar (SwiftUI BrowserPaneTab)
+                            .when(active, |tab| {
+                                tab.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(px(2.0))
+                                        .bg(rgb(ACCENT_BLUE)),
+                                )
+                            })
+                    }))
+                    .child(
+                        div()
+                            .id("browser-tab-new")
+                            .mx(px(4.0))
+                            .size(px(22.0))
+                            .rounded_sm()
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("New Browser Tab"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.open_new_browser_tab(window, cx);
+                            }))
+                            .child("+"),
+                    ),
+            )
+            // Right: Split Right / Split Down / Merge All Splits buttons (SwiftUI BrowserPaneTabBar)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .id("tabbar-split-right")
+                            .size(px(22.0))
+                            .rounded_sm()
+                            .bg(if self.browser_split_mode == BrowserSplitMode::SideBySide {
+                                rgb(0x253858)
+                            } else {
+                                rgb(0x1d1d21)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Split Right (Side-by-Side)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                let target = if app.browser_split_mode == BrowserSplitMode::SideBySide
+                                {
+                                    BrowserSplitMode::Single
+                                } else {
+                                    BrowserSplitMode::SideBySide
+                                };
+                                app.set_browser_split_mode(target, window, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::SPLIT_RIGHT,
+                                12.5,
+                                if self.browser_split_mode == BrowserSplitMode::SideBySide {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("tabbar-split-down")
+                            .size(px(22.0))
+                            .rounded_sm()
+                            .bg(if self.browser_split_mode == BrowserSplitMode::Stacked {
+                                rgb(0x253858)
+                            } else {
+                                rgb(0x1d1d21)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Split Down (Stacked)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                let target = if app.browser_split_mode == BrowserSplitMode::Stacked {
+                                    BrowserSplitMode::Single
+                                } else {
+                                    BrowserSplitMode::Stacked
+                                };
+                                app.set_browser_split_mode(target, window, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::SPLIT_DOWN,
+                                12.5,
+                                if self.browser_split_mode == BrowserSplitMode::Stacked {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            )),
+                    )
+                    .when(is_split, |row| {
+                        row.child(
+                            div()
+                                .id("tabbar-merge-splits")
+                                .size(px(22.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Merge Splits into Single Pane"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.set_browser_split_mode(BrowserSplitMode::Single, window, cx);
+                                }))
+                                .child(icons::icon(icons::MERGE_TABS, 12.5, TEXT_SECONDARY)),
+                        )
+                    }),
+            )
+    }
+
     fn render_browser_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.photos.is_empty() {
+            // Keep face bar & browser tab bar mounted even on empty folders so switching between
+            // empty and populated folders never shifts the grid or tab bar vertically (3.0.0-beta.9/10).
             return div()
                 .flex_1()
                 .h_full()
                 .flex()
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
+                .overflow_hidden()
                 .bg(rgb(BG_CANVAS))
+                .child(self.render_face_bar(cx))
+                .child(self.render_browser_tab_bar(cx))
                 .child(
                     div()
-                        .text_xl()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child("Aagedal Photo Agent (Rust — macOS & Linux)"),
-                )
-                .child(
-                    div()
-                        .max_w(px(560.0))
-                        .text_sm()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child("Fast photojournalism culling, pure-Rust IPTC/XMP embedding (JPEG/PNG/RAW sidecars), photo ingest & upload delivery, metadata variables & templates, cross-platform face clustering, and non-destructive RAW/JXL editing."),
-                )
-                .child(
-                    div()
+                        .flex_1()
+                        .w_full()
                         .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
                         .gap_3()
-                        .mt_2()
                         .child(
                             div()
-                                .id("empty-open")
-                                .px_4()
-                                .py_2()
-                                .rounded_md()
-                                .bg(rgb(ACCENT_BLUE))
-                                .text_sm()
-                                .text_color(rgb(0xffffff))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.open_folder_picker(window, cx);
-                                }))
-                                .child("Open Photo Folder"),
+                                .text_xl()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child("Aagedal Photo Agent (Rust — macOS & Linux)"),
                         )
                         .child(
                             div()
-                                .id("empty-ingest")
-                                .px_4()
-                                .py_2()
-                                .rounded_md()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .max_w(px(560.0))
                                 .text_sm()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.active_drawer = ActiveDrawer::Ingest;
-                                    cx.notify();
-                                }))
-                                .child("Ingest from Card..."),
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child("Fast photojournalism culling, pure-Rust IPTC/XMP embedding (JPEG/PNG/RAW sidecars), mission planning, photo ingest & delivery, cross-platform face clustering, forensic analysis, and non-destructive RAW/JXL editing."),
                         )
                         .child(
                             div()
-                                .id("empty-demo")
-                                .px_4()
-                                .py_2()
-                                .rounded_md()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                .text_sm()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.load_demo_samples(window, cx);
-                                }))
-                                .child("Load Demo Assignment"),
+                                .flex()
+                                .gap_3()
+                                .mt_2()
+                                .child(
+                                    div()
+                                        .id("empty-open")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.open_folder_picker(window, cx);
+                                        }))
+                                        .child("Open Photo Folder"),
+                                )
+                                .child(
+                                    div()
+                                        .id("empty-ingest")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.active_drawer = ActiveDrawer::Ingest;
+                                            cx.notify();
+                                        }))
+                                        .child("Ingest from Card..."),
+                                )
+                                .child(
+                                    div()
+                                        .id("empty-demo")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.load_demo_samples(window, cx);
+                                        }))
+                                        .child("Load Demo Assignment"),
+                                ),
                         ),
                 )
                 .into_any_element();
@@ -15973,6 +17778,7 @@ impl PhotoApp {
             .flex_col()
             .overflow_hidden()
             .child(self.render_face_bar(cx))
+            .child(self.render_browser_tab_bar(cx))
             .child(split_body)
             .child(footer)
             .into_any_element()
@@ -16581,12 +18387,16 @@ impl PhotoApp {
             .when(!self.form.keywords.is_empty(), |col| {
                 col.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_wrap()
                         .gap_1()
                         .children(self.form.keywords.iter().enumerate().map(|(i, kw)| {
                             let kw_rm = kw.clone();
                             div()
+                                .max_w_full()
+                                .min_w_0()
                                 .px_2()
                                 .py(px(2.0))
                                 .rounded_full()
@@ -16598,12 +18408,20 @@ impl PhotoApp {
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(kw.clone())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(kw.clone()),
+                                )
                                 .child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "rm-kw-{i}"
                                         ))))
+                                        .flex_shrink_0()
                                         .text_color(rgb(TEXT_MUTED))
                                         .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
@@ -16748,12 +18566,16 @@ impl PhotoApp {
             .when(!self.form.person_shown.is_empty(), |col| {
                 col.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_wrap()
                         .gap_1()
                         .children(self.form.person_shown.iter().enumerate().map(|(i, person)| {
                             let person_rm = person.clone();
                             div()
+                                .max_w_full()
+                                .min_w_0()
                                 .px_2()
                                 .py(px(2.0))
                                 .rounded_full()
@@ -16765,12 +18587,20 @@ impl PhotoApp {
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(person.clone())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(person.clone()),
+                                )
                                 .child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "rm-per-{i}"
                                         ))))
+                                        .flex_shrink_0()
                                         .text_color(rgb(TEXT_MUTED))
                                         .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
@@ -33416,6 +35246,2990 @@ impl PhotoApp {
         }
         self.hdr_preview_cache.get(path).cloned()
     }
+
+    // -------------------------------------------------------------------------
+    // Primary Workspace 1: Personal Mission Planning (3.0.0-beta.9/10)
+    //   Top = 7-Day NLE Timeline, Bottom = Two-Column Inline Mission Editor
+    // -------------------------------------------------------------------------
+
+    fn render_planning_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let today = chrono::Local::now().date_naive();
+        let start_day = self.planning_window_start;
+        let visible_days = self.planning_visible_days.clamp(3, 7);
+        let end_day = start_day + chrono::Duration::days(visible_days as i64 - 1);
+        let range_title = format!(
+            "{} – {}",
+            start_day.format("%b %e"),
+            end_day.format("%b %e, %Y")
+        );
+        let hours_mode = self.planning_hours_mode;
+        let start_min = hours_mode.start_minute();
+        let total_min = hours_mode.total_minutes().max(60) as f32;
+        let selected_mission = self
+            .planning_selected_mission_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .cloned();
+
+        let timeline_header = div()
+            .h(px(40.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            // Left: date window navigation
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("plan-win-prev")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_window_start -=
+                                    chrono::Duration::days(app.planning_visible_days as i64);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .id("plan-win-today")
+                            .px_2()
+                            .py(px(3.5))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let t = chrono::Local::now().date_naive();
+                                app.planning_window_start = t;
+                                app.planning_displayed_year = chrono::Datelike::year(&t);
+                                app.planning_displayed_month = chrono::Datelike::month(&t);
+                                cx.notify();
+                            }))
+                            .child("Today"),
+                    )
+                    .child(
+                        div()
+                            .id("plan-win-next")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_window_start +=
+                                    chrono::Duration::days(app.planning_visible_days as i64);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .ml_1p5()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(range_title),
+                    ),
+            )
+            // Right: day count, hours mode, snap interval, + Mission button
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    // Day count (3d / 5d / 7d)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .rounded_sm()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .children([3usize, 5, 7].into_iter().map(|d| {
+                                let active = visible_days == d;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("plan-days-{d}"))))
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x232328)
+                                    })
+                                    .text_xs()
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.planning_visible_days = d;
+                                        cx.notify();
+                                    }))
+                                    .child(format!("{d}d"))
+                            })),
+                    )
+                    // Hours mode toggle
+                    .child(
+                        div()
+                            .id("plan-hours-mode")
+                            .px_2()
+                            .py(px(3.5))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.planning_hours_mode = match app.planning_hours_mode {
+                                    PlanningTimelineHoursMode::Daytime => {
+                                        PlanningTimelineHoursMode::FullDay
+                                    }
+                                    PlanningTimelineHoursMode::FullDay => {
+                                        PlanningTimelineHoursMode::Daytime
+                                    }
+                                };
+                                cx.notify();
+                            }))
+                            .child(hours_mode.label()),
+                    )
+                    // Snap interval
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .rounded_sm()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .children(PlanningSnapInterval::ALL.into_iter().map(|snap| {
+                                let active = self.planning_snap_interval == snap;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-snap-{snap:?}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x232328)
+                                    })
+                                    .text_xs()
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.planning_snap_interval = snap;
+                                        cx.notify();
+                                    }))
+                                    .child(snap.label())
+                            })),
+                    )
+                    // + Mission CTA
+                    .child(
+                        div()
+                            .id("plan-btn-new-mission")
+                            .px_2p5()
+                            .py(px(4.0))
+                            .rounded_sm()
+                            .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(0x2563eb)))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let color = MissionColorPreset::ALL
+                                    [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                                app.create_mission_on_day(
+                                    app.planning_window_start,
+                                    12 * 60,
+                                    15 * 60,
+                                    "New Mission",
+                                    color,
+                                    &[],
+                                    cx,
+                                );
+                            }))
+                            .child("+ Mission"),
+                    ),
+            );
+
+        // Time ruler header
+        let ruler = div()
+            .h(px(24.0))
+            .w_full()
+            .flex_shrink_0()
+            .bg(rgb(0x18181b))
+            .border_b_1()
+            .border_color(rgb(0x2a2a30))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w(px(90.0))
+                    .flex_shrink_0()
+                    .px_2p5()
+                    .text_size(px(9.5))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child("DAY TRACK"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .children(hours_mode.ruler_hours().iter().copied().map(|hr| {
+                        let frac = ((hr * 60 - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(relative(frac))
+                            .pl(px(4.0))
+                            .border_l_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .text_size(px(9.5))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(format!("{hr:02}:00"))
+                    })),
+            );
+
+        // NLE Day Tracks
+        let day_tracks = div()
+            .id("plan-timeline-tracks")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .bg(rgb(0x141417))
+            .flex()
+            .flex_col()
+            .children((0..visible_days).map(|day_off| {
+                let d = start_day + chrono::Duration::days(day_off as i64);
+                let is_today = d == today;
+                let day_missions = self.mission_store.missions_on_day(d);
+                let (placed, lanes) = place_day_clips(&day_missions);
+                let lane_h = 34.0_f32;
+                let row_h = (lanes as f32 * lane_h + 10.0).max(46.0);
+
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "plan-track-{day_off}"
+                    ))))
+                    .w_full()
+                    .h(px(row_h))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(0x24242b))
+                    .flex()
+                    // Day gutter
+                    .child(
+                        div()
+                            .w(px(90.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .px_2p5()
+                            .bg(if is_today {
+                                rgb(0x1b2638)
+                            } else {
+                                rgb(0x19191d)
+                            })
+                            .border_r_1()
+                            .border_color(rgb(0x2a2a32))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if is_today {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
+                                            })
+                                            .text_color(if is_today {
+                                                rgb(0x93c5fd)
+                                            } else {
+                                                rgb(TEXT_PRIMARY)
+                                            })
+                                            .child(d.format("%a %e").to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(d.format("%b").to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-add-day-{day_off}"
+                                    ))))
+                                    .size(px(18.0))
+                                    .rounded_sm()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Add mission on this day"))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        let color = MissionColorPreset::ALL
+                                            [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                                        app.create_mission_on_day(
+                                            d,
+                                            10 * 60,
+                                            13 * 60,
+                                            "New Mission",
+                                            color,
+                                            &[],
+                                            cx,
+                                        );
+                                    }))
+                                    .child("+"),
+                            ),
+                    )
+                    // Timeline clip track
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .relative()
+                            .overflow_hidden()
+                            // Background hour lines
+                            .children(hours_mode.ruler_hours().iter().copied().map(|hr| {
+                                let frac =
+                                    ((hr * 60 - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(frac))
+                                    .w(px(1.0))
+                                    .bg(rgb(0x212128))
+                            }))
+                            // Mission Clips
+                            .children(placed.into_iter().filter_map(|clip| {
+                                let m = self.mission_store.mission(&clip.mission_id)?;
+                                let vis_start = (clip.start_minute - start_min).max(0) as f32;
+                                let vis_end =
+                                    (clip.end_minute - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
+                                let left_f = (vis_start / total_min).clamp(0.0, 0.96);
+                                let width_f = ((vis_end - vis_start) / total_min).clamp(0.04, 1.0 - left_f);
+                                let top_px = 5.0 + clip.sub_lane as f32 * lane_h;
+                                let is_sel = self.planning_selected_mission_id.as_deref()
+                                    == Some(&m.id);
+                                let col_hex = parse_mission_hex(&m.color_hex);
+                                let id_click = m.id.clone();
+
+                                Some(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-clip-{}",
+                                            m.id
+                                        ))))
+                                        .absolute()
+                                        .top(px(top_px))
+                                        .left(relative(left_f))
+                                        .w(relative(width_f))
+                                        .h(px(29.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(rgb(col_hex))
+                                        .border_2()
+                                        .border_color(if is_sel {
+                                            rgb(0xffffff)
+                                        } else {
+                                            rgb(0x141417)
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .overflow_hidden()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.select_mission(Some(id_click.clone()), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .child(m.display_title()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xe2e8f0))
+                                                .child(m.time_range_label()),
+                                        ),
+                                )
+                            })),
+                    )
+            }));
+
+        // Bottom Pane: Inline Two-Column Mission Editor
+        let editor_pane = if let Some(mission) = selected_mission {
+            let m_id = mission.id.clone();
+            let m_id_link = mission.id.clone();
+            let m_id_stamp = mission.id.clone();
+            let m_id_dup = mission.id.clone();
+            let m_id_del = mission.id.clone();
+            let m_id_earlier = mission.id.clone();
+            let m_id_later = mission.id.clone();
+            let m_id_shorter = mission.id.clone();
+            let m_id_longer = mission.id.clone();
+            let m_id_prev_day = mission.id.clone();
+            let m_id_next_day = mission.id.clone();
+            let linked_folder = mission.linked_folder_paths.last().map(PathBuf::from);
+            let active_dir_open = self.current_dir.is_some();
+
+            div()
+                .h(px(340.0))
+                .w_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_t_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                // Editor Header Bar
+                .child(
+                    div()
+                        .h(px(42.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .px_3()
+                        .bg(rgb(0x1f1f24))
+                        .border_b_1()
+                        .border_color(rgb(0x2d2d33))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                // Color swatches
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .children(MissionColorPreset::ALL.into_iter().map(|preset| {
+                                            let active = mission
+                                                .color_hex
+                                                .eq_ignore_ascii_case(preset.hex());
+                                            let id_col = m_id.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "m-color-{preset:?}"
+                                                ))))
+                                                .size(px(13.0))
+                                                .rounded_full()
+                                                .bg(rgb(preset.rgb()))
+                                                .when(active, |d| {
+                                                    d.border_2().border_color(rgb(0xffffff))
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(preset.label()))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&id_col)
+                                                    {
+                                                        m.color_hex = preset.hex().to_string();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                        })),
+                                )
+                                // Mission Title input
+                                .child(
+                                    div().w(px(210.0)).child(self.render_text_box(
+                                        InputFieldId::MissionTitle,
+                                        &self.mission_title_buf,
+                                        "Mission title",
+                                        false,
+                                        cx,
+                                    )),
+                                )
+                                // Day & Time controls
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(
+                                            div()
+                                                .id("m-shift-prev-day")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Move to previous day"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_prev_day)
+                                                    {
+                                                        m.shift_days(-1);
+                                                        app.mission_store.sort_missions();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("‹ Day"),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_1p5()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    mission.date,
+                                                    mission.time_range_label()
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-shift-next-day")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Move to next day"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_next_day)
+                                                    {
+                                                        m.shift_days(1);
+                                                        app.mission_store.sort_missions();
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("Day ›"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-start-earlier")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shift earlier by snap step"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_earlier)
+                                                    {
+                                                        let dur = m.end_minute - m.start_minute;
+                                                        m.start_minute = (m.start_minute - step).max(0);
+                                                        m.end_minute = (m.start_minute + dur).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("−Time"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-start-later")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shift later by snap step"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_later)
+                                                    {
+                                                        let dur = m.end_minute - m.start_minute;
+                                                        m.start_minute =
+                                                            (m.start_minute + step).min(24 * 60 - dur);
+                                                        m.end_minute = (m.start_minute + dur).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("+Time"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-dur-shorter")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Shorten duration"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_shorter)
+                                                    {
+                                                        m.end_minute =
+                                                            (m.end_minute - step).max(m.start_minute + 15);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("−Dur"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-dur-longer")
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Extend duration"))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    let step = app.planning_snap_interval.minutes();
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&m_id_longer)
+                                                    {
+                                                        m.end_minute = (m.end_minute + step).min(24 * 60);
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("+Dur"),
+                                        ),
+                                ),
+                        )
+                        // Right actions: Open Linked Folder / Link / Apply / Duplicate / Delete
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .when_some(linked_folder, |r, folder| {
+                                    r.child(
+                                        div()
+                                            .id("m-open-linked")
+                                            .px_2()
+                                            .py(px(3.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x163222))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_GREEN))
+                                            .text_xs()
+                                            .text_color(rgb(0x86efac))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.load_directory(folder.clone(), window, cx);
+                                                app.return_to_organize_workspace(cx);
+                                            }))
+                                            .child("Open Folder"),
+                                    )
+                                })
+                                .when(active_dir_open, |r| {
+                                    r.child(
+                                        div()
+                                            .id("m-link-folder")
+                                            .px_2()
+                                            .py(px(3.5))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.apply_mission_to_current_folder(&m_id_link, cx);
+                                            }))
+                                            .child("Link Folder"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("m-stamp-meta")
+                                            .px_2()
+                                            .py(px(3.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x253858))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2c4670)))
+                                            .text_xs()
+                                            .text_color(rgb(0xdbeafe))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.stamp_mission_metadata_to_selection(
+                                                    &m_id_stamp,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Apply to Photos"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("m-duplicate")
+                                        .px_2()
+                                        .py(px(3.5))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            if let Some(orig) =
+                                                app.mission_store.mission(&m_id_dup).cloned()
+                                            {
+                                                let copy = orig.duplicated();
+                                                let cid = copy.id.clone();
+                                                app.mission_store.upsert(copy);
+                                                save_mission_store(&app.mission_store);
+                                                app.select_mission(Some(cid), cx);
+                                            }
+                                        }))
+                                        .child("Duplicate"),
+                                )
+                                .child(
+                                    div()
+                                        .id("m-delete")
+                                        .px_2()
+                                        .py(px(3.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x3a1c20))
+                                        .border_1()
+                                        .border_color(rgb(0x7f1d1d))
+                                        .hover(|s| s.bg(rgb(0x522128)))
+                                        .text_xs()
+                                        .text_color(rgb(0xfca5a5))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.mission_store.delete(&m_id_del);
+                                            save_mission_store(&app.mission_store);
+                                            let next = app
+                                                .mission_store
+                                                .missions_in_window(
+                                                    app.planning_window_start,
+                                                    app.planning_visible_days,
+                                                )
+                                                .first()
+                                                .copied()
+                                                .or_else(|| app.mission_store.missions.first())
+                                                .map(|m| m.id.clone());
+                                            app.select_mission(next, cx);
+                                        }))
+                                        .child("Delete"),
+                                ),
+                        ),
+                )
+                // Two-column scrollable mission editor body
+                .child(
+                    div()
+                        .id("plan-editor-body")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .p_3()
+                        .flex()
+                        .gap_3()
+                        // Left Column: Pre-programmed IPTC Metadata
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(rgb(0x1f1f24))
+                                .border_1()
+                                .border_color(rgb(0x2e2e36))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("PRE-PROGRAMMED IPTC METADATA"),
+                                )
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionHeadline,
+                                    &self.mission_headline_buf,
+                                    "Headline (syncs clip title)",
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionDescription,
+                                    &self.mission_desc_buf,
+                                    "Description / Caption template...",
+                                    true,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionVenue,
+                                            &self.mission_venue_buf,
+                                            "Venue / Sublocation",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionCity,
+                                            &self.mission_city_buf,
+                                            "City",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::MissionCountry,
+                                            &self.mission_country_buf,
+                                            "Country",
+                                            false,
+                                            cx,
+                                        ))),
+                                )
+                                // Mission Keyword chips (wrapping & truncating cleanly!)
+                                .when(!mission.metadata.keywords.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .children(mission.metadata.keywords.iter().enumerate().map(
+                                                |(ki, kw)| {
+                                                    let kw_rm = kw.clone();
+                                                    let mid = m_id.clone();
+                                                    div()
+                                                        .max_w_full()
+                                                        .min_w_0()
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_full()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(
+                                                            div()
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .text_ellipsis()
+                                                                .child(kw.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "m-rm-kw-{ki}"
+                                                                    )),
+                                                                ))
+                                                                .flex_shrink_0()
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        if let Some(m) = app
+                                                                            .mission_store
+                                                                            .mission_mut(&mid)
+                                                                        {
+                                                                            m.metadata
+                                                                                .keywords
+                                                                                .retain(|k| k != &kw_rm);
+                                                                            save_mission_store(
+                                                                                &app.mission_store,
+                                                                            );
+                                                                            cx.notify();
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child("×"),
+                                                        )
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(self.render_text_box(
+                                    InputFieldId::MissionAddKeyword,
+                                    &self.mission_add_kw_buf,
+                                    "Add mission keyword (Enter)",
+                                    false,
+                                    cx,
+                                )),
+                        )
+                        // Right Column: Prioritized People + Contact & Private Shoot Notes
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_2p5()
+                                // Prioritized People Card
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x1f1f24))
+                                        .border_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("PRIORITIZED PERSON SHOWN"),
+                                        )
+                                        .when(!mission.prioritized_people.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap_1()
+                                                    .children(
+                                                        mission
+                                                            .prioritized_people
+                                                            .iter()
+                                                            .enumerate()
+                                                            .map(|(pi, person)| {
+                                                                let p_rm = person.clone();
+                                                                let mid = m_id.clone();
+                                                                div()
+                                                                    .max_w_full()
+                                                                    .min_w_0()
+                                                                    .px_2()
+                                                                    .py(px(1.5))
+                                                                    .rounded_full()
+                                                                    .bg(rgb(0x28233a))
+                                                                    .border_1()
+                                                                    .border_color(rgb(0x5b4699))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .child(
+                                                                        div()
+                                                                            .min_w_0()
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .text_ellipsis()
+                                                                            .child(person.clone()),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "m-rm-p-{pi}"
+                                                                                    ),
+                                                                                ),
+                                                                            ))
+                                                                            .flex_shrink_0()
+                                                                            .text_color(rgb(
+                                                                                TEXT_MUTED,
+                                                                            ))
+                                                                            .hover(|s| {
+                                                                                s.text_color(rgb(
+                                                                                    0xe5484d,
+                                                                                ))
+                                                                            })
+                                                                            .cursor_pointer()
+                                                                            .on_click(cx.listener(
+                                                                                move |app,
+                                                                                      _,
+                                                                                      _,
+                                                                                      cx| {
+                                                                                    if let Some(m) =
+                                                                                        app.mission_store
+                                                                                            .mission_mut(
+                                                                                                &mid,
+                                                                                            )
+                                                                                    {
+                                                                                        m.prioritized_people
+                                                                                            .retain(
+                                                                                                |p| {
+                                                                                                    p != &p_rm
+                                                                                                },
+                                                                                            );
+                                                                                        save_mission_store(&app.mission_store);
+                                                                                        cx.notify();
+                                                                                    }
+                                                                                },
+                                                                            ))
+                                                                            .child("×"),
+                                                                    )
+                                                            }),
+                                                    ),
+                                            )
+                                        })
+                                        .child(self.render_text_box(
+                                            InputFieldId::MissionAddPerson,
+                                            &self.mission_add_person_buf,
+                                            "Add prioritized person (Enter)",
+                                            false,
+                                            cx,
+                                        )),
+                                )
+                                // Contact & Private Shoot Notes Card
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x1f1f24))
+                                        .border_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("CONTACT & PRIVATE SHOOT NOTES"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_1p5()
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactName,
+                                                    &self.mission_contact_name_buf,
+                                                    "Contact name",
+                                                    false,
+                                                    cx,
+                                                )))
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactEmail,
+                                                    &self.mission_contact_email_buf,
+                                                    "Email",
+                                                    false,
+                                                    cx,
+                                                )))
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactPhone,
+                                                    &self.mission_contact_phone_buf,
+                                                    "Phone",
+                                                    false,
+                                                    cx,
+                                                ))),
+                                        )
+                                        .child(self.render_text_box(
+                                            InputFieldId::MissionNotes,
+                                            &self.mission_notes_buf,
+                                            "Private shoot / filing notes (shown in Deliver)...",
+                                            true,
+                                            cx,
+                                        )),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .h(px(280.0))
+                .w_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_t_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(icons::icon(icons::CALENDAR, 26.0, TEXT_MUTED))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child("No Mission Selected"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child("Select a mission clip on the timeline above, or create a new shoot to pre-program metadata."),
+                )
+                .child(
+                    div()
+                        .id("plan-empty-create")
+                        .mt_1()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(rgb(ACCENT_BLUE))
+                        .hover(|s| s.bg(rgb(0x2563eb)))
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xffffff))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.create_mission_on_day(
+                                app.planning_window_start,
+                                12 * 60,
+                                15 * 60,
+                                "New Mission",
+                                MissionColorPreset::Blue,
+                                &[],
+                                cx,
+                            );
+                        }))
+                        .child("Plan a Mission"),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(BG_CANVAS))
+            .child(timeline_header)
+            .child(ruler)
+            .child(day_tracks)
+            .child(editor_pane)
+    }
+
+    // -------------------------------------------------------------------------
+    // Primary Workspace 5: Deliver (3.0.0-beta.9/10)
+    //   Left = Delivery Queue with Scope Picker, Right = Readiness + Export + FTP + Mission Notes
+    // -------------------------------------------------------------------------
+
+    fn deliver_queue_indices(&self) -> (Vec<usize>, usize, usize, usize) {
+        let all_visible = self.visible_indices();
+        let selected: Vec<usize> = self.selected_indices.iter().copied().collect();
+        let rated: Vec<usize> = all_visible
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.photos
+                    .get(i)
+                    .and_then(|p| self.metadata_map.get(&p.path))
+                    .map(|m| m.rating > 0)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let sel_count = selected.len();
+        let rated_count = rated.len();
+        let all_count = all_visible.len();
+        let target = match self.deliver_scope {
+            DeliverSelectionScope::Selected => selected,
+            DeliverSelectionScope::Rated => rated,
+            DeliverSelectionScope::AllVisible => all_visible,
+        };
+        (target, sel_count, rated_count, all_count)
+    }
+
+    fn apply_deliver_scope_to_selection(&mut self) {
+        let (target, _, _, _) = self.deliver_queue_indices();
+        if !target.is_empty() {
+            self.selected_indices = target.iter().copied().collect();
+            self.primary_index = target.first().copied();
+            self.sync_form_from_selection();
+        }
+    }
+
+    fn render_deliver_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (target_indices, sel_count, rated_count, all_count) = self.deliver_queue_indices();
+        let target_count = target_indices.len();
+        let folder_name = self
+            .current_dir
+            .as_ref()
+            .and_then(|p| p.file_name().and_then(|s| s.to_str()))
+            .unwrap_or("No folder open")
+            .to_string();
+
+        let mut missing_count = 0usize;
+        let mut first_missing: Option<(usize, String)> = None;
+        for &idx in &target_indices {
+            if let Some(entry) = self.photos.get(idx) {
+                let meta = self.metadata_map.get(&entry.path);
+                let hl_empty = meta
+                    .map(|m| m.headline.trim().is_empty())
+                    .unwrap_or(true);
+                let desc_empty = meta
+                    .map(|m| m.description.trim().is_empty())
+                    .unwrap_or(true);
+                if hl_empty || desc_empty {
+                    missing_count += 1;
+                    if first_missing.is_none() {
+                        first_missing = Some((idx, entry.file_name.clone()));
+                    }
+                }
+            }
+        }
+
+        let linked_mission = self
+            .current_dir
+            .as_deref()
+            .and_then(|d| self.mission_store.mission_for_folder(d))
+            .cloned();
+
+        let scope_btn = |scope: DeliverSelectionScope, label: String, cx: &mut Context<Self>| {
+            let active = self.deliver_scope == scope;
+            div()
+                .id(ElementId::Name(SharedString::from(format!(
+                    "del-scope-{scope:?}"
+                ))))
+                .px_2p5()
+                .py(px(4.0))
+                .rounded_sm()
+                .bg(if active {
+                    rgb(ACCENT_BLUE)
+                } else {
+                    rgb(0x232328)
+                })
+                .hover(|s| {
+                    s.bg(if active {
+                        rgb(0x2563eb)
+                    } else {
+                        rgb(BG_CARD_HOVER)
+                    })
+                })
+                .text_xs()
+                .font_weight(if active {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    rgb(0xffffff)
+                } else {
+                    rgb(TEXT_SECONDARY)
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.deliver_scope = scope;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+
+        // Left Queue Pane
+        let queue_pane = div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(BG_CANVAS))
+            // Queue header
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .flex_shrink_0()
+                    .bg(rgb(0x1b1b1f))
+                    .border_b_1()
+                    .border_color(rgb(0x2d2d33))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("Deliver"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(format!(
+                                        "{target_count} {} queued · {folder_name}",
+                                        if target_count == 1 { "photo" } else { "photos" }
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .p(px(2.0))
+                            .rounded_md()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .gap(px(2.0))
+                            .child(scope_btn(
+                                DeliverSelectionScope::Selected,
+                                format!("Selected ({sel_count})"),
+                                cx,
+                            ))
+                            .child(scope_btn(
+                                DeliverSelectionScope::Rated,
+                                format!("Rated ★+ ({rated_count})"),
+                                cx,
+                            ))
+                            .child(scope_btn(
+                                DeliverSelectionScope::AllVisible,
+                                format!("All ({all_count})"),
+                                cx,
+                            )),
+                    ),
+            )
+            // Queue rows or empty state
+            .child(if target_indices.is_empty() {
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(icons::icon(icons::PAPERPLANE, 28.0, TEXT_MUTED))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child("No Photos in Delivery Queue"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(if self.photos.is_empty() {
+                                "Open a folder with photos to export or upload via FTP/SFTP."
+                            } else {
+                                "Switch the delivery scope above or select photos in Organize."
+                            }),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .id("deliver-queue-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_3p5()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .children(target_indices.iter().copied().filter_map(|idx| {
+                        let entry = self.photos.get(idx)?;
+                        let meta = self.metadata_map.get(&entry.path);
+                        let headline = meta
+                            .map(|m| m.headline.trim().to_string())
+                            .unwrap_or_default();
+                        let desc = meta
+                            .map(|m| m.description.trim().to_string())
+                            .unwrap_or_default();
+                        let rating = meta.map(|m| m.rating).unwrap_or(0);
+                        let has_basics = !headline.is_empty() && !desc.is_empty();
+                        let is_edited = self
+                            .edits
+                            .get(&entry.path)
+                            .map(|e| !e.is_identity())
+                            .unwrap_or(false);
+                        let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
+                        let thumb = self.thumbnails.get(&entry.path);
+
+                        Some(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "del-row-{idx}"
+                                ))))
+                                .px_2p5()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(0x212126))
+                                .border_1()
+                                .border_color(rgb(0x2e2e36))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2p5()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        // Readiness dot/icon
+                                        .child(
+                                            div()
+                                                .size(px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .bg(if has_basics {
+                                                    rgb(0x163826)
+                                                } else {
+                                                    rgb(0x3f2812)
+                                                })
+                                                .border_1()
+                                                .border_color(if has_basics {
+                                                    rgb(ACCENT_GREEN)
+                                                } else {
+                                                    rgb(ACCENT_ORANGE)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(if has_basics {
+                                                    icons::icon(icons::CHECK, 10.0, 0x86efac)
+                                                        .into_any_element()
+                                                } else {
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(ACCENT_ORANGE))
+                                                        .child("!")
+                                                        .into_any_element()
+                                                }),
+                                        )
+                                        // Mini thumb
+                                        .child(
+                                            div()
+                                                .w(px(40.0))
+                                                .h(px(30.0))
+                                                .flex_shrink_0()
+                                                .rounded_sm()
+                                                .overflow_hidden()
+                                                .bg(rgb(0x111113))
+                                                .border_1()
+                                                .border_color(rgb(0x303038))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when_some(thumb, |d, t| {
+                                                    d.child(
+                                                        img(t.image.clone())
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Cover),
+                                                    )
+                                                }),
+                                        )
+                                        // Filename + stars + badges + headline preview
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::MEDIUM,
+                                                                )
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .child(entry.file_name.clone()),
+                                                        )
+                                                        .when(rating > 0, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(ACCENT_STAR))
+                                                                    .child("★".repeat(
+                                                                        rating.min(5) as usize,
+                                                                    )),
+                                                            )
+                                                        })
+                                                        .when(is_edited, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .px_1()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x2e2144))
+                                                                    .text_size(px(9.0))
+                                                                    .text_color(rgb(0xc4b5fd))
+                                                                    .child("Edited"),
+                                                            )
+                                                        })
+                                                        .when(is_uploaded, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .px_1()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x1d3452))
+                                                                    .text_size(px(9.0))
+                                                                    .text_color(rgb(0x93c5fd))
+                                                                    .child("Delivered"),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .text_xs()
+                                                        .text_color(if headline.is_empty() {
+                                                            rgb(ACCENT_ORANGE)
+                                                        } else {
+                                                            rgb(TEXT_SECONDARY)
+                                                        })
+                                                        .child(if headline.is_empty() {
+                                                            "Missing headline".to_string()
+                                                        } else {
+                                                            headline
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                // Jump straight into Review for this photo
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "del-review-{idx}"
+                                        ))))
+                                        .flex_shrink_0()
+                                        .px_2()
+                                        .py(px(3.5))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.open_in_caption(idx, window, cx);
+                                        }))
+                                        .child("Review"),
+                                ),
+                        )
+                    }))
+                    .into_any_element()
+            });
+
+        // Right Delivery Inspector Pane (340px)
+        let disabled = target_count == 0;
+        let right_inspector = div()
+            .id("deliver-right-inspector")
+            .w(px(340.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(BG_SIDEBAR))
+            .border_l_1()
+            .border_color(rgb(0x2d2d33))
+            .overflow_y_scroll()
+            .p_3p5()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // 1. Metadata Readiness Card
+            .child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x222228))
+                    .border_1()
+                    .border_color(rgb(0x32323c))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("METADATA READINESS"),
+                    )
+                    .child(if target_count == 0 {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("No photos queued.")
+                            .into_any_element()
+                    } else if missing_count == 0 {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x86efac))
+                            .child(format!(
+                                "✓ All {target_count} queued {} Headline & Description.",
+                                if target_count == 1 {
+                                    "photo has"
+                                } else {
+                                    "photos have"
+                                }
+                            ))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0xfdba74))
+                                    .child(format!(
+                                        "⚠ {missing_count} of {target_count} missing Headline or Description."
+                                    )),
+                            )
+                            .when_some(first_missing, |col, (fix_idx, fix_name)| {
+                                col.child(
+                                    div()
+                                        .id("del-fix-first")
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_ORANGE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.open_in_caption(fix_idx, window, cx);
+                                        }))
+                                        .child(format!("Fix First in Review ({fix_name})")),
+                                )
+                            })
+                            .into_any_element()
+                    }),
+            )
+            // 2. Export Files Card
+            .child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x222228))
+                    .border_1()
+                    .border_color(rgb(0x32323c))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("EXPORT FILES"),
+                    )
+                    .child(
+                        div()
+                            .id("del-btn-export-studio")
+                            .w_full()
+                            .py_2()
+                            .rounded_md()
+                            .bg(if disabled {
+                                rgb(0x2a2a32)
+                            } else {
+                                rgb(ACCENT_BLUE)
+                            })
+                            .when(!disabled, |d| d.hover(|s| s.bg(rgb(0x2563eb))).cursor_pointer())
+                            .flex()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if disabled {
+                                rgb(TEXT_MUTED)
+                            } else {
+                                rgb(0xffffff)
+                            })
+                            .when(!disabled, |d| {
+                                d.on_click(cx.listener(|app, _, _, cx| {
+                                    app.apply_deliver_scope_to_selection();
+                                    app.active_drawer = ActiveDrawer::Export;
+                                    cx.notify();
+                                }))
+                            })
+                            .child("Advanced Export Studio…"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("del-btn-quick-jpg")
+                                    .flex_1()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .when(!disabled, |d| {
+                                        d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(if disabled {
+                                        rgb(TEXT_MUTED)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .when(!disabled, |d| {
+                                        d.on_click(cx.listener(|app, _, window, cx| {
+                                            app.apply_deliver_scope_to_selection();
+                                            app.export_preset.format = ExportFormat::Jpeg;
+                                            app.export_selected_photo(window, cx);
+                                        }))
+                                    })
+                                    .child("Save as JPEG"),
+                            )
+                            .child(
+                                div()
+                                    .id("del-btn-quick-png")
+                                    .flex_1()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .when(!disabled, |d| {
+                                        d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(if disabled {
+                                        rgb(TEXT_MUTED)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .when(!disabled, |d| {
+                                        d.on_click(cx.listener(|app, _, window, cx| {
+                                            app.apply_deliver_scope_to_selection();
+                                            app.export_preset.format = ExportFormat::Png;
+                                            app.export_selected_photo(window, cx);
+                                        }))
+                                    })
+                                    .child("Save as PNG"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("del-btn-csv")
+                                    .flex_1()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .when(!disabled, |d| {
+                                        d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(if disabled {
+                                        rgb(TEXT_MUTED)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .when(!disabled, |d| {
+                                        d.on_click(cx.listener(|app, _, window, cx| {
+                                            app.apply_deliver_scope_to_selection();
+                                            app.export_selection_csv(window, cx);
+                                        }))
+                                    })
+                                    .child("Metadata CSV"),
+                            )
+                            .child(
+                                div()
+                                    .id("del-btn-sheet")
+                                    .flex_1()
+                                    .py_1p5()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .when(!disabled, |d| {
+                                        d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(if disabled {
+                                        rgb(TEXT_MUTED)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .when(!disabled, |d| {
+                                        d.on_click(cx.listener(|app, _, window, cx| {
+                                            app.apply_deliver_scope_to_selection();
+                                            app.export_selection_contact_sheet(window, cx);
+                                        }))
+                                    })
+                                    .child("Contact Sheet"),
+                            ),
+                    ),
+            )
+            // 3. FTP / SFTP Upload Card
+            .child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x222228))
+                    .border_1()
+                    .border_color(rgb(0x32323c))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("FTP / SFTP UPLOAD"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Upload queued photos directly to a configured agency or client hotfolder / FTP / FTPS / SFTP destination."),
+                    )
+                    .child(
+                        div()
+                            .id("del-btn-upload")
+                            .w_full()
+                            .py_2()
+                            .rounded_md()
+                            .bg(if disabled {
+                                rgb(0x2a2a32)
+                            } else {
+                                rgb(0x0d9488)
+                            })
+                            .when(!disabled, |d| d.hover(|s| s.bg(rgb(0x0f766e))).cursor_pointer())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if disabled {
+                                rgb(TEXT_MUTED)
+                            } else {
+                                rgb(0xffffff)
+                            })
+                            .when(!disabled, |d| {
+                                d.on_click(cx.listener(|app, _, _, cx| {
+                                    app.apply_deliver_scope_to_selection();
+                                    app.active_drawer = ActiveDrawer::Upload;
+                                    cx.notify();
+                                }))
+                            })
+                            .child(icons::icon(
+                                icons::UPLOAD,
+                                13.0,
+                                if disabled { TEXT_MUTED } else { 0xffffff },
+                            ))
+                            .child(format!(
+                                "Upload {target_count} {} via FTP…",
+                                if target_count == 1 { "Photo" } else { "Photos" }
+                            )),
+                    ),
+            )
+            // 4. Linked Mission Contact & Shoot Notes Card (if active folder is linked)
+            .when_some(linked_mission, |col, m| {
+                col.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(0x1f2736))
+                        .border_1()
+                        .border_color(rgb(0x324769))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x93c5fd))
+                                .child(format!("LINKED MISSION — {}", m.display_title())),
+                        )
+                        .when(!m.contact.is_empty(), |card| {
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Contact Person"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(m.contact.display_summary()),
+                                    )
+                                    .when(!m.contact.email.trim().is_empty(), |r| {
+                                        r.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(m.contact.email.clone()),
+                                        )
+                                    })
+                                    .when(!m.contact.phone.trim().is_empty(), |r| {
+                                        r.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(m.contact.phone.clone()),
+                                        )
+                                    }),
+                            )
+                        })
+                        .when(!m.shoot_notes.trim().is_empty(), |card| {
+                            card.child(div().h(px(1.0)).w_full().bg(rgb(0x2c3c57))).child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Shoot Notes (Private)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(m.shoot_notes.clone()),
+                                    ),
+                            )
+                        }),
+                )
+            });
+
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .overflow_hidden()
+            .child(queue_pane)
+            .child(right_inspector)
+    }
+
+    // -------------------------------------------------------------------------
+    // Primary Workspace 6: Image Analysis (3.0.0-beta.9/10)
+    //   Streamlined Header + Left Image Rail + Interactive Canvas + Right Evidence/Scopes/Meta/Notes
+    // -------------------------------------------------------------------------
+
+    fn render_analysis_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let visible = self.visible_indices();
+        let primary_idx = self.primary_index.or_else(|| visible.first().copied());
+        let active_entry = primary_idx.and_then(|i| self.photos.get(i));
+        let vp_bounds_cell = self.analysis_viewport_bounds.clone();
+
+        // Streamlined Analysis Header Bar (3.0.0-beta.10)
+        let header = div()
+            .h(px(44.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            // Left: Mode segmented picker + pixel analysis tools
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    // Pixel Analysis | OSINT & Evidence
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .p(px(2.0))
+                            .rounded_md()
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .children(AnalysisWorkspaceMode::ALL.into_iter().map(|am| {
+                                let active = self.analysis_mode == am;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "an-mode-{am:?}"
+                                    ))))
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x232328)
+                                    })
+                                    .text_xs()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.analysis_mode = am;
+                                        cx.notify();
+                                    }))
+                                    .child(am.label())
+                            })),
+                    )
+                    // Channel & View Mode controls (Pixel Analysis mode)
+                    .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
+                        r.child(
+                            div()
+                                .id("an-channel-cycle")
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Cycle Channel (RGB / R / G / B / Luma)"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.analysis_channel = app.analysis_channel.next();
+                                    app.refresh_analysis_render(window);
+                                    cx.notify();
+                                }))
+                                .child(format!("Ch: {}", self.analysis_channel.label())),
+                        )
+                        .child(
+                            div()
+                                .id("an-view-cycle")
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(
+                                    if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    },
+                                )
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Cycle Pixel Analysis View Mode"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.analysis_view_mode = app.analysis_view_mode.next();
+                                    app.refresh_analysis_render(window);
+                                    cx.notify();
+                                }))
+                                .child(format!("View: {}", self.analysis_view_mode.label())),
+                        )
+                        .when(self.analysis_view_mode == AnalysisPixelViewMode::LevelSweep, |row| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1p5()
+                                    .py(px(2.5))
+                                    .rounded_sm()
+                                    .bg(rgb(0x232328))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .id("an-sweep-down")
+                                            .px_1()
+                                            .cursor_pointer()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.analysis_sweep_center =
+                                                    app.analysis_sweep_center.saturating_sub(16);
+                                                app.refresh_analysis_render(window);
+                                                cx.notify();
+                                            }))
+                                            .child("−"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!("Lvl {}", self.analysis_sweep_center)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("an-sweep-up")
+                                            .px_1()
+                                            .cursor_pointer()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.analysis_sweep_center =
+                                                    app.analysis_sweep_center.saturating_add(16);
+                                                app.refresh_analysis_render(window);
+                                                cx.notify();
+                                            }))
+                                            .child("+"),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("an-compare-toggle")
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded_sm()
+                                .bg(if self.analysis_compare {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_compare {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_compare = !app.analysis_compare;
+                                    cx.notify();
+                                }))
+                                .child("Compare"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("an-loupe-toggle")
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded_sm()
+                            .bg(if self.analysis_loupe {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if self.analysis_loupe {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.analysis_loupe = !app.analysis_loupe;
+                                cx.notify();
+                            }))
+                            .child("Loupe"),
+                    )
+                    .when(self.analysis_region.is_some(), |r| {
+                        r.child(
+                            div()
+                                .id("an-clear-region")
+                                .px_2()
+                                .py(px(4.0))
+                                .rounded_sm()
+                                .bg(rgb(0x1f3640))
+                                .border_1()
+                                .border_color(rgb(0x22d3ee))
+                                .text_xs()
+                                .text_color(rgb(0x67e8f9))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.analysis_region = None;
+                                    app.refresh_analysis_render(window);
+                                    cx.notify();
+                                }))
+                                .child("Clear Scope Region ×"),
+                        )
+                    }),
+            )
+            // Right: Zoom + Close
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("an-zoom-fit")
+                            .px_2()
+                            .py(px(3.5))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.reset_zoom_pan();
+                                cx.notify();
+                            }))
+                            .child(format!("{:.0}%", self.zoom_level * 100.0)),
+                    )
+                    .child(
+                        div()
+                            .id("an-close")
+                            .px_2p5()
+                            .py(px(3.5))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.return_to_organize_workspace(cx);
+                            }))
+                            .child("Close"),
+                    ),
+            );
+
+        // Left Vertical Image Rail (108px)
+        let image_rail = div()
+            .id("analysis-image-rail")
+            .w(px(108.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(0x18181c))
+            .border_r_1()
+            .border_color(rgb(0x2d2d33))
+            .overflow_y_scroll()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(visible.iter().copied().filter_map(|idx| {
+                let entry = self.photos.get(idx)?;
+                let active = primary_idx == Some(idx);
+                let thumb = self.thumbnails.get(&entry.path);
+                Some(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("an-rail-{idx}"))))
+                        .p(px(3.0))
+                        .rounded_sm()
+                        .bg(if active {
+                            rgb(0x24344e)
+                        } else {
+                            rgb(0x1f1f24)
+                        })
+                        .border_1()
+                        .border_color(if active {
+                            rgb(ACCENT_BLUE)
+                        } else {
+                            rgb(0x2b2b33)
+                        })
+                        .cursor_pointer()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.selected_indices.clear();
+                            app.selected_indices.insert(idx);
+                            app.primary_index = Some(idx);
+                            app.sync_form_from_selection();
+                            app.analysis_region = None;
+                            app.refresh_analysis_render(window);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(62.0))
+                                .rounded_sm()
+                                .overflow_hidden()
+                                .bg(rgb(0x101012))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(thumb, |d, t| {
+                                    d.child(
+                                        img(t.image.clone())
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(9.5))
+                                .text_color(if active {
+                                    rgb(0xffffff)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .child(entry.file_name.clone()),
+                        ),
+                )
+            }));
+
+        // Center Analysis Canvas + Right Inspector
+        let body_detail = if let Some(entry) = active_entry {
+            let path = entry.path.clone();
+            let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+            let findings = build_evidence_findings(&path, &meta, &tech, None);
+            let orig_img = self.thumbnails.get(&path).map(|t| t.image.clone());
+            let analyzed_img = self.analysis_rendered_image.clone().or_else(|| orig_img.clone());
+            let path_key = path.to_string_lossy().to_string();
+            let notes_list: Vec<String> = self
+                .analysis_notes
+                .notes_by_path
+                .get(&path_key)
+                .cloned()
+                .unwrap_or_default();
+
+            let canvas_area = div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .bg(rgb(0x101013))
+                .child(
+                    div()
+                        .id("analysis-canvas-viewport")
+                        .flex_1()
+                        .w_full()
+                        .relative()
+                        .overflow_hidden()
+                        .p_4()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .cursor_crosshair()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                                let b = app.analysis_viewport_bounds.get();
+                                let bw: f32 = b.size.width.into();
+                                let bh: f32 = b.size.height.into();
+                                if bw > 10.0 && bh > 10.0 {
+                                    let ox: f32 = b.origin.x.into();
+                                    let oy: f32 = b.origin.y.into();
+                                    let mx: f32 = ev.position.x.into();
+                                    let my: f32 = ev.position.y.into();
+                                    let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                                    let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                                    app.analysis_region_drag_start = Some((nx, ny));
+                                    app.analysis_region = Some([nx, ny, nx, ny]);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    vp_bounds_cell.set(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        // Compare mode: Original + Analyzed side by side; Normal mode: single image
+                        .when(self.analysis_compare, |vp| {
+                            vp.child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when_some(orig_img.clone(), |d, im| {
+                                        d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                    })
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_2()
+                                            .left_2()
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgba(0x161618d8))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Original"),
+                                    ),
+                            )
+                            .child(div().w(px(1.0)).h_full().bg(rgb(0x2e2e36)))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .h_full()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(analyzed_img, |d, im| {
+                                    d.child(img(im).size_full().object_fit(ObjectFit::Contain))
+                                })
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_2()
+                                        .left_2()
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(rgba(0x161618d8))
+                                        .text_xs()
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(format!(
+                                            "{} · {}",
+                                            self.analysis_view_mode.label(),
+                                            self.analysis_channel.label()
+                                        )),
+                                ),
+                        )
+                        // Dragged Scope Selection Region overlay (vector crisp at any zoom)
+                        .when_some(self.analysis_region, |vp, reg| {
+                            let x0 = reg[0].min(reg[2]).clamp(0.0, 1.0);
+                            let y0 = reg[1].min(reg[3]).clamp(0.0, 1.0);
+                            let w = (reg[2] - reg[0]).abs().clamp(0.005, 1.0 - x0);
+                            let h = (reg[3] - reg[1]).abs().clamp(0.005, 1.0 - y0);
+                            vp.child(
+                                div()
+                                    .absolute()
+                                    .left(relative(x0))
+                                    .top(relative(y0))
+                                    .w(relative(w))
+                                    .h(relative(h))
+                                    .bg(rgba(0x22d3ee22))
+                                    .border_2()
+                                    .border_color(rgb(0x22d3ee)),
+                            )
+                        }),
+                )
+                // Bottom readout bar
+                .child(
+                    div()
+                        .h(px(28.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .px_3()
+                        .bg(rgb(0x18181c))
+                        .border_t_1()
+                        .border_color(rgb(0x2a2a32))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(if let Some((px_x, px_y, r, g, b, y)) = self.analysis_hover_sample {
+                            format!(
+                                "{}  ·  ({px_x}, {px_y}) RGB({r},{g},{b}) Y:{y}",
+                                entry.file_name
+                            )
+                        } else {
+                            format!(
+                                "{}  ·  Drag anywhere on image to scope a region",
+                                entry.file_name
+                            )
+                        })
+                        .child(if let Some(reg) = self.analysis_region {
+                            let rw = ((reg[2] - reg[0]).abs() * 100.0).round();
+                            let rh = ((reg[3] - reg[1]).abs() * 100.0).round();
+                            format!("Scope Region: {rw:.0}% × {rh:.0}%")
+                        } else {
+                            "Scope Source: Full Image".to_string()
+                        }),
+                );
+
+            // Right Analysis Inspector (320px): Evidence | Scopes | Metadata | Notes
+            let inspector = div()
+                .w(px(320.0))
+                .h_full()
+                .flex_shrink_0()
+                .bg(rgb(BG_SIDEBAR))
+                .border_l_1()
+                .border_color(rgb(0x2d2d33))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                // 4-tab bar
+                .child(
+                    div()
+                        .p_2()
+                        .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(rgb(0x2d2d33))
+                        .flex()
+                        .gap_1()
+                        .children(AnalysisInspectorTab::ALL.into_iter().map(|tab| {
+                            let active = self.analysis_inspector_tab == tab;
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "an-tab-{tab:?}"
+                                ))))
+                                .flex_1()
+                                .py(px(4.0))
+                                .rounded_sm()
+                                .bg(if active {
+                                    rgb(0x283a56)
+                                } else {
+                                    rgb(0x222227)
+                                })
+                                .border_1()
+                                .border_color(if active {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(0x2e2e36)
+                                })
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(if active {
+                                    rgb(0xffffff)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.analysis_inspector_tab = tab;
+                                    if tab == AnalysisInspectorTab::Scopes {
+                                        app.refresh_analysis_render(window);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(tab.label())
+                        })),
+                )
+                // Active tab content
+                .child(
+                    div()
+                        .id("an-inspector-scroll")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(match self.analysis_inspector_tab {
+                            AnalysisInspectorTab::Evidence => div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(findings.into_iter().map(|f| {
+                                    let (bg, border, title_col) = match f.severity {
+                                        EvidenceSeverity::Ok => (0x16291d, ACCENT_GREEN, 0x86efac),
+                                        EvidenceSeverity::Warning => {
+                                            (0x312314, ACCENT_ORANGE, 0xfdba74)
+                                        }
+                                        EvidenceSeverity::Info => (0x212127, BORDER_SUBTLE, TEXT_PRIMARY),
+                                    };
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(bg))
+                                        .border_1()
+                                        .border_color(rgb(border))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(title_col))
+                                                .child(f.title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(f.detail),
+                                        )
+                                }))
+                                .into_any_element(),
+                            AnalysisInspectorTab::Scopes => div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .children(
+                                            [
+                                                (ScopeMode::Waveform, "Wave"),
+                                                (ScopeMode::Parade, "Parade"),
+                                                (ScopeMode::Vectorscope, "Vec"),
+                                                (ScopeMode::Chromaticity, "CIE"),
+                                                (ScopeMode::Histogram, "Hist"),
+                                            ]
+                                            .into_iter()
+                                            .map(|(sm, lbl)| {
+                                                let active = self.analysis_scope_mode == sm;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "an-sc-{sm:?}"
+                                                    ))))
+                                                    .flex_1()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(if active {
+                                                        rgb(BG_CARD_HOVER)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(if active {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                        app.analysis_scope_mode = sm;
+                                                        app.refresh_analysis_render(window);
+                                                        cx.notify();
+                                                    }))
+                                                    .child(lbl)
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(210.0))
+                                        .rounded_md()
+                                        .overflow_hidden()
+                                        .bg(rgb(0x0b0b0d))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(match &self.analysis_scope_image {
+                                            Some(sc) => img(sc.clone())
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain)
+                                                .into_any_element(),
+                                            None => div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("No Scope")
+                                                .into_any_element(),
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if self.analysis_region.is_some() {
+                                            "Analyzing dragged region selection."
+                                        } else {
+                                            "Analyzing full image. Drag on canvas to inspect a sub-region."
+                                        }),
+                                )
+                                .into_any_element(),
+                            AnalysisInspectorTab::Metadata => div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("an-open-raw-json")
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.show_raw_metadata_modal = true;
+                                            cx.notify();
+                                        }))
+                                        .child("Inspect Full Raw Metadata JSON…"),
+                                )
+                                .child(
+                                    div()
+                                        .p_2()
+                                        .rounded_sm()
+                                        .bg(rgb(0x212127))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(format!(
+                                            "Headline: {}\nCreator: {}\nCamera: {}\nLens: {}\nCaptured: {}",
+                                            if meta.headline.is_empty() {
+                                                "—"
+                                            } else {
+                                                &meta.headline
+                                            },
+                                            {
+                                                let c = meta.creators_semicolon();
+                                                if c.is_empty() {
+                                                    "—".to_string()
+                                                } else {
+                                                    c
+                                                }
+                                            },
+                                            tech.camera.as_deref().unwrap_or("—"),
+                                            tech.lens.as_deref().unwrap_or("—"),
+                                            tech.captured.as_deref().unwrap_or("—"),
+                                        )),
+                                )
+                                .into_any_element(),
+                            AnalysisInspectorTab::Notes => {
+                                let pk_rm = path_key.clone();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(self.render_text_box(
+                                        InputFieldId::AnalysisNewNote,
+                                        &self.analysis_note_buf,
+                                        "Add investigation observation (Enter)",
+                                        false,
+                                        cx,
+                                    ))
+                                    .when(notes_list.is_empty(), |col| {
+                                        col.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("No observations recorded for this photo yet."),
+                                        )
+                                    })
+                                    .children(notes_list.into_iter().enumerate().map(|(ni, note)| {
+                                        let key_del = pk_rm.clone();
+                                        div()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .bg(rgb(0x222228))
+                                            .border_1()
+                                            .border_color(rgb(0x30303a))
+                                            .flex()
+                                            .items_start()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(note),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "an-rm-note-{ni}"
+                                                    ))))
+                                                    .flex_shrink_0()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if let Some(list) = app
+                                                            .analysis_notes
+                                                            .notes_by_path
+                                                            .get_mut(&key_del)
+                                                            && ni < list.len()
+                                                        {
+                                                            list.remove(ni);
+                                                            save_analysis_notes(&app.analysis_notes);
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child("×"),
+                                            )
+                                    }))
+                                    .into_any_element()
+                            }
+                        }),
+                );
+
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .overflow_hidden()
+                .child(image_rail)
+                .child(canvas_area)
+                .child(inspector)
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(icons::icon(icons::SEARCH, 26.0, TEXT_MUTED))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child("No Photo Selected"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child("Open a folder with photos in Organize to inspect pixels, C2PA credentials, and forensic evidence."),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(BG_CANVAS))
+            .child(header)
+            .child(body_detail)
+    }
 }
 
 impl Render for PhotoApp {
@@ -33577,13 +38391,17 @@ impl Render for PhotoApp {
                     app.reprocess_preview(window, cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewPlanning, _, cx| {
+                app.open_planning_workspace(cx);
+            }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewBrowser, _, cx| {
-                if app.mode == ViewMode::Edit {
-                    app.persist_current_edits_to_xmp();
-                }
-                app.mode = ViewMode::Browser;
-                app.reset_zoom_pan();
-                cx.notify();
+                app.return_to_organize_workspace(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewDeliver, _, cx| {
+                app.open_deliver_workspace(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::ViewAnalysis, window, cx| {
+                app.open_analysis_workspace(window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewLoupe, window, cx| {
                 if let Some(idx) = app
@@ -34008,6 +38826,57 @@ impl Render for PhotoApp {
                     } else {
                         app.compare_wipe_dragging = false;
                     }
+                } else if let Some((sx, sy)) = app.analysis_region_drag_start {
+                    if ev.dragging() {
+                        let b = app.analysis_viewport_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let bh: f32 = b.size.height.into();
+                        if bw > 10.0 && bh > 10.0 {
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                            let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                            app.analysis_region = Some([sx, sy, nx, ny]);
+                            cx.notify();
+                        }
+                    } else {
+                        app.analysis_region_drag_start = None;
+                        app.refresh_analysis_render(window);
+                        cx.notify();
+                    }
+                } else if app.mode == ViewMode::Analysis && app.analysis_loupe {
+                    let b = app.analysis_viewport_bounds.get();
+                    let bw: f32 = b.size.width.into();
+                    let bh: f32 = b.size.height.into();
+                    let ox: f32 = b.origin.x.into();
+                    let oy: f32 = b.origin.y.into();
+                    let mx: f32 = ev.position.x.into();
+                    let my: f32 = ev.position.y.into();
+                    if bw > 10.0 && bh > 10.0 && mx >= ox && mx <= ox + bw && my >= oy && my <= oy + bh {
+                        let nx = ((mx - ox) / bw).clamp(0.0, 0.9999);
+                        let ny = ((my - oy) / bh).clamp(0.0, 0.9999);
+                        if let Some(idx) = app.primary_index
+                            && let Some(entry) = app.photos.get(idx)
+                            && let Some(thumb) = app.thumbnails.get(&entry.path)
+                        {
+                            let px_x = (nx * thumb.width as f32) as u32;
+                            let px_y = (ny * thumb.height as f32) as u32;
+                            let off = ((px_y * thumb.width + px_x) * 4) as usize;
+                            if off + 3 < thumb.bgra.len() {
+                                let cb = thumb.bgra[off];
+                                let cg = thumb.bgra[off + 1];
+                                let cr = thumb.bgra[off + 2];
+                                let cy = ((54u32 * cr as u32 + 183u32 * cg as u32 + 19u32 * cb as u32)
+                                    >> 8) as u8;
+                                app.analysis_hover_sample = Some((px_x, px_y, cr, cg, cb, cy));
+                                cx.notify();
+                            }
+                        }
+                    } else if app.analysis_hover_sample.take().is_some() {
+                        cx.notify();
+                    }
                 } else if let Some((sx, sy, spx, spy)) = app.pan_drag_start {
                     if ev.dragging() && app.zoom_level > 1.05 {
                         let mx: f32 = ev.position.x.into();
@@ -34063,6 +38932,15 @@ impl Render for PhotoApp {
                         app.persist_current_edits_to_xmp();
                         app.reprocess_preview(window, cx);
                     }
+                    if app.analysis_region_drag_start.take().is_some() {
+                        if let Some(reg) = app.analysis_region
+                            && ((reg[2] - reg[0]).abs() < 0.015 || (reg[3] - reg[1]).abs() < 0.015)
+                        {
+                            app.analysis_region = None;
+                        }
+                        app.refresh_analysis_render(window);
+                        cx.notify();
+                    }
                     if app.manual_face_drag_start.is_some() {
                         app.commit_manual_face_drag(cx);
                     }
@@ -34099,131 +38977,40 @@ impl Render for PhotoApp {
                     .flex()
                     .overflow_hidden()
                     .when(self.show_sidebar, |row| {
-                        row.child(self.render_left_sidebar(cx))
+                        row.child(self.render_workspace_sidebar(cx))
                     })
                     .child(match self.mode {
-                        ViewMode::Browser => div()
-                            .flex_1()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .when(self.browser_tabs.len() > 1, |col| {
-                                col.child(
-                                    div()
-                                        .h(px(28.0))
-                                        .w_full()
-                                        .flex_shrink_0()
-                                        .px_2()
-                                        .bg(rgb(0x1a1a1e))
-                                        .border_b_1()
-                                        .border_color(rgb(0x2a2a30))
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .children(self.browser_tabs.iter().enumerate().map(
-                                            |(ti, tab_dir)| {
-                                                let active = ti == self.active_tab_index;
-                                                let label = tab_dir
-                                                    .file_name()
-                                                    .and_then(|s| s.to_str())
-                                                    .unwrap_or("Folder")
-                                                    .to_string();
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(
-                                                        format!("browser-tab-{ti}"),
-                                                    )))
-                                                    .px_2()
-                                                    .py(px(3.0))
-                                                    .rounded_sm()
-                                                    .bg(if active {
-                                                        rgb(0x283a56)
-                                                    } else {
-                                                        rgb(0x222227)
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if active {
-                                                        rgb(ACCENT_BLUE)
-                                                    } else {
-                                                        rgb(BORDER_SUBTLE)
-                                                    })
-                                                    .text_xs()
-                                                    .text_color(if active {
-                                                        rgb(0xffffff)
-                                                    } else {
-                                                        rgb(TEXT_SECONDARY)
-                                                    })
-                                                    .cursor_pointer()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .on_click(cx.listener(
-                                                        move |app, _, window, cx| {
-                                                            app.switch_browser_tab(ti, window, cx);
-                                                        },
-                                                    ))
-                                                    .child(label)
-                                                    .child(
-                                                        div()
-                                                            .id(ElementId::Name(
-                                                                SharedString::from(format!(
-                                                                    "browser-tab-close-{ti}"
-                                                                )),
-                                                            ))
-                                                            .text_color(rgb(TEXT_MUTED))
-                                                            .hover(|s| s.text_color(rgb(0xfca5a5)))
-                                                            .on_mouse_down(
-                                                                MouseButton::Left,
-                                                                |_, _, cx| cx.stop_propagation(),
-                                                            )
-                                                            .on_click(cx.listener(
-                                                                move |app, _, window, cx| {
-                                                                    app.close_browser_tab(
-                                                                        ti, window, cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child("×"),
-                                                    )
-                                            },
-                                        ))
-                                        .child(
-                                            div()
-                                                .id("browser-tab-new")
-                                                .px_2()
-                                                .py(px(2.0))
-                                                .rounded_sm()
-                                                .bg(rgb(BG_CARD))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.open_new_browser_tab(window, cx);
-                                                }))
-                                                .child("+"),
-                                        ),
-                                )
-                            })
-                            .child(self.render_browser_center(cx))
-                            .into_any_element(),
+                        ViewMode::Planning => self.render_planning_center(cx).into_any_element(),
+                        ViewMode::Browser => self.render_browser_center(cx).into_any_element(),
                         ViewMode::Loupe => self.render_loupe_center(cx).into_any_element(),
                         ViewMode::Caption => self.render_caption_center(cx).into_any_element(),
                         ViewMode::Compare => self.render_compare_center(cx).into_any_element(),
+                        ViewMode::Deliver => self.render_deliver_center(cx).into_any_element(),
+                        ViewMode::Analysis => self.render_analysis_center(cx).into_any_element(),
                         ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
                         ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
                     })
                     .children(self.render_drawer(cx))
                     .when(
                         self.show_inspector
-                            && !matches!(self.mode, ViewMode::Caption | ViewMode::Faces),
+                            && !matches!(
+                                self.mode,
+                                ViewMode::Planning
+                                    | ViewMode::Caption
+                                    | ViewMode::Deliver
+                                    | ViewMode::Analysis
+                                    | ViewMode::Faces
+                            ),
                         |row| {
                             row.child(match self.mode {
                                 ViewMode::Edit => self.render_edit_inspector(cx).into_any_element(),
                                 ViewMode::Browser
                                 | ViewMode::Loupe
                                 | ViewMode::Compare
+                                | ViewMode::Planning
                                 | ViewMode::Caption
+                                | ViewMode::Deliver
+                                | ViewMode::Analysis
                                 | ViewMode::Faces => {
                                     self.render_metadata_inspector(cx).into_any_element()
                                 }
@@ -34421,5 +39208,50 @@ mod toolbar_drag_tests {
         assert!(dir_b.join("IMG_1001_2.xmp").is_file());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn beta10_workspace_tabs_and_focused_sidebar_rules() {
+        assert_eq!(ViewMode::Planning.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Planning));
+        assert_eq!(ViewMode::Browser.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Organize));
+        assert_eq!(ViewMode::Edit.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Develop));
+        assert_eq!(ViewMode::Caption.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Review));
+        assert_eq!(ViewMode::Deliver.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Deliver));
+        assert_eq!(ViewMode::Analysis.primary_workspace_tab(), Some(PrimaryWorkspaceTab::Analysis));
+        assert_eq!(ViewMode::Loupe.primary_workspace_tab(), None);
+        assert_eq!(ViewMode::Compare.primary_workspace_tab(), None);
+        assert_eq!(ViewMode::Faces.primary_workspace_tab(), None);
+
+        // Focused workspaces auto-collapse left sidebar; Planning/Organize/Develop keep it
+        assert!(!ViewMode::Planning.uses_focused_workspace());
+        assert!(!ViewMode::Browser.uses_focused_workspace());
+        assert!(!ViewMode::Edit.uses_focused_workspace());
+        assert!(ViewMode::Caption.uses_focused_workspace());
+        assert!(ViewMode::Deliver.uses_focused_workspace());
+        assert!(ViewMode::Analysis.uses_focused_workspace());
+        assert!(ViewMode::Compare.uses_focused_workspace());
+    }
+
+    #[test]
+    fn beta10_develop_multi_scope_encode_decode_roundtrip() {
+        assert_eq!(
+            ScopeMode::decode_develop_expanded("waveform,vectorscope"),
+            vec![ScopeMode::Waveform, ScopeMode::Vectorscope]
+        );
+        assert_eq!(ScopeMode::decode_develop_expanded("none"), Vec::<ScopeMode>::new());
+        assert_eq!(ScopeMode::encode_develop_expanded(&[]), "none");
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&[ScopeMode::Parade, ScopeMode::Waveform]),
+            "waveform,parade"
+        );
+        assert_eq!(
+            ScopeMode::decode_develop_order("chromaticity,parade"),
+            vec![
+                ScopeMode::Chromaticity,
+                ScopeMode::Parade,
+                ScopeMode::Waveform,
+                ScopeMode::Vectorscope,
+            ]
+        );
     }
 }

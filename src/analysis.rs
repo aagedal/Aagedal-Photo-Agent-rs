@@ -1,3 +1,6 @@
+use crate::geo::{
+    LocationVerificationStatus, ReverseGeocodeResult, format_dms, verify_iptc_against_geocode,
+};
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::templates::app_config_dir;
 use serde::{Deserialize, Serialize};
@@ -14,6 +17,7 @@ pub enum AnalysisWorkspaceMode {
 impl AnalysisWorkspaceMode {
     pub const ALL: [Self; 2] = [Self::PixelAnalysis, Self::OsintEvidence];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::PixelAnalysis => "Pixel Analysis",
@@ -112,6 +116,7 @@ pub enum AnalysisInspectorTab {
 impl AnalysisInspectorTab {
     pub const ALL: [Self; 4] = [Self::Evidence, Self::Scopes, Self::Metadata, Self::Notes];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Evidence => "Evidence",
@@ -133,15 +138,28 @@ pub enum EvidenceSeverity {
 pub struct EvidenceFinding {
     pub title: String,
     pub detail: String,
+    pub tooltip: Option<String>,
     pub severity: EvidenceSeverity,
 }
 
-/// Compute forensic findings from source file metadata & technical EXIF.
+fn format_bytes_human(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Compute forensic findings from source file metadata, technical EXIF, optional SHA-256,
+/// and optional reverse-geocoded location verification.
 pub fn build_evidence_findings(
     path: &Path,
     meta: &PhotoMetadata,
     tech: &TechnicalMeta,
     sha256_hex: Option<&str>,
+    geocode: Option<&ReverseGeocodeResult>,
 ) -> Vec<EvidenceFinding> {
     let mut findings = Vec::new();
 
@@ -151,19 +169,26 @@ pub fn build_evidence_findings(
             .as_deref()
             .unwrap_or("Claim present");
         let detail = if tech.c2pa_edited {
-            format!("{generator} (edited assertion recorded)")
+            format!("Edited · {generator}")
         } else {
             generator.to_string()
         };
+        let tip = if tech.c2pa_edited {
+            format!("C2PA Content Credentials present ({generator}) — edited assertion recorded.")
+        } else {
+            format!("C2PA Content Credentials verified ({generator}).")
+        };
         findings.push(EvidenceFinding {
-            title: "C2PA Content Credentials".to_string(),
+            title: "C2PA".to_string(),
             detail,
+            tooltip: Some(tip),
             severity: EvidenceSeverity::Ok,
         });
     } else {
         findings.push(EvidenceFinding {
-            title: "C2PA Content Credentials".to_string(),
-            detail: "No C2PA manifest detected in source file".to_string(),
+            title: "C2PA".to_string(),
+            detail: "None".to_string(),
+            tooltip: Some("No C2PA Content Credentials manifest detected in source file.".to_string()),
             severity: EvidenceSeverity::Info,
         });
     }
@@ -178,8 +203,13 @@ pub fn build_evidence_findings(
             || lower.contains("midjourney")
             || lower.contains("stable diffusion");
         findings.push(EvidenceFinding {
-            title: "Software / Firmware Tag".to_string(),
+            title: "Software".to_string(),
             detail: sw.clone(),
+            tooltip: Some(if is_editor {
+                format!("Editing or synthetic software tag detected: {sw}")
+            } else {
+                format!("Camera firmware / software tag: {sw}")
+            }),
             severity: if is_editor {
                 EvidenceSeverity::Warning
             } else {
@@ -191,37 +221,61 @@ pub fn build_evidence_findings(
     match (&tech.captured, &tech.modified) {
         (Some(cap), Some(mod_t)) if cap != mod_t => {
             findings.push(EvidenceFinding {
-                title: "Timestamp Delta".to_string(),
-                detail: format!("Captured {cap} · Modified {mod_t}"),
+                title: "Timestamp".to_string(),
+                detail: format!("Delta · {cap}"),
+                tooltip: Some(format!("Captured: {cap} · File/EXIF Modified: {mod_t}")),
                 severity: EvidenceSeverity::Warning,
             });
         }
         (Some(cap), _) => {
             findings.push(EvidenceFinding {
-                title: "Capture Timestamp".to_string(),
+                title: "Timestamp".to_string(),
                 detail: cap.clone(),
+                tooltip: Some(format!("EXIF DateTimeOriginal: {cap}")),
                 severity: EvidenceSeverity::Ok,
             });
         }
         _ => {
             findings.push(EvidenceFinding {
-                title: "Capture Timestamp".to_string(),
-                detail: "No EXIF DateTimeOriginal recorded".to_string(),
+                title: "Timestamp".to_string(),
+                detail: "Missing".to_string(),
+                tooltip: Some("No EXIF DateTimeOriginal recorded in source file.".to_string()),
                 severity: EvidenceSeverity::Warning,
             });
         }
     }
 
-    if let (Some(lat), Some(lon)) = (meta.gps_latitude, meta.gps_longitude) {
+    let eff_lat = meta.gps_latitude.or(tech.gps_latitude);
+    let eff_lon = meta.gps_longitude.or(tech.gps_longitude);
+    let eff_alt = meta.gps_altitude.or(tech.gps_altitude);
+    if let (Some(lat), Some(lon)) = (eff_lat, eff_lon) {
+        let alt_s = eff_alt
+            .map(|a| format!(" · {a:.0}m"))
+            .unwrap_or_default();
         findings.push(EvidenceFinding {
-            title: "GPS Coordinates".to_string(),
-            detail: format!("{lat:.5}, {lon:.5}"),
+            title: "GPS".to_string(),
+            detail: format!("{lat:.5}, {lon:.5}{alt_s}"),
+            tooltip: Some(format!("Decimal: {lat:.6}, {lon:.6} · DMS: {}{alt_s}", format_dms(lat, lon))),
             severity: EvidenceSeverity::Ok,
         });
+        if let Some(geo) = geocode {
+            let ver = verify_iptc_against_geocode(&meta.location_created, &meta.location_shown, geo);
+            findings.push(EvidenceFinding {
+                title: "Geolocation".to_string(),
+                detail: ver.summary,
+                tooltip: Some(ver.detail),
+                severity: match ver.status {
+                    LocationVerificationStatus::Match => EvidenceSeverity::Ok,
+                    LocationVerificationStatus::Mismatch => EvidenceSeverity::Warning,
+                    LocationVerificationStatus::Unfilled => EvidenceSeverity::Info,
+                },
+            });
+        }
     } else {
         findings.push(EvidenceFinding {
-            title: "GPS Coordinates".to_string(),
-            detail: "No embedded GPS location".to_string(),
+            title: "GPS".to_string(),
+            detail: "Not embedded".to_string(),
+            tooltip: Some("No embedded EXIF/XMP GPS coordinates found. Use the OSINT map to probe or set location.".to_string()),
             severity: EvidenceSeverity::Info,
         });
     }
@@ -233,27 +287,33 @@ pub fn build_evidence_findings(
             detail.push_str(lens);
         }
         findings.push(EvidenceFinding {
-            title: "Capture Device".to_string(),
-            detail,
+            title: "Device".to_string(),
+            detail: detail.clone(),
+            tooltip: Some(format!("Capture device: {detail}")),
             severity: EvidenceSeverity::Ok,
         });
     }
 
     if let Some(hash) = sha256_hex {
         let short = if hash.len() > 24 {
-            format!("{}…{}", &hash[..12], &hash[hash.len() - 8..])
+            format!("{}…{}", &hash[..10], &hash[hash.len() - 8..])
         } else {
             hash.to_string()
         };
+        let size_note = std::fs::metadata(path)
+            .map(|md| format!(" · {}", format_bytes_human(md.len())))
+            .unwrap_or_default();
         findings.push(EvidenceFinding {
-            title: "Source SHA-256".to_string(),
-            detail: short,
+            title: "SHA-256".to_string(),
+            detail: format!("{short}{size_note}"),
+            tooltip: Some(format!("Source SHA-256: {hash}")),
             severity: EvidenceSeverity::Info,
         });
     } else if let Ok(md) = std::fs::metadata(path) {
         findings.push(EvidenceFinding {
-            title: "Source File Size".to_string(),
-            detail: format!("{} bytes", md.len()),
+            title: "File Size".to_string(),
+            detail: format_bytes_human(md.len()),
+            tooltip: Some(format!("Exact size: {} bytes", md.len())),
             severity: EvidenceSeverity::Info,
         });
     }

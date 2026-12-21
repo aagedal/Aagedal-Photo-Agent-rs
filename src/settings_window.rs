@@ -151,6 +151,9 @@ enum SettingsInputId {
     TplLocShownState,
     TplLocShownCountry,
     TplLocShownCode,
+    TplGpsLat,
+    TplGpsLon,
+    TplGeoSearch,
     // Structured Keywords
     KwNewListName,
     KwNewCategory,
@@ -192,6 +195,9 @@ struct TemplateEditorBuffers {
     loc_shown_state: TextFieldBuffer,
     loc_shown_country: TextFieldBuffer,
     loc_shown_code: TextFieldBuffer,
+    gps_lat: TextFieldBuffer,
+    gps_lon: TextFieldBuffer,
+    geo_search: TextFieldBuffer,
 }
 
 impl Default for TemplateEditorBuffers {
@@ -222,6 +228,9 @@ impl Default for TemplateEditorBuffers {
             loc_shown_state: TextFieldBuffer::single_line(""),
             loc_shown_country: TextFieldBuffer::single_line(""),
             loc_shown_code: TextFieldBuffer::single_line(""),
+            gps_lat: TextFieldBuffer::single_line(""),
+            gps_lon: TextFieldBuffer::single_line(""),
+            geo_search: TextFieldBuffer::single_line(""),
         }
     }
 }
@@ -260,6 +269,17 @@ impl TemplateEditorBuffers {
             .set_value(&tpl.location_shown.country);
         self.loc_shown_code
             .set_value(&tpl.location_shown.country_code);
+        self.gps_lat.set_value(
+            tpl.gps_latitude
+                .map(|v| format!("{v:.6}"))
+                .unwrap_or_default(),
+        );
+        self.gps_lon.set_value(
+            tpl.gps_longitude
+                .map(|v| format!("{v:.6}"))
+                .unwrap_or_default(),
+        );
+        self.geo_search.clear();
     }
 
     fn write_into(&self, tpl: &mut MetadataTemplate) {
@@ -295,6 +315,20 @@ impl TemplateEditorBuffers {
         tpl.location_shown.state = self.loc_shown_state.value.clone();
         tpl.location_shown.country = self.loc_shown_country.value.clone();
         tpl.location_shown.country_code = self.loc_shown_code.value.clone();
+        tpl.gps_latitude = self
+            .gps_lat
+            .value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v));
+        tpl.gps_longitude = self
+            .gps_lon
+            .value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v));
     }
 }
 
@@ -485,6 +519,112 @@ impl SettingsWindow {
         });
     }
 
+    fn geocode_template_location(&mut self, query: Option<String>, cx: &mut Context<Self>) {
+        let tpl_idx = self.selected_template_index;
+        if let Some(q) = query {
+            let trimmed = q.trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            if let Some((lat, lon)) = crate::geo::parse_lat_lon_pair(&trimmed) {
+                self.tpl_buf.gps_lat.set_value(format!("{lat:.6}"));
+                self.tpl_buf.gps_lon.set_value(format!("{lon:.6}"));
+                self.commit_template_buffers(cx);
+                self.geocode_template_location(None, cx);
+                return;
+            }
+            self.set_banner(true, format!("Searching \"{trimmed}\"…"));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { crate::geo::forward_geocode(&trimmed) })
+                    .await;
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(Some(geo)) => {
+                            if win.selected_template_index == tpl_idx {
+                                win.tpl_buf.gps_lat.set_value(format!("{:.6}", geo.lat));
+                                win.tpl_buf.gps_lon.set_value(format!("{:.6}", geo.lon));
+                                if !geo.sublocation.is_empty() {
+                                    win.tpl_buf.loc_created_subloc.set_value(&geo.sublocation);
+                                }
+                                if !geo.city.is_empty() {
+                                    win.tpl_buf.loc_created_city.set_value(&geo.city);
+                                }
+                                if !geo.state.is_empty() {
+                                    win.tpl_buf.loc_created_state.set_value(&geo.state);
+                                }
+                                if !geo.country.is_empty() {
+                                    win.tpl_buf.loc_created_country.set_value(&geo.country);
+                                }
+                                if !geo.country_code.is_empty() {
+                                    win.tpl_buf.loc_created_code.set_value(&geo.country_code);
+                                }
+                                win.commit_template_buffers(cx);
+                            }
+                            win.set_banner(true, format!("Geocoded: {}", geo.short_label()));
+                        }
+                        Ok(None) => {
+                            win.set_banner(false, "No geocoding results found");
+                        }
+                        Err(err) => {
+                            win.set_banner(false, format!("Geocode failed: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            let lat = self.tpl_buf.gps_lat.value.trim().parse::<f64>().ok();
+            let lon = self.tpl_buf.gps_lon.value.trim().parse::<f64>().ok();
+            let (Some(lat), Some(lon)) = (lat, lon) else {
+                self.set_banner(false, "Enter valid GPS Latitude and Longitude first");
+                cx.notify();
+                return;
+            };
+            self.set_banner(true, format!("Reverse geocoding {lat:.4}, {lon:.4}…"));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { crate::geo::reverse_geocode(lat, lon) })
+                    .await;
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(geo) => {
+                            if win.selected_template_index == tpl_idx {
+                                if !geo.sublocation.is_empty() {
+                                    win.tpl_buf.loc_created_subloc.set_value(&geo.sublocation);
+                                }
+                                if !geo.city.is_empty() {
+                                    win.tpl_buf.loc_created_city.set_value(&geo.city);
+                                }
+                                if !geo.state.is_empty() {
+                                    win.tpl_buf.loc_created_state.set_value(&geo.state);
+                                }
+                                if !geo.country.is_empty() {
+                                    win.tpl_buf.loc_created_country.set_value(&geo.country);
+                                }
+                                if !geo.country_code.is_empty() {
+                                    win.tpl_buf.loc_created_code.set_value(&geo.country_code);
+                                }
+                                win.commit_template_buffers(cx);
+                            }
+                            win.set_banner(true, format!("Reverse geocoded: {}", geo.short_label()));
+                        }
+                        Err(err) => {
+                            win.set_banner(false, format!("Reverse geocode failed: {err}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     fn commit_metadata_defaults(&mut self, cx: &mut Context<Self>) {
         let creator = self.default_creator_buf.value.clone();
         let copyright = self.default_copyright_buf.value.clone();
@@ -557,6 +697,9 @@ impl SettingsWindow {
             SettingsInputId::TplLocShownState => Some(&mut self.tpl_buf.loc_shown_state),
             SettingsInputId::TplLocShownCountry => Some(&mut self.tpl_buf.loc_shown_country),
             SettingsInputId::TplLocShownCode => Some(&mut self.tpl_buf.loc_shown_code),
+            SettingsInputId::TplGpsLat => Some(&mut self.tpl_buf.gps_lat),
+            SettingsInputId::TplGpsLon => Some(&mut self.tpl_buf.gps_lon),
+            SettingsInputId::TplGeoSearch => Some(&mut self.tpl_buf.geo_search),
             SettingsInputId::KwNewListName => Some(&mut self.kw_new_list_buf),
             SettingsInputId::KwNewCategory => Some(&mut self.kw_new_cat_buf),
             SettingsInputId::KwNewTag => Some(&mut self.kw_new_tag_buf),
@@ -593,6 +736,8 @@ impl SettingsWindow {
                 | SettingsInputId::TplLocShownState
                 | SettingsInputId::TplLocShownCountry
                 | SettingsInputId::TplLocShownCode
+                | SettingsInputId::TplGpsLat
+                | SettingsInputId::TplGpsLon
         )
     }
 
@@ -735,6 +880,10 @@ impl SettingsWindow {
                     self.new_var_val_buf.clear();
                     self.set_banner(true, format!("Saved custom variable {{{k}}} = {v}"));
                 }
+            }
+            SettingsInputId::TplGeoSearch => {
+                let q = self.tpl_buf.geo_search.value.clone();
+                self.geocode_template_location(Some(q), cx);
             }
             SettingsInputId::TplAddKeyword => {
                 let tag = self.tpl_buf.add_keyword.value.trim().to_string();
@@ -3442,10 +3591,29 @@ impl SettingsWindow {
                                     }))
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Location Created & Location Shown"),
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(icons::icon(icons::MAP_PIN, 13.0, ACCENT_BLUE))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child("Locations & GPS Preprogramming"),
+                                            )
+                                            .when(!self.tpl_buf.gps_lat.value.trim().is_empty() && !self.tpl_buf.gps_lon.value.trim().is_empty(), |row| {
+                                                row.child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x1e2e24))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0x6ee7b7))
+                                                        .child(format!("{}, {}", self.tpl_buf.gps_lat.value.trim(), self.tpl_buf.gps_lon.value.trim())),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -3455,7 +3623,99 @@ impl SettingsWindow {
                                     ),
                             )
                             .when(self.tpl_show_locations, |col| {
+                                let has_gps = !self.tpl_buf.gps_lat.value.trim().is_empty()
+                                    || !self.tpl_buf.gps_lon.value.trim().is_empty();
                                 col.child(Self::hairline())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(div().flex_1().child(self.render_input(
+                                                SettingsInputId::TplGeoSearch,
+                                                &self.tpl_buf.geo_search,
+                                                "Search place / venue or paste lat, lon (Enter)",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(
+                                                div()
+                                                    .id("tpl-geo-search-btn")
+                                                    .w(px(26.0))
+                                                    .h(px(26.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_HAIRLINE))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|win, _, _, cx| {
+                                                        let q = win.tpl_buf.geo_search.value.clone();
+                                                        win.geocode_template_location(Some(q), cx);
+                                                    }))
+                                                    .child(icons::icon(icons::SEARCH, 12.0, TEXT_PRIMARY)),
+                                            )
+                                            .child(div().w(px(92.0)).child(self.render_input(
+                                                SettingsInputId::TplGpsLat,
+                                                &self.tpl_buf.gps_lat,
+                                                "Lat",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(div().w(px(92.0)).child(self.render_input(
+                                                SettingsInputId::TplGpsLon,
+                                                &self.tpl_buf.gps_lon,
+                                                "Lon",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(
+                                                div()
+                                                    .id("tpl-geo-reverse-btn")
+                                                    .w(px(26.0))
+                                                    .h(px(26.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x1f3a5c))
+                                                    .hover(|s| s.bg(rgb(0x274c78)))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|win, _, _, cx| {
+                                                        win.geocode_template_location(None, cx);
+                                                    }))
+                                                    .child(icons::icon(icons::GLOBE_LOCATE, 12.0, 0x93c5fd)),
+                                            )
+                                            .when(has_gps, |row| {
+                                                row.child(
+                                                    div()
+                                                        .id("tpl-geo-clear-btn")
+                                                        .w(px(26.0))
+                                                        .h(px(26.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(0x451a1a)))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_HAIRLINE))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.tpl_buf.gps_lat.clear();
+                                                            win.tpl_buf.gps_lon.clear();
+                                                            win.commit_template_buffers(cx);
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(icons::CLOSE_X, 11.0, TEXT_SECONDARY)),
+                                                )
+                                            }),
+                                    )
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Location Created"))
                                     .child(
                                         div()

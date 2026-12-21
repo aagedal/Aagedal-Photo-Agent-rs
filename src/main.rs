@@ -5,6 +5,7 @@ mod edits;
 mod export;
 mod face_models;
 mod faces;
+mod geo;
 mod gpu_edits;
 mod ingest;
 mod lightroom;

@@ -77,6 +77,7 @@ pub enum PlanningSnapInterval {
 }
 
 impl PlanningSnapInterval {
+    #[allow(dead_code)]
     pub const ALL: [Self; 3] = [Self::FifteenMinutes, Self::ThirtyMinutes, Self::SixtyMinutes];
 
     pub fn minutes(self) -> i32 {
@@ -343,6 +344,7 @@ impl MissionPlanStore {
         });
     }
 
+    #[allow(dead_code)]
     pub fn has_missions_on_day(&self, day: NaiveDate) -> bool {
         let key = day.format("%Y-%m-%d").to_string();
         self.missions.iter().any(|m| m.date == key)

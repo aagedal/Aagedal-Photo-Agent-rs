@@ -1762,6 +1762,7 @@ impl GamutProofTarget {
         }
     }
 
+    #[allow(dead_code)]
     pub fn short_label(self) -> &'static str {
         match self {
             Self::Off => "Gamut",

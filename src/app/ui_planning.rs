@@ -555,40 +555,63 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                // Color swatches
-                                .child(
+                                // Single Color Swatch Dropdown (matching SwiftUI MissionEditorPanelView)
+                                .child({
+                                    let col_pop =
+                                        self.toolbar_popover == ToolbarPopover::PlanningColor;
+                                    let col_bounds = self.planning_color_btn_bounds.clone();
+                                    let cur_hex = parse_mission_hex(&mission.color_hex);
                                     div()
+                                        .id("m-color-menu")
+                                        .relative()
+                                        .h(px(24.0))
+                                        .px_1p5()
+                                        .rounded_sm()
+                                        .bg(if col_pop {
+                                            rgb(0x253858)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if col_pop {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                         .flex()
                                         .items_center()
                                         .gap(px(4.0))
-                                        .children(MissionColorPreset::ALL.into_iter().map(|preset| {
-                                            let active = mission
-                                                .color_hex
-                                                .eq_ignore_ascii_case(preset.hex());
-                                            let id_col = m_id.clone();
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Change mission color"))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.toolbar_popover = if app.toolbar_popover
+                                                == ToolbarPopover::PlanningColor
+                                            {
+                                                ToolbarPopover::None
+                                            } else {
+                                                ToolbarPopover::PlanningColor
+                                            };
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    col_bounds.set(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .child(
                                             div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "m-color-{preset:?}"
-                                                ))))
-                                                .size(px(13.0))
-                                                .rounded_full()
-                                                .bg(rgb(preset.rgb()))
-                                                .when(active, |d| {
-                                                    d.border_2().border_color(rgb(0xffffff))
-                                                })
-                                                .cursor_pointer()
-                                                .tooltip(make_tooltip(preset.label()))
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    if let Some(m) =
-                                                        app.mission_store.mission_mut(&id_col)
-                                                    {
-                                                        m.color_hex = preset.hex().to_string();
-                                                        save_mission_store(&app.mission_store);
-                                                        cx.notify();
-                                                    }
-                                                }))
-                                        })),
-                                )
+                                                .size(px(12.0))
+                                                .rounded(px(3.0))
+                                                .bg(rgb(cur_hex)),
+                                        )
+                                        .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
+                                })
                                 // Mission Title input
                                 .child(
                                     div().w(px(210.0)).child(self.render_text_box(
@@ -1437,6 +1460,7 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .flex()
+                                                .items_center()
                                                 .gap_1p5()
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactName,
@@ -1452,13 +1476,82 @@ impl PhotoApp {
                                                     false,
                                                     cx,
                                                 )))
+                                                .when(
+                                                    !self.mission_contact_email_buf.value.trim().is_empty(),
+                                                    |r| {
+                                                        let email = self
+                                                            .mission_contact_email_buf
+                                                            .value
+                                                            .trim()
+                                                            .to_string();
+                                                        let mail_url = format!(
+                                                            "mailto:{}?subject={}",
+                                                            email,
+                                                            mission.display_title().replace(' ', "%20")
+                                                        );
+                                                        r.child(
+                                                            div()
+                                                                .id("m-contact-mail")
+                                                                .h(px(24.0))
+                                                                .px_2()
+                                                                .rounded_sm()
+                                                                .bg(rgb(BG_CARD))
+                                                                .border_1()
+                                                                .border_color(rgb(BORDER_SUBTLE))
+                                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                .flex()
+                                                                .items_center()
+                                                                .text_xs()
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip(format!("Email {email}")))
+                                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                                    app.open_external_url(&mail_url, cx);
+                                                                }))
+                                                                .child("Mail"),
+                                                        )
+                                                    },
+                                                )
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactPhone,
                                                     &self.mission_contact_phone_buf,
                                                     "Phone",
                                                     false,
                                                     cx,
-                                                ))),
+                                                )))
+                                                .when(
+                                                    !self.mission_contact_phone_buf.value.trim().is_empty(),
+                                                    |r| {
+                                                        let phone: String = self
+                                                            .mission_contact_phone_buf
+                                                            .value
+                                                            .chars()
+                                                            .filter(|c| c.is_ascii_digit() || *c == '+')
+                                                            .collect();
+                                                        let sms_url = format!("sms:{phone}");
+                                                        r.child(
+                                                            div()
+                                                                .id("m-contact-sms")
+                                                                .h(px(24.0))
+                                                                .px_2()
+                                                                .rounded_sm()
+                                                                .bg(rgb(BG_CARD))
+                                                                .border_1()
+                                                                .border_color(rgb(BORDER_SUBTLE))
+                                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                .flex()
+                                                                .items_center()
+                                                                .text_xs()
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip(format!("Message {phone}")))
+                                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                                    app.open_external_url(&sms_url, cx);
+                                                                }))
+                                                                .child("SMS"),
+                                                        )
+                                                    },
+                                                ),
                                         )
                                         .child(self.render_text_box(
                                             InputFieldId::MissionNotes,

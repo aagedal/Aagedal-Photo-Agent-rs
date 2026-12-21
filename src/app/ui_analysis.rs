@@ -101,7 +101,7 @@ impl PhotoApp {
                                     })
                             })),
                     )
-                    // Pixel Analysis Icon Controls
+                    // Pixel Analysis Dropdowns & Controls (matching SwiftUI AnalysisWorkspaceView)
                     .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
                         let ch_col = match self.analysis_channel {
                             AnalysisPixelChannel::Rgb => TEXT_PRIMARY,
@@ -110,23 +110,26 @@ impl PhotoApp {
                             AnalysisPixelChannel::Blue => 0x60a5fa,
                             AnalysisPixelChannel::Luma => 0xd4d4d8,
                         };
-                        let view_short = match self.analysis_view_mode {
-                            AnalysisPixelViewMode::Normal => None,
-                            AnalysisPixelViewMode::ErrorLevel => Some("ELA"),
-                            AnalysisPixelViewMode::EdgeSobel => Some("EDGE"),
-                            AnalysisPixelViewMode::NoiseResidual => Some("NOISE"),
-                            AnalysisPixelViewMode::LevelSweep => Some("SWP"),
-                            AnalysisPixelViewMode::FalseColor => Some("IRE"),
-                        };
+                        let ch_pop = self.toolbar_popover == ToolbarPopover::AnalysisChannel;
+                        let vm_pop = self.toolbar_popover == ToolbarPopover::AnalysisView;
+                        let ch_bounds = self.analysis_channel_btn_bounds.clone();
+                        let vm_bounds = self.analysis_view_btn_bounds.clone();
                         r.child(
                             div()
-                                .id("an-channel-cycle")
+                                .id("an-channel-menu")
+                                .relative()
                                 .h(px(26.0))
-                                .px_1p5()
+                                .px_2()
                                 .rounded_sm()
-                                .bg(rgb(BG_CARD))
+                                .bg(if ch_pop {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
                                 .border_1()
-                                .border_color(if self.analysis_channel != AnalysisPixelChannel::Rgb {
+                                .border_color(if ch_pop {
+                                    rgb(ACCENT_BLUE)
+                                } else if self.analysis_channel != AnalysisPixelChannel::Rgb {
                                     rgb(ch_col)
                                 } else {
                                     rgb(BORDER_SUBTLE)
@@ -134,44 +137,48 @@ impl PhotoApp {
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .flex()
                                 .items_center()
-                                .gap(px(4.0))
+                                .gap(px(5.0))
                                 .text_xs()
                                 .text_color(rgb(ch_col))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip(format!(
-                                    "Channel: {} (click to cycle RGB / R / G / B / Luma)",
-                                    self.analysis_channel.label()
-                                )))
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.analysis_channel = app.analysis_channel.next();
-                                    app.refresh_analysis_render(window);
+                                .tooltip(make_tooltip("Select color channel for pixel analysis"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toolbar_popover =
+                                        if app.toolbar_popover == ToolbarPopover::AnalysisChannel {
+                                            ToolbarPopover::None
+                                        } else {
+                                            ToolbarPopover::AnalysisChannel
+                                        };
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::LAYERS, 12.5, ch_col))
-                                .when(self.analysis_channel != AnalysisPixelChannel::Rgb, |d| {
-                                    d.child(match self.analysis_channel {
-                                        AnalysisPixelChannel::Red => "R",
-                                        AnalysisPixelChannel::Green => "G",
-                                        AnalysisPixelChannel::Blue => "B",
-                                        AnalysisPixelChannel::Luma => "Y",
-                                        AnalysisPixelChannel::Rgb => "",
-                                    })
-                                }),
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            ch_bounds.set(bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(self.analysis_channel.label())
+                                .child(icons::icon(icons::CHEVRON_DOWN, 9.5, TEXT_MUTED)),
                         )
                         .child(
                             div()
-                                .id("an-view-cycle")
+                                .id("an-view-menu")
+                                .relative()
                                 .h(px(26.0))
-                                .px_1p5()
+                                .px_2()
                                 .rounded_sm()
-                                .bg(if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                .bg(if vm_pop || self.analysis_view_mode != AnalysisPixelViewMode::Normal {
                                     rgb(0x253858)
                                 } else {
                                     rgb(BG_CARD)
                                 })
                                 .border_1()
                                 .border_color(
-                                    if self.analysis_view_mode != AnalysisPixelViewMode::Normal {
+                                    if vm_pop || self.analysis_view_mode != AnalysisPixelViewMode::Normal {
                                         rgb(ACCENT_BLUE)
                                     } else {
                                         rgb(BORDER_SUBTLE)
@@ -180,21 +187,32 @@ impl PhotoApp {
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .flex()
                                 .items_center()
-                                .gap(px(4.0))
+                                .gap(px(5.0))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip(format!(
-                                    "Forensic View: {} (click to cycle Normal / ELA / Edge / Noise / Sweep / IRE)",
-                                    self.analysis_view_mode.label()
-                                )))
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.analysis_view_mode = app.analysis_view_mode.next();
-                                    app.refresh_analysis_render(window);
+                                .tooltip(make_tooltip("Select forensic pixel inspection view"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toolbar_popover =
+                                        if app.toolbar_popover == ToolbarPopover::AnalysisView {
+                                            ToolbarPopover::None
+                                        } else {
+                                            ToolbarPopover::AnalysisView
+                                        };
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::EYE, 12.5, TEXT_PRIMARY))
-                                .when_some(view_short, |d, tag| d.child(tag)),
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            vm_bounds.set(bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(self.analysis_view_mode.label())
+                                .child(icons::icon(icons::CHEVRON_DOWN, 9.5, TEXT_MUTED)),
                         )
                         .when(self.analysis_view_mode == AnalysisPixelViewMode::LevelSweep, |row| {
                             row.child(
@@ -255,7 +273,8 @@ impl PhotoApp {
                         .child(
                             div()
                                 .id("an-compare-toggle")
-                                .size(px(26.0))
+                                .h(px(26.0))
+                                .px_2()
                                 .rounded_sm()
                                 .bg(if self.analysis_compare {
                                     rgb(0x253858)
@@ -271,19 +290,23 @@ impl PhotoApp {
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .flex()
                                 .items_center()
-                                .justify_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip("Split Compare: Original vs Analyzed"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_compare = !app.analysis_compare;
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::SPLIT_COMPARE, 13.0, TEXT_PRIMARY)),
+                                .child(icons::icon(icons::SPLIT_COMPARE, 12.0, TEXT_PRIMARY))
+                                .child("Compare"),
                         )
                         .child(
                             div()
                                 .id("an-loupe-toggle")
-                                .size(px(26.0))
+                                .h(px(26.0))
+                                .px_2()
                                 .rounded_sm()
                                 .bg(if self.analysis_loupe {
                                     rgb(0x253858)
@@ -299,14 +322,17 @@ impl PhotoApp {
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .flex()
                                 .items_center()
-                                .justify_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip("Pixel Sampler Loupe — hover image for RGB & Luma readout"))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_loupe = !app.analysis_loupe;
                                     cx.notify();
                                 }))
-                                .child(icons::icon(icons::CROSSHAIR, 13.0, TEXT_PRIMARY)),
+                                .child(icons::icon(icons::CROSSHAIR, 12.0, TEXT_PRIMARY))
+                                .child("Loupe"),
                         )
                         .when(self.analysis_region.is_some(), |r| {
                             r.child(

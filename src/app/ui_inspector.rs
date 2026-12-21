@@ -6,10 +6,19 @@ impl PhotoApp {
     // -------------------------------------------------------------------------
 
     pub(super) fn render_metadata_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_metadata_inspector_inner(false, cx)
+    }
+
+    pub(super) fn render_metadata_inspector_inner(
+        &self,
+        review_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let panel_width = if review_mode { 420.0 } else { 332.0 };
         if self.primary_index.is_none() || self.photos.is_empty() {
             return div()
                 .id("metadata-inspector-empty")
-                .w(px(332.0))
+                .w(px(panel_width))
                 .h_full()
                 .flex_shrink_0()
                 .bg(rgb(0x1b1b1e))
@@ -123,9 +132,12 @@ impl PhotoApp {
                 )
             });
 
+        let tools_pop = self.toolbar_popover == ToolbarPopover::InspectorTools;
+        let tools_bounds = self.inspector_tools_btn_bounds.clone();
+
         div()
             .id("metadata-inspector")
-            .w(px(332.0))
+            .w(px(panel_width))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(BG_SIDEBAR))
@@ -136,193 +148,230 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap_2()
-            // Top bar: Star rating + Reject + Color label dots + compact C2PA/Delivered badges
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(rgb(BORDER_SUBTLE))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .children((1u8..=5).map(|star| {
-                                let lit = cur_rating >= star;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "set-star-{star}"
-                                    ))))
-                                    .size(px(16.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("Set {star}-star rating ({star})")))
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.set_rating_for_selection(star, window, cx);
-                                    }))
-                                    .child(icons::icon(
-                                        if lit {
-                                            icons::STAR_FILLED
-                                        } else {
-                                            icons::STAR_OUTLINE
-                                        },
-                                        12.5,
-                                        if lit { ACCENT_STAR } else { TEXT_MUTED },
-                                    ))
-                            }))
-                            .when_some(uploaded_dest, |row, dest_name| {
-                                row.child(
+            // Top bar: Star rating + Reject + Color label dots + compact C2PA/Delivered badges (hidden in Review mode where Status Bar owns rating/label)
+            .when(!review_mode, |col| {
+                col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pb_2()
+                        .border_b_1()
+                        .border_color(rgb(BORDER_SUBTLE))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.0))
+                                .children((1u8..=5).map(|star| {
+                                    let lit = cur_rating >= star;
                                     div()
-                                        .id("insp-delivered-badge")
-                                        .ml_1()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "set-star-{star}"
+                                        ))))
                                         .size(px(16.0))
-                                        .rounded_full()
-                                        .bg(rgb(0x1b2d4a))
-                                        .border_1()
-                                        .border_color(rgb(ACCENT_BLUE))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .tooltip(make_tooltip(format!("Delivered to {dest_name}")))
-                                        .child(icons::icon(icons::CHECK, 9.5, 0x60a5fa)),
-                                )
-                            })
-                            .when_some(c2pa_banner, |row, (title, detail)| {
-                                row.child(
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(format!("Set {star}-star rating ({star})")))
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.set_rating_for_selection(star, window, cx);
+                                        }))
+                                        .child(icons::icon(
+                                            if lit {
+                                                icons::STAR_FILLED
+                                            } else {
+                                                icons::STAR_OUTLINE
+                                            },
+                                            12.5,
+                                            if lit { ACCENT_STAR } else { TEXT_MUTED },
+                                        ))
+                                }))
+                                .when_some(uploaded_dest.clone(), |row, dest_name| {
+                                    row.child(
+                                        div()
+                                            .id("insp-delivered-badge")
+                                            .ml_1()
+                                            .size(px(16.0))
+                                            .rounded_full()
+                                            .bg(rgb(0x1b2d4a))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .tooltip(make_tooltip(format!("Delivered to {dest_name}")))
+                                            .child(icons::icon(icons::CHECK, 9.5, 0x60a5fa)),
+                                    )
+                                })
+                                .when_some(c2pa_banner.clone(), |row, (title, detail)| {
+                                    row.child(
+                                        div()
+                                            .id("insp-c2pa-badge")
+                                            .ml_1()
+                                            .px(px(4.0))
+                                            .py(px(0.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x123234))
+                                            .border_1()
+                                            .border_color(rgb(0x14b8a6))
+                                            .text_size(px(9.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x99f6e4))
+                                            .tooltip(make_tooltip(format!("{title} — {detail}")))
+                                            .child("CR"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
                                     div()
-                                        .id("insp-c2pa-badge")
-                                        .ml_1()
-                                        .px(px(4.0))
-                                        .py(px(0.5))
+                                        .id("btn-meta-reject")
+                                        .size(px(18.0))
                                         .rounded_sm()
-                                        .bg(rgb(0x123234))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if cur_rejected {
+                                            rgb(0x991b1b)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
                                         .border_1()
-                                        .border_color(rgb(0x14b8a6))
-                                        .text_size(px(9.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0x99f6e4))
-                                        .tooltip(make_tooltip(format!("{title} — {detail}")))
-                                        .child("CR"),
+                                        .border_color(if cur_rejected {
+                                            rgb(0xe5484d)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .tooltip(make_tooltip(if cur_rejected {
+                                            "Clear Reject flag (X)"
+                                        } else {
+                                            "Reject photo (X)"
+                                        }))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.toggle_reject_for_selection(window, cx);
+                                        }))
+                                        .child(icons::icon(
+                                            icons::CLOSE_X,
+                                            10.0,
+                                            if cur_rejected { 0xffffff } else { TEXT_MUTED },
+                                        )),
                                 )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("btn-meta-reject")
-                                    .size(px(18.0))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .bg(if cur_rejected {
-                                        rgb(0x991b1b)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if cur_rejected {
-                                        rgb(0xe5484d)
-                                    } else {
-                                        rgb(BORDER_SUBTLE)
-                                    })
-                                    .tooltip(make_tooltip(if cur_rejected {
-                                        "Clear Reject flag (X)"
-                                    } else {
-                                        "Reject photo (X)"
-                                    }))
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.toggle_reject_for_selection(window, cx);
-                                    }))
-                                    .child(icons::icon(
-                                        icons::CLOSE_X,
-                                        10.0,
-                                        if cur_rejected { 0xffffff } else { TEXT_MUTED },
-                                    )),
-                            )
-                            .children(ColorLabel::ALL.iter().skip(1).copied().map(|col| {
-                                let active = cur_color == col;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "set-col-{col:?}"
-                                    ))))
-                                    .size(px(11.5))
-                                    .rounded_full()
-                                    .bg(rgb(col.rgb_hex()))
-                                    .border_2()
-                                    .border_color(if active {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(BG_SIDEBAR)
-                                    })
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.set_color_for_selection(col, window, cx);
-                                    }))
-                            })),
-                    ),
-            )
-            // Compact Save + Icon Action Bar (Expand, Copy, Paste)
+                                .children(ColorLabel::ALL.iter().skip(1).copied().map(|col| {
+                                    let active = cur_color == col;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "set-col-{col:?}"
+                                        ))))
+                                        .size(px(11.5))
+                                        .rounded_full()
+                                        .bg(rgb(col.rgb_hex()))
+                                        .border_2()
+                                        .border_color(if active {
+                                            rgb(0xffffff)
+                                        } else {
+                                            rgb(BG_SIDEBAR)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.set_color_for_selection(col, window, cx);
+                                        }))
+                                })),
+                        ),
+                )
+            })
+            // Unified Save + Copy/Paste + Tools ▾ Row (consolidating 2 stacked rows into 1 clean bar)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .id("btn-apply-meta")
-                            .flex_1()
-                            .h(px(26.0))
-                            .px_2()
-                            .rounded_sm()
-                            .bg(if self.form.dirty || sel_count > 1 {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.form.dirty || sel_count > 1 {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .text_xs()
-                            .text_color(rgb(0xffffff))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(if sel_count > 1 {
-                                format!(
-                                    "Batch mode ({sel_count} photos): only edited fields & added/removed tags apply to all selected (⌘S)"
+                    .when(!review_mode, |row| {
+                        row.child(
+                            div()
+                                .id("btn-apply-meta")
+                                .flex_1()
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(if self.form.dirty || sel_count > 1 {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.form.dirty || sel_count > 1 {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .text_xs()
+                                .text_color(rgb(0xffffff))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(if sel_count > 1 {
+                                    format!(
+                                        "Batch mode ({sel_count} photos): only edited fields & added/removed tags apply to all selected (⌘S)"
+                                    )
+                                } else {
+                                    "Save IPTC / XMP metadata (⌘S)".to_string()
+                                }))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.apply_form_to_selection(false, cx);
+                                }))
+                                .child(icons::icon(icons::CHECK, 12.0, 0xffffff))
+                                .child(if sel_count > 1 {
+                                    format!("Apply ({sel_count})")
+                                } else if self.form.dirty {
+                                    "Save *".to_string()
+                                } else {
+                                    "Save".to_string()
+                                }),
+                        )
+                    })
+                    .when(review_mode, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("IPTC METADATA"),
                                 )
-                            } else {
-                                "Save IPTC / XMP metadata (⌘S)".to_string()
-                            }))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.apply_form_to_selection(false, cx);
-                            }))
-                            .child(icons::icon(icons::CHECK, 12.0, 0xffffff))
-                            .child(if sel_count > 1 {
-                                format!("Apply ({sel_count})")
-                            } else if self.form.dirty {
-                                "Save *".to_string()
-                            } else {
-                                "Save".to_string()
-                            }),
-                    )
+                                .when_some(c2pa_banner.clone(), |r, (title, detail)| {
+                                    r.child(
+                                        div()
+                                            .id("rev-c2pa-badge")
+                                            .px(px(4.0))
+                                            .py(px(0.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x123234))
+                                            .border_1()
+                                            .border_color(rgb(0x14b8a6))
+                                            .text_size(px(9.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x99f6e4))
+                                            .tooltip(make_tooltip(format!("{title} — {detail}")))
+                                            .child("CR"),
+                                    )
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .id("btn-expand-vars")
@@ -383,169 +432,79 @@ impl PhotoApp {
                                 }))
                                 .child(icons::icon(icons::PASTE, 13.0, ACCENT_GREEN)),
                         )
-                    }),
-            )
-            // Unified Metadata Header + Compact Workflow Icon Row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
+                    })
+                    .when(!review_mode, |row| {
+                        row.child(
+                            div()
+                                .id("btn-open-caption-desk")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Open Review / Caption Desk"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    if let Some(idx) = app.primary_index {
+                                        app.open_in_caption(idx, window, cx);
+                                    }
+                                }))
+                                .child(icons::icon(icons::PEN_LINE, 12.5, 0x93c5fd)),
+                        )
+                    })
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("METADATA"),
-                    )
-                    .child(
-                        div()
+                            .id("insp-tools-menu")
+                            .relative()
+                            .h(px(26.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(if tools_pop {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if tools_pop {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .flex()
                             .items_center()
                             .gap(px(3.0))
-                            .child(
-                                div()
-                                    .id("btn-open-caption-desk")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Open Review / Caption Desk"))
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        if let Some(idx) = app.primary_index {
-                                            app.open_in_caption(idx, window, cx);
-                                        }
-                                    }))
-                                    .child(icons::icon(icons::PEN_LINE, 12.0, 0x93c5fd)),
-                            )
-                            .child(
-                                div()
-                                    .id("insp-quick-tpl")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Template Editor & Preprogramming (⇧⌘T)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.open_settings_window(SettingsTab::Templates, cx);
-                                    }))
-                                    .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY)),
-                            )
-                            .child(
-                                div()
-                                    .id("insp-quick-kw")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .bg(if self.active_drawer == ActiveDrawer::Keywords {
-                                        rgb(0x1f3254)
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(
+                                "Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)",
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::InspectorTools {
+                                        ToolbarPopover::None
                                     } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if self.active_drawer == ActiveDrawer::Keywords {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BORDER_SUBTLE)
-                                    })
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Structured Keywords & IPTC Topics (⇧K)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Keywords
-                                        };
-                                        cx.notify();
-                                    }))
-                                    .child(icons::icon(icons::TAG_LIST, 12.0, TEXT_SECONDARY)),
-                            )
+                                        ToolbarPopover::InspectorTools
+                                    };
+                                cx.notify();
+                            }))
                             .child(
-                                div()
-                                    .id("insp-quick-import")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Structured Metadata Import (CSV / TSV / JSON)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.open_settings_window(SettingsTab::StructuredImport, cx);
-                                    }))
-                                    .child(icons::icon(icons::STRUCTURED_DOC, 12.0, 0x93c5fd)),
+                                canvas(
+                                    move |bounds, _, _| {
+                                        tools_bounds.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
                             )
-                            .child(
-                                div()
-                                    .id("btn-open-meta-tools")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .bg(if self.active_drawer == ActiveDrawer::MetadataTools {
-                                        rgb(0x1f3254)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(
-                                        if self.active_drawer == ActiveDrawer::MetadataTools {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(BORDER_SUBTLE)
-                                        },
-                                    )
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Batch Find & Replace / Shift Capture Time (⇧⌘H)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.active_drawer =
-                                            if app.active_drawer == ActiveDrawer::MetadataTools {
-                                                ActiveDrawer::None
-                                            } else {
-                                                ActiveDrawer::MetadataTools
-                                            };
-                                        cx.notify();
-                                    }))
-                                    .child(icons::icon(icons::CLOCK_ACTIVITY, 12.0, TEXT_SECONDARY)),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-revert-meta")
-                                    .size(px(22.0))
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .tooltip(make_tooltip("Revert unsaved metadata edits"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.sync_form_from_selection();
-                                        cx.notify();
-                                    }))
-                                    .child(icons::icon(icons::RESET_ARROW, 12.0, TEXT_MUTED)),
-                            ),
+                            .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY))
+                            .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
                     ),
             )
             // Headline

@@ -45,31 +45,6 @@ impl PhotoApp {
                 ))
         };
 
-        let mini_tool_btn = |id: &'static str,
-                             svg_data: &'static [u8],
-                             tip: &'static str,
-                             color: u32,
-                             cx: &mut Context<Self>,
-                             handler: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
-            div()
-                .id(id)
-                .size(px(21.0))
-                .rounded_sm()
-                .bg(rgb(0x26262c))
-                .border_1()
-                .border_color(rgb(0x3a3a44))
-                .hover(|s| s.bg(rgb(0x33333c)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .tooltip(make_tooltip(tip))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    handler(app, window, cx);
-                }))
-                .child(icons::icon(svg_data, 12.0, color))
-        };
-
         let section_hdr = |title: &'static str,
                            reset_id: &'static str,
                            cx: &mut Context<Self>,
@@ -277,106 +252,73 @@ impl PhotoApp {
                             .child(name),
                     )
             }))
-            // Compact 3×2 Add-Layer Tool Grid (exact match to Swift screenshots!)
-            .child(
+            // Single "+" Add Layer Card (opens EditAddLayer popover, matching SwiftUI addLayerButton)
+            .child({
+                let add_pop = self.toolbar_popover == ToolbarPopover::EditAddLayer;
+                let add_bounds = self.edit_add_layer_btn_bounds.clone();
                 div()
+                    .id("btn-edit-add-layer")
+                    .relative()
+                    .w(px(50.0))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.0))
+                    .items_center()
+                    .gap(px(2.0))
+                    .cursor_pointer()
+                    .tooltip(make_tooltip("Add Mask, Global, LUT, or Anonymizer Layer"))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.toolbar_popover =
+                            if app.toolbar_popover == ToolbarPopover::EditAddLayer {
+                                ToolbarPopover::None
+                            } else {
+                                ToolbarPopover::EditAddLayer
+                            };
+                        cx.notify();
+                    }))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                add_bounds.set(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .child(
                         div()
+                            .w(px(48.0))
+                            .h(px(42.0))
+                            .rounded_md()
+                            .bg(if add_pop {
+                                rgb(0x253858)
+                            } else {
+                                rgb(0x222228)
+                            })
+                            .border_1()
+                            .border_color(if add_pop {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(0x3d3d48)
+                            })
+                            .hover(|s| s.bg(rgb(0x2c2c35)))
                             .flex()
                             .items_center()
-                            .gap(px(3.0))
-                            .child(mini_tool_btn(
-                                "add-layer-radial",
-                                icons::RADIAL_DASHED,
-                                "Add Radial Gradient Mask",
-                                0x60a5fa,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Radial, false, window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-brush",
-                                icons::BRUSH,
-                                "Add Brush Mask",
-                                0x38bdf8,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Brush, false, window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-box",
-                                icons::BOX_DASHED,
-                                "Add Box / Rectangle Mask",
-                                0xa78bfa,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Box, false, window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-global",
-                                icons::EDIT_SPARK,
-                                "Add Extra Global Adjustment Layer",
-                                0x34d399,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Global, false, window, cx);
-                                }),
+                            .justify_center()
+                            .child(icons::icon(
+                                icons::PLUS_SMALL,
+                                18.0,
+                                if add_pop { 0x93c5fd } else { TEXT_PRIMARY },
                             )),
                     )
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(3.0))
-                            .child(mini_tool_btn(
-                                "add-layer-linear",
-                                icons::LINEAR_GRAD,
-                                "Add Linear Gradient Mask",
-                                0x4ade80,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Linear, false, window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-faces",
-                                icons::FACE_SCAN,
-                                "Add Face Anonymizer Layer (detected faces)",
-                                0xfbbf24,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_face_anonymizer_layer(window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-anon-brush",
-                                icons::MASK_OVERLAY,
-                                "Add Anonymizer Brush Layer (Blur + Mosaic)",
-                                0xf472b6,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Brush, true, window, cx);
-                                }),
-                            ))
-                            .child(mini_tool_btn(
-                                "add-layer-lut",
-                                icons::TEMPLATES,
-                                "Add .cube 3D / 1D LUT Layer",
-                                0xf59e0b,
-                                cx,
-                                Box::new(|app, window, cx| {
-                                    app.add_mask_layer(MaskKind::Lut, false, window, cx);
-                                }),
-                            )),
-                    ),
-            );
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("Add"),
+                    )
+            });
 
         div()
             .id("edit-inspector")
@@ -498,13 +440,19 @@ impl PhotoApp {
                             )),
                     ),
             )
-            // Uniform 7-Icon Fast Develop Tool Strip (HDR | HDR Map | Split B/A | Clipping | Gamut | WB Picker | Sync)
-            .child(
+            // Slim 3-pill Develop Tool Strip (HDR | WB | Overlays & Tools ▾)
+            .child({
+                let tools_pop = self.toolbar_popover == ToolbarPopover::EditTools;
+                let any_overlay_active = self.show_before_split
+                    || self.show_clipping_overlay
+                    || self.hdr_visualize_headroom
+                    || self.gamut_proof_target != GamutProofTarget::Off
+                    || self.show_selective_paste_panel;
+                let tools_bounds = self.edit_tools_btn_bounds.clone();
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(3.0))
+                    .gap(px(4.0))
                     .child(
                         div()
                             .id("btn-edit-hdr-mode")
@@ -527,6 +475,14 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .gap(px(4.0))
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if cur_edits.hdr_enabled {
+                                rgb(0x7dd3fc)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
                             .tooltip(make_tooltip(
                                 "Toggle Float32 HDR Editing (unbounded linear highlights above 203 nits)",
                             ))
@@ -552,171 +508,14 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(
                                 icons::HDR_SUN,
-                                13.0,
-                                if cur_edits.hdr_enabled { 0x7dd3fc } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("btn-edit-hdr-map")
-                            .flex_1()
-                            .h(px(24.0))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(if self.hdr_visualize_headroom {
-                                rgb(0x1f3b2c)
-                            } else {
-                                rgb(0x24242b)
-                            })
-                            .border_1()
-                            .border_color(if self.hdr_visualize_headroom {
-                                rgb(0x34d399)
-                            } else {
-                                rgb(0x34343d)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(make_tooltip("Visualize HDR Stop Bands (H)"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.hdr_visualize_headroom = !app.hdr_visualize_headroom;
-                                if app.hdr_visualize_headroom && !app.current_edits().hdr_enabled {
-                                    if app.scope_scale == ScopeScale::Sdr {
-                                        app.scope_scale = ScopeScale::HdrStops;
-                                    }
-                                    app.update_current_edits(
-                                        |s| s.hdr_enabled = true,
-                                        true,
-                                        window,
-                                        cx,
-                                    );
+                                12.0,
+                                if cur_edits.hdr_enabled {
+                                    0x7dd3fc
                                 } else {
-                                    app.reprocess_preview(window, cx);
-                                }
-                            }))
-                            .child(icons::icon(
-                                icons::LAYERS,
-                                12.5,
-                                if self.hdr_visualize_headroom { 0x6ee7b7 } else { TEXT_SECONDARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("btn-edit-split-ba")
-                            .flex_1()
-                            .h(px(24.0))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(if self.show_before_split {
-                                rgb(0x253858)
-                            } else {
-                                rgb(0x24242b)
-                            })
-                            .border_1()
-                            .border_color(if self.show_before_split {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(0x34343d)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(make_tooltip("Split Before / After Comparison"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.show_before_split = !app.show_before_split;
-                                if app.show_before_split {
-                                    app.show_before = false;
-                                }
-                                app.reprocess_preview(window, cx);
-                            }))
-                            .child(icons::icon(
-                                icons::SPLIT_COMPARE,
-                                12.5,
-                                if self.show_before_split { 0x93c5fd } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("btn-edit-clipping")
-                            .flex_1()
-                            .h(px(24.0))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(if self.show_clipping_overlay {
-                                rgb(0x3f1d20)
-                            } else {
-                                rgb(0x24242b)
-                            })
-                            .border_1()
-                            .border_color(if self.show_clipping_overlay {
-                                rgb(0xef4444)
-                            } else {
-                                rgb(0x34343d)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(make_tooltip("Highlight & Shadow Clipping Overlay (J)"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.show_clipping_overlay = !app.show_clipping_overlay;
-                                app.reprocess_preview(window, cx);
-                            }))
-                            .child(icons::icon(
-                                icons::ALERT_TRIANGLE,
-                                12.5,
-                                if self.show_clipping_overlay { 0xfca5a5 } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("btn-edit-gamut-proof")
-                            .flex_1()
-                            .h(px(24.0))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(if self.gamut_proof_target != GamutProofTarget::Off {
-                                rgb(0x3c1b44)
-                            } else {
-                                rgb(0x24242b)
-                            })
-                            .border_1()
-                            .border_color(if self.gamut_proof_target != GamutProofTarget::Off {
-                                rgb(0xd946ef)
-                            } else {
-                                rgb(0x34343d)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(make_tooltip(format!(
-                                "Gamut Soft-Proof: {} (click to cycle sRGB / P3 / AdobeRGB / Rec.2020)",
-                                self.gamut_proof_target.label()
-                            )))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.gamut_proof_target = app.gamut_proof_target.next();
-                                app.status_message = if app.gamut_proof_target == GamutProofTarget::Off {
-                                    "Gamut soft-proof off".to_string()
-                                } else {
-                                    format!(
-                                        "Gamut soft-proof: {} (magenta = out-of-gamut)",
-                                        app.gamut_proof_target.label()
-                                    )
-                                };
-                                app.reprocess_preview(window, cx);
-                            }))
-                            .child(icons::icon(
-                                icons::GAMUT_TRIANGLE,
-                                12.5,
-                                if self.gamut_proof_target != GamutProofTarget::Off {
-                                    0xf5d0fe
-                                } else {
-                                    TEXT_PRIMARY
+                                    TEXT_SECONDARY
                                 },
-                            )),
+                            ))
+                            .child("HDR"),
                     )
                     .child(
                         div()
@@ -740,6 +539,14 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .gap(px(4.0))
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if self.wb_eyedropper_active {
+                                rgb(0x93c5fd)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
                             .tooltip(make_tooltip("White Balance Eyedropper — click a neutral gray area"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.wb_eyedropper_active = !app.wb_eyedropper_active;
@@ -753,24 +560,30 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(
                                 icons::EYEDROPPER,
-                                12.5,
-                                if self.wb_eyedropper_active { 0x93c5fd } else { TEXT_PRIMARY },
-                            )),
+                                12.0,
+                                if self.wb_eyedropper_active {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child("WB"),
                     )
                     .child(
                         div()
-                            .id("btn-edit-sel-paste")
+                            .id("btn-edit-tools-menu")
+                            .relative()
                             .flex_1()
                             .h(px(24.0))
                             .rounded_sm()
                             .cursor_pointer()
-                            .bg(if self.show_selective_paste_panel {
+                            .bg(if tools_pop || any_overlay_active {
                                 rgb(0x253858)
                             } else {
                                 rgb(0x24242b)
                             })
                             .border_1()
-                            .border_color(if self.show_selective_paste_panel {
+                            .border_color(if tools_pop || any_overlay_active {
                                 rgb(ACCENT_BLUE)
                             } else {
                                 rgb(0x34343d)
@@ -779,18 +592,40 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .tooltip(make_tooltip("Selective Copy / Paste Adjustments across photos"))
+                            .gap(px(4.0))
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if tools_pop || any_overlay_active {
+                                rgb(0x93c5fd)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
+                            .tooltip(make_tooltip(
+                                "Overlays & Tools (Split Compare, Clipping, HDR Map, Gamut Proof, Selective Paste)",
+                            ))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_selective_paste_panel = !app.show_selective_paste_panel;
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::EditTools {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::EditTools
+                                    };
                                 cx.notify();
                             }))
-                            .child(icons::icon(
-                                icons::MERGE_TABS,
-                                12.5,
-                                if self.show_selective_paste_panel { 0x93c5fd } else { TEXT_SECONDARY },
-                            )),
-                    ),
-            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        tools_bounds.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child("Tools")
+                            .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
+                    )
+            })
             // Collapsible Selective Copy / Paste Panel
             .when(self.show_selective_paste_panel, |col| {
                 let m = self.selective_edit_mask;
@@ -1273,190 +1108,6 @@ impl PhotoApp {
             )
             // Horizontal Layer Bar right above main edit controls!
             .child(layer_bar)
-            // Collapsible Crop & Rotate Bar (shown when Crop icon toggled)
-            .when(self.show_crop_panel, |col| {
-                col.child(
-                    div()
-                        .p_1p5()
-                        .rounded_md()
-                        .bg(rgb(0x232329))
-                        .border_1()
-                        .border_color(rgb(0x34343d))
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Crop & Rotate"),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id("btn-rot-ccw")
-                                                .size(px(22.0))
-                                                .rounded_sm()
-                                                .bg(rgb(0x2d2d35))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .tooltip(make_tooltip("Rotate 90° CCW ([)"))
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.update_current_edits(
-                                                        |s| {
-                                                            s.rotation_quarter_turns =
-                                                                (s.rotation_quarter_turns + 3) % 4
-                                                        },
-                                                        true,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child(icons::icon(icons::ROTATE_CCW, 12.0, TEXT_PRIMARY)),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("btn-rot-cw")
-                                                .size(px(22.0))
-                                                .rounded_sm()
-                                                .bg(rgb(0x2d2d35))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .tooltip(make_tooltip("Rotate 90° CW (])"))
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.update_current_edits(
-                                                        |s| {
-                                                            s.rotation_quarter_turns =
-                                                                (s.rotation_quarter_turns + 1) % 4
-                                                        },
-                                                        true,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child(icons::icon(icons::ROTATE_CW, 12.0, TEXT_PRIMARY)),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("btn-flip-h")
-                                                .size(px(22.0))
-                                                .rounded_sm()
-                                                .bg(if cur_edits.flip_horizontal {
-                                                    rgb(0x253858)
-                                                } else {
-                                                    rgb(0x2d2d35)
-                                                })
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .tooltip(make_tooltip("Flip Horizontal"))
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.update_current_edits(
-                                                        |s| s.flip_horizontal = !s.flip_horizontal,
-                                                        true,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child(icons::icon(icons::FLIP_H, 12.0, TEXT_PRIMARY)),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("btn-flip-v")
-                                                .size(px(22.0))
-                                                .rounded_sm()
-                                                .bg(if cur_edits.flip_vertical {
-                                                    rgb(0x253858)
-                                                } else {
-                                                    rgb(0x2d2d35)
-                                                })
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .tooltip(make_tooltip("Flip Vertical"))
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.update_current_edits(
-                                                        |s| s.flip_vertical = !s.flip_vertical,
-                                                        true,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child(icons::icon(icons::FLIP_V, 12.0, TEXT_PRIMARY)),
-                                        ),
-                                ),
-                        )
-                        .child(self.render_slider(SliderParam::Straighten, cx))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(3.0))
-                                .children(CropPreset::ALL.into_iter().map(|preset| {
-                                    let cur_crop = cur_edits.crop;
-                                    let is_active = match preset.aspect_ratio() {
-                                        None => cur_crop.is_full(),
-                                        Some(target_ratio) => {
-                                            !cur_crop.is_full()
-                                                && self.working.as_ref().is_some_and(|w| {
-                                                    let (rw, rh) = if cur_edits.rotation_quarter_turns % 2 == 1 {
-                                                        (w.linear.height as f32, w.linear.width as f32)
-                                                    } else {
-                                                        (w.linear.width as f32, w.linear.height as f32)
-                                                    };
-                                                    let actual = (rw * cur_crop.w) / (rh * cur_crop.h).max(1.0);
-                                                    (actual - target_ratio).abs() < 0.025
-                                                })
-                                        }
-                                    };
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "crop-{preset:?}"
-                                        ))))
-                                        .px_1p5()
-                                        .py(px(1.5))
-                                        .rounded_sm()
-                                        .bg(if is_active {
-                                            rgb(0x23385c)
-                                        } else {
-                                            rgb(0x2c2c34)
-                                        })
-                                        .border_1()
-                                        .border_color(if is_active {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(0x3a3a44)
-                                        })
-                                        .text_size(px(10.0))
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.apply_crop_preset(preset, window, cx);
-                                        }))
-                                        .child(preset.label())
-                                })),
-                        ),
-                )
-            })
             // Body: Global Edit Controls OR Selected Local Layer Controls
             .child(match active_layer {
                 None => div()

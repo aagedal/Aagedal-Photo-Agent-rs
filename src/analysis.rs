@@ -51,6 +51,7 @@ impl AnalysisPixelChannel {
         }
     }
 
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         match self {
             Self::Rgb => Self::Red,
@@ -95,6 +96,7 @@ impl AnalysisPixelViewMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         match self {
             Self::Normal => Self::ErrorLevel,

@@ -1343,6 +1343,95 @@ pub struct EditSettings {
     pub hdr_headroom_stops: f32,
 }
 
+/// Individual Develop adjustment sections that can be temporarily muted (Eye toggle, matching SwiftUI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DevelopSection {
+    Color,
+    Exposure,
+    Detail,
+    ToneCurve,
+    Hsl,
+    Film,
+    Anonymizer,
+}
+
+impl DevelopSection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Color => "Color",
+            Self::Exposure => "Exposure",
+            Self::Detail => "Detail & NR",
+            Self::ToneCurve => "Tone Curve",
+            Self::Hsl => "HSL / Color Mixer",
+            Self::Film => "Film & Optical",
+            Self::Anonymizer => "Anonymizer",
+        }
+    }
+}
+
+impl EditSettings {
+    /// Returns a render-only copy with all sections in `muted` bypassed (non-destructive).
+    pub fn with_muted_sections(
+        &self,
+        muted: &std::collections::HashSet<DevelopSection>,
+    ) -> Self {
+        if muted.is_empty() {
+            return self.clone();
+        }
+        let mut s = self.clone();
+        if muted.contains(&DevelopSection::Color) {
+            s.temperature = 0.0;
+            s.tint = 0.0;
+            s.saturation = 0.0;
+            s.vibrance = 0.0;
+            s.density = 0.0;
+            s.black_and_white = false;
+        }
+        if muted.contains(&DevelopSection::Exposure) {
+            s.exposure = 0.0;
+            s.contrast = 0.0;
+            s.highlights = 0.0;
+            s.shadows = 0.0;
+            s.whites = 0.0;
+            s.blacks = 0.0;
+            s.highlight_recovery = 0.0;
+            s.tone_mapping = ToneMappingMode::Standard;
+        }
+        if muted.contains(&DevelopSection::Detail) {
+            s.sharpness = 0.0;
+            s.clarity = 0.0;
+            s.dehaze = 0.0;
+            s.luma_noise_reduction = 0.0;
+            s.chroma_noise_reduction = 0.0;
+        }
+        if muted.contains(&DevelopSection::ToneCurve) {
+            s.tone_curve = DEFAULT_TONE_CURVE;
+            s.tone_curve_r = DEFAULT_TONE_CURVE;
+            s.tone_curve_g = DEFAULT_TONE_CURVE;
+            s.tone_curve_b = DEFAULT_TONE_CURVE;
+        }
+        if muted.contains(&DevelopSection::Hsl) {
+            s.hsl = [HslAdjustment::default(); 8];
+            s.split_shadow_sat = 0.0;
+            s.split_highlight_sat = 0.0;
+        }
+        if muted.contains(&DevelopSection::Film) {
+            s.vignette_amount = 0.0;
+            s.grain_amount = 0.0;
+            s.halation = 0.0;
+            s.bloom = 0.0;
+            s.edge_blur = 0.0;
+        }
+        if muted.contains(&DevelopSection::Anonymizer) {
+            s.redactions.clear();
+            for layer in &mut s.layers {
+                layer.anonymizer_enabled = false;
+            }
+        }
+        s
+    }
+}
+
 impl Default for EditSettings {
     fn default() -> Self {
         Self {
@@ -7207,5 +7296,29 @@ mod tests {
         // HDR extension > 1.0 scales smoothly by white_end
         let expected_hdr = srgb_to_linear(eval_tone_curve(&curve, 1.0)).max(0.05) * 2.5;
         assert!((lut.eval(2.5) - expected_hdr).abs() < 1e-4);
+    }
+
+    #[test]
+    fn muted_develop_sections_only_bypass_muted_groups() {
+        let mut s = EditSettings::default();
+        s.exposure = 1.25;
+        s.temperature = 18.0;
+        s.saturation = 22.0;
+        s.sharpness = 45.0;
+        s.vignette_amount = -30.0;
+        s.tone_curve = [0.0, 0.2, 0.55, 0.85, 1.0];
+
+        let mut muted = std::collections::HashSet::new();
+        muted.insert(DevelopSection::Color);
+        muted.insert(DevelopSection::Film);
+        let eff = s.with_muted_sections(&muted);
+
+        assert_eq!(eff.temperature, 0.0);
+        assert_eq!(eff.saturation, 0.0);
+        assert_eq!(eff.vignette_amount, 0.0);
+        // Unmuted sections stay untouched
+        assert!((eff.exposure - 1.25).abs() < 1e-5);
+        assert!((eff.sharpness - 45.0).abs() < 1e-5);
+        assert_eq!(eff.tone_curve, s.tone_curve);
     }
 }

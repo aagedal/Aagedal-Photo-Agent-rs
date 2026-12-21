@@ -249,6 +249,7 @@ pub enum ViewMode {
     Deliver,
     Analysis,
     Faces,
+    KnownPeople,
     Edit,
 }
 
@@ -262,7 +263,7 @@ impl ViewMode {
             Self::Caption => ShortcutContext::Caption,
             Self::Deliver => ShortcutContext::Deliver,
             Self::Analysis => ShortcutContext::Analysis,
-            Self::Faces => ShortcutContext::Faces,
+            Self::Faces | Self::KnownPeople => ShortcutContext::Faces,
             Self::Edit => ShortcutContext::Edit,
         }
     }
@@ -276,7 +277,7 @@ impl ViewMode {
             Self::Caption => Some(PrimaryWorkspaceTab::Review),
             Self::Deliver => Some(PrimaryWorkspaceTab::Deliver),
             Self::Analysis => Some(PrimaryWorkspaceTab::Analysis),
-            Self::Loupe | Self::Compare | Self::Faces => None,
+            Self::Loupe | Self::Compare | Self::Faces | Self::KnownPeople => None,
         }
     }
 
@@ -284,8 +285,97 @@ impl ViewMode {
     pub(super) fn uses_focused_workspace(self) -> bool {
         matches!(
             self,
-            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver
+            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver | Self::KnownPeople
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PersonShownFilter {
+    #[default]
+    Any,
+    HasPerson,
+    NoPerson,
+}
+
+impl PersonShownFilter {
+    pub const ALL: [Self; 3] = [Self::Any, Self::HasPerson, Self::NoPerson];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::HasPerson => "Has Person",
+            Self::NoPerson => "No Person",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequiredMetadataFilter {
+    #[default]
+    Any,
+    Complete,
+    Incomplete,
+}
+
+impl RequiredMetadataFilter {
+    pub const ALL: [Self; 3] = [Self::Any, Self::Complete, Self::Incomplete];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::Complete => "Complete",
+            Self::Incomplete => "Incomplete",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MissingFieldKind {
+    Headline,
+    Description,
+    Keywords,
+    PersonShown,
+    Creator,
+    Copyright,
+    City,
+    Country,
+}
+
+impl MissingFieldKind {
+    pub const ALL: [Self; 8] = [
+        Self::Headline,
+        Self::Description,
+        Self::Keywords,
+        Self::PersonShown,
+        Self::Creator,
+        Self::Copyright,
+        Self::City,
+        Self::Country,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Description => "Description",
+            Self::Keywords => "Keywords",
+            Self::PersonShown => "Person Shown",
+            Self::Creator => "Creator",
+            Self::Copyright => "Copyright",
+            Self::City => "City",
+            Self::Country => "Country",
+        }
+    }
+
+    pub fn is_missing_in(self, m: &PhotoMetadata) -> bool {
+        match self {
+            Self::Headline => m.headline.trim().is_empty(),
+            Self::Description => m.description.trim().is_empty(),
+            Self::Keywords => m.keywords.is_empty(),
+            Self::PersonShown => m.person_shown.is_empty(),
+            Self::Creator => m.creators.iter().all(|c| c.trim().is_empty()),
+            Self::Copyright => m.copyright.trim().is_empty(),
+            Self::City => m.location_created.city.trim().is_empty(),
+            Self::Country => m.location_created.country.trim().is_empty(),
+        }
     }
 }
 
@@ -434,6 +524,8 @@ pub enum ToolbarPopover {
     AnalysisChannel,
     AnalysisView,
     PlanningColor,
+    PlanningTemplate,
+    AnalysisVerify,
     InspectorTools,
 }
 
@@ -570,6 +662,7 @@ pub enum InputFieldId {
     ShiftMinutes,
     ShiftSeconds,
     NewVersionName,
+    NewDevelopTemplateName,
     WatermarkLayerText,
     SliderNumeric(SliderParam),
     // Planning Mission Editor inputs
@@ -581,6 +674,12 @@ pub enum InputFieldId {
     MissionCountry,
     MissionCountryCode,
     MissionVenue,
+    MissionEvent,
+    MissionJobId,
+    MissionCreator,
+    MissionCredit,
+    MissionCopyright,
+    MissionInstructions,
     MissionGpsCoords,
     MissionMapSearch,
     MissionAddKeyword,
@@ -593,6 +692,27 @@ pub enum InputFieldId {
     GpsMapSearch,
     // Analysis Notes input
     AnalysisNewNote,
+    // Known People full-workspace inputs
+    KnownPeopleSearch,
+    KnownPeopleRename,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlanningClipDragKind {
+    Move,
+    ResizeStart,
+    ResizeEnd,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PlanningClipDrag {
+    pub(super) mission_id: String,
+    pub(super) kind: PlanningClipDragKind,
+    pub(super) start_x: f32,
+    pub(super) orig_start_minute: i32,
+    pub(super) orig_end_minute: i32,
+    pub(super) track_width: f32,
+    pub(super) neighbor_edges: Vec<i32>,
 }
 
 impl InputFieldId {
@@ -1332,6 +1452,9 @@ pub(super) struct MetadataForm {
     pub(super) removed_keywords: Vec<String>,
     pub(super) added_persons: Vec<String>,
     pub(super) removed_persons: Vec<String>,
+    /// Tags present on SOME (1..N) selected photos in batch mode — click to promote to all selected.
+    pub(super) partial_keywords: Vec<(String, usize)>,
+    pub(super) partial_persons: Vec<(String, usize)>,
 }
 
 impl Default for MetadataForm {
@@ -1388,6 +1511,8 @@ impl Default for MetadataForm {
             removed_keywords: Vec::new(),
             added_persons: Vec::new(),
             removed_persons: Vec::new(),
+            partial_keywords: Vec::new(),
+            partial_persons: Vec::new(),
         }
     }
 }
@@ -1401,6 +1526,8 @@ impl MetadataForm {
         self.removed_keywords.clear();
         self.added_persons.clear();
         self.removed_persons.clear();
+        self.partial_keywords.clear();
+        self.partial_persons.clear();
         self.dirty = false;
     }
 
@@ -1746,6 +1873,69 @@ impl MetadataForm {
             })
             .cloned()
             .collect();
+
+        // Compute partial tags present on 1..(N-1) selected photos for 1-click batch promotion
+        let total = metas.len();
+        let mut kw_counts: Vec<(String, usize)> = Vec::new();
+        for m in metas {
+            let mut seen_in_photo: Vec<String> = Vec::new();
+            for kw in &m.keywords {
+                if seen_in_photo.iter().any(|s| s.eq_ignore_ascii_case(kw)) {
+                    continue;
+                }
+                seen_in_photo.push(kw.clone());
+                if let Some(entry) = kw_counts.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(kw)) {
+                    entry.1 += 1;
+                } else {
+                    kw_counts.push((kw.clone(), 1));
+                }
+            }
+        }
+        self.partial_keywords = kw_counts
+            .into_iter()
+            .filter(|(k, c)| {
+                *c > 0
+                    && *c < total
+                    && !self.keywords.iter().any(|e| e.eq_ignore_ascii_case(k))
+            })
+            .collect();
+
+        let mut per_counts: Vec<(String, usize)> = Vec::new();
+        for m in metas {
+            let mut seen_in_photo: Vec<String> = Vec::new();
+            for p in &m.person_shown {
+                if seen_in_photo.iter().any(|s| s.eq_ignore_ascii_case(p)) {
+                    continue;
+                }
+                seen_in_photo.push(p.clone());
+                if let Some(entry) = per_counts.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(p))
+                {
+                    entry.1 += 1;
+                } else {
+                    per_counts.push((p.clone(), 1));
+                }
+            }
+        }
+        self.partial_persons = per_counts
+            .into_iter()
+            .filter(|(p, c)| {
+                *c > 0
+                    && *c < total
+                    && !self.person_shown.iter().any(|e| e.eq_ignore_ascii_case(p))
+            })
+            .collect();
+    }
+
+    pub(super) fn promote_partial_keyword(&mut self, kw: &str) {
+        self.partial_keywords
+            .retain(|(k, _)| !k.eq_ignore_ascii_case(kw));
+        self.add_keyword_in_form(kw);
+    }
+
+    pub(super) fn promote_partial_person(&mut self, person: &str) {
+        self.partial_persons
+            .retain(|(p, _)| !p.eq_ignore_ascii_case(person));
+        self.add_person_in_form(person);
     }
 
     pub(super) fn write_into(&self, target: &mut PhotoMetadata, batch_mode: bool) {
@@ -1979,5 +2169,67 @@ pub(super) fn tone_curve_y_from_pointer(bounds: Bounds<Pixels>, mouse_y: Pixels)
         return 0.5;
     }
     (1.0 - (my - by) / bh).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_select_partial_tags_promote_to_all_selected() {
+        let mut m1 = PhotoMetadata::default();
+        m1.keywords = vec!["shared".into(), "only_one".into()];
+        m1.person_shown = vec!["Alice".into(), "Bob".into()];
+
+        let mut m2 = PhotoMetadata::default();
+        m2.keywords = vec!["shared".into()];
+        m2.person_shown = vec!["Alice".into()];
+
+        let mut form = MetadataForm::default();
+        form.load_from_selection(&[m1.clone(), m2.clone()]);
+        assert!(form.is_multi);
+        assert_eq!(form.keywords, vec!["shared".to_string()]);
+        assert_eq!(form.partial_keywords, vec![("only_one".to_string(), 1)]);
+        assert_eq!(form.person_shown, vec!["Alice".to_string()]);
+        assert_eq!(form.partial_persons, vec![("Bob".to_string(), 1)]);
+
+        form.promote_partial_keyword("only_one");
+        assert!(form.keywords.contains(&"only_one".to_string()));
+        assert!(form.partial_keywords.is_empty());
+
+        form.promote_partial_person("Bob");
+        assert!(form.person_shown.contains(&"Bob".to_string()));
+        assert!(form.partial_persons.is_empty());
+
+        let mut target = m2.clone();
+        form.write_into(&mut target, true);
+        assert!(target.keywords.contains(&"only_one".to_string()));
+        assert!(target.person_shown.contains(&"Bob".to_string()));
+    }
+
+    #[test]
+    fn missing_field_kind_checks_metadata_accurately() {
+        let mut meta = PhotoMetadata::default();
+        assert!(MissingFieldKind::Headline.is_missing_in(&meta));
+        assert!(MissingFieldKind::Description.is_missing_in(&meta));
+        assert!(MissingFieldKind::Keywords.is_missing_in(&meta));
+        assert!(MissingFieldKind::PersonShown.is_missing_in(&meta));
+        assert!(MissingFieldKind::Creator.is_missing_in(&meta));
+        assert!(MissingFieldKind::Copyright.is_missing_in(&meta));
+        assert!(MissingFieldKind::City.is_missing_in(&meta));
+        assert!(MissingFieldKind::Country.is_missing_in(&meta));
+
+        meta.headline = "Goal".into();
+        meta.description = "Striker scores".into();
+        meta.keywords.push("football".into());
+        meta.person_shown.push("Erling".into());
+        meta.creators.push("Truls".into());
+        meta.copyright = "© 2026".into();
+        meta.location_created.city = "Oslo".into();
+        meta.location_created.country = "Norway".into();
+        for kind in MissingFieldKind::ALL {
+            assert!(!kind.is_missing_in(&meta));
+        }
+    }
 }
 

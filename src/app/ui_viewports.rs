@@ -1378,7 +1378,11 @@ impl PhotoApp {
                             } else {
                                 rgb(TEXT_MUTED)
                             })
-                            .tooltip(make_tooltip("Copy metadata from previous photo (⇧⌘P)"))
+                            .tooltip(make_tooltip(if self.review_copy_prev_fill_only {
+                                "Copy only empty fields from previous photo (⇧⌘P)"
+                            } else {
+                                "Replace all metadata from previous photo (⇧⌘P)"
+                            }))
                             .when(can_prev, |d| {
                                 d.on_click(cx.listener(|app, _, _, cx| {
                                     app.copy_previous_photo_metadata(cx);
@@ -1389,7 +1393,47 @@ impl PhotoApp {
                                 12.0,
                                 if can_prev { TEXT_SECONDARY } else { TEXT_MUTED },
                             ))
-                            .child("Copy Previous"),
+                            .child("Copy Prev"),
+                    )
+                    .child(
+                        div()
+                            .id("cap-copy-prev-mode")
+                            .h(px(28.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(if self.review_copy_prev_fill_only {
+                                rgb(0x1f3254)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if self.review_copy_prev_fill_only {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .text_size(px(10.0))
+                            .text_color(if self.review_copy_prev_fill_only {
+                                rgb(0x93c5fd)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(
+                                "Toggle Copy Previous behavior: Fill Empty Only vs Replace All",
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.review_copy_prev_fill_only = !app.review_copy_prev_fill_only;
+                                cx.notify();
+                            }))
+                            .child(if self.review_copy_prev_fill_only {
+                                "Fill Empty"
+                            } else {
+                                "Replace"
+                            }),
                     )
                     .child(
                         div()
@@ -1416,7 +1460,7 @@ impl PhotoApp {
                             })
                             .cursor_pointer()
                             .tooltip(make_tooltip(
-                                "Jump to next photo with missing editorial fields (Alt+N)",
+                                "Focus first missing field on current photo, or jump to next incomplete photo (Alt+N)",
                             ))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.jump_to_next_metadata_issue(window, cx);
@@ -1472,7 +1516,101 @@ impl PhotoApp {
                             .child(preview_toolbar)
                             .child(self.render_loupe_center(cx)),
                     )
-                    .child(self.render_metadata_inspector_inner(true, cx)),
+                    .child({
+                        let live_meta = self.form.to_snapshot_metadata();
+                        let nav_fields: [(&'static str, InputFieldId, bool); 8] = [
+                            ("Headline", InputFieldId::Headline, !live_meta.headline.trim().is_empty()),
+                            ("Caption", InputFieldId::Description, !live_meta.description.trim().is_empty()),
+                            ("Creator", InputFieldId::Creator, live_meta.creators.iter().any(|c| !c.trim().is_empty())),
+                            ("Copyright", InputFieldId::Copyright, !live_meta.copyright.trim().is_empty()),
+                            ("Keywords", InputFieldId::AddKeyword, !live_meta.keywords.is_empty()),
+                            ("People", InputFieldId::AddPerson, !live_meta.person_shown.is_empty()),
+                            ("City", InputFieldId::LocCreatedCity, !live_meta.location_created.city.trim().is_empty()),
+                            ("Country", InputFieldId::LocCreatedCountry, !live_meta.location_created.country.trim().is_empty()),
+                        ];
+                        div()
+                            .w(px(420.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .bg(rgb(0x18181c))
+                                    .border_l_1()
+                                    .border_b_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .children(nav_fields.into_iter().map(|(lbl, fid, filled)| {
+                                        let active = self.active_input == Some(fid);
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "rev-nav-{fid:?}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if active {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else if filled {
+                                                rgb(0x284534)
+                                            } else {
+                                                rgb(0x4a341e)
+                                            })
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .text_size(px(10.0))
+                                            .text_color(if active {
+                                                rgb(0xffffff)
+                                            } else if filled {
+                                                rgb(TEXT_SECONDARY)
+                                            } else {
+                                                rgb(0xfdba74)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.active_input = Some(fid);
+                                                if fid.supports_variables() {
+                                                    app.variable_target_field = fid;
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .size(px(5.5))
+                                                    .rounded_full()
+                                                    .bg(if filled {
+                                                        rgb(ACCENT_GREEN)
+                                                    } else {
+                                                        rgb(ACCENT_ORANGE)
+                                                    }),
+                                            )
+                                            .child(lbl)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(self.render_metadata_inspector_inner(true, cx)),
+                            )
+                    }),
             )
             .child(action_bar)
             .into_any_element()
@@ -1519,6 +1657,11 @@ impl PhotoApp {
             let zoomed = self.zoom_level > 1.05;
             let (pane_pan_x, pane_pan_y) = if is_candidate_pane && !self.compare_sync_pan {
                 (self.compare_cand_pan_x, self.compare_cand_pan_y)
+            } else if is_candidate_pane {
+                (
+                    self.pan_x + self.compare_align_offset.0,
+                    self.pan_y + self.compare_align_offset.1,
+                )
             } else {
                 (self.pan_x, self.pan_y)
             };
@@ -1827,8 +1970,10 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.compare_sync_pan = !app.compare_sync_pan;
                                         if app.compare_sync_pan {
-                                            app.compare_cand_pan_x = app.pan_x;
-                                            app.compare_cand_pan_y = app.pan_y;
+                                            app.compare_cand_pan_x =
+                                                app.pan_x + app.compare_align_offset.0;
+                                            app.compare_cand_pan_y =
+                                                app.pan_y + app.compare_align_offset.1;
                                         }
                                         cx.notify();
                                     }))
@@ -1838,7 +1983,94 @@ impl PhotoApp {
                                         "Pan: Free"
                                     }),
                             )
+                            .child({
+                                let has_align = self.compare_align_offset.0.abs() > 0.5
+                                    || self.compare_align_offset.1.abs() > 0.5;
+                                div()
+                                    .id("btn-compare-align-b")
+                                    .px_1p5()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(if has_align {
+                                        rgb(0x253858)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if has_align {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_color(if has_align {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(if has_align {
+                                        "Reset B→A alignment offset"
+                                    } else {
+                                        "Lock current Candidate (B) offset relative to Select (A) and sync pan"
+                                    }))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if has_align {
+                                            app.compare_align_offset = (0.0, 0.0);
+                                            app.compare_cand_pan_x = app.pan_x;
+                                            app.compare_cand_pan_y = app.pan_y;
+                                            app.status_message =
+                                                "Reset Compare B→A alignment".to_string();
+                                        } else {
+                                            let dx = app.compare_cand_pan_x - app.pan_x;
+                                            let dy = app.compare_cand_pan_y - app.pan_y;
+                                            app.compare_align_offset = (dx, dy);
+                                            app.compare_sync_pan = true;
+                                            app.status_message = format!(
+                                                "Aligned B→A (offset {dx:+.0}, {dy:+.0} px) — synced pan active"
+                                            );
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(if has_align {
+                                        "Reset Align"
+                                    } else {
+                                        "Align B→A"
+                                    })
+                            })
                         })
+                        .when(
+                            {
+                                let a_hdr = sel_idx
+                                    .and_then(|i| self.photos.get(i))
+                                    .and_then(|e| self.edits.get(&e.path))
+                                    .map(|ed| ed.hdr_enabled)
+                                    .unwrap_or(false);
+                                let b_hdr = cand_idx
+                                    .and_then(|i| self.photos.get(i))
+                                    .and_then(|e| self.edits.get(&e.path))
+                                    .map(|ed| ed.hdr_enabled)
+                                    .unwrap_or(false);
+                                a_hdr != b_hdr
+                            },
+                            |r2| {
+                                r2.child(
+                                    div()
+                                        .id("cmp-hdr-mismatch")
+                                        .px_1p5()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0x3a2512))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_ORANGE))
+                                        .text_color(rgb(0xfdba74))
+                                        .tooltip(make_tooltip(
+                                            "One photo has HDR editing enabled while the other is SDR",
+                                        ))
+                                        .child("HDR/SDR"),
+                                )
+                            },
+                        )
                         .child(
                             div()
                                 .id("btn-compare-swap")
@@ -1900,6 +2132,24 @@ impl PhotoApp {
                             )
                         })
                     })
+                    .child(
+                        div()
+                            .id("btn-compare-trash")
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded_sm()
+                            .bg(rgb(0x3a1c20))
+                            .border_1()
+                            .border_color(rgb(0x7f1d1d))
+                            .hover(|s| s.bg(rgb(0x522128)))
+                            .text_color(rgb(0xfca5a5))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Move focused photo to Trash (X)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.trash_selection(window, cx);
+                            }))
+                            .child("Trash"),
+                    )
                     .child(
                         div()
                             .id("btn-compare-close")

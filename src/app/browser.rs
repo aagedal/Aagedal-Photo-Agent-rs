@@ -765,6 +765,48 @@ impl PhotoApp {
                 {
                     return false;
                 }
+                // Structured filters (SwiftUI BrowserFilterMenu parity)
+                match self.filter_person_shown {
+                    PersonShownFilter::Any => {}
+                    PersonShownFilter::HasPerson => {
+                        if meta.map(|m| m.person_shown.is_empty()).unwrap_or(true) {
+                            return false;
+                        }
+                    }
+                    PersonShownFilter::NoPerson => {
+                        if meta.map(|m| !m.person_shown.is_empty()).unwrap_or(false) {
+                            return false;
+                        }
+                    }
+                }
+                match self.filter_required_meta {
+                    RequiredMetadataFilter::Any => {}
+                    RequiredMetadataFilter::Complete => {
+                        let empty = EMPTY_META.get_or_init(PhotoMetadata::default);
+                        let m = meta.unwrap_or(empty);
+                        if !Self::missing_required_fields_for(m).is_empty() {
+                            return false;
+                        }
+                    }
+                    RequiredMetadataFilter::Incomplete => {
+                        let empty = EMPTY_META.get_or_init(PhotoMetadata::default);
+                        let m = meta.unwrap_or(empty);
+                        if Self::missing_required_fields_for(m).is_empty() {
+                            return false;
+                        }
+                    }
+                }
+                if !self.filter_missing_fields.is_empty() {
+                    let empty = EMPTY_META.get_or_init(PhotoMetadata::default);
+                    let m = meta.unwrap_or(empty);
+                    if !self
+                        .filter_missing_fields
+                        .iter()
+                        .all(|field| field.is_missing_in(m))
+                    {
+                        return false;
+                    }
+                }
                 match self.quick_filter {
                     QuickFilter::All => {}
                     QuickFilter::RawOnly => {
@@ -1055,6 +1097,9 @@ impl PhotoApp {
             || self.filter_min_rating > 0
             || self.star_filter_mode == StarFilterMode::Unrated
             || self.filter_face_cluster.is_some()
+            || self.filter_person_shown != PersonShownFilter::Any
+            || self.filter_required_meta != RequiredMetadataFilter::Any
+            || !self.filter_missing_fields.is_empty()
             || self.quick_filter != QuickFilter::All
             || !self.search_input.value.trim().is_empty()
     }
@@ -1064,6 +1109,9 @@ impl PhotoApp {
         self.filter_min_rating = 0;
         self.star_filter_mode = StarFilterMode::AtLeast;
         self.filter_face_cluster = None;
+        self.filter_person_shown = PersonShownFilter::Any;
+        self.filter_required_meta = RequiredMetadataFilter::Any;
+        self.filter_missing_fields.clear();
         self.quick_filter = QuickFilter::All;
         self.search_input.clear();
         self.rename_plan_dirty = true;
@@ -1213,6 +1261,7 @@ impl PhotoApp {
             ViewMode::Browser
             | ViewMode::Compare
             | ViewMode::Faces
+            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {
@@ -1265,6 +1314,7 @@ impl PhotoApp {
             }
             ViewMode::Browser
             | ViewMode::Faces
+            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {

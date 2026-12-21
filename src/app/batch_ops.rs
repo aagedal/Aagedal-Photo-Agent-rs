@@ -304,6 +304,7 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
+                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}
@@ -626,6 +627,25 @@ impl PhotoApp {
             .parse::<u8>()
             .ok()
             .filter(|&d| (1..=9).contains(&d));
+        if self.mode == ViewMode::Edit {
+            return self
+                .develop_templates
+                .iter()
+                .enumerate()
+                .filter(|(_, dt)| {
+                    if raw_q.is_empty() {
+                        return true;
+                    }
+                    if let Some(d) = q_digit
+                        && dt.shortcut_slot == Some(d)
+                    {
+                        return true;
+                    }
+                    dt.name.to_ascii_lowercase().contains(&raw_q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
         self.templates
             .iter()
             .enumerate()
@@ -1416,6 +1436,111 @@ impl PhotoApp {
             self.edits.entry(path).or_default().crop = next.sanitized();
         }
         cx.notify();
+    }
+
+    /// Render only photos in the delivery queue that have non-destructive Develop edits
+    /// directly into `<current_folder>/Edited/` (matching SwiftUI Deliver's Render Edited action).
+    pub(super) fn export_edited_to_subfolder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_export_preset_from_inputs();
+        let Some(base_dir) = self.current_dir.clone() else {
+            self.status_message = "Open a folder first to render edited photos".to_string();
+            cx.notify();
+            return;
+        };
+        let (queue, _, _, _) = self.deliver_queue_indices();
+        let jobs: Vec<(usize, PathBuf, EditSettings, PhotoMetadata, TechnicalMeta)> = queue
+            .into_iter()
+            .filter_map(|idx| {
+                let entry = self.photos.get(idx)?;
+                let settings = self.edits.get(&entry.path)?;
+                if settings.is_identity() {
+                    return None;
+                }
+                let meta = self.metadata_map.get(&entry.path).cloned().unwrap_or_default();
+                let tech = self.technical_map.get(&entry.path).cloned().unwrap_or_default();
+                Some((entry.path.clone(), settings.clone(), meta, tech))
+            })
+            .enumerate()
+            .map(|(seq, (p, s, m, t))| (seq + 1, p, s, m, t))
+            .collect();
+
+        if jobs.is_empty() {
+            self.status_message =
+                "No edited photos in the current delivery queue to render".to_string();
+            cx.notify();
+            return;
+        }
+        let out_dir = base_dir.join("Edited");
+        if let Err(e) = std::fs::create_dir_all(&out_dir) {
+            self.status_message = format!("Could not create Edited folder: {e}");
+            cx.notify();
+            return;
+        }
+        let total = jobs.len();
+        let preset = self.export_preset.clone();
+        let custom_vars = self.custom_vars.clone();
+        let decoder = self.decoder.clone();
+        self.activity_text = format!("Rendering {total} edited photo(s) → Edited/…");
+        self.status_message = format!("Rendering {total} edited photo(s) to {}…", out_dir.display());
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    use rayon::prelude::*;
+                    let start = Instant::now();
+                    let results: Vec<anyhow::Result<()>> = jobs
+                        .into_par_iter()
+                        .map(|(seq, src_path, settings, meta, tech)| {
+                            let fname = resolve_export_filename(
+                                &preset,
+                                &src_path,
+                                &meta,
+                                &tech,
+                                &custom_vars,
+                                seq,
+                            );
+                            let out_path = out_dir.join(fname);
+                            export_single_photo(
+                                decoder.as_ref(),
+                                &src_path,
+                                &out_path,
+                                &settings,
+                                &meta,
+                                &tech,
+                                &custom_vars,
+                                seq,
+                                &preset,
+                            )?;
+                            Ok(())
+                        })
+                        .collect();
+                    let ok = results.iter().filter(|r| r.is_ok()).count();
+                    let err = results.len() - ok;
+                    (out_dir, ok, err, start.elapsed().as_secs_f32() * 1000.0)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.activity_text = "Idle".to_string();
+                let (dir, ok, err, ms) = res;
+                app.status_message = if err == 0 {
+                    format!("Rendered {ok} edited photo(s) to {} ({ms:.0} ms)", dir.display())
+                } else {
+                    format!(
+                        "Rendered {ok} edited photo(s) to {} ({err} failed, {ms:.0} ms)",
+                        dir.display()
+                    )
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn export_selected_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {

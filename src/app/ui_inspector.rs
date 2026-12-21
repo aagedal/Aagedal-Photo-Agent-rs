@@ -132,6 +132,59 @@ impl PhotoApp {
                 )
             });
 
+        let active_photo_faces: Vec<(u64, Option<String>, bool)> = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|entry| {
+                let mut rows: Vec<(f32, u64, Option<String>)> = self
+                    .face_db
+                    .detections
+                    .iter()
+                    .filter(|d| d.photo_name == entry.file_name)
+                    .filter_map(|d| {
+                        let c = self.face_db.clusters.iter().find(|x| x.id == d.cluster_id)?;
+                        if c.ignored {
+                            return None;
+                        }
+                        Some((d.bbox.x, c.id, c.name.clone()))
+                    })
+                    .collect();
+                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut seen_cids = HashSet::new();
+                rows.into_iter()
+                    .filter(|(_, cid, _)| seen_cids.insert(*cid))
+                    .map(|(_, cid, name)| {
+                        let in_form = name.as_deref().is_some_and(|n| {
+                            self.form
+                                .person_shown
+                                .iter()
+                                .any(|p| p.eq_ignore_ascii_case(n))
+                        });
+                        (cid, name, in_form)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mission_priority_people: Vec<String> = self
+            .current_dir
+            .as_deref()
+            .and_then(|d| self.mission_store.mission_for_folder(d))
+            .map(|m| {
+                m.prioritized_people
+                    .iter()
+                    .filter(|p| {
+                        !p.trim().is_empty()
+                            && !self
+                                .form
+                                .person_shown
+                                .iter()
+                                .any(|ep| ep.eq_ignore_ascii_case(p))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let tools_pop = self.toolbar_popover == ToolbarPopover::InspectorTools;
         let tools_bounds = self.inspector_tools_btn_bounds.clone();
 
@@ -507,6 +560,141 @@ impl PhotoApp {
                             .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
                     ),
             )
+            // Faces-in-Selected-Image strip (L→R; click to tag into Person Shown or name)
+            .when(!active_photo_faces.is_empty(), |col| {
+                col.child(
+                    div()
+                        .p_1p5()
+                        .rounded_md()
+                        .bg(rgb(0x1f1f26))
+                        .border_1()
+                        .border_color(rgb(0x2e2e3a))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(icons::icon(icons::FACE_SCAN, 11.0, 0x93c5fd))
+                                        .child(format!(
+                                            "FACES IN PHOTO ({})",
+                                            active_photo_faces.len()
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("L → R"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .children(active_photo_faces.into_iter().map(
+                                    |(cid, name_opt, in_form)| {
+                                        let av = self.face_avatars.get(&cid).cloned();
+                                        let label = name_opt
+                                            .clone()
+                                            .unwrap_or_else(|| format!("Unnamed #{cid}"));
+                                        let name_click = name_opt.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "insp-face-{cid}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_full()
+                                            .bg(if in_form {
+                                                rgb(0x1c3528)
+                                            } else if name_opt.is_some() {
+                                                rgb(0x242a3a)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if in_form {
+                                                rgb(ACCENT_GREEN)
+                                            } else if name_opt.is_some() {
+                                                rgb(0x3a527a)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_size(px(10.5))
+                                            .text_color(if in_form {
+                                                rgb(0x86efac)
+                                            } else if name_opt.is_some() {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if in_form {
+                                                "Already in Person Shown"
+                                            } else if name_opt.is_some() {
+                                                "Click to add to Person Shown"
+                                            } else {
+                                                "Click to name this face group"
+                                            }))
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if let Some(ref nm) = name_click {
+                                                    app.form.add_person_in_form(nm);
+                                                    cx.notify();
+                                                } else {
+                                                    app.open_expanded_face_view(
+                                                        Some(cid),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    app.face_rename_buf.set_value("");
+                                                    app.active_input = Some(
+                                                        InputFieldId::RenameFaceCluster(cid),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .when_some(av, |row, img_arc| {
+                                                row.child(
+                                                    div()
+                                                        .size(px(14.0))
+                                                        .rounded_full()
+                                                        .overflow_hidden()
+                                                        .flex_shrink_0()
+                                                        .child(
+                                                            img(img_arc)
+                                                                .size_full()
+                                                                .object_fit(ObjectFit::Cover),
+                                                        ),
+                                                )
+                                            })
+                                            .child(if in_form {
+                                                format!("✓ {label}")
+                                            } else if name_opt.is_some() {
+                                                format!("+ {label}")
+                                            } else {
+                                                label
+                                            })
+                                    },
+                                )),
+                        ),
+                )
+            })
             // Headline
             .child(field_header("Headline", Some(InputFieldId::Headline), cx))
             .child(self.render_text_box(
@@ -607,6 +795,48 @@ impl PhotoApp {
                                         .child("×"),
                                 )
                         })),
+                )
+            })
+            // Multi-select partial keywords (present on some selected photos — click to promote to all)
+            .when(self.form.is_multi && !self.form.partial_keywords.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(self.form.partial_keywords.iter().enumerate().map(
+                            |(i, (kw, cnt))| {
+                                let kw_prom = kw.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "prom-kw-{i}"
+                                    ))))
+                                    .max_w_full()
+                                    .min_w_0()
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_full()
+                                    .bg(rgb(0x211e18))
+                                    .border_1()
+                                    .border_color(rgb(0x5c4b2c))
+                                    .hover(|s| {
+                                        s.bg(rgb(0x2d281f)).border_color(rgb(ACCENT_ORANGE))
+                                    })
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xfdba74))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(format!(
+                                        "Present on {cnt}/{sel_count} selected photos — click to apply to all"
+                                    )))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.form.promote_partial_keyword(&kw_prom);
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {kw} ({cnt}/{sel_count})"))
+                            },
+                        )),
                 )
             })
             .child(self.render_text_box(
@@ -738,6 +968,47 @@ impl PhotoApp {
                             }),
                     ),
             )
+            // Mission Priority People quick-add strip (from linked Planning mission)
+            .when(!mission_priority_people.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .text_color(rgb(0x93c5fd))
+                                .child("Mission:"),
+                        )
+                        .children(mission_priority_people.iter().enumerate().map(|(i, mp)| {
+                            let mp_add = mp.clone();
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "insp-mp-{i}"
+                                ))))
+                                .px_1p5()
+                                .py(px(1.5))
+                                .rounded_full()
+                                .bg(rgb(0x1b2940))
+                                .border_1()
+                                .border_color(rgb(0x36507a))
+                                .hover(|s| s.bg(rgb(0x253959)))
+                                .text_size(px(10.5))
+                                .text_color(rgb(0xbfdbfe))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Prioritized person from linked Mission — click to add"))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.form.add_person_in_form(&mp_add);
+                                    cx.notify();
+                                }))
+                                .child(format!("+ {mp}"))
+                        })),
+                )
+            })
             .when(!self.form.person_shown.is_empty(), |col| {
                 col.child(
                     div()
@@ -786,6 +1057,46 @@ impl PhotoApp {
                                         .child("×"),
                                 )
                         })),
+                )
+            })
+            // Multi-select partial Person Shown tags (click to promote to all selected)
+            .when(self.form.is_multi && !self.form.partial_persons.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(self.form.partial_persons.iter().enumerate().map(
+                            |(i, (person, cnt))| {
+                                let p_prom = person.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "prom-per-{i}"
+                                    ))))
+                                    .max_w_full()
+                                    .min_w_0()
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_full()
+                                    .bg(rgb(0x231d30))
+                                    .border_1()
+                                    .border_color(rgb(0x5b4699))
+                                    .hover(|s| s.bg(rgb(0x302644)))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xd8b4fe))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(format!(
+                                        "Present on {cnt}/{sel_count} selected photos — click to apply to all"
+                                    )))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.form.promote_partial_person(&p_prom);
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {person} ({cnt}/{sel_count})"))
+                            },
+                        )),
                 )
             })
             .child(self.render_text_box(

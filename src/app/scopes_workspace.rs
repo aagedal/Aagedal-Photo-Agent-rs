@@ -296,6 +296,12 @@ impl PhotoApp {
             .set_value(&m.metadata.location_created.country_code);
         self.mission_venue_buf
             .set_value(&m.metadata.location_created.sublocation);
+        self.mission_event_buf.set_value(&m.metadata.event);
+        self.mission_job_id_buf.set_value(&m.metadata.job_id);
+        self.mission_creator_buf.set_value(&m.metadata.creators_semicolon());
+        self.mission_credit_buf.set_value(&m.metadata.credit);
+        self.mission_copyright_buf.set_value(&m.metadata.copyright);
+        self.mission_instructions_buf.set_value(&m.metadata.instructions);
         if let (Some(lat), Some(lon)) = (m.metadata.gps_latitude, m.metadata.gps_longitude) {
             self.mission_gps_buf.set_value(&format!("{lat:.5}, {lon:.5}"));
             self.planning_map_center = (clamp_lat(lat), lon);
@@ -356,6 +362,30 @@ impl PhotoApp {
                 InputFieldId::MissionVenue => {
                     m.metadata.location_created.sublocation = self.mission_venue_buf.value.clone();
                 }
+                InputFieldId::MissionEvent => {
+                    m.metadata.event = self.mission_event_buf.value.clone();
+                }
+                InputFieldId::MissionJobId => {
+                    m.metadata.job_id = self.mission_job_id_buf.value.clone();
+                }
+                InputFieldId::MissionCreator => {
+                    m.metadata.creators = self
+                        .mission_creator_buf
+                        .value
+                        .split(';')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+                InputFieldId::MissionCredit => {
+                    m.metadata.credit = self.mission_credit_buf.value.clone();
+                }
+                InputFieldId::MissionCopyright => {
+                    m.metadata.copyright = self.mission_copyright_buf.value.clone();
+                }
+                InputFieldId::MissionInstructions => {
+                    m.metadata.instructions = self.mission_instructions_buf.value.clone();
+                }
                 InputFieldId::MissionGpsCoords => {
                     let raw = self.mission_gps_buf.value.trim().to_string();
                     if raw.is_empty() {
@@ -415,11 +445,53 @@ impl PhotoApp {
         };
         self.mission_store.link_folder(mission_id, &dir);
         save_mission_store(&self.mission_store);
-        if let Some(m) = self.mission_store.mission(mission_id) {
+        if let Some(m) = self.mission_store.mission(mission_id).cloned() {
+            // Activate any attached match teams in TeamStore so jersey codes resolve immediately
+            if !m.match_team_ids.is_empty() {
+                for tid in &m.match_team_ids {
+                    if !self.team_store.active_team_ids.contains(tid) {
+                        self.team_store.active_team_ids.push(tid.clone());
+                    }
+                }
+                save_team_store(&self.team_store);
+            }
             let title = m.display_title();
             self.status_message = format!("Linked mission '{title}' to active folder");
         }
         cx.notify();
+    }
+
+    pub(super) fn delete_mission_with_undo(&mut self, mission_id: &str, cx: &mut Context<Self>) {
+        if let Some(deleted) = self.mission_store.mission(mission_id).cloned() {
+            self.planning_deleted_undo.push(deleted);
+            if self.planning_deleted_undo.len() > 20 {
+                self.planning_deleted_undo.remove(0);
+            }
+            self.mission_store.delete(mission_id);
+            save_mission_store(&self.mission_store);
+            let next = self
+                .mission_store
+                .missions_in_window(self.planning_window_start, self.planning_visible_days)
+                .first()
+                .copied()
+                .or_else(|| self.mission_store.missions.first())
+                .map(|m| m.id.clone());
+            self.select_mission(next, cx);
+            self.status_message = "Deleted mission (⌘Z to undo)".to_string();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn undo_delete_mission(&mut self, cx: &mut Context<Self>) {
+        if let Some(restored) = self.planning_deleted_undo.pop() {
+            let rid = restored.id.clone();
+            let title = restored.display_title();
+            self.mission_store.upsert(restored);
+            save_mission_store(&self.mission_store);
+            self.select_mission(Some(rid), cx);
+            self.status_message = format!("Restored mission '{title}'");
+            cx.notify();
+        }
     }
 
     pub(super) fn stamp_mission_metadata_to_selection(&mut self, mission_id: &str, cx: &mut Context<Self>) {
@@ -462,7 +534,28 @@ impl PhotoApp {
                     meta.location_created.sublocation =
                         m.metadata.location_created.sublocation.clone();
                 }
-                if let (Some(lat), Some(lon)) = (m.metadata.gps_latitude, m.metadata.gps_longitude) {
+                if !m.metadata.event.trim().is_empty() {
+                    meta.event = m.metadata.event.clone();
+                }
+                if !m.metadata.job_id.trim().is_empty() {
+                    meta.job_id = m.metadata.job_id.clone();
+                }
+                if !m.metadata.creators.is_empty() {
+                    meta.creators = m.metadata.creators.clone();
+                }
+                if !m.metadata.credit.trim().is_empty() {
+                    meta.credit = m.metadata.credit.clone();
+                }
+                if !m.metadata.copyright.trim().is_empty() {
+                    meta.copyright = m.metadata.copyright.clone();
+                }
+                if !m.metadata.instructions.trim().is_empty() {
+                    meta.instructions = m.metadata.instructions.clone();
+                }
+                if m.include_gps
+                    && let (Some(lat), Some(lon)) =
+                        (m.metadata.gps_latitude, m.metadata.gps_longitude)
+                {
                     meta.gps_latitude = Some(lat);
                     meta.gps_longitude = Some(lon);
                 }
@@ -496,22 +589,39 @@ impl PhotoApp {
         let Some(thumb) = self.thumbnails.get(&path) else {
             return;
         };
+        let show_dev = self.analysis_show_developed;
+        let (src_bgra, src_w, src_h) = if show_dev
+            && let Some(ed) = self.edits.get(&path)
+            && !ed.is_identity()
+        {
+            let mut rgb8 = Vec::with_capacity((thumb.width * thumb.height * 3) as usize);
+            for px in thumb.bgra.chunks_exact(4) {
+                rgb8.push(px[2]);
+                rgb8.push(px[1]);
+                rgb8.push(px[0]);
+            }
+            let lin = LinearImage::from_srgb_rgb8(thumb.width, thumb.height, &rgb8);
+            let (rw, rh, bgra) = lin.render_bgra8_rotated(ed);
+            (bgra, rw, rh)
+        } else {
+            (thumb.bgra.clone(), thumb.width, thumb.height)
+        };
         let key = (
             path.clone(),
             self.analysis_view_mode,
             self.analysis_channel,
             self.analysis_sweep_center,
         );
-        if self.analysis_rendered_key.as_ref() != Some(&key) {
+        if self.analysis_rendered_key.as_ref() != Some(&key) || show_dev {
             let analyzed = render_analysis_bgra8(
-                &thumb.bgra,
-                thumb.width,
-                thumb.height,
+                &src_bgra,
+                src_w,
+                src_h,
                 self.analysis_view_mode,
                 self.analysis_channel,
                 self.analysis_sweep_center,
             );
-            if let Some(img) = bgra8_to_render_image(thumb.width, thumb.height, analyzed)
+            if let Some(img) = bgra8_to_render_image(src_w, src_h, analyzed)
                 && let Some(old) = self.analysis_rendered_image.replace(Arc::new(img))
             {
                 let _ = window.drop_image(old);
@@ -521,9 +631,9 @@ impl PhotoApp {
 
         // Update Analysis Scope (full image or selected region)
         let (scope_src, sw, sh) = if let Some(region) = self.analysis_region {
-            crop_bgra8_region(&thumb.bgra, thumb.width, thumb.height, region)
+            crop_bgra8_region(&src_bgra, src_w, src_h, region)
         } else {
-            (thumb.bgra.clone(), thumb.width, thumb.height)
+            (src_bgra, src_w, src_h)
         };
         let scope_bgra =
             render_scope_bgra8(&scope_src, sw, sh, self.analysis_scope_mode, 240, 180);

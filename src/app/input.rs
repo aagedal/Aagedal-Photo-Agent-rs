@@ -87,6 +87,7 @@ impl PhotoApp {
             InputFieldId::ShiftMinutes => &mut self.shift_minutes_buf,
             InputFieldId::ShiftSeconds => &mut self.shift_seconds_buf,
             InputFieldId::NewVersionName => &mut self.new_version_name_buf,
+            InputFieldId::NewDevelopTemplateName => &mut self.new_develop_template_name_buf,
             InputFieldId::WatermarkLayerText => &mut self.wm_layer_text_buf,
             InputFieldId::SliderNumeric(_) => &mut self.slider_numeric_buf,
             InputFieldId::MissionTitle => &mut self.mission_title_buf,
@@ -97,6 +98,12 @@ impl PhotoApp {
             InputFieldId::MissionCountry => &mut self.mission_country_buf,
             InputFieldId::MissionCountryCode => &mut self.mission_country_code_buf,
             InputFieldId::MissionVenue => &mut self.mission_venue_buf,
+            InputFieldId::MissionEvent => &mut self.mission_event_buf,
+            InputFieldId::MissionJobId => &mut self.mission_job_id_buf,
+            InputFieldId::MissionCreator => &mut self.mission_creator_buf,
+            InputFieldId::MissionCredit => &mut self.mission_credit_buf,
+            InputFieldId::MissionCopyright => &mut self.mission_copyright_buf,
+            InputFieldId::MissionInstructions => &mut self.mission_instructions_buf,
             InputFieldId::MissionGpsCoords => &mut self.mission_gps_buf,
             InputFieldId::MissionMapSearch => &mut self.mission_map_search_buf,
             InputFieldId::MissionAddKeyword => &mut self.mission_add_kw_buf,
@@ -107,6 +114,8 @@ impl PhotoApp {
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
             InputFieldId::GpsMapSearch => &mut self.gps_map_search_buf,
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
+            InputFieldId::KnownPeopleSearch => &mut self.known_people_search_buf,
+            InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
         })
     }
 
@@ -154,6 +163,7 @@ impl PhotoApp {
                 | InputFieldId::ShiftMinutes
                 | InputFieldId::ShiftSeconds
                 | InputFieldId::NewVersionName
+                | InputFieldId::NewDevelopTemplateName
                 | InputFieldId::WatermarkLayerText
                 | InputFieldId::SliderNumeric(_)
                 | InputFieldId::MissionTitle
@@ -164,6 +174,12 @@ impl PhotoApp {
                 | InputFieldId::MissionCountry
                 | InputFieldId::MissionCountryCode
                 | InputFieldId::MissionVenue
+                | InputFieldId::MissionEvent
+                | InputFieldId::MissionJobId
+                | InputFieldId::MissionCreator
+                | InputFieldId::MissionCredit
+                | InputFieldId::MissionCopyright
+                | InputFieldId::MissionInstructions
                 | InputFieldId::MissionGpsCoords
                 | InputFieldId::MissionMapSearch
                 | InputFieldId::MissionAddKeyword
@@ -174,6 +190,8 @@ impl PhotoApp {
                 | InputFieldId::MissionNotes
                 | InputFieldId::GpsMapSearch
                 | InputFieldId::AnalysisNewNote
+                | InputFieldId::KnownPeopleSearch
+                | InputFieldId::KnownPeopleRename
         )
     }
 
@@ -1072,6 +1090,12 @@ impl PhotoApp {
                             | InputFieldId::MissionCountry
                             | InputFieldId::MissionCountryCode
                             | InputFieldId::MissionVenue
+                            | InputFieldId::MissionEvent
+                            | InputFieldId::MissionJobId
+                            | InputFieldId::MissionCreator
+                            | InputFieldId::MissionCredit
+                            | InputFieldId::MissionCopyright
+                            | InputFieldId::MissionInstructions
                             | InputFieldId::MissionGpsCoords
                             | InputFieldId::MissionContactName
                             | InputFieldId::MissionContactEmail
@@ -1246,6 +1270,7 @@ impl PhotoApp {
                 | ViewMode::Compare
                 | ViewMode::Caption
                 | ViewMode::Faces
+                | ViewMode::KnownPeople
                 | ViewMode::Edit
                 | ViewMode::Planning
                 | ViewMode::Deliver
@@ -1435,6 +1460,8 @@ impl PhotoApp {
             ShortcutAction::Undo => {
                 if self.mode == ViewMode::Edit {
                     self.undo_edit(window, cx);
+                } else if self.mode == ViewMode::Planning && !self.planning_deleted_undo.is_empty() {
+                    self.undo_delete_mission(cx);
                 } else if self.mode == ViewMode::Compare
                     && self.compare_sub_mode == CompareSubMode::MultiFrame
                     && !self.compare_eliminated_stack.is_empty()
@@ -1910,13 +1937,54 @@ impl PhotoApp {
                 cx.notify();
             }
             InputFieldId::QuickTemplateFilter => {
-                let matches = self.filtered_quick_template_indices();
-                if let Some(&idx) = matches.get(self.quick_template_cursor).or_else(|| matches.first()) {
-                    self.close_quick_template_modal(cx);
-                    self.apply_template_to_selection(idx, cx);
+                if self.mode == ViewMode::Edit {
+                    let q = self.quick_template_query.value.trim().to_ascii_lowercase();
+                    let matches: Vec<usize> = self
+                        .develop_templates
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| q.is_empty() || t.name.to_ascii_lowercase().contains(&q))
+                        .map(|(i, _)| i)
+                        .collect();
+                    if let Some(&idx) = matches
+                        .get(self.quick_template_cursor)
+                        .or_else(|| matches.first())
+                    {
+                        self.close_quick_template_modal(cx);
+                        self.apply_develop_template_by_index(idx, window, cx);
+                    } else {
+                        self.close_quick_template_modal(cx);
+                    }
                 } else {
-                    self.close_quick_template_modal(cx);
+                    let matches = self.filtered_quick_template_indices();
+                    if let Some(&idx) = matches
+                        .get(self.quick_template_cursor)
+                        .or_else(|| matches.first())
+                    {
+                        self.close_quick_template_modal(cx);
+                        self.apply_template_to_selection(idx, cx);
+                    } else {
+                        self.close_quick_template_modal(cx);
+                    }
                 }
+            }
+            InputFieldId::NewDevelopTemplateName => {
+                let name = self.new_develop_template_name_buf.value.clone();
+                self.save_current_as_develop_template(name, cx);
+                self.active_input = None;
+            }
+            InputFieldId::KnownPeopleRename => {
+                if self.known_people_selected_ids.len() == 1
+                    && let Some(&pid) = self.known_people_selected_ids.iter().next()
+                {
+                    let new_name = self.known_people_rename_buf.value.trim().to_string();
+                    if !new_name.is_empty() && self.known_people.rename_person(pid, &new_name) {
+                        self.known_people.save();
+                        self.status_message = format!("Renamed known person to '{new_name}'");
+                    }
+                }
+                self.active_input = None;
+                cx.notify();
             }
             InputFieldId::NewTemplateName => {
                 let name = self.new_template_name.value.trim().to_string();

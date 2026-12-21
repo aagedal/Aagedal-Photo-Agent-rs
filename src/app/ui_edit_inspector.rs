@@ -47,8 +47,10 @@ impl PhotoApp {
 
         let section_hdr = |title: &'static str,
                            reset_id: &'static str,
+                           mute_sec: Option<DevelopSection>,
                            cx: &mut Context<Self>,
                            reset_fn: Box<dyn Fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>)>| {
+            let is_muted = mute_sec.is_some_and(|s| self.develop_muted_sections.contains(&s));
             div()
                 .mt(px(4.0))
                 .pt(px(3.0))
@@ -61,23 +63,70 @@ impl PhotoApp {
                     div()
                         .text_size(px(11.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(title),
+                        .text_color(if is_muted {
+                            rgb(TEXT_MUTED)
+                        } else {
+                            rgb(TEXT_PRIMARY)
+                        })
+                        .child(if is_muted {
+                            format!("{title} (Muted)")
+                        } else {
+                            title.to_string()
+                        }),
                 )
                 .child(
                     div()
-                        .id(reset_id)
-                        .size(px(16.0))
-                        .rounded_sm()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(rgb(0x2b2b32)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            reset_fn(app, window, cx);
-                        }))
-                        .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                        .gap(px(2.0))
+                        .when_some(mute_sec, |row, sec| {
+                            row.child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "mute-sec-{sec:?}"
+                                    ))))
+                                    .size(px(16.0))
+                                    .rounded_sm()
+                                    .bg(if is_muted {
+                                        rgb(0x3a2512)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|s| s.bg(rgb(0x2b2b32)))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(if is_muted {
+                                        format!("Unmute {} section", sec.label())
+                                    } else {
+                                        format!("Temporarily bypass {} section", sec.label())
+                                    }))
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.toggle_develop_section_mute(sec, window, cx);
+                                    }))
+                                    .child(icons::icon(
+                                        if is_muted { icons::EYE_OFF } else { icons::EYE },
+                                        10.5,
+                                        if is_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                    )),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(reset_id)
+                                .size(px(16.0))
+                                .rounded_sm()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(|s| s.bg(rgb(0x2b2b32)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    reset_fn(app, window, cx);
+                                }))
+                                .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                        ),
                 )
         };
 
@@ -1106,6 +1155,195 @@ impl PhotoApp {
                         )
                     }),
             )
+            // Collapsible Develop Presets / Templates Panel
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .id("btn-toggle-dev-presets")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_develop_templates_panel =
+                                    !app.show_develop_templates_panel;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(if self.show_develop_templates_panel {
+                                                "▾ Presets"
+                                            } else {
+                                                "▸ Presets"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!("{} saved", self.develop_templates.len())),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("⌘T"),
+                            ),
+                    )
+                    .when(self.show_develop_templates_panel, |col| {
+                        col.child(
+                            div()
+                                .p_1p5()
+                                .rounded_md()
+                                .bg(rgb(0x232329))
+                                .border_1()
+                                .border_color(rgb(0x34343d))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(div().flex_1().child(self.render_text_box(
+                                            InputFieldId::NewDevelopTemplateName,
+                                            &self.new_develop_template_name_buf,
+                                            "Preset name (Enter)",
+                                            false,
+                                            cx,
+                                        )))
+                                        .child(
+                                            div()
+                                                .id("btn-dev-tpl-crop")
+                                                .px_1p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(if self.develop_template_include_crop {
+                                                    rgb(0x253858)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if self.develop_template_include_crop {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_size(px(9.5))
+                                                .text_color(if self.develop_template_include_crop {
+                                                    rgb(0x93c5fd)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Include crop & rotation in saved preset",
+                                                ))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.develop_template_include_crop =
+                                                        !app.develop_template_include_crop;
+                                                    cx.notify();
+                                                }))
+                                                .child("Crop"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-save-dev-tpl")
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.handle_input_submit(
+                                                        InputFieldId::NewDevelopTemplateName,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("+ Save"),
+                                        ),
+                                )
+                                .when(self.develop_templates.is_empty(), |c| {
+                                    c.child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Save current sliders as a reusable preset"),
+                                    )
+                                })
+                                .children(self.develop_templates.iter().enumerate().map(
+                                    |(di, dt)| {
+                                        let dname = dt.name.clone();
+                                        div()
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x1b1b20))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("dev-tpl-apply-{di}"),
+                                                    )))
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_xs()
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.apply_develop_template_by_index(
+                                                                di, window, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(dname),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("dev-tpl-del-{di}"),
+                                                    )))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(0xe5484d)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, _, cx| {
+                                                            app.delete_develop_template_by_index(
+                                                                di, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child("×"),
+                                            )
+                                    },
+                                )),
+                        )
+                    }),
+            )
             // Horizontal Layer Bar right above main edit controls!
             .child(layer_bar)
             // Body: Global Edit Controls OR Selected Local Layer Controls
@@ -1118,6 +1356,7 @@ impl PhotoApp {
                     .child(section_hdr(
                         "Color",
                         "rst-sec-color",
+                        Some(DevelopSection::Color),
                         cx,
                         Box::new(|app, window, cx| {
                             app.update_current_edits(
@@ -1223,8 +1462,11 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Saturation, cx))
                     .child(self.render_slider(SliderParam::Vibrance, cx))
                     .child(self.render_slider(SliderParam::Density, cx))
-                    // Exposure section (with Auto Tone button right in the header!)
-                    .child(
+                    // Exposure section (with Auto Tone button & Mute Eye right in the header!)
+                    .child({
+                        let exp_muted = self
+                            .develop_muted_sections
+                            .contains(&DevelopSection::Exposure);
                         div()
                             .mt(px(4.0))
                             .pt(px(3.0))
@@ -1237,14 +1479,55 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(11.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Exposure"),
+                                    .text_color(if exp_muted {
+                                        rgb(TEXT_MUTED)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .child(if exp_muted {
+                                        "Exposure (Muted)"
+                                    } else {
+                                        "Exposure"
+                                    }),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
+                                    .child(
+                                        div()
+                                            .id("mute-sec-exposure")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .bg(if exp_muted {
+                                                rgb(0x3a2512)
+                                            } else {
+                                                rgb(0x1b1b1e)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if exp_muted {
+                                                "Unmute Exposure section"
+                                            } else {
+                                                "Temporarily bypass Exposure section"
+                                            }))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.toggle_develop_section_mute(
+                                                    DevelopSection::Exposure,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(
+                                                if exp_muted { icons::EYE_OFF } else { icons::EYE },
+                                                10.5,
+                                                if exp_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                            )),
+                                    )
                                     .child(
                                         div()
                                             .id("btn-toggle-agx")
@@ -1333,8 +1616,8 @@ impl PhotoApp {
                                                 TEXT_MUTED,
                                             )),
                                     ),
-                            ),
-                    )
+                            )
+                    })
                     .child(self.render_slider(SliderParam::Exposure, cx))
                     .child(self.render_slider(SliderParam::Contrast, cx))
                     .child(self.render_slider(SliderParam::Highlights, cx))
@@ -1346,6 +1629,7 @@ impl PhotoApp {
                     .child(section_hdr(
                         "Detail & Noise Reduction",
                         "rst-sec-detail",
+                        Some(DevelopSection::Detail),
                         cx,
                         Box::new(|app, window, cx| {
                             app.update_current_edits(
@@ -1371,6 +1655,7 @@ impl PhotoApp {
                     .child(section_hdr(
                         "Tone Curve",
                         "rst-sec-curve",
+                        Some(DevelopSection::ToneCurve),
                         cx,
                         Box::new(|app, window, cx| {
                             app.update_current_edits(
@@ -1416,24 +1701,67 @@ impl PhotoApp {
                             )
                             .child(
                                 div()
-                                    .id("rst-sec-hsl")
-                                    .size(px(16.0))
-                                    .rounded_sm()
                                     .flex()
                                     .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(rgb(0x2b2b32)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        cx.stop_propagation();
-                                        app.update_current_edits(
-                                            |s| s.hsl = Default::default(),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                    .gap(px(2.0))
+                                    .child({
+                                        let hsl_muted = self
+                                            .develop_muted_sections
+                                            .contains(&DevelopSection::Hsl);
+                                        div()
+                                            .id("mute-sec-hsl")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .bg(if hsl_muted {
+                                                rgb(0x3a2512)
+                                            } else {
+                                                rgb(0x1b1b1e)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if hsl_muted {
+                                                "Unmute HSL section"
+                                            } else {
+                                                "Temporarily bypass HSL section"
+                                            }))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.toggle_develop_section_mute(
+                                                    DevelopSection::Hsl,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(
+                                                if hsl_muted { icons::EYE_OFF } else { icons::EYE },
+                                                10.5,
+                                                if hsl_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                            ))
+                                    })
+                                    .child(
+                                        div()
+                                            .id("rst-sec-hsl")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.update_current_edits(
+                                                    |s| s.hsl = Default::default(),
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                    ),
                             ),
                     )
                     .when(self.show_hsl_panel, |col| {
@@ -1579,33 +1907,76 @@ impl PhotoApp {
                             )
                             .child(
                                 div()
-                                    .id("rst-sec-film")
-                                    .size(px(16.0))
-                                    .rounded_sm()
                                     .flex()
                                     .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(rgb(0x2b2b32)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        cx.stop_propagation();
-                                        app.update_current_edits(
-                                            |s| {
-                                                s.vignette_amount = 0.0;
-                                                s.vignette_midpoint = 50.0;
-                                                s.vignette_feather = 50.0;
-                                                s.grain_amount = 0.0;
-                                                s.grain_size = 25.0;
-                                                s.halation = 0.0;
-                                                s.bloom = 0.0;
-                                                s.edge_blur = 0.0;
-                                            },
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                    .gap(px(2.0))
+                                    .child({
+                                        let film_muted = self
+                                            .develop_muted_sections
+                                            .contains(&DevelopSection::Film);
+                                        div()
+                                            .id("mute-sec-film")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .bg(if film_muted {
+                                                rgb(0x3a2512)
+                                            } else {
+                                                rgb(0x1b1b1e)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if film_muted {
+                                                "Unmute Film & Optical section"
+                                            } else {
+                                                "Temporarily bypass Film & Optical section"
+                                            }))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.toggle_develop_section_mute(
+                                                    DevelopSection::Film,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(
+                                                if film_muted { icons::EYE_OFF } else { icons::EYE },
+                                                10.5,
+                                                if film_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                            ))
+                                    })
+                                    .child(
+                                        div()
+                                            .id("rst-sec-film")
+                                            .size(px(16.0))
+                                            .rounded_sm()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|s| s.bg(rgb(0x2b2b32)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        s.vignette_amount = 0.0;
+                                                        s.vignette_midpoint = 50.0;
+                                                        s.vignette_feather = 50.0;
+                                                        s.grain_amount = 0.0;
+                                                        s.grain_size = 25.0;
+                                                        s.halation = 0.0;
+                                                        s.bloom = 0.0;
+                                                        s.edge_blur = 0.0;
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                    ),
                             ),
                     )
                     .when(self.show_film_panel, |col| {

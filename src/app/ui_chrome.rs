@@ -238,13 +238,13 @@ impl PhotoApp {
                                disabled: bool,
                                cx: &mut Context<Self>| {
             let is_selected = active_primary_tab == Some(tab);
-            let (icon_svg, tip) = match tab {
-                PrimaryWorkspaceTab::Planning => (icons::CALENDAR, "Planning — Missions & Metadata Preprogramming"),
-                PrimaryWorkspaceTab::Organize => (icons::VIEW_GRID, "Organize — Photo Grid, Culling & Metadata (G)"),
-                PrimaryWorkspaceTab::Develop => (icons::SLIDERS, "Develop — Non-Destructive RAW/JXL Editing (D)"),
-                PrimaryWorkspaceTab::Review => (icons::PEN_LINE, "Review — Caption Desk & Editorial Walkthrough"),
-                PrimaryWorkspaceTab::Deliver => (icons::PAPERPLANE, "Deliver — Export & FTP/SFTP Upload Queue"),
-                PrimaryWorkspaceTab::Analysis => (icons::SHIELD_CHECK, "Analysis — Forensic Pixel & OSINT Geolocation"),
+            let tip = match tab {
+                PrimaryWorkspaceTab::Planning => "Planning — Missions & Metadata Preprogramming",
+                PrimaryWorkspaceTab::Organize => "Organize — Photo Grid, Culling & Metadata (G)",
+                PrimaryWorkspaceTab::Develop => "Develop — Non-Destructive RAW/JXL Editing (D)",
+                PrimaryWorkspaceTab::Review => "Review — Caption Desk & Editorial Walkthrough",
+                PrimaryWorkspaceTab::Deliver => "Deliver — Export & FTP/SFTP Upload Queue",
+                PrimaryWorkspaceTab::Analysis => "Analysis — Forensic Pixel & OSINT Geolocation",
             };
             let fg = if is_selected {
                 0xffffff
@@ -258,12 +258,11 @@ impl PhotoApp {
                     "tb-primary-{tab:?}"
                 ))))
                 .h(px(28.0))
-                .px(if is_selected { px(9.0) } else { px(8.0) })
+                .px(px(11.0))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(5.0))
                 .flex_shrink_0()
                 .bg(if is_selected {
                     rgb(ACCENT_BLUE)
@@ -317,8 +316,7 @@ impl PhotoApp {
                         }
                     }))
                 })
-                .child(icons::icon(icon_svg, 14.0, fg))
-                .when(is_selected, |d| d.child(tab.label()))
+                .child(tab.label())
         };
 
         let start_titlebar_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut gpui::App| {
@@ -1276,11 +1274,366 @@ impl PhotoApp {
                             })
                     })),
             ),
+            ToolbarPopover::EditAddLayer => (
+                self.edit_add_layer_btn_bounds.get(),
+                220.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(pop_item(
+                        "pop-layer-radial",
+                        "Radial Gradient Mask".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Radial, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-linear",
+                        "Linear Gradient Mask".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Linear, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-brush",
+                        "Brush Mask".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Brush, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-box",
+                        "Rectangle / Box Mask".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Box, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-layer-global",
+                        "Extra Global Layer".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Global, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-lut",
+                        ".cube 3D / 1D LUT Layer".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Lut, false, window, cx);
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-layer-faces",
+                        "Face Anonymizer Layer".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_face_anonymizer_layer(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-anon-brush",
+                        "Anonymizer Brush Layer".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_mask_layer(MaskKind::Brush, true, window, cx);
+                        }),
+                    )),
+            ),
+            ToolbarPopover::EditTools => (
+                self.edit_tools_btn_bounds.get(),
+                238.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(pop_item(
+                        "pop-et-split",
+                        "Split Before / After".to_string(),
+                        "",
+                        self.show_before_split,
+                        Box::new(|app, window, cx| {
+                            app.show_before_split = !app.show_before_split;
+                            if app.show_before_split {
+                                app.show_before = false;
+                            }
+                            app.reprocess_preview(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-et-clip",
+                        "Highlight & Shadow Clipping".to_string(),
+                        "J",
+                        self.show_clipping_overlay,
+                        Box::new(|app, window, cx| {
+                            app.show_clipping_overlay = !app.show_clipping_overlay;
+                            app.reprocess_preview(window, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-et-hdr-map",
+                        "HDR Stop Bands Map".to_string(),
+                        "H",
+                        self.hdr_visualize_headroom,
+                        Box::new(|app, window, cx| {
+                            app.hdr_visualize_headroom = !app.hdr_visualize_headroom;
+                            if app.hdr_visualize_headroom && !app.current_edits().hdr_enabled {
+                                if app.scope_scale == ScopeScale::Sdr {
+                                    app.scope_scale = ScopeScale::HdrStops;
+                                }
+                                app.update_current_edits(
+                                    |s| s.hdr_enabled = true,
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                app.reprocess_preview(window, cx);
+                            }
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-et-gamut",
+                        format!("Gamut Proof: {}", self.gamut_proof_target.label()),
+                        "",
+                        self.gamut_proof_target != GamutProofTarget::Off,
+                        Box::new(|app, window, cx| {
+                            app.gamut_proof_target = app.gamut_proof_target.next();
+                            app.status_message = if app.gamut_proof_target == GamutProofTarget::Off {
+                                "Gamut soft-proof off".to_string()
+                            } else {
+                                format!(
+                                    "Gamut soft-proof: {} (magenta = out-of-gamut)",
+                                    app.gamut_proof_target.label()
+                                )
+                            };
+                            app.reprocess_preview(window, cx);
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-et-selpaste",
+                        "Selective Copy / Paste".to_string(),
+                        "",
+                        self.show_selective_paste_panel,
+                        Box::new(|app, _, cx| {
+                            app.show_selective_paste_panel = !app.show_selective_paste_panel;
+                            cx.notify();
+                        }),
+                    )),
+            ),
+            ToolbarPopover::AnalysisChannel => (
+                self.analysis_channel_btn_bounds.get(),
+                156.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(AnalysisPixelChannel::ALL.into_iter().map(|ch| {
+                        let active = self.analysis_channel == ch;
+                        pop_item(
+                            match ch {
+                                AnalysisPixelChannel::Rgb => "pop-anch-rgb",
+                                AnalysisPixelChannel::Red => "pop-anch-r",
+                                AnalysisPixelChannel::Green => "pop-anch-g",
+                                AnalysisPixelChannel::Blue => "pop-anch-b",
+                                AnalysisPixelChannel::Luma => "pop-anch-y",
+                            },
+                            ch.label().to_string(),
+                            "",
+                            active,
+                            Box::new(move |app, window, cx| {
+                                app.analysis_channel = ch;
+                                app.refresh_analysis_render(window);
+                                cx.notify();
+                            }),
+                        )
+                    })),
+            ),
+            ToolbarPopover::AnalysisView => (
+                self.analysis_view_btn_bounds.get(),
+                192.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(AnalysisPixelViewMode::ALL.into_iter().map(|vm| {
+                        let active = self.analysis_view_mode == vm;
+                        pop_item(
+                            match vm {
+                                AnalysisPixelViewMode::Normal => "pop-anvm-norm",
+                                AnalysisPixelViewMode::ErrorLevel => "pop-anvm-ela",
+                                AnalysisPixelViewMode::EdgeSobel => "pop-anvm-edge",
+                                AnalysisPixelViewMode::NoiseResidual => "pop-anvm-noise",
+                                AnalysisPixelViewMode::LevelSweep => "pop-anvm-sweep",
+                                AnalysisPixelViewMode::FalseColor => "pop-anvm-ire",
+                            },
+                            vm.label().to_string(),
+                            "",
+                            active,
+                            Box::new(move |app, window, cx| {
+                                app.analysis_view_mode = vm;
+                                app.refresh_analysis_render(window);
+                                cx.notify();
+                            }),
+                        )
+                    })),
+            ),
+            ToolbarPopover::PlanningColor => (
+                self.planning_color_btn_bounds.get(),
+                156.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(MissionColorPreset::ALL.into_iter().map(|preset| {
+                        let active = self
+                            .planning_selected_mission_id
+                            .as_deref()
+                            .and_then(|id| self.mission_store.mission(id))
+                            .is_some_and(|m| m.color_hex.eq_ignore_ascii_case(preset.hex()));
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "pop-mcol-{preset:?}"
+                            ))))
+                            .w_full()
+                            .px_2p5()
+                            .py(px(5.0))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.toolbar_popover = ToolbarPopover::None;
+                                if let Some(mid) = app.planning_selected_mission_id.clone()
+                                    && let Some(m) = app.mission_store.mission_mut(&mid)
+                                {
+                                    m.color_hex = preset.hex().to_string();
+                                    save_mission_store(&app.mission_store);
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(10.0))
+                                            .rounded_full()
+                                            .bg(rgb(preset.rgb())),
+                                    )
+                                    .child(preset.label()),
+                            )
+                            .when(active, |r| {
+                                r.child(div().text_color(rgb(ACCENT_BLUE)).child("✓"))
+                            })
+                    })),
+            ),
+            ToolbarPopover::InspectorTools => (
+                self.inspector_tools_btn_bounds.get(),
+                238.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(pop_item(
+                        "pop-insp-tpl",
+                        "Templates & Preprogramming…".to_string(),
+                        "⇧⌘T",
+                        false,
+                        Box::new(|app, _, cx| {
+                            app.open_settings_window(SettingsTab::Templates, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-insp-kw",
+                        "Structured Keywords".to_string(),
+                        "⇧K",
+                        self.active_drawer == ActiveDrawer::Keywords,
+                        Box::new(|app, _, cx| {
+                            app.active_drawer = if app.active_drawer == ActiveDrawer::Keywords {
+                                ActiveDrawer::None
+                            } else {
+                                ActiveDrawer::Keywords
+                            };
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-insp-import",
+                        "Structured Metadata Import…".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, _, cx| {
+                            app.open_settings_window(SettingsTab::StructuredImport, cx);
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-insp-tools",
+                        "Find & Replace / Shift Time".to_string(),
+                        "⇧⌘H",
+                        self.active_drawer == ActiveDrawer::MetadataTools,
+                        Box::new(|app, _, cx| {
+                            app.active_drawer =
+                                if app.active_drawer == ActiveDrawer::MetadataTools {
+                                    ActiveDrawer::None
+                                } else {
+                                    ActiveDrawer::MetadataTools
+                                };
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
+                        "pop-insp-revert",
+                        "Revert Unsaved Edits".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, _, cx| {
+                            app.sync_form_from_selection();
+                            cx.notify();
+                        }),
+                    )),
+            ),
         };
 
         let trigger_x: f32 = trigger_bounds.origin.x.into();
+        let trigger_y: f32 = trigger_bounds.origin.y.into();
         let trigger_w: f32 = trigger_bounds.size.width.into();
-        let left_offset = (trigger_x + trigger_w - width_f).max(8.0);
+        let trigger_h: f32 = trigger_bounds.size.height.into();
+        let align_left = matches!(
+            self.toolbar_popover,
+            ToolbarPopover::AnalysisChannel
+                | ToolbarPopover::AnalysisView
+                | ToolbarPopover::PlanningColor
+        );
+        let left_offset = if align_left {
+            trigger_x.max(8.0)
+        } else {
+            (trigger_x + trigger_w - width_f).max(8.0)
+        };
+        let top_offset = if trigger_y > 1.0 && trigger_h > 1.0 {
+            (trigger_y + trigger_h + 4.0).max(54.0)
+        } else {
+            54.0
+        };
 
         Some(
             div()
@@ -1298,7 +1651,7 @@ impl PhotoApp {
                     div()
                         .id("toolbar-popover-card")
                         .absolute()
-                        .top(px(54.0))
+                        .top(px(top_offset))
                         .left(px(left_offset))
                         .w(px(width_f))
                         .p_1p5()

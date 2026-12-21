@@ -427,7 +427,7 @@ impl PhotoApp {
         let has_clusters = !visible_clusters.is_empty();
 
         div()
-            .h(px(86.0))
+            .h(px(84.0))
             .w_full()
             .px_3()
             .py_1p5()
@@ -437,12 +437,10 @@ impl PhotoApp {
             .bg(rgb(0x1b1b1e))
             .border_b_1()
             .border_color(rgb(0x2d2d33))
-            // Compact 2-row icon toolbar for face actions (reclaims width for face cards)
+            // Single-row compact action strip for face bar (matches SwiftUI FaceBarView)
             .child(
                 div()
-                    .w(px(96.0))
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(px(4.0))
                     .flex_shrink_0()

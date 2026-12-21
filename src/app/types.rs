@@ -429,6 +429,12 @@ pub enum ToolbarPopover {
     Framing,
     MetaFilter,
     SortField,
+    EditAddLayer,
+    EditTools,
+    AnalysisChannel,
+    AnalysisView,
+    PlanningColor,
+    InspectorTools,
 }
 
 #[derive(Debug, Clone, Copy)]

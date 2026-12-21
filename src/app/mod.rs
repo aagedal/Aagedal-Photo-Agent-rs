@@ -176,6 +176,12 @@ pub struct PhotoApp {
     framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     meta_filter_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     sort_field_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    edit_add_layer_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    edit_tools_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_channel_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_view_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    planning_color_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    inspector_tools_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_card_width: f32,
     thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_slider_dragging: bool,
@@ -456,7 +462,6 @@ pub struct PhotoApp {
     map_drag: Option<MapDragState>,
     // Inspector & Review GPS Map
     show_inspector_gps_map: bool,
-    show_review_gps_map: bool,
     inspector_map_center: (f64, f64),
     inspector_map_zoom: u8,
     inspector_map_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -672,6 +677,12 @@ impl PhotoApp {
             framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             meta_filter_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             sort_field_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            edit_add_layer_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            edit_tools_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_channel_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_view_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            planning_color_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            inspector_tools_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             thumb_card_width: ws.thumb_card_width.clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX),
             thumb_slider_bounds: Rc::new(Cell::new(Bounds::default())),
             thumb_slider_dragging: false,
@@ -923,7 +934,6 @@ impl PhotoApp {
             geocode_last_error: None,
             map_drag: None,
             show_inspector_gps_map: true,
-            show_review_gps_map: false,
             inspector_map_center: (DEFAULT_MAP_LAT, DEFAULT_MAP_LON),
             inspector_map_zoom: 13,
             inspector_map_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -1663,6 +1673,17 @@ impl PhotoApp {
         self.meta_tools_preview_key = Some(key);
     }
 
+    pub(super) fn open_external_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        let res = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(not(target_os = "macos"))]
+        let res = std::process::Command::new("xdg-open").arg(url).spawn();
+        match res {
+            Ok(_) => self.status_message = format!("Opened {url}"),
+            Err(e) => self.status_message = format!("Could not open {url}: {e}"),
+        }
+        cx.notify();
+    }
 }
 
 impl Render for PhotoApp {

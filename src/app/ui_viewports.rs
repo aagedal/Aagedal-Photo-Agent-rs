@@ -808,9 +808,9 @@ impl PhotoApp {
             .into_any_element()
     }
 
-    /// Dedicated high-speed photojournalism Caption Walkthrough workspace:
-    /// Left = large Loupe preview + filmstrip + face boxes; Right = focused Editorial Desk
-    /// with Save & Next (Cmd/Ctrl+Enter), Copy Prev (Cmd/Ctrl+Shift+P), live validation & templates.
+    /// Dedicated high-speed photojournalism Review / Caption Workspace (matching SwiftUI CaptionWorkspaceView):
+    /// Top Status Bar + Left Preview (toolbar with Fit/100%/Faces/L→R readout + Loupe + Filmstrip)
+    /// + Right Unified Metadata Inspector + Bottom Action Bar.
     pub(super) fn render_caption_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.visible_indices();
         let primary = self.primary_index.or_else(|| visible.first().copied());
@@ -829,215 +829,100 @@ impl PhotoApp {
         };
 
         let entry = &self.photos[idx];
+        let pos_in_visible = visible.iter().position(|&v| v == idx).unwrap_or(0) + 1;
+        let can_prev = pos_in_visible > 1;
+        let can_next = pos_in_visible < visible.len();
         let meta = self
             .metadata_map
             .get(&entry.path)
             .cloned()
             .unwrap_or_default();
         let issues = Self::missing_required_fields_for(&meta);
-        let (folder_kws, folder_persons) = self.folder_autocomplete_lists();
-        let suggested_kws: Vec<String> = folder_kws
-            .into_iter()
-            .filter(|k| !self.form.keywords.iter().any(|ek| ek.eq_ignore_ascii_case(k)))
-            .take(5)
-            .collect();
-        let suggested_persons: Vec<String> = folder_persons
-            .into_iter()
-            .filter(|p| !self.form.person_shown.iter().any(|ep| ep.eq_ignore_ascii_case(p)))
-            .take(5)
-            .collect();
-        let live_hl_preview = if self.form.headline.value.contains('{') {
-            Some(self.resolve_preview_for_primary(&self.form.headline.value))
-        } else {
-            None
-        };
-        let live_desc_preview = if self.form.description.value.contains('{') {
-            Some(self.resolve_preview_for_primary(&self.form.description.value))
-        } else {
-            None
-        };
-        let top_templates: Vec<(usize, String)> = self
-            .templates
-            .iter()
-            .take(6)
-            .enumerate()
-            .map(|(i, t)| (i, t.name.clone()))
-            .collect();
         let cur_rating = meta.rating;
         let cur_rejected = meta.rejected;
         let cur_color = meta.color_label;
-        let review_gps = self.form_gps_coords();
-        let review_geo = review_gps
-            .map(|(lat, lon)| geocode_cache_key(lat, lon))
-            .and_then(|k| self.geocode_cache.get(&k))
-            .cloned();
+        let zoomed = self.zoom_level > 1.05;
+
+        // Confirmed named faces ordered left-to-right for the active photo
+        let mut confirmed_lr: Vec<(f32, String)> = self
+            .face_db
+            .detections
+            .iter()
+            .filter(|d| d.photo_name == entry.file_name)
+            .filter_map(|d| {
+                let cluster = self.face_db.clusters.iter().find(|c| c.id == d.cluster_id)?;
+                if cluster.ignored {
+                    return None;
+                }
+                let name = cluster.name.as_ref()?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                Some((d.bbox.x, name.to_string()))
+            })
+            .collect();
+        confirmed_lr.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut confirmed_names: Vec<String> = Vec::new();
+        for (_, name) in confirmed_lr {
+            if !confirmed_names
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&name))
+            {
+                confirmed_names.push(name);
+            }
+        }
+
         let issues_tip = if issues.is_empty() {
             "Required editorial fields complete".to_string()
         } else {
             format!("Missing: {}", issues.join(", "))
         };
 
-        let desk = div()
-            .id("caption-editorial-desk")
-            .w(px(440.0))
-            .h_full()
+        // 1. Top Status Bar (filename, position, rating, color label, Pending, Ready/Warnings)
+        let status_bar = div()
+            .h(px(40.0))
+            .w_full()
             .flex_shrink_0()
-            .bg(rgb(BG_SIDEBAR))
-            .border_l_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            .overflow_y_scroll()
-            .p_3()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_b_1()
+            .border_color(rgb(0x2d2d33))
             .flex()
-            .flex_col()
-            .gap_2()
-            // Unified Compact Walkthrough + Validation Icon Toolbar (saves ~45px)
+            .items_center()
+            .justify_between()
+            .gap_3()
             .child(
                 div()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap_2()
+                    .child(icons::icon(icons::PEN_LINE, 13.0, TEXT_MUTED))
                     .child(
                         div()
-                            .id("cap-status-badge")
-                            .h(px(26.0))
-                            .px_1p5()
-                            .rounded_sm()
-                            .bg(if issues.is_empty() {
-                                rgb(0x16291d)
-                            } else {
-                                rgb(0x312314)
-                            })
-                            .border_1()
-                            .border_color(if issues.is_empty() {
-                                rgb(ACCENT_GREEN)
-                            } else {
-                                rgb(ACCENT_ORANGE)
-                            })
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .text_xs()
-                            .text_color(if issues.is_empty() {
-                                rgb(0x86efac)
-                            } else {
-                                rgb(0xfdba74)
-                            })
-                            .tooltip(make_tooltip(issues_tip))
-                            .child(icons::icon(
-                                if issues.is_empty() {
-                                    icons::CHECK
-                                } else {
-                                    icons::ALERT_TRIANGLE
-                                },
-                                11.5,
-                                if issues.is_empty() { 0x86efac } else { ACCENT_ORANGE },
-                            ))
-                            .when(!issues.is_empty(), |d| d.child(format!("{}", issues.len()))),
-                    )
-                    .child(
-                        div()
-                            .id("cap-save-next")
-                            .flex_1()
-                            .h(px(26.0))
-                            .px_2()
-                            .rounded_sm()
-                            .bg(rgb(ACCENT_BLUE))
-                            .hover(|s| s.bg(rgb(0x2563eb)))
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(if self.form.dirty {
-                                "Save unsaved metadata and advance to next photo (⌘↵)"
-                            } else {
-                                "Save metadata and advance to next photo (⌘↵)"
-                            }))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.save_and_next(false, window, cx);
-                            }))
-                            .child(icons::icon(icons::CHECK, 11.5, 0xffffff))
-                            .child(if self.form.dirty { "Next *" } else { "Next" })
-                            .child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff)),
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(entry.file_name.clone()),
                     )
                     .child(
                         div()
-                            .id("cap-expand-next")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Expand {variables}, save & advance"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.save_and_next(true, window, cx);
-                            }))
-                            .child(icons::icon(icons::VARIABLES, 13.0, TEXT_PRIMARY)),
-                    )
-                    .child(
-                        div()
-                            .id("cap-copy-prev")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Copy metadata from previous photo (⇧⌘P)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.copy_previous_photo_metadata(cx);
-                            }))
-                            .child(icons::icon(icons::COPY, 13.0, TEXT_SECONDARY)),
-                    )
-                    .child(
-                        div()
-                            .id("cap-fix-next")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(if issues.is_empty() {
-                                rgb(BORDER_SUBTLE)
-                            } else {
-                                rgb(ACCENT_ORANGE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Jump to next photo with missing editorial fields (Alt+N)"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.jump_to_next_metadata_issue(window, cx);
-                            }))
-                            .child(icons::icon(
-                                icons::ARROW_RIGHT,
-                                12.5,
-                                if issues.is_empty() { TEXT_SECONDARY } else { ACCENT_ORANGE },
-                            )),
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(format!("{pos_in_visible} of {}", visible.len())),
                     ),
             )
-            // Rating / Reject / Color strip (SVG icons + tooltips)
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .gap_2p5()
+                    // Interactive Star Rating
                     .child(
                         div()
                             .flex()
@@ -1059,12 +944,17 @@ impl PhotoApp {
                                         app.set_rating_for_selection(star, window, cx);
                                     }))
                                     .child(icons::icon(
-                                        if lit { icons::STAR_FILLED } else { icons::STAR_OUTLINE },
-                                        12.5,
+                                        if lit {
+                                            icons::STAR_FILLED
+                                        } else {
+                                            icons::STAR_OUTLINE
+                                        },
+                                        12.0,
                                         if lit { ACCENT_STAR } else { TEXT_MUTED },
                                     ))
                             })),
                     )
+                    // Reject + Color label dots
                     .child(
                         div()
                             .flex()
@@ -1073,7 +963,7 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id("cap-btn-rej")
-                                    .size(px(18.0))
+                                    .size(px(17.0))
                                     .rounded_sm()
                                     .flex()
                                     .items_center()
@@ -1100,7 +990,7 @@ impl PhotoApp {
                                     }))
                                     .child(icons::icon(
                                         icons::CLOSE_X,
-                                        10.0,
+                                        9.5,
                                         if cur_rejected { 0xffffff } else { TEXT_MUTED },
                                     )),
                             )
@@ -1110,14 +1000,14 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "cap-col-{col:?}"
                                     ))))
-                                    .size(px(11.5))
+                                    .size(px(11.0))
                                     .rounded_full()
                                     .bg(rgb(col.rgb_hex()))
                                     .border_2()
                                     .border_color(if active {
                                         rgb(0xffffff)
                                     } else {
-                                        rgb(BG_SIDEBAR)
+                                        rgb(0x1b1b1f)
                                     })
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
@@ -1125,544 +1015,466 @@ impl PhotoApp {
                                         app.set_color_for_selection(col, window, cx);
                                     }))
                             })),
-                    ),
-            )
-            // 1-Click Template Strip (clean names, shortcut in tooltip)
-            .when(!top_templates.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(top_templates.into_iter().map(|(ti, tname)| {
-                            let tip = format!("Apply template \"{tname}\" (⌃{})", ti + 1);
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!("cap-tpl-{ti}"))))
-                                .px_1p5()
-                                .py(px(2.0))
-                                .rounded_sm()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .tooltip(make_tooltip(tip))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.apply_template_to_selection(ti, cx);
-                                }))
-                                .child(tname)
-                        })),
-                )
-            })
-            // Headline
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("Headline")
-                    .child(
-                        div()
-                            .id("cap-hl-len")
-                            .text_color(rgb(TEXT_MUTED))
-                            .tooltip(make_tooltip("Headline character count (supports {variables})"))
-                            .child(format!("{}", self.form.headline.value.chars().count())),
-                    ),
-            )
-            .child(self.render_text_box(
-                InputFieldId::Headline,
-                &self.form.headline,
-                "Headline",
-                false,
-                cx,
-            ))
-            .when_some(live_hl_preview, |col, resolved| {
-                col.child(
-                    div()
-                        .id("cap-hl-preview")
-                        .px_2()
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .bg(rgb(0x182234))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(rgb(0xbfdbfe))
-                        .tooltip(make_tooltip("Resolved {variable} preview"))
-                        .child(icons::icon(icons::VARIABLES, 10.5, 0x93c5fd))
-                        .child(resolved),
-                )
-            })
-            // Caption
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("Caption")
-                    .child(
-                        div()
-                            .id("cap-desc-len")
-                            .text_color(rgb(TEXT_MUTED))
-                            .tooltip(make_tooltip("Caption character count (supports {dateCaptured}, {city}, {personsLeftToRight})"))
-                            .child(format!("{}", self.form.description.value.chars().count())),
-                    ),
-            )
-            .child(self.render_text_box(
-                InputFieldId::Description,
-                &self.form.description,
-                "Caption…",
-                true,
-                cx,
-            ))
-            .when_some(live_desc_preview, |col, resolved| {
-                col.child(
-                    div()
-                        .id("cap-desc-preview")
-                        .px_2()
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .bg(rgb(0x182234))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(rgb(0xbfdbfe))
-                        .tooltip(make_tooltip("Resolved {variable} preview"))
-                        .child(icons::icon(icons::VARIABLES, 10.5, 0x93c5fd))
-                        .child(resolved),
-                )
-            })
-            // Keywords
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Keywords"))
-            .when(!self.form.keywords.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(self.form.keywords.iter().enumerate().map(|(i, kw)| {
-                            let kw_rm = kw.clone();
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child(kw.clone())
-                                .child(
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "cap-rm-kw-{i}"
-                                        ))))
-                                        .cursor_pointer()
-                                        .tooltip(make_tooltip("Remove keyword"))
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.form.remove_keyword_in_form(&kw_rm);
-                                            cx.notify();
-                                        }))
-                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
-                                )
-                        })),
-                )
-            })
-            .child(self.render_text_box(
-                InputFieldId::AddKeyword,
-                &self.form.add_keyword,
-                "Add keyword…",
-                false,
-                cx,
-            ))
-            .when(!suggested_kws.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(suggested_kws.iter().enumerate().map(|(i, skw)| {
-                            let skw_add = skw.clone();
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!(
-                                    "cap-sug-kw-{i}"
-                                ))))
-                                .px_1p5()
-                                .py(px(1.0))
-                                .rounded_full()
-                                .bg(rgb(0x1f232b))
-                                .border_1()
-                                .border_color(rgb(0x2e3542))
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.form.add_keyword_in_form(&skw_add);
-                                    cx.notify();
-                                }))
-                                .child(format!("+ {skw}"))
-                        })),
-                )
-            })
-            // Persons Shown
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("People"))
-            .when(!self.form.person_shown.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(self.form.person_shown.iter().enumerate().map(|(i, p)| {
-                            let p_rm = p.clone();
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(rgb(0x28233a))
-                                .border_1()
-                                .border_color(rgb(0x5b4699))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child(p.clone())
-                                .child(
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "cap-rm-per-{i}"
-                                        ))))
-                                        .cursor_pointer()
-                                        .tooltip(make_tooltip("Remove person"))
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.form.remove_person_in_form(&p_rm);
-                                            cx.notify();
-                                        }))
-                                        .child(icons::icon(icons::CLOSE_X, 9.5, TEXT_MUTED)),
-                                )
-                        })),
-                )
-            })
-            .child(self.render_text_box(
-                InputFieldId::AddPerson,
-                &self.form.add_person,
-                "Add person or code…",
-                false,
-                cx,
-            ))
-            .when_some(
-                {
-                    let team_hits: Vec<_> = self
-                        .team_store
-                        .search_members(&self.form.add_person.value, 6)
-                        .into_iter()
-                        .filter(|m| {
-                            !self
-                                .form
-                                .person_shown
-                                .iter()
-                                .any(|ep| ep.eq_ignore_ascii_case(&m.member.name))
-                        })
-                        .collect();
-                    if team_hits.is_empty() {
-                        None
-                    } else {
-                        Some(team_hits)
-                    }
-                },
-                |col, team_hits| {
-                    col.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(team_hits.into_iter().enumerate().map(|(i, m)| {
-                                let name_add = m.member.name.clone();
-                                let label = m.display_label();
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "cap-sug-team-per-{i}"
-                                    ))))
-                                    .px_1p5()
-                                    .py(px(1.0))
-                                    .rounded_full()
-                                    .bg(rgb(0x1b2b42))
-                                    .border_1()
-                                    .border_color(rgb(0x365580))
-                                    .hover(|s| s.bg(rgb(0x253b5c)))
-                                    .text_xs()
-                                    .text_color(rgb(0xbfdbfe))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.form.add_person_in_form(&name_add);
-                                        app.form.add_person.clear();
-                                        cx.notify();
-                                    }))
-                                    .child(format!("+ {label}"))
-                            })),
                     )
-                },
-            )
-            .when(!suggested_persons.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(suggested_persons.iter().enumerate().map(|(i, sp)| {
-                            let sp_add = sp.clone();
+                    // Pending unsaved indicator
+                    .when(self.form.dirty, |row| {
+                        row.child(
                             div()
-                                .id(ElementId::Name(SharedString::from(format!(
-                                    "cap-sug-per-{i}"
-                                ))))
                                 .px_1p5()
-                                .py(px(1.0))
+                                .py(px(1.5))
                                 .rounded_full()
-                                .bg(rgb(0x221e32))
+                                .bg(rgb(0x3a2512))
                                 .border_1()
-                                .border_color(rgb(0x3f3366))
-                                .text_xs()
-                                .text_color(rgb(0xc4b5fd))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.form.add_person_in_form(&sp_add);
-                                    cx.notify();
-                                }))
-                                .child(format!("+ {sp}"))
-                        })),
-                )
-            })
-            // Location + Compact GPS Map Pin Toggle & Reverse Geocoding
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .text_size(px(10.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(0xfdba74))
+                                .child("Pending"),
+                        )
+                    })
+                    // Readiness badge
+                    .child(
+                        div()
+                            .id("cap-status-badge")
+                            .h(px(22.0))
+                            .px_2()
+                            .rounded_full()
+                            .bg(if issues.is_empty() {
+                                rgb(0x16291d)
+                            } else {
+                                rgb(0x312314)
+                            })
+                            .border_1()
+                            .border_color(if issues.is_empty() {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(ACCENT_ORANGE)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if issues.is_empty() {
+                                rgb(0x86efac)
+                            } else {
+                                rgb(0xfdba74)
+                            })
+                            .tooltip(make_tooltip(issues_tip))
+                            .child(icons::icon(
+                                if issues.is_empty() {
+                                    icons::CHECK
+                                } else {
+                                    icons::ALERT_TRIANGLE
+                                },
+                                11.0,
+                                if issues.is_empty() {
+                                    0x86efac
+                                } else {
+                                    ACCENT_ORANGE
+                                },
+                            ))
+                            .child(if issues.is_empty() {
+                                "Ready".to_string()
+                            } else {
+                                format!("{} Missing", issues.len())
+                            }),
+                    ),
+            );
+
+        // 2. Preview Top Strip (Fit / 100% | Faces toggle | Confirmed L→R People Readout)
+        let preview_toolbar = div()
+            .h(px(34.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_2p5()
+            .bg(rgb(0x16161a))
+            .border_b_1()
+            .border_color(rgb(0x282830))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Location"))
+                    .gap_2()
+                    // Fit / 100% segmented control
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
-                            .when_some(review_gps, |r, (lat, lon)| {
-                                r.child(
-                                    div()
-                                        .id("cap-btn-revgeo")
-                                        .size(px(20.0))
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .tooltip(make_tooltip(format!(
-                                            "Reverse geocode {lat:.5}, {lon:.5} → City & Country"
-                                        )))
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.request_reverse_geocode(lat, lon, None, Some(false), false, cx);
-                                        }))
-                                        .child(icons::icon(icons::GLOBE_LOCATE, 11.0, 0x93c5fd)),
-                                )
-                            })
+                            .p(px(2.0))
+                            .rounded_sm()
+                            .bg(rgb(0x222227))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
                             .child(
                                 div()
-                                    .id("cap-btn-map-toggle")
-                                    .h(px(20.0))
-                                    .px_1p5()
+                                    .id("cap-zoom-fit")
+                                    .px_2()
+                                    .py(px(1.5))
                                     .rounded_sm()
-                                    .bg(if self.show_review_gps_map {
-                                        rgb(0x1f3254)
-                                    } else {
-                                        rgb(BG_CARD)
-                                    })
-                                    .border_1()
-                                    .border_color(if self.show_review_gps_map || review_gps.is_some() {
+                                    .bg(if !zoomed {
                                         rgb(ACCENT_BLUE)
                                     } else {
-                                        rgb(BORDER_SUBTLE)
+                                        rgb(0x222227)
                                     })
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .text_size(px(10.0))
-                                    .text_color(if review_gps.is_some() {
-                                        rgb(0x93c5fd)
+                                    .text_xs()
+                                    .text_color(if !zoomed {
+                                        rgb(0xffffff)
                                     } else {
-                                        rgb(TEXT_MUTED)
+                                        rgb(TEXT_SECONDARY)
                                     })
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(if let Some((lat, lon)) = review_gps {
-                                        format!("GPS: {lat:.5}, {lon:.5} — click to toggle map")
-                                    } else {
-                                        "No GPS — click to open map & drop a pin".to_string()
-                                    }))
                                     .on_click(cx.listener(|app, _, _, cx| {
-                                        app.show_review_gps_map = !app.show_review_gps_map;
-                                        app.sync_inspector_map_from_form();
+                                        app.reset_zoom_pan();
                                         cx.notify();
                                     }))
-                                    .child(icons::icon(
-                                        icons::MAP_PIN,
-                                        11.0,
-                                        if review_gps.is_some() { ACCENT_BLUE } else { TEXT_MUTED },
-                                    ))
-                                    .when_some(review_gps, |d, (lat, lon)| {
-                                        d.child(format!("{lat:.2}°, {lon:.2}°"))
-                                    }),
-                            ),
-                    ),
-            )
-            .child(self.render_text_box(
-                InputFieldId::Event,
-                &self.form.event,
-                "Event",
-                false,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .gap_1p5()
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::LocCreatedCity,
-                        &self.form.loc_created_city,
-                        "City",
-                        false,
-                        cx,
-                    )))
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::LocCreatedCountry,
-                        &self.form.loc_created_country,
-                        "Country",
-                        false,
-                        cx,
-                    ))),
-            )
-            .when(self.show_review_gps_map, |col| {
-                col.child(self.render_interactive_map(
-                    MapPanelId::Inspector,
-                    Some(152.0),
-                    review_gps,
-                    &[],
-                    None,
-                    cx,
-                ))
-                .when_some(review_geo, |c, geo| {
-                    let g_apply = geo.clone();
-                    c.child(
-                        div()
-                            .id("cap-geo-pill")
-                            .px_2()
-                            .py(px(3.0))
-                            .rounded_sm()
-                            .bg(rgb(0x1b2434))
-                            .border_1()
-                            .border_color(rgb(0x2a3b58))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .tooltip(make_tooltip(geo.display_name.clone()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(0xbfdbfe))
-                                    .child(geo.short_label()),
+                                    .child("Fit"),
                             )
                             .child(
                                 div()
-                                    .id("cap-geo-fill")
-                                    .size(px(18.0))
+                                    .id("cap-zoom-100")
+                                    .px_2()
+                                    .py(px(1.5))
                                     .rounded_sm()
-                                    .bg(rgb(0x1f3a60))
-                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .bg(if zoomed {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(0x222227)
+                                    })
+                                    .text_xs()
+                                    .text_color(if zoomed {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Fill City, Country & Location Created"))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.apply_geocode_to_form(&g_apply, false, cx);
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.zoom_level = 2.0;
+                                        app.pan_x = 0.0;
+                                        app.pan_y = 0.0;
+                                        cx.notify();
                                     }))
-                                    .child(icons::icon(icons::CHECK, 10.0, 0xffffff)),
+                                    .child("100%"),
                             ),
                     )
-                })
-            })
-            // Credits
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Credits"))
-            .child(
-                div()
-                    .flex()
-                    .gap_1p5()
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::Creator,
-                        &self.form.creator,
-                        "Creator",
-                        false,
-                        cx,
-                    )))
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::Credit,
-                        &self.form.credit,
-                        "Credit",
-                        false,
-                        cx,
-                    ))),
+                    // Faces overlay toggle
+                    .child(
+                        div()
+                            .id("cap-toggle-faces")
+                            .h(px(24.0))
+                            .px_2()
+                            .rounded_sm()
+                            .bg(if self.show_face_boxes {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if self.show_face_boxes {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Show confirmed face overlays (F)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_face_boxes = !app.show_face_boxes;
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::FACE_SCAN,
+                                12.0,
+                                if self.show_face_boxes {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child("Faces"),
+                    ),
             )
-            .child(self.render_text_box(
-                InputFieldId::Copyright,
-                &self.form.copyright,
-                "Copyright",
-                false,
-                cx,
-            ))
+            // Confirmed L→R People Readout
+            .when(!confirmed_names.is_empty(), |row| {
+                let joined = confirmed_names.join(" · ");
+                row.child(
+                    div()
+                        .id("cap-confirmed-lr")
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .tooltip(make_tooltip(format!(
+                            "Confirmed people left to right: {joined}"
+                        )))
+                        .child(joined),
+                )
+            });
+
+        // 3. Bottom Action Bar (matching SwiftUI CaptionWorkspaceView actionBar)
+        let action_bar = div()
+            .h(px(44.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1b1b1f))
+            .border_t_1()
+            .border_color(rgb(0x2d2d33))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
                 div()
                     .flex()
-                    .gap_1p5()
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::Instructions,
-                        &self.form.instructions,
-                        "Instructions",
-                        false,
-                        cx,
-                    )))
-                    .child(div().flex_1().child(self.render_text_box(
-                        InputFieldId::JobId,
-                        &self.form.job_id,
-                        "Job ID",
-                        false,
-                        cx,
-                    ))),
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("cap-btn-prev")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .when(can_prev, |d| {
+                                d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(if can_prev {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .when(can_prev, |d| {
+                                d.on_click(cx.listener(|app, _, window, cx| {
+                                    app.maybe_auto_save_dirty_form(cx);
+                                    app.select_relative(-1, false, window, cx);
+                                }))
+                            })
+                            .child(icons::icon(
+                                icons::CHEVRON_LEFT,
+                                11.0,
+                                if can_prev { TEXT_PRIMARY } else { TEXT_MUTED },
+                            ))
+                            .child("Previous"),
+                    )
+                    .child(
+                        div()
+                            .id("cap-save-next")
+                            .h(px(28.0))
+                            .px_3()
+                            .rounded_sm()
+                            .bg(rgb(ACCENT_BLUE))
+                            .hover(|s| s.bg(rgb(0x2563eb)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Save metadata and advance to next photo (⌘↵)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.save_and_next(false, window, cx);
+                            }))
+                            .child(if can_next {
+                                if self.form.dirty {
+                                    "Save & Next *"
+                                } else {
+                                    "Save & Next"
+                                }
+                            } else {
+                                "Save"
+                            })
+                            .when(can_next, |d| {
+                                d.child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("cap-expand-next")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Expand {variables}, save & advance"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.save_and_next(true, window, cx);
+                            }))
+                            .child(icons::icon(icons::VARIABLES, 12.0, TEXT_PRIMARY))
+                            .child("Expand & Next"),
+                    )
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x32323c)))
+                    .child(
+                        div()
+                            .id("cap-btn-tpl-palette")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Open Quick-Apply Metadata Template palette (⌘T)"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_quick_template_modal = true;
+                                app.quick_template_query.clear();
+                                app.quick_template_cursor = 0;
+                                app.active_input = Some(InputFieldId::QuickTemplateFilter);
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY))
+                            .child("Apply Template…"),
+                    )
+                    .child(
+                        div()
+                            .id("cap-copy-prev")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .when(can_prev, |d| {
+                                d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(if can_prev {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .tooltip(make_tooltip("Copy metadata from previous photo (⇧⌘P)"))
+                            .when(can_prev, |d| {
+                                d.on_click(cx.listener(|app, _, _, cx| {
+                                    app.copy_previous_photo_metadata(cx);
+                                }))
+                            })
+                            .child(icons::icon(
+                                icons::COPY,
+                                12.0,
+                                if can_prev { TEXT_SECONDARY } else { TEXT_MUTED },
+                            ))
+                            .child("Copy Previous"),
+                    )
+                    .child(
+                        div()
+                            .id("cap-fix-next")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(if issues.is_empty() {
+                                rgb(BORDER_SUBTLE)
+                            } else {
+                                rgb(ACCENT_ORANGE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(if issues.is_empty() {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(0xfdba74)
+                            })
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(
+                                "Jump to next photo with missing editorial fields (Alt+N)",
+                            ))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.jump_to_next_metadata_issue(window, cx);
+                            }))
+                            .child("Fix Next"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("cap-btn-close")
+                    .h(px(28.0))
+                    .px_2p5()
+                    .rounded_sm()
+                    .bg(rgb(BG_CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .tooltip(make_tooltip("Return to Organize workspace (Esc)"))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.return_to_organize_workspace(cx);
+                    }))
+                    .child("Close"),
             );
 
         div()
             .flex_1()
             .h_full()
             .flex()
-            .flex_row()
+            .flex_col()
             .overflow_hidden()
-            .child(self.render_loupe_center(cx))
-            .child(desk)
+            .child(status_bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(preview_toolbar)
+                            .child(self.render_loupe_center(cx)),
+                    )
+                    .child(self.render_metadata_inspector_inner(true, cx)),
+            )
+            .child(action_bar)
             .into_any_element()
     }
 

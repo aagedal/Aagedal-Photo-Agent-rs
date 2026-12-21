@@ -87,9 +87,8 @@ impl PhotoApp {
         );
 
         let scope_btn = |scope: DeliverSelectionScope,
-                         icon_svg: &'static [u8],
+                         label: &'static str,
                          count: usize,
-                         tip: String,
                          cx: &mut Context<Self>| {
             let active = self.deliver_scope == scope;
             div()
@@ -97,7 +96,7 @@ impl PhotoApp {
                     "del-scope-{scope:?}"
                 ))))
                 .h(px(26.0))
-                .px_2()
+                .px_2p5()
                 .rounded_sm()
                 .bg(if active {
                     rgb(ACCENT_BLUE)
@@ -113,7 +112,7 @@ impl PhotoApp {
                 })
                 .flex()
                 .items_center()
-                .gap(px(5.0))
+                .gap(px(4.0))
                 .text_xs()
                 .font_weight(if active {
                     gpui::FontWeight::SEMIBOLD
@@ -126,17 +125,11 @@ impl PhotoApp {
                     rgb(TEXT_SECONDARY)
                 })
                 .cursor_pointer()
-                .tooltip(make_tooltip(tip))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.deliver_scope = scope;
                     cx.notify();
                 }))
-                .child(icons::icon(
-                    icon_svg,
-                    12.0,
-                    if active { 0xffffff } else { TEXT_SECONDARY },
-                ))
-                .child(format!("{count}"))
+                .child(format!("{label} ({count})"))
         };
 
         // Left Queue Pane
@@ -192,23 +185,20 @@ impl PhotoApp {
                             .gap(px(2.0))
                             .child(scope_btn(
                                 DeliverSelectionScope::Selected,
-                                icons::CHECK,
+                                "Selected",
                                 sel_count,
-                                format!("Selected photos ({sel_count})"),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::Rated,
-                                icons::STAR_FILLED,
+                                "Rated ★+",
                                 rated_count,
-                                format!("Rated photos ★+ ({rated_count})"),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::AllVisible,
-                                icons::VIEW_GRID,
+                                "All",
                                 all_count,
-                                format!("All visible photos ({all_count})"),
                                 cx,
                             )),
                     ),
@@ -270,6 +260,7 @@ impl PhotoApp {
                             .map(|e| !e.is_identity())
                             .unwrap_or(false);
                         let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
+                        let is_pending = self.primary_index == Some(idx) && self.form.dirty;
                         let thumb = self.thumbnails.get(&entry.path);
 
                         Some(
@@ -407,6 +398,22 @@ impl PhotoApp {
                                                                     .child(icons::icon(icons::EDIT_SPARK, 9.5, 0xc4b5fd)),
                                                             )
                                                         })
+                                                        .when(is_pending, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .px_1p5()
+                                                                    .py(px(0.5))
+                                                                    .rounded_full()
+                                                                    .bg(rgb(0x3a2512))
+                                                                    .border_1()
+                                                                    .border_color(rgb(ACCENT_ORANGE))
+                                                                    .text_size(px(9.5))
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_color(rgb(0xfdba74))
+                                                                    .child("Pending"),
+                                                            )
+                                                        })
                                                         .when(is_uploaded, |r| {
                                                             r.child(
                                                                 div()
@@ -445,14 +452,15 @@ impl PhotoApp {
                                                 ),
                                         ),
                                 )
-                                // Compact icon button to jump into Review
+                                // Clear labeled Review button matching SwiftUI
                                 .child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "del-review-{idx}"
                                         ))))
                                         .flex_shrink_0()
-                                        .size(px(24.0))
+                                        .h(px(24.0))
+                                        .px_2()
                                         .rounded_sm()
                                         .bg(rgb(BG_CARD))
                                         .border_1()
@@ -460,13 +468,15 @@ impl PhotoApp {
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                         .flex()
                                         .items_center()
-                                        .justify_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip("Open in Review / Caption Desk"))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.open_in_caption(idx, window, cx);
                                         }))
-                                        .child(icons::icon(icons::PEN_LINE, 12.0, TEXT_PRIMARY)),
+                                        .child("Review"),
                                 ),
                         )
                     }))
@@ -848,20 +858,75 @@ impl PhotoApp {
                                                     .text_color(rgb(TEXT_PRIMARY))
                                                     .child(m.contact.display_summary()),
                                             )
-                                            .when(!m.contact.email.trim().is_empty(), |r| {
+                                            .when(!m.contact.email.trim().is_empty() || !m.contact.phone.trim().is_empty(), |r| {
+                                                let clean_email = m.contact.email.trim().to_string();
+                                                let clean_phone: String = m
+                                                    .contact
+                                                    .phone
+                                                    .chars()
+                                                    .filter(|c| c.is_ascii_digit() || *c == '+')
+                                                    .collect();
+                                                let subj = m.display_title();
                                                 r.child(
                                                     div()
-                                                        .text_size(px(10.5))
-                                                        .text_color(rgb(TEXT_SECONDARY))
-                                                        .child(m.contact.email.clone()),
-                                                )
-                                            })
-                                            .when(!m.contact.phone.trim().is_empty(), |r| {
-                                                r.child(
-                                                    div()
-                                                        .text_size(px(10.5))
-                                                        .text_color(rgb(TEXT_SECONDARY))
-                                                        .child(m.contact.phone.clone()),
+                                                        .mt_1()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .when(!clean_email.is_empty(), |row| {
+                                                            let mail_url = format!(
+                                                                "mailto:{}?subject={}",
+                                                                clean_email,
+                                                                subj.replace(' ', "%20")
+                                                            );
+                                                            row.child(
+                                                                div()
+                                                                    .id("del-mission-mail")
+                                                                    .h(px(22.0))
+                                                                    .px_2()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(BG_CARD))
+                                                                    .border_1()
+                                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .cursor_pointer()
+                                                                    .tooltip(make_tooltip(format!("Email {}", clean_email)))
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.open_external_url(&mail_url, cx);
+                                                                    }))
+                                                                    .child("Mail"),
+                                                            )
+                                                        })
+                                                        .when(!clean_phone.is_empty(), |row| {
+                                                            let sms_url = format!("sms:{clean_phone}");
+                                                            row.child(
+                                                                div()
+                                                                    .id("del-mission-sms")
+                                                                    .h(px(22.0))
+                                                                    .px_2()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(BG_CARD))
+                                                                    .border_1()
+                                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .cursor_pointer()
+                                                                    .tooltip(make_tooltip(format!("Message {}", clean_phone)))
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.open_external_url(&sms_url, cx);
+                                                                    }))
+                                                                    .child("Message"),
+                                                            )
+                                                        }),
                                                 )
                                             }),
                                     ),

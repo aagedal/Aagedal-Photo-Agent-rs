@@ -1224,6 +1224,315 @@ impl PhotoApp {
                         ),
                 )
             })
+            // Floating Bottom-Canvas Crop Toolbar (matching SwiftUI cropPreviewToolbar)
+            .when(self.show_crop_panel && !self.is_speed_edit_active(), |vp| {
+                let is_cropped = !cur_edits_for_vp.crop.is_full()
+                    || cur_edits_for_vp.straighten_degrees.abs() > 0.01
+                    || cur_edits_for_vp.rotation_quarter_turns != 0
+                    || cur_edits_for_vp.flip_horizontal
+                    || cur_edits_for_vp.flip_vertical;
+                vp.child(
+                    div()
+                        .absolute()
+                        .bottom(px(14.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("floating-crop-toolbar")
+                                .px_3()
+                                .py_1p5()
+                                .rounded_lg()
+                                .bg(rgba(0x1b1b20ee))
+                                .border_1()
+                                .border_color(rgb(0x3f3f4a))
+                                .shadow_lg()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                // Crop icon + label
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(icons::icon(icons::CROP, 12.0, ACCENT_BLUE))
+                                        .child("Crop"),
+                                )
+                                .child(div().w(px(1.0)).h(px(20.0)).bg(rgb(0x363640)))
+                                // Aspect Ratio preset pills
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .children(CropPreset::ALL.into_iter().map(|preset| {
+                                            let cur_crop = cur_edits_for_vp.crop;
+                                            let is_active = match preset.aspect_ratio() {
+                                                None => cur_crop.is_full(),
+                                                Some(target_ratio) => {
+                                                    !cur_crop.is_full()
+                                                        && self.working.as_ref().is_some_and(|w| {
+                                                            let (rw, rh) =
+                                                                if cur_edits_for_vp.rotation_quarter_turns
+                                                                    % 2
+                                                                    == 1
+                                                                {
+                                                                    (
+                                                                        w.linear.height as f32,
+                                                                        w.linear.width as f32,
+                                                                    )
+                                                                } else {
+                                                                    (
+                                                                        w.linear.width as f32,
+                                                                        w.linear.height as f32,
+                                                                    )
+                                                                };
+                                                            let actual = (rw * cur_crop.w)
+                                                                / (rh * cur_crop.h).max(1.0);
+                                                            (actual - target_ratio).abs() < 0.025
+                                                        })
+                                                }
+                                            };
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "crop-{preset:?}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(if is_active {
+                                                    rgb(0x23385c)
+                                                } else {
+                                                    rgb(0x282830)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x3a3a44)
+                                                })
+                                                .hover(|s| s.bg(rgb(0x32323c)))
+                                                .text_size(px(10.5))
+                                                .text_color(if is_active {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(TEXT_SECONDARY)
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(
+                                                    move |app, _, window, cx| {
+                                                        app.apply_crop_preset(preset, window, cx);
+                                                    },
+                                                ))
+                                                .child(preset.label())
+                                        })),
+                                )
+                                .child(div().w(px(1.0)).h(px(20.0)).bg(rgb(0x363640)))
+                                // Rotate & Flip icons
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .id("btn-rot-ccw")
+                                                .size(px(22.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x2a2a32))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Rotate 90° CCW ([)"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.rotation_quarter_turns =
+                                                                (s.rotation_quarter_turns + 3) % 4
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::ROTATE_CCW,
+                                                    12.0,
+                                                    TEXT_PRIMARY,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-rot-cw")
+                                                .size(px(22.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x2a2a32))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Rotate 90° CW (])"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.rotation_quarter_turns =
+                                                                (s.rotation_quarter_turns + 1) % 4
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::ROTATE_CW,
+                                                    12.0,
+                                                    TEXT_PRIMARY,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-flip-h")
+                                                .size(px(22.0))
+                                                .rounded_sm()
+                                                .bg(if cur_edits_for_vp.flip_horizontal {
+                                                    rgb(0x253858)
+                                                } else {
+                                                    rgb(0x2a2a32)
+                                                })
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Flip Horizontal"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| s.flip_horizontal = !s.flip_horizontal,
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::FLIP_H,
+                                                    12.0,
+                                                    TEXT_PRIMARY,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-flip-v")
+                                                .size(px(22.0))
+                                                .rounded_sm()
+                                                .bg(if cur_edits_for_vp.flip_vertical {
+                                                    rgb(0x253858)
+                                                } else {
+                                                    rgb(0x2a2a32)
+                                                })
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Flip Vertical"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| s.flip_vertical = !s.flip_vertical,
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::FLIP_V,
+                                                    12.0,
+                                                    TEXT_PRIMARY,
+                                                )),
+                                        ),
+                                )
+                                .child(div().w(px(1.0)).h(px(20.0)).bg(rgb(0x363640)))
+                                // Inline Straighten Slider
+                                .child(
+                                    div()
+                                        .w(px(136.0))
+                                        .child(self.render_slider(SliderParam::Straighten, cx)),
+                                )
+                                .child(div().w(px(1.0)).h(px(20.0)).bg(rgb(0x363640)))
+                                // Reset Crop + Done
+                                .child(
+                                    div()
+                                        .id("btn-crop-reset")
+                                        .h(px(24.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(rgb(0x2a2a32))
+                                        .border_1()
+                                        .border_color(rgb(0x3d3d48))
+                                        .when(is_cropped, |d| {
+                                            d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(if is_cropped {
+                                            rgb(TEXT_PRIMARY)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .when(is_cropped, |d| {
+                                            d.on_click(cx.listener(|app, _, window, cx| {
+                                                app.update_current_edits(
+                                                    |s| {
+                                                        s.crop = CropRect::default();
+                                                        s.straighten_degrees = 0.0;
+                                                        s.rotation_quarter_turns = 0;
+                                                        s.flip_horizontal = false;
+                                                        s.flip_vertical = false;
+                                                    },
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                        })
+                                        .child("Reset"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-crop-done")
+                                        .h(px(24.0))
+                                        .px_2p5()
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(0x2563eb)))
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.show_crop_panel = false;
+                                            app.reprocess_preview(window, cx);
+                                        }))
+                                        .child("Done"),
+                                ),
+                        ),
+                )
+            })
             // Top-right minimal Speed Edit icon button
             .child(
                 div()

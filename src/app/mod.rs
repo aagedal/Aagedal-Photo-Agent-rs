@@ -1,7 +1,9 @@
 use crate::analysis::{
-    AnalysisInspectorTab, AnalysisNotesStore, AnalysisPixelChannel, AnalysisPixelViewMode,
-    AnalysisWorkspaceMode, EvidenceSeverity, build_evidence_findings, crop_bgra8_region,
-    load_analysis_notes, render_analysis_bgra8, save_analysis_notes,
+    AnalysisAnnotation, AnalysisAnnotationTool, AnalysisAnnotationsStore, AnalysisInspectorTab,
+    AnalysisNotesStore, AnalysisPixelChannel, AnalysisPixelViewMode, AnalysisWorkspaceMode,
+    EvidenceSeverity, build_analysis_report_markdown, build_evidence_findings, crop_bgra8_region,
+    load_analysis_annotations, load_analysis_notes, render_analysis_bgra8,
+    save_analysis_annotations, save_analysis_notes,
 };
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
@@ -9,7 +11,7 @@ use crate::decoder::{
     list_system_locations, scan_directory,
 };
 use crate::edits::{
-    BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, EditSettings,
+    BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, DevelopSection, EditSettings,
     FilmLookPreset, GamutProofTarget, HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage,
     MaskKind, MaskLayer, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode,
     WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra,
@@ -27,7 +29,7 @@ use crate::face_models::{
     remove_installed_model,
 };
 use crate::faces::{
-    FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
+    FaceDatabase, KnownPeopleDatabase, KnownPerson, crop_face_avatar, detect_faces_in_image,
     detect_faces_in_image_with_options,
 };
 use crate::geo::{
@@ -55,8 +57,9 @@ use crate::metadata_tools::{
 };
 use crate::planning::{
     MissionColorPreset, MissionPlanStore, PlannedMission, PlanningSnapInterval,
-    PlanningTimelineHoursMode, load_mission_store, monday_first_month_cells, month_title,
-    parse_mission_hex, place_day_clips, save_mission_store, shift_month,
+    PlanningTimelineHoursMode, apply_template_to_mission, load_mission_store,
+    monday_first_month_cells, month_title, parse_mission_hex, place_day_clips, save_mission_store,
+    shift_month, snap_clip_move_magnetic, snap_minute_magnetic,
 };
 use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
@@ -77,11 +80,12 @@ use crate::teams::{
     TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
 };
 use crate::templates::{
-    IPTC_MEDIA_TOPICS, KeywordCategory, MetadataTemplate, VARIABLE_CATALOG, VariableContext,
-    WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
-    find_template_for_shortcut, import_templates_from_path, load_custom_variables, load_favorites,
-    load_keyword_tree, load_templates, load_workspace_settings, resolve_metadata_in_place,
-    resolve_variables, save_custom_variables, save_favorites, save_keyword_tree, save_templates,
+    DevelopTemplate, IPTC_MEDIA_TOPICS, KeywordCategory, MetadataTemplate, VARIABLE_CATALOG,
+    VariableContext, WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
+    find_template_for_shortcut, import_templates_from_path, load_custom_variables,
+    load_develop_templates, load_favorites, load_keyword_tree, load_templates,
+    load_workspace_settings, resolve_metadata_in_place, resolve_variables, save_custom_variables,
+    save_develop_templates, save_favorites, save_keyword_tree, save_templates,
     save_workspace_settings, toggle_media_topic, toggle_structured_keyword,
 };
 use crate::trash::{
@@ -181,6 +185,8 @@ pub struct PhotoApp {
     analysis_channel_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     analysis_view_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     planning_color_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    planning_template_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
+    analysis_verify_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     inspector_tools_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
     thumb_card_width: f32,
     thumb_slider_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -199,6 +205,9 @@ pub struct PhotoApp {
     filter_min_rating: u8,
     star_filter_mode: StarFilterMode,
     filter_face_cluster: Option<u64>,
+    filter_person_shown: PersonShownFilter,
+    filter_required_meta: RequiredMetadataFilter,
+    filter_missing_fields: HashSet<MissingFieldKind>,
     quick_filter: QuickFilter,
     pub(crate) sort_field: SortField,
     pub(crate) sort_ascending: bool,
@@ -228,6 +237,7 @@ pub struct PhotoApp {
     compare_wipe_dragging: bool,
     compare_wipe_bounds: Rc<Cell<Bounds<Pixels>>>,
     compare_sync_pan: bool,
+    compare_align_offset: (f32, f32),
     compare_cand_pan_x: f32,
     compare_cand_pan_y: f32,
     pan_drag_is_candidate: bool,
@@ -396,9 +406,15 @@ pub struct PhotoApp {
     expanded_face_cluster: Option<u64>,
     expanded_face_filter: FaceGroupFilter,
     expanded_face_search: TextFieldBuffer,
+    face_min_quality: f32,
     selected_face_detections: HashSet<u64>,
     selected_face_groups: HashSet<u64>,
     face_move_picker_open: bool,
+    // Known People full-workspace state
+    known_people_search_buf: TextFieldBuffer,
+    known_people_selected_ids: HashSet<u64>,
+    known_people_rename_buf: TextFieldBuffer,
+    known_people_sort_by_samples: bool,
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
@@ -442,6 +458,12 @@ pub struct PhotoApp {
     mission_country_buf: TextFieldBuffer,
     mission_country_code_buf: TextFieldBuffer,
     mission_venue_buf: TextFieldBuffer,
+    mission_event_buf: TextFieldBuffer,
+    mission_job_id_buf: TextFieldBuffer,
+    mission_creator_buf: TextFieldBuffer,
+    mission_credit_buf: TextFieldBuffer,
+    mission_copyright_buf: TextFieldBuffer,
+    mission_instructions_buf: TextFieldBuffer,
     mission_gps_buf: TextFieldBuffer,
     mission_map_search_buf: TextFieldBuffer,
     mission_add_kw_buf: TextFieldBuffer,
@@ -450,6 +472,11 @@ pub struct PhotoApp {
     mission_contact_email_buf: TextFieldBuffer,
     mission_contact_phone_buf: TextFieldBuffer,
     mission_notes_buf: TextFieldBuffer,
+    planning_show_more_iptc: bool,
+    planning_deleted_undo: Vec<PlannedMission>,
+    planning_clip_drag: Option<PlanningClipDrag>,
+    planning_track_bounds: Rc<Cell<Bounds<Pixels>>>,
+    review_copy_prev_fill_only: bool,
 
     // Shared Interactive Map & Reverse Geocoding state (Inspector, Review, Planning, OSINT Analysis)
     map_tiles: HashMap<(MapTileStyle, u8, u32, u32), Arc<RenderImage>>,
@@ -503,6 +530,11 @@ pub struct PhotoApp {
     analysis_scope_image: Option<Arc<RenderImage>>,
     analysis_notes: AnalysisNotesStore,
     analysis_note_buf: TextFieldBuffer,
+    analysis_annotations: AnalysisAnnotationsStore,
+    analysis_ann_tool: AnalysisAnnotationTool,
+    analysis_ann_drag_start: Option<(f32, f32)>,
+    analysis_ann_drag_curr: Option<(f32, f32)>,
+    analysis_show_developed: bool,
 
     // Active editor state & macOS EDR hardware presentation
     edr_host: Option<Rc<MacEdrPhotoHost>>,
@@ -548,6 +580,11 @@ pub struct PhotoApp {
     show_split_tone_panel: bool,
     show_versions_panel: bool,
     new_version_name_buf: TextFieldBuffer,
+    develop_muted_sections: HashSet<DevelopSection>,
+    develop_templates: Vec<DevelopTemplate>,
+    show_develop_templates_panel: bool,
+    new_develop_template_name_buf: TextFieldBuffer,
+    develop_template_include_crop: bool,
     selective_edit_mask: SelectiveEditMask,
     show_selective_paste_panel: bool,
     crop_drag_kind: Option<CropDragKind>,
@@ -636,6 +673,8 @@ impl PhotoApp {
             .or_else(|| mission_store.missions.first())
             .map(|m| m.id.clone());
         let analysis_notes = load_analysis_notes();
+        let analysis_annotations = load_analysis_annotations();
+        let develop_templates = load_develop_templates();
         let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
         let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
 
@@ -682,6 +721,8 @@ impl PhotoApp {
             analysis_channel_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             analysis_view_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             planning_color_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            planning_template_btn_bounds: Rc::new(Cell::new(Bounds::default())),
+            analysis_verify_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             inspector_tools_btn_bounds: Rc::new(Cell::new(Bounds::default())),
             thumb_card_width: ws.thumb_card_width.clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX),
             thumb_slider_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -698,6 +739,9 @@ impl PhotoApp {
             filter_min_rating: 0,
             star_filter_mode: StarFilterMode::AtLeast,
             filter_face_cluster: None,
+            filter_person_shown: PersonShownFilter::Any,
+            filter_required_meta: RequiredMetadataFilter::Any,
+            filter_missing_fields: HashSet::new(),
             quick_filter: QuickFilter::All,
             sort_field: SortField::from_key(&ws.sort_field),
             sort_ascending: ws.sort_ascending,
@@ -725,6 +769,7 @@ impl PhotoApp {
             compare_wipe_dragging: false,
             compare_wipe_bounds: Rc::new(Cell::new(Bounds::default())),
             compare_sync_pan: true,
+            compare_align_offset: (0.0, 0.0),
             compare_cand_pan_x: 0.0,
             compare_cand_pan_y: 0.0,
             pan_drag_is_candidate: false,
@@ -877,9 +922,14 @@ impl PhotoApp {
             expanded_face_cluster: None,
             expanded_face_filter: FaceGroupFilter::All,
             expanded_face_search: TextFieldBuffer::single_line(""),
+            face_min_quality: 0.0,
             selected_face_detections: HashSet::new(),
             selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
+            known_people_search_buf: TextFieldBuffer::single_line(""),
+            known_people_selected_ids: HashSet::new(),
+            known_people_rename_buf: TextFieldBuffer::single_line(""),
+            known_people_sort_by_samples: false,
             team_store,
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
@@ -917,6 +967,12 @@ impl PhotoApp {
             mission_country_buf: TextFieldBuffer::single_line(""),
             mission_country_code_buf: TextFieldBuffer::single_line(""),
             mission_venue_buf: TextFieldBuffer::single_line(""),
+            mission_event_buf: TextFieldBuffer::single_line(""),
+            mission_job_id_buf: TextFieldBuffer::single_line(""),
+            mission_creator_buf: TextFieldBuffer::single_line(""),
+            mission_credit_buf: TextFieldBuffer::single_line(""),
+            mission_copyright_buf: TextFieldBuffer::single_line(""),
+            mission_instructions_buf: TextFieldBuffer::single_line(""),
             mission_gps_buf: TextFieldBuffer::single_line(""),
             mission_map_search_buf: TextFieldBuffer::single_line(""),
             mission_add_kw_buf: TextFieldBuffer::single_line(""),
@@ -925,6 +981,11 @@ impl PhotoApp {
             mission_contact_email_buf: TextFieldBuffer::single_line(""),
             mission_contact_phone_buf: TextFieldBuffer::single_line(""),
             mission_notes_buf: TextFieldBuffer::multi_line(""),
+            planning_show_more_iptc: false,
+            planning_deleted_undo: Vec::new(),
+            planning_clip_drag: None,
+            planning_track_bounds: Rc::new(Cell::new(Bounds::default())),
+            review_copy_prev_fill_only: false,
             map_tiles: HashMap::new(),
             map_tile_order: VecDeque::new(),
             map_tiles_inflight: HashSet::new(),
@@ -969,6 +1030,11 @@ impl PhotoApp {
             analysis_scope_image: None,
             analysis_notes,
             analysis_note_buf: TextFieldBuffer::single_line(""),
+            analysis_annotations,
+            analysis_ann_tool: AnalysisAnnotationTool::Select,
+            analysis_ann_drag_start: None,
+            analysis_ann_drag_curr: None,
+            analysis_show_developed: false,
             edr_host: MacEdrPhotoHost::attach(window).map(Rc::new),
             hdr_preview_cache: HashMap::new(),
             rendered_hdr_linear: None,
@@ -1008,6 +1074,11 @@ impl PhotoApp {
             show_split_tone_panel: false,
             show_versions_panel: false,
             new_version_name_buf: TextFieldBuffer::single_line(""),
+            develop_muted_sections: HashSet::new(),
+            develop_templates,
+            show_develop_templates_panel: false,
+            new_develop_template_name_buf: TextFieldBuffer::single_line(""),
+            develop_template_include_crop: false,
             selective_edit_mask: SelectiveEditMask::default(),
             show_selective_paste_panel: false,
             crop_drag_kind: None,
@@ -2028,7 +2099,14 @@ impl Render for PhotoApp {
                 app.open_settings_window(SettingsTab::StructuredImport, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {
-                app.open_settings_window(SettingsTab::Faces, cx);
+                app.set_main_view_mode(ViewMode::KnownPeople);
+                if app.known_people_selected_ids.is_empty()
+                    && let Some(first) = app.known_people.people.first()
+                {
+                    app.known_people_selected_ids.insert(first.id);
+                    app.known_people_rename_buf.set_value(&first.name);
+                }
+                cx.notify();
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ShowShortcuts, _, cx| {
                 app.show_shortcuts_help = !app.show_shortcuts_help;
@@ -2262,6 +2340,74 @@ impl Render for PhotoApp {
                     } else if app.analysis_map_hover_coord.take().is_some() {
                         cx.notify();
                     }
+                } else if let Some(drag) = app.planning_clip_drag.clone() {
+                    if ev.dragging() && drag.track_width > 20.0 {
+                        let mx: f32 = ev.position.x.into();
+                        let dx = mx - drag.start_x;
+                        let total_min = app.planning_hours_mode.total_minutes().max(60) as f32;
+                        let delta_min = ((dx / drag.track_width) * total_min).round() as i32;
+                        let step = app.planning_snap_interval.minutes();
+                        let min_m = app.planning_hours_mode.start_minute();
+                        let max_m = app.planning_hours_mode.end_minute();
+                        if let Some(m) = app.mission_store.mission_mut(&drag.mission_id) {
+                            match drag.kind {
+                                PlanningClipDragKind::Move => {
+                                    let dur = (drag.orig_end_minute - drag.orig_start_minute).max(15);
+                                    let ns = snap_clip_move_magnetic(
+                                        drag.orig_start_minute + delta_min,
+                                        dur,
+                                        &drag.neighbor_edges,
+                                        step,
+                                        min_m,
+                                        max_m,
+                                    );
+                                    m.start_minute = ns;
+                                    m.end_minute = (ns + dur).min(max_m);
+                                }
+                                PlanningClipDragKind::ResizeStart => {
+                                    let ns = snap_minute_magnetic(
+                                        drag.orig_start_minute + delta_min,
+                                        step,
+                                        &drag.neighbor_edges,
+                                        min_m,
+                                        drag.orig_end_minute - 15,
+                                    );
+                                    m.start_minute = ns;
+                                }
+                                PlanningClipDragKind::ResizeEnd => {
+                                    let ne = snap_minute_magnetic(
+                                        drag.orig_end_minute + delta_min,
+                                        step,
+                                        &drag.neighbor_edges,
+                                        drag.orig_start_minute + 15,
+                                        max_m,
+                                    );
+                                    m.end_minute = ne;
+                                }
+                            }
+                            cx.notify();
+                        }
+                    } else {
+                        app.planning_clip_drag = None;
+                        save_mission_store(&app.mission_store);
+                        cx.notify();
+                    }
+                } else if let Some(_start) = app.analysis_ann_drag_start {
+                    if ev.dragging() {
+                        let b = app.analysis_viewport_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let bh: f32 = b.size.height.into();
+                        if bw > 10.0 && bh > 10.0 {
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                            let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                            app.analysis_ann_drag_curr = Some((nx, ny));
+                            cx.notify();
+                        }
+                    }
                 } else if let Some((sx, sy)) = app.analysis_region_drag_start {
                     if ev.dragging() {
                         let b = app.analysis_viewport_bounds.get();
@@ -2384,6 +2530,48 @@ impl Render for PhotoApp {
                             }
                         }
                     }
+                    if app.planning_clip_drag.take().is_some() {
+                        app.mission_store.sort_missions();
+                        save_mission_store(&app.mission_store);
+                        cx.notify();
+                    }
+                    if let (Some((x0, y0)), Some((x1, y1))) = (
+                        app.analysis_ann_drag_start.take(),
+                        app.analysis_ann_drag_curr.take(),
+                    ) {
+                        if let Some(idx) = app.primary_index
+                            && let Some(entry) = app.photos.get(idx)
+                        {
+                            let key = entry.path.to_string_lossy().to_string();
+                            let tool = app.analysis_ann_tool;
+                            if tool == AnalysisAnnotationTool::Pin
+                                || (x1 - x0).abs() > 0.01
+                                || (y1 - y0).abs() > 0.01
+                            {
+                                let color_hex = match tool {
+                                    AnalysisAnnotationTool::Pin => 0xf59e0b,
+                                    AnalysisAnnotationTool::Box => 0xef4444,
+                                    AnalysisAnnotationTool::Measure => 0x22d3ee,
+                                    AnalysisAnnotationTool::Select => 0x3b82f6,
+                                };
+                                app.analysis_annotations.add(
+                                    &key,
+                                    AnalysisAnnotation {
+                                        tool,
+                                        x0,
+                                        y0,
+                                        x1,
+                                        y1,
+                                        color_hex,
+                                        ..AnalysisAnnotation::default()
+                                    },
+                                );
+                                save_analysis_annotations(&app.analysis_annotations);
+                                app.status_message = format!("Added {} markup", tool.label());
+                            }
+                        }
+                        cx.notify();
+                    }
                     if app.analysis_region_drag_start.take().is_some() {
                         if let Some(reg) = app.analysis_region
                             && ((reg[2] - reg[0]).abs() < 0.015 || (reg[3] - reg[1]).abs() < 0.015)
@@ -2426,6 +2614,9 @@ impl Render for PhotoApp {
                         ViewMode::Deliver => self.render_deliver_center(cx).into_any_element(),
                         ViewMode::Analysis => self.render_analysis_center(cx).into_any_element(),
                         ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
+                        ViewMode::KnownPeople => {
+                            self.render_known_people_center(cx).into_any_element()
+                        }
                         ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
                     })
                     .children(self.render_drawer(cx))
@@ -2438,6 +2629,7 @@ impl Render for PhotoApp {
                                     | ViewMode::Deliver
                                     | ViewMode::Analysis
                                     | ViewMode::Faces
+                                    | ViewMode::KnownPeople
                             ),
                         |row| {
                             row.child(match self.mode {
@@ -2449,7 +2641,8 @@ impl Render for PhotoApp {
                                 | ViewMode::Caption
                                 | ViewMode::Deliver
                                 | ViewMode::Analysis
-                                | ViewMode::Faces => {
+                                | ViewMode::Faces
+                                | ViewMode::KnownPeople => {
                                     self.render_metadata_inspector(cx).into_any_element()
                                 }
                             })

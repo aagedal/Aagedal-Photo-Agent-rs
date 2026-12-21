@@ -51,9 +51,17 @@ impl PhotoApp {
             .to_string();
 
         let mut missing_count = 0usize;
+        let mut edited_count = 0usize;
         let mut first_missing: Option<(usize, String)> = None;
         for &idx in &target_indices {
             if let Some(entry) = self.photos.get(idx) {
+                if self
+                    .edits
+                    .get(&entry.path)
+                    .is_some_and(|e| !e.is_identity())
+                {
+                    edited_count += 1;
+                }
                 let meta = self.metadata_map.get(&entry.path);
                 let hl_empty = meta
                     .map(|m| m.headline.trim().is_empty())
@@ -626,6 +634,51 @@ impl PhotoApp {
                                 if disabled { TEXT_MUTED } else { 0xffffff },
                             ))
                             .child("Export…"),
+                    )
+                    .child(
+                        div()
+                            .id("del-btn-render-edited")
+                            .w_full()
+                            .h(px(28.0))
+                            .rounded_sm()
+                            .bg(if edited_count == 0 {
+                                rgb(0x232329)
+                            } else {
+                                rgb(0x28213d)
+                            })
+                            .border_1()
+                            .border_color(if edited_count == 0 {
+                                rgb(BORDER_SUBTLE)
+                            } else {
+                                rgb(0x7c5fd4)
+                            })
+                            .when(edited_count > 0, |d| {
+                                d.hover(|s| s.bg(rgb(0x352b52))).cursor_pointer()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(if edited_count == 0 {
+                                rgb(TEXT_MUTED)
+                            } else {
+                                rgb(0xd8b4fe)
+                            })
+                            .tooltip(make_tooltip(
+                                "Render only edited queued photos directly into <folder>/Edited/",
+                            ))
+                            .when(edited_count > 0, |d| {
+                                d.on_click(cx.listener(|app, _, window, cx| {
+                                    app.export_edited_to_subfolder(window, cx);
+                                }))
+                            })
+                            .child(icons::icon(
+                                icons::EDIT_SPARK,
+                                12.0,
+                                if edited_count == 0 { TEXT_MUTED } else { 0xc4b5fd },
+                            ))
+                            .child(format!("Render Edited ({edited_count})")),
                     )
                     .child(
                         div()

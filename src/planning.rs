@@ -183,7 +183,9 @@ pub struct PlannedMission {
     pub end_minute: i32,
     pub color_hex: String,
     pub metadata: PhotoMetadata,
+    pub include_gps: bool,
     pub prioritized_people: Vec<String>,
+    pub match_team_ids: Vec<String>,
     pub shoot_notes: String,
     pub contact: MissionContact,
     pub linked_folder_paths: Vec<String>,
@@ -200,7 +202,9 @@ impl Default for PlannedMission {
             end_minute: 15 * 60,
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             metadata: PhotoMetadata::default(),
+            include_gps: true,
             prioritized_people: Vec::new(),
+            match_team_ids: Vec::new(),
             shoot_notes: String::new(),
             contact: MissionContact::default(),
             linked_folder_paths: Vec::new(),
@@ -534,6 +538,95 @@ pub fn mission_matching_capture<'a>(
         .find(|m| m.date == date_key && minute >= m.start_minute - 30 && minute <= m.end_minute + 30)
 }
 
+/// Magnetic clip move helper: snaps moving clip start OR end flush to neighbor edges within threshold.
+pub fn snap_clip_move_magnetic(
+    raw_start: i32,
+    duration: i32,
+    neighbor_edges: &[i32],
+    snap_minutes: i32,
+    min_minute: i32,
+    max_minute: i32,
+) -> i32 {
+    let step = snap_minutes.max(1);
+    let max_start = (max_minute - duration).max(min_minute);
+    let quantized = (((raw_start as f32) / (step as f32)).round() as i32 * step)
+        .clamp(min_minute, max_start);
+    let threshold = step.max(20);
+    let mut best = quantized;
+    let mut best_dist = threshold + 1;
+    for &edge in neighbor_edges {
+        let d_start = (raw_start - edge).abs();
+        if d_start <= threshold && d_start < best_dist && edge >= min_minute && edge <= max_start {
+            best_dist = d_start;
+            best = edge;
+        }
+        let cand_end_start = edge - duration;
+        let d_end = ((raw_start + duration) - edge).abs();
+        if d_end <= threshold
+            && d_end < best_dist
+            && cand_end_start >= min_minute
+            && cand_end_start <= max_start
+        {
+            best_dist = d_end;
+            best = cand_end_start;
+        }
+    }
+    best
+}
+
+/// Apply fields from a `MetadataTemplate` into a `PlannedMission`'s pre-programmed metadata.
+pub fn apply_template_to_mission(
+    mission: &mut PlannedMission,
+    tpl: &crate::templates::MetadataTemplate,
+) {
+    if !tpl.headline.trim().is_empty() {
+        mission.metadata.headline = tpl.headline.clone();
+    }
+    if !tpl.description.trim().is_empty() {
+        mission.metadata.description = tpl.description.clone();
+    }
+    if !tpl.creators.is_empty() {
+        mission.metadata.creators = tpl.creators.clone();
+    }
+    if !tpl.copyright.trim().is_empty() {
+        mission.metadata.copyright = tpl.copyright.clone();
+    }
+    if !tpl.credit.trim().is_empty() {
+        mission.metadata.credit = tpl.credit.clone();
+    }
+    if !tpl.source.trim().is_empty() {
+        mission.metadata.source = tpl.source.clone();
+    }
+    if !tpl.instructions.trim().is_empty() {
+        mission.metadata.instructions = tpl.instructions.clone();
+    }
+    if !tpl.event.trim().is_empty() {
+        mission.metadata.event = tpl.event.clone();
+    }
+    if !tpl.location_created.city.trim().is_empty() {
+        mission.metadata.location_created.city = tpl.location_created.city.clone();
+    }
+    if !tpl.location_created.country.trim().is_empty() {
+        mission.metadata.location_created.country = tpl.location_created.country.clone();
+    }
+    if !tpl.location_created.country_code.trim().is_empty() {
+        mission.metadata.location_created.country_code = tpl.location_created.country_code.clone();
+    }
+    if !tpl.location_created.sublocation.trim().is_empty() {
+        mission.metadata.location_created.sublocation = tpl.location_created.sublocation.clone();
+    }
+    for kw in &tpl.keywords {
+        if !mission
+            .metadata
+            .keywords
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(kw))
+        {
+            mission.metadata.keywords.push(kw.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +672,35 @@ mod tests {
         assert!(cells.iter().flatten().count() == 31);
         assert_eq!(shift_month(2026, 12, 1), (2027, 1));
         assert_eq!(shift_month(2026, 1, -1), (2025, 12));
+    }
+
+    #[test]
+    fn magnetic_clip_move_snaps_start_or_end_to_neighbor_edges() {
+        // Clip of 120m dragged near neighbor ending at 720 snaps start to 720
+        assert_eq!(snap_clip_move_magnetic(728, 120, &[720, 1080], 15, 0, 1440), 720);
+        // Clip of 120m dragged so its end (raw_start + 120 = 1072) is near 1080 snaps flush to 960..1080
+        assert_eq!(snap_clip_move_magnetic(952, 120, &[720, 1080], 15, 0, 1440), 960);
+    }
+
+    #[test]
+    fn apply_template_to_mission_populates_iptc_and_deduplicates_keywords() {
+        let mut mission = PlannedMission::default();
+        mission.metadata.keywords = vec!["press".into()];
+
+        let mut tpl = crate::templates::MetadataTemplate::default();
+        tpl.headline = "Summit Press Brief".into();
+        tpl.creators = vec!["Jane Doe".into()];
+        tpl.event = "Nordic Summit".into();
+        tpl.location_created.city = "Oslo".into();
+        tpl.location_created.country = "Norway".into();
+        tpl.keywords = vec!["Press".into(), "politics".into()];
+
+        apply_template_to_mission(&mut mission, &tpl);
+        assert_eq!(mission.metadata.headline, "Summit Press Brief");
+        assert_eq!(mission.metadata.creators, vec!["Jane Doe".to_string()]);
+        assert_eq!(mission.metadata.event, "Nordic Summit");
+        assert_eq!(mission.metadata.location_created.city, "Oslo");
+        assert_eq!(mission.metadata.keywords.len(), 2);
+        assert!(mission.metadata.keywords.iter().any(|k| k == "politics"));
     }
 }

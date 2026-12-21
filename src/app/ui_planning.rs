@@ -250,6 +250,32 @@ impl PhotoApp {
                             .child(icons::icon(icons::MAGNET, 11.5, TEXT_MUTED))
                             .child(short)
                     })
+                    // Undo Deleted Mission button (when undo stack has deleted missions)
+                    .when(!self.planning_deleted_undo.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .id("plan-btn-undo-del")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(0x93c5fd))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Undo last deleted mission (⌘Z)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.undo_delete_mission(cx);
+                                }))
+                                .child(icons::icon(icons::UNDO_ARROW, 11.5, 0x93c5fd))
+                                .child("Undo"),
+                        )
+                    })
                     // New Mission icon button
                     .child(
                         div()
@@ -423,13 +449,63 @@ impl PhotoApp {
                                     .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
                             ),
                     )
-                    // Timeline clip track
-                    .child(
+                    // Timeline clip track (double-click to create mission, drag clips to move/resize)
+                    .child({
+                        let track_bounds_cell = self.planning_track_bounds.clone();
+                        let day_clip_edges: Vec<(String, i32, i32)> = day_missions
+                            .iter()
+                            .map(|m| (m.id.clone(), m.start_minute, m.end_minute))
+                            .collect();
                         div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "plan-track-lane-{day_off}"
+                            ))))
                             .flex_1()
                             .h_full()
                             .relative()
                             .overflow_hidden()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                    if ev.click_count >= 2 {
+                                        let b = app.planning_track_bounds.get();
+                                        let bw: f32 = b.size.width.into();
+                                        let ox: f32 = b.origin.x.into();
+                                        if bw > 20.0 {
+                                            let mx: f32 = ev.position.x.into();
+                                            let frac = ((mx - ox) / bw).clamp(0.0, 0.96);
+                                            let step = app.planning_snap_interval.minutes();
+                                            let raw_min = start_min + (frac * total_min).round() as i32;
+                                            let snapped_start =
+                                                ((raw_min as f32 / step as f32).round() as i32 * step)
+                                                    .clamp(0, 23 * 60);
+                                            let snapped_end = (snapped_start + 120).min(24 * 60);
+                                            let color = MissionColorPreset::ALL
+                                                [app.mission_store.missions.len()
+                                                    % MissionColorPreset::ALL.len()];
+                                            app.create_mission_on_day(
+                                                d,
+                                                snapped_start,
+                                                snapped_end,
+                                                "New Mission",
+                                                color,
+                                                &[],
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                }),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        track_bounds_cell.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
                             // Background hour lines
                             .children(hours_mode.ruler_hours().iter().copied().map(|hr| {
                                 let frac =
@@ -442,7 +518,7 @@ impl PhotoApp {
                                     .w(px(1.0))
                                     .bg(rgb(0x212128))
                             }))
-                            // Mission Clips
+                            // Mission Clips (drag body to move magnetically, drag left/right handles to resize)
                             .children(placed.into_iter().filter_map(|clip| {
                                 let m = self.mission_store.mission(&clip.mission_id)?;
                                 let vis_start = (clip.start_minute - start_min).max(0) as f32;
@@ -454,9 +530,24 @@ impl PhotoApp {
                                 let is_sel = self.planning_selected_mission_id.as_deref()
                                     == Some(&m.id);
                                 let col_hex = parse_mission_hex(&m.color_hex);
-                                let id_click = m.id.clone();
+                                let id_move = m.id.clone();
+                                let id_left = m.id.clone();
+                                let id_right = m.id.clone();
+                                let orig_start = m.start_minute;
+                                let orig_end = m.end_minute;
+                                let neighbors: Vec<i32> = day_clip_edges
+                                    .iter()
+                                    .filter(|(oid, _, _)| oid != &m.id)
+                                    .flat_map(|(_, s, e)| [*s, *e])
+                                    .collect();
+                                let neighbors_l = neighbors.clone();
+                                let neighbors_r = neighbors.clone();
 
-                                let clip_tip = format!("{} · {}", m.display_title(), m.sidebar_subtitle());
+                                let clip_tip = format!(
+                                    "{} · {} (drag to move, edges to resize)",
+                                    m.display_title(),
+                                    m.sidebar_subtitle()
+                                );
                                 Some(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
@@ -468,7 +559,6 @@ impl PhotoApp {
                                         .left(relative(left_f))
                                         .w(relative(width_f))
                                         .h(px(29.0))
-                                        .px_2()
                                         .rounded_sm()
                                         .bg(rgb(col_hex))
                                         .border_2()
@@ -477,37 +567,136 @@ impl PhotoApp {
                                         } else {
                                             rgb(0x141417)
                                         })
-                                        .cursor_pointer()
+                                        .cursor_grab()
                                         .tooltip(make_tooltip(clip_tip))
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap_1()
                                         .overflow_hidden()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.select_mission(Some(id_click.clone()), cx);
-                                        }))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.select_mission(Some(id_move.clone()), cx);
+                                                let mx: f32 = ev.position.x.into();
+                                                let tw: f32 =
+                                                    app.planning_track_bounds.get().size.width.into();
+                                                app.planning_clip_drag = Some(PlanningClipDrag {
+                                                    mission_id: id_move.clone(),
+                                                    kind: PlanningClipDragKind::Move,
+                                                    start_x: mx,
+                                                    orig_start_minute: orig_start,
+                                                    orig_end_minute: orig_end,
+                                                    track_width: tw.max(120.0),
+                                                    neighbor_edges: neighbors.clone(),
+                                                });
+                                            }),
+                                        )
+                                        // Left resize handle
                                         .child(
                                             div()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0xffffff))
-                                                .child(m.display_title()),
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "plan-clip-l-{}",
+                                                    m.id
+                                                ))))
+                                                .w(px(6.0))
+                                                .h_full()
+                                                .flex_shrink_0()
+                                                .cursor_col_resize()
+                                                .hover(|s| s.bg(rgba(0xffffff44)))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        app.select_mission(Some(id_left.clone()), cx);
+                                                        let mx: f32 = ev.position.x.into();
+                                                        let tw: f32 = app
+                                                            .planning_track_bounds
+                                                            .get()
+                                                            .size
+                                                            .width
+                                                            .into();
+                                                        app.planning_clip_drag =
+                                                            Some(PlanningClipDrag {
+                                                                mission_id: id_left.clone(),
+                                                                kind: PlanningClipDragKind::ResizeStart,
+                                                                start_x: mx,
+                                                                orig_start_minute: orig_start,
+                                                                orig_end_minute: orig_end,
+                                                                track_width: tw.max(120.0),
+                                                                neighbor_edges: neighbors_l.clone(),
+                                                            });
+                                                    }),
+                                                ),
                                         )
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .px_1()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .child(m.display_title()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0xe2e8f0))
+                                                        .child(m.time_range_label()),
+                                                ),
+                                        )
+                                        // Right resize handle
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "plan-clip-r-{}",
+                                                    m.id
+                                                ))))
+                                                .w(px(6.0))
+                                                .h_full()
                                                 .flex_shrink_0()
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xe2e8f0))
-                                                .child(m.time_range_label()),
+                                                .cursor_col_resize()
+                                                .hover(|s| s.bg(rgba(0xffffff44)))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        app.select_mission(Some(id_right.clone()), cx);
+                                                        let mx: f32 = ev.position.x.into();
+                                                        let tw: f32 = app
+                                                            .planning_track_bounds
+                                                            .get()
+                                                            .size
+                                                            .width
+                                                            .into();
+                                                        app.planning_clip_drag =
+                                                            Some(PlanningClipDrag {
+                                                                mission_id: id_right.clone(),
+                                                                kind: PlanningClipDragKind::ResizeEnd,
+                                                                start_x: mx,
+                                                                orig_start_minute: orig_start,
+                                                                orig_end_minute: orig_end,
+                                                                track_width: tw.max(120.0),
+                                                                neighbor_edges: neighbors_r.clone(),
+                                                            });
+                                                    }),
+                                                ),
                                         ),
                                 )
-                            })),
-                    )
+                            }))
+                    })
             }));
 
         // Bottom Pane: Inline Two-Column Mission Editor
@@ -896,6 +1085,62 @@ impl PhotoApp {
                                         }))
                                         .child(icons::icon(icons::MERGE_TABS, 13.0, TEXT_SECONDARY)),
                                 )
+                                // Apply Template ▾ button
+                                .child({
+                                    let tpl_pop =
+                                        self.toolbar_popover == ToolbarPopover::PlanningTemplate;
+                                    let tpl_bounds = self.planning_template_btn_bounds.clone();
+                                    div()
+                                        .id("m-apply-tpl-menu")
+                                        .relative()
+                                        .h(px(26.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(if tpl_pop {
+                                            rgb(0x253858)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if tpl_pop {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Pre-fill this mission from a saved Metadata Template",
+                                        ))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.toolbar_popover = if app.toolbar_popover
+                                                == ToolbarPopover::PlanningTemplate
+                                            {
+                                                ToolbarPopover::None
+                                            } else {
+                                                ToolbarPopover::PlanningTemplate
+                                            };
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    tpl_bounds.set(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .child(icons::icon(icons::TEMPLATES, 11.5, TEXT_SECONDARY))
+                                        .child("Template")
+                                        .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
+                                })
                                 .child(
                                     div()
                                         .id("m-delete")
@@ -909,21 +1154,9 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Delete mission"))
+                                        .tooltip(make_tooltip("Delete mission (⌘Z to undo)"))
                                         .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.mission_store.delete(&m_id_del);
-                                            save_mission_store(&app.mission_store);
-                                            let next = app
-                                                .mission_store
-                                                .missions_in_window(
-                                                    app.planning_window_start,
-                                                    app.planning_visible_days,
-                                                )
-                                                .first()
-                                                .copied()
-                                                .or_else(|| app.mission_store.missions.first())
-                                                .map(|m| m.id.clone());
-                                            app.select_mission(next, cx);
+                                            app.delete_mission_with_undo(&m_id_del, cx);
                                         }))
                                         .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                                 ),
@@ -1226,7 +1459,136 @@ impl PhotoApp {
                                     "Add keyword…",
                                     false,
                                     cx,
-                                )),
+                                ))
+                                // Toggle row: Attach GPS + More IPTC Fields (Event, Job ID, Creator, Credit, Copyright, Instructions)
+                                .child({
+                                    let mid_gps = m_id.clone();
+                                    let include_gps = mission.include_gps;
+                                    div()
+                                        .pt_1()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("m-toggle-more-iptc")
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.planning_show_more_iptc =
+                                                        !app.planning_show_more_iptc;
+                                                    cx.notify();
+                                                }))
+                                                .child(if self.planning_show_more_iptc {
+                                                    "▾ Hide More IPTC Fields"
+                                                } else {
+                                                    "▸ More IPTC Fields (Event, Creator, Copyright…)"
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("m-toggle-include-gps")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(if include_gps {
+                                                    rgb(0x1b3326)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if include_gps {
+                                                    rgb(ACCENT_GREEN)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_size(px(10.0))
+                                                .text_color(if include_gps {
+                                                    rgb(0x86efac)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Include GPS coordinates when stamping mission metadata onto photos",
+                                                ))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if let Some(m) =
+                                                        app.mission_store.mission_mut(&mid_gps)
+                                                    {
+                                                        m.include_gps = !m.include_gps;
+                                                        save_mission_store(&app.mission_store);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(if include_gps {
+                                                    "✓ Stamp GPS"
+                                                } else {
+                                                    "Skip GPS"
+                                                }),
+                                        )
+                                })
+                                .when(self.planning_show_more_iptc, |col| {
+                                    col.child(
+                                        div()
+                                            .flex()
+                                            .gap_1p5()
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionEvent,
+                                                &self.mission_event_buf,
+                                                "Event",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionJobId,
+                                                &self.mission_job_id_buf,
+                                                "Job ID",
+                                                false,
+                                                cx,
+                                            ))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_1p5()
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionCreator,
+                                                &self.mission_creator_buf,
+                                                "Creator",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionCredit,
+                                                &self.mission_credit_buf,
+                                                "Credit",
+                                                false,
+                                                cx,
+                                            ))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_1p5()
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionCopyright,
+                                                &self.mission_copyright_buf,
+                                                "Copyright",
+                                                false,
+                                                cx,
+                                            )))
+                                            .child(div().flex_1().child(self.render_text_box(
+                                                InputFieldId::MissionInstructions,
+                                                &self.mission_instructions_buf,
+                                                "Instructions",
+                                                false,
+                                                cx,
+                                            ))),
+                                    )
+                                }),
                         )
                         // Column 2: Interactive Location Preprogramming Map + Reverse Geocoding
                         .when(self.planning_map_open, |row| {
@@ -1429,7 +1791,94 @@ impl PhotoApp {
                                             "Add person…",
                                             false,
                                             cx,
-                                        )),
+                                        ))
+                                        // Match / Event Team Rosters (auto-activated when folder is linked)
+                                        .when(!self.team_store.teams.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .pt_1()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child("Rosters:"),
+                                                    )
+                                                    .children(self.team_store.teams.iter().map(
+                                                        |team| {
+                                                            let tid = team.id.clone();
+                                                            let tname = team.name.clone();
+                                                            let mid = m_id.clone();
+                                                            let active = mission
+                                                                .match_team_ids
+                                                                .iter()
+                                                                .any(|x| x == &tid);
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "m-team-{tid}"
+                                                                    )),
+                                                                ))
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(if active {
+                                                                    rgb(0x1f3254)
+                                                                } else {
+                                                                    rgb(BG_CARD)
+                                                                })
+                                                                .border_1()
+                                                                .border_color(if active {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(BORDER_SUBTLE)
+                                                                })
+                                                                .text_size(px(10.0))
+                                                                .text_color(if active {
+                                                                    rgb(0xbfdbfe)
+                                                                } else {
+                                                                    rgb(TEXT_SECONDARY)
+                                                                })
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip(
+                                                                    "Link this team roster to auto-activate when opening the mission folder",
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        if let Some(m) = app
+                                                                            .mission_store
+                                                                            .mission_mut(&mid)
+                                                                        {
+                                                                            if let Some(pos) = m
+                                                                                .match_team_ids
+                                                                                .iter()
+                                                                                .position(|x| x == &tid)
+                                                                            {
+                                                                                m.match_team_ids
+                                                                                    .remove(pos);
+                                                                            } else {
+                                                                                m.match_team_ids
+                                                                                    .push(tid.clone());
+                                                                            }
+                                                                            save_mission_store(
+                                                                                &app.mission_store,
+                                                                            );
+                                                                            cx.notify();
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child(if active {
+                                                                    format!("✓ {tname}")
+                                                                } else {
+                                                                    tname
+                                                                })
+                                                        },
+                                                    )),
+                                            )
+                                        }),
                                 )
                                 // Contact & Notes Card
                                 .child(

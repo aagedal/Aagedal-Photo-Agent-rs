@@ -328,6 +328,71 @@ impl PhotoApp {
         self.status_message = msg;
     }
 
+    pub(super) fn toggle_develop_section_mute(
+        &mut self,
+        section: DevelopSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.develop_muted_sections.remove(&section) {
+            self.develop_muted_sections.insert(section);
+        }
+        self.reprocess_preview(window, cx);
+    }
+
+    pub(super) fn save_current_as_develop_template(&mut self, name: String, cx: &mut Context<Self>) {
+        let trimmed = name.trim().to_string();
+        let label = if trimmed.is_empty() {
+            format!("Develop Preset {}", self.develop_templates.len() + 1)
+        } else {
+            trimmed
+        };
+        let mut settings = self.current_edits();
+        settings.versions.clear();
+        settings.redactions.clear();
+        let tpl = DevelopTemplate {
+            name: label.clone(),
+            settings,
+            include_crop: self.develop_template_include_crop,
+            ..DevelopTemplate::default()
+        };
+        self.develop_templates.push(tpl);
+        save_develop_templates(&self.develop_templates);
+        self.new_develop_template_name_buf.clear();
+        self.status_message = format!("Saved Develop template '{label}'");
+        cx.notify();
+    }
+
+    pub(super) fn apply_develop_template_by_index(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tpl) = self.develop_templates.get(index).cloned() else {
+            return;
+        };
+        let name = tpl.name.clone();
+        self.update_current_edits(
+            |s| {
+                tpl.apply_to(s);
+            },
+            true,
+            window,
+            cx,
+        );
+        self.status_message = format!("Applied Develop template '{name}'");
+    }
+
+    pub(super) fn delete_develop_template_by_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.develop_templates.len() {
+            let removed = self.develop_templates.remove(index);
+            save_develop_templates(&self.develop_templates);
+            self.status_message = format!("Deleted Develop template '{}'", removed.name);
+            cx.notify();
+        }
+    }
+
     /// Queue selected photos (or explicit paths, e.g. post-import) into the appendable background
     /// face-aware Auto Draft batch worker. Calling while already running appends new photos live.
     pub(super) fn enqueue_auto_draft_paths(
@@ -859,6 +924,7 @@ impl PhotoApp {
             EditSettings::default()
         } else {
             self.current_edits()
+                .with_muted_sections(&self.develop_muted_sections)
         };
 
         let start = Instant::now();

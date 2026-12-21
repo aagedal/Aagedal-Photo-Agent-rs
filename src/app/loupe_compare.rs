@@ -79,12 +79,66 @@ impl PhotoApp {
             .get(&prev_entry.path)
             .cloned()
             .unwrap_or_default();
-        self.form.load_from(&prev_meta);
-        self.form.dirty = true;
-        self.status_message = format!(
-            "Copied metadata from {} — press ⌘S or ⌘↵ to save",
-            prev_entry.file_name
-        );
+        if self.review_copy_prev_fill_only {
+            let mut merged = self.form.to_snapshot_metadata();
+            if merged.headline.trim().is_empty() {
+                merged.headline = prev_meta.headline.clone();
+            }
+            if merged.description.trim().is_empty() {
+                merged.description = prev_meta.description.clone();
+            }
+            if merged.creators.iter().all(|c| c.trim().is_empty()) {
+                merged.creators = prev_meta.creators.clone();
+            }
+            if merged.credit.trim().is_empty() {
+                merged.credit = prev_meta.credit.clone();
+            }
+            if merged.copyright.trim().is_empty() {
+                merged.copyright = prev_meta.copyright.clone();
+            }
+            if merged.event.trim().is_empty() {
+                merged.event = prev_meta.event.clone();
+            }
+            if merged.job_id.trim().is_empty() {
+                merged.job_id = prev_meta.job_id.clone();
+            }
+            if merged.instructions.trim().is_empty() {
+                merged.instructions = prev_meta.instructions.clone();
+            }
+            if merged.location_created.city.trim().is_empty() {
+                merged.location_created.city = prev_meta.location_created.city.clone();
+            }
+            if merged.location_created.country.trim().is_empty() {
+                merged.location_created.country = prev_meta.location_created.country.clone();
+            }
+            if merged.location_created.country_code.trim().is_empty() {
+                merged.location_created.country_code =
+                    prev_meta.location_created.country_code.clone();
+            }
+            if merged.location_created.sublocation.trim().is_empty() {
+                merged.location_created.sublocation =
+                    prev_meta.location_created.sublocation.clone();
+            }
+            if merged.keywords.is_empty() {
+                merged.keywords = prev_meta.keywords.clone();
+            }
+            if merged.person_shown.is_empty() {
+                merged.person_shown = prev_meta.person_shown.clone();
+            }
+            self.form.load_from(&merged);
+            self.form.dirty = true;
+            self.status_message = format!(
+                "Filled empty fields from {} — press ⌘S or ⌘↵ to save",
+                prev_entry.file_name
+            );
+        } else {
+            self.form.load_from(&prev_meta);
+            self.form.dirty = true;
+            self.status_message = format!(
+                "Replaced metadata from {} — press ⌘S or ⌘↵ to save",
+                prev_entry.file_name
+            );
+        }
         cx.notify();
     }
 
@@ -135,7 +189,39 @@ impl PhotoApp {
         resolve_variables(input, &ctx)
     }
 
+    pub(super) fn first_missing_input_for(meta: &PhotoMetadata) -> Option<(InputFieldId, &'static str)> {
+        if meta.headline.trim().is_empty() {
+            return Some((InputFieldId::Headline, "Headline"));
+        }
+        if meta.description.trim().is_empty() {
+            return Some((InputFieldId::Description, "Description"));
+        }
+        if meta.creators.iter().all(|c| c.trim().is_empty()) {
+            return Some((InputFieldId::Creator, "Creator"));
+        }
+        if meta.copyright.trim().is_empty() {
+            return Some((InputFieldId::Copyright, "Copyright"));
+        }
+        None
+    }
+
     pub(super) fn jump_to_next_metadata_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Smart field-first navigation in Review: if the current photo has a missing field
+        // we are not already focused on, focus it first before advancing to the next photo.
+        if self.mode == ViewMode::Caption {
+            let live_meta = self.form.to_snapshot_metadata();
+            if let Some((field_id, field_name)) = Self::first_missing_input_for(&live_meta)
+                && self.active_input != Some(field_id)
+            {
+                self.active_input = Some(field_id);
+                if field_id.supports_variables() {
+                    self.variable_target_field = field_id;
+                }
+                self.status_message = format!("Focused missing field: {field_name}");
+                cx.notify();
+                return;
+            }
+        }
         let visible = self.visible_indices();
         if visible.is_empty() {
             return;
@@ -165,6 +251,14 @@ impl PhotoApp {
                 self.scroll_selected_into_view();
                 if matches!(self.mode, ViewMode::Loupe | ViewMode::Caption) {
                     self.ensure_loupe_and_neighbors_loaded(cand_idx, window, cx);
+                }
+                if self.mode == ViewMode::Caption
+                    && let Some((field_id, _)) = Self::first_missing_input_for(&meta)
+                {
+                    self.active_input = Some(field_id);
+                    if field_id.supports_variables() {
+                        self.variable_target_field = field_id;
+                    }
                 }
                 self.refresh_scope_from_selection(window);
                 self.status_message = format!("{fname}: missing {}", issues.join(", "));

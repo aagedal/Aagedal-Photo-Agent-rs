@@ -334,6 +334,104 @@ impl PhotoApp {
                                 .child(icons::icon(icons::CROSSHAIR, 12.0, TEXT_PRIMARY))
                                 .child("Loupe"),
                         )
+                        // Original vs Developed toggle (when active photo has Develop edits)
+                        .when(
+                            active_entry.is_some_and(|e| {
+                                self.edits
+                                    .get(&e.path)
+                                    .is_some_and(|ed| !ed.is_identity())
+                            }),
+                            |r2| {
+                                r2.child(
+                                    div()
+                                        .id("an-dev-toggle")
+                                        .h(px(26.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(if self.analysis_show_developed {
+                                            rgb(0x28213d)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if self.analysis_show_developed {
+                                            rgb(0x7c5fd4)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(if self.analysis_show_developed {
+                                            rgb(0xd8b4fe)
+                                        } else {
+                                            rgb(TEXT_SECONDARY)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Toggle analyzing Original camera pixels vs Developed edits",
+                                        ))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.analysis_show_developed =
+                                                !app.analysis_show_developed;
+                                            app.analysis_rendered_key = None;
+                                            app.refresh_analysis_render(window);
+                                            cx.notify();
+                                        }))
+                                        .child(if self.analysis_show_developed {
+                                            "Developed"
+                                        } else {
+                                            "Original"
+                                        }),
+                                )
+                            },
+                        )
+                        // Photo Markup Tool Strip (Select | Box | Pin # | Measure)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .p(px(1.5))
+                                .rounded_sm()
+                                .bg(rgb(0x232328))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .gap(px(1.0))
+                                .children(AnalysisAnnotationTool::ALL.into_iter().map(|tool| {
+                                    let active = self.analysis_ann_tool == tool;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "an-ann-tool-{tool:?}"
+                                        ))))
+                                        .h(px(22.0))
+                                        .px_1p5()
+                                        .rounded_sm()
+                                        .bg(if active {
+                                            rgb(0x253858)
+                                        } else {
+                                            rgb(0x232328)
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(10.0))
+                                        .text_color(if active {
+                                            rgb(0x93c5fd)
+                                        } else {
+                                            rgb(TEXT_SECONDARY)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(format!(
+                                            "Markup tool: {}",
+                                            tool.label()
+                                        )))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.analysis_ann_tool = tool;
+                                            cx.notify();
+                                        }))
+                                        .child(tool.label())
+                                })),
+                        )
                         .when(self.analysis_region.is_some(), |r| {
                             r.child(
                                 div()
@@ -449,12 +547,170 @@ impl PhotoApp {
                         )
                     }),
             )
-            // Right: Zoom + Close icon
+            // Right: Verify ▾ + Report .md + Zoom + Close icon
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1p5()
+                    .child({
+                        let ver_pop = self.toolbar_popover == ToolbarPopover::AnalysisVerify;
+                        let ver_bounds = self.analysis_verify_btn_bounds.clone();
+                        div()
+                            .id("an-verify-menu")
+                            .relative()
+                            .h(px(26.0))
+                            .px_2()
+                            .rounded_sm()
+                            .bg(if ver_pop {
+                                rgb(0x253858)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if ver_pop {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(
+                                "External Verification Links (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, Maps)",
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.toolbar_popover =
+                                    if app.toolbar_popover == ToolbarPopover::AnalysisVerify {
+                                        ToolbarPopover::None
+                                    } else {
+                                        ToolbarPopover::AnalysisVerify
+                                    };
+                                cx.notify();
+                            }))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        ver_bounds.set(bounds);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child(icons::icon(icons::SHIELD_CHECK, 12.0, 0x86efac))
+                            .child("Verify")
+                            .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
+                    })
+                    .when_some(active_entry.map(|e| e.path.clone()), |r, active_path| {
+                        r.child(
+                            div()
+                                .id("an-export-report")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Export Forensic Analysis Report (.md) next to this photo",
+                                ))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    let meta = app
+                                        .metadata_map
+                                        .get(&active_path)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let tech = app
+                                        .technical_map
+                                        .get(&active_path)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let sha = app
+                                        .analysis_sha256_cache
+                                        .get(&active_path)
+                                        .map(String::as_str);
+                                    let geo = app
+                                        .primary_photo_gps()
+                                        .map(|(lat, lon, _)| geocode_cache_key(lat, lon))
+                                        .and_then(|k| app.geocode_cache.get(&k));
+                                    let findings = build_evidence_findings(
+                                        &active_path,
+                                        &meta,
+                                        &tech,
+                                        sha,
+                                        geo,
+                                    );
+                                    let pk = active_path.to_string_lossy().to_string();
+                                    let notes = app
+                                        .analysis_notes
+                                        .notes_by_path
+                                        .get(&pk)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let anns = app
+                                        .analysis_annotations
+                                        .by_path
+                                        .get(&pk)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let fname = active_path
+                                        .file_name()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("photo");
+                                    let dims = if tech.width > 0 && tech.height > 0 {
+                                        Some((tech.width, tech.height))
+                                    } else {
+                                        None
+                                    };
+                                    let md = build_analysis_report_markdown(
+                                        fname,
+                                        &active_path,
+                                        &findings,
+                                        &anns,
+                                        &notes,
+                                        dims,
+                                    );
+                                    let stem = active_path
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("photo");
+                                    let out_path = active_path
+                                        .parent()
+                                        .unwrap_or_else(|| Path::new("."))
+                                        .join(format!("{stem}_analysis_report.md"));
+                                    match std::fs::write(&out_path, md) {
+                                        Ok(()) => {
+                                            app.status_message = format!(
+                                                "Exported forensic report → {}",
+                                                out_path
+                                                    .file_name()
+                                                    .and_then(|s| s.to_str())
+                                                    .unwrap_or("report.md")
+                                            );
+                                        }
+                                        Err(e) => {
+                                            app.status_message =
+                                                format!("Failed to write report: {e}");
+                                        }
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::STRUCTURED_DOC, 11.5, TEXT_SECONDARY))
+                                .child("Report"),
+                        )
+                    })
                     .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
                         r.child(
                             div()
@@ -657,6 +913,12 @@ impl PhotoApp {
             let notes_list: Vec<String> = self
                 .analysis_notes
                 .notes_by_path
+                .get(&path_key)
+                .cloned()
+                .unwrap_or_default();
+            let anns_list: Vec<AnalysisAnnotation> = self
+                .analysis_annotations
+                .by_path
                 .get(&path_key)
                 .cloned()
                 .unwrap_or_default();
@@ -922,8 +1184,13 @@ impl PhotoApp {
                                         let my: f32 = ev.position.y.into();
                                         let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
                                         let ny = ((my - oy) / bh).clamp(0.0, 1.0);
-                                        app.analysis_region_drag_start = Some((nx, ny));
-                                        app.analysis_region = Some([nx, ny, nx, ny]);
+                                        if app.analysis_ann_tool != AnalysisAnnotationTool::Select {
+                                            app.analysis_ann_drag_start = Some((nx, ny));
+                                            app.analysis_ann_drag_curr = Some((nx, ny));
+                                        } else {
+                                            app.analysis_region_drag_start = Some((nx, ny));
+                                            app.analysis_region = Some([nx, ny, nx, ny]);
+                                        }
                                         cx.notify();
                                     }
                                 }),
@@ -1014,7 +1281,114 @@ impl PhotoApp {
                                         .border_2()
                                         .border_color(rgb(0x22d3ee)),
                                 )
-                            }),
+                            })
+                            // Saved photo markup annotations (Boxes, Numbered Pins, Measurements)
+                            .children(anns_list.iter().filter(|a| a.visible).map(|ann| {
+                                let x0 = ann.x0.min(ann.x1).clamp(0.0, 0.99);
+                                let y0 = ann.y0.min(ann.y1).clamp(0.0, 0.99);
+                                let w = (ann.x1 - ann.x0).abs().clamp(0.01, 1.0 - x0);
+                                let h = (ann.y1 - ann.y0).abs().clamp(0.01, 1.0 - y0);
+                                match ann.tool {
+                                    AnalysisAnnotationTool::Pin => div()
+                                        .absolute()
+                                        .left(relative(ann.x0.clamp(0.0, 0.98)))
+                                        .top(relative(ann.y0.clamp(0.0, 0.98)))
+                                        .ml(px(-11.0))
+                                        .mt(px(-11.0))
+                                        .size(px(22.0))
+                                        .rounded_full()
+                                        .bg(rgb(ann.color_hex))
+                                        .border_2()
+                                        .border_color(rgb(0xffffff))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .child(ann.label.clone())
+                                        .into_any_element(),
+                                    AnalysisAnnotationTool::Measure => {
+                                        let dist = ((ann.x1 - ann.x0).powi(2)
+                                            + (ann.y1 - ann.y0).powi(2))
+                                        .sqrt()
+                                            * 100.0;
+                                        div()
+                                            .absolute()
+                                            .left(relative(x0))
+                                            .top(relative(y0))
+                                            .w(relative(w))
+                                            .h(relative(h))
+                                            .border_2()
+                                            .border_color(rgb(ann.color_hex))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(-18.0))
+                                                    .left_0()
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgba(0x141418e8))
+                                                    .border_1()
+                                                    .border_color(rgb(ann.color_hex))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0xffffff))
+                                                    .whitespace_nowrap()
+                                                    .child(format!(
+                                                        "{} ({dist:.1}%)",
+                                                        ann.label
+                                                    )),
+                                            )
+                                            .into_any_element()
+                                    }
+                                    _ => div()
+                                        .absolute()
+                                        .left(relative(x0))
+                                        .top(relative(y0))
+                                        .w(relative(w))
+                                        .h(relative(h))
+                                        .border_2()
+                                        .border_color(rgb(ann.color_hex))
+                                        .bg(rgba(0xf9731618))
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(px(-18.0))
+                                                .left_0()
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x141418e8))
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xffffff))
+                                                .whitespace_nowrap()
+                                                .child(ann.label.clone()),
+                                        )
+                                        .into_any_element(),
+                                }
+                            }))
+                            // Live draft annotation preview while dragging
+                            .when_some(
+                                self.analysis_ann_drag_start.zip(self.analysis_ann_drag_curr),
+                                |vp, ((x0, y0), (x1, y1))| {
+                                    let rx = x0.min(x1).clamp(0.0, 0.99);
+                                    let ry = y0.min(y1).clamp(0.0, 0.99);
+                                    let rw = (x1 - x0).abs().clamp(0.01, 1.0 - rx);
+                                    let rh = (y1 - y0).abs().clamp(0.01, 1.0 - ry);
+                                    vp.child(
+                                        div()
+                                            .absolute()
+                                            .left(relative(rx))
+                                            .top(relative(ry))
+                                            .w(relative(rw))
+                                            .h(relative(rh))
+                                            .border_2()
+                                            .border_color(rgb(ACCENT_ORANGE))
+                                            .bg(rgba(0xf9731624)),
+                                    )
+                                },
+                            ),
                     )
                     // Minimal Bottom Readout Bar (help text hidden in tooltip)
                     .child(
@@ -1542,10 +1916,166 @@ impl PhotoApp {
                             }
                             AnalysisInspectorTab::Notes => {
                                 let pk_rm = path_key.clone();
+                                let pk_ann = path_key.clone();
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_2()
+                                    .when(!anns_list.is_empty(), |col| {
+                                        col.child(
+                                            div()
+                                                .p_2()
+                                                .rounded_md()
+                                                .bg(rgb(0x212127))
+                                                .border_1()
+                                                .border_color(rgb(0x2e2e36))
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(format!(
+                                                            "MARKUP LAYERS ({})",
+                                                            anns_list.len()
+                                                        )),
+                                                )
+                                                .children(anns_list.into_iter().map(|ann| {
+                                                    let aid = ann.id;
+                                                    let vis = ann.visible;
+                                                    let k1 = pk_ann.clone();
+                                                    let k2 = pk_ann.clone();
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x1a1a20))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .min_w_0()
+                                                                .child(
+                                                                    div()
+                                                                        .size(px(8.0))
+                                                                        .rounded_full()
+                                                                        .flex_shrink_0()
+                                                                        .bg(rgb(ann.color_hex)),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .text_color(if vis {
+                                                                            rgb(TEXT_PRIMARY)
+                                                                        } else {
+                                                                            rgb(TEXT_MUTED)
+                                                                        })
+                                                                        .overflow_hidden()
+                                                                        .whitespace_nowrap()
+                                                                        .text_ellipsis()
+                                                                        .child(format!(
+                                                                            "{} ({})",
+                                                                            ann.label,
+                                                                            ann.tool.label()
+                                                                        )),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "an-ann-vis-{aid}"
+                                                                                ),
+                                                                            ),
+                                                                        ))
+                                                                        .size(px(18.0))
+                                                                        .rounded_sm()
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(BG_CARD_HOVER))
+                                                                        })
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                app.analysis_annotations
+                                                                                    .toggle_visible(
+                                                                                        &k1, aid,
+                                                                                    );
+                                                                                save_analysis_annotations(
+                                                                                    &app.analysis_annotations,
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        ))
+                                                                        .child(icons::icon(
+                                                                            if vis {
+                                                                                icons::EYE
+                                                                            } else {
+                                                                                icons::EYE_OFF
+                                                                            },
+                                                                            10.5,
+                                                                            if vis {
+                                                                                0x93c5fd
+                                                                            } else {
+                                                                                TEXT_MUTED
+                                                                            },
+                                                                        )),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "an-ann-del-{aid}"
+                                                                                ),
+                                                                            ),
+                                                                        ))
+                                                                        .size(px(18.0))
+                                                                        .rounded_sm()
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(BG_CARD_HOVER))
+                                                                        })
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                app.analysis_annotations
+                                                                                    .remove(
+                                                                                        &k2, aid,
+                                                                                    );
+                                                                                save_analysis_annotations(
+                                                                                    &app.analysis_annotations,
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        ))
+                                                                        .child(icons::icon(
+                                                                            icons::CLOSE_X,
+                                                                            10.0,
+                                                                            TEXT_MUTED,
+                                                                        )),
+                                                                ),
+                                                        )
+                                                })),
+                                        )
+                                    })
                                     .child(self.render_text_box(
                                         InputFieldId::AnalysisNewNote,
                                         &self.analysis_note_buf,

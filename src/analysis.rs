@@ -623,6 +623,181 @@ pub fn save_analysis_notes(store: &AnalysisNotesStore) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AnalysisAnnotationTool {
+    #[default]
+    Select,
+    Box,
+    Pin,
+    Measure,
+}
+
+impl AnalysisAnnotationTool {
+    pub const ALL: [Self; 4] = [Self::Select, Self::Box, Self::Pin, Self::Measure];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Box => "Box",
+            Self::Pin => "Pin #",
+            Self::Measure => "Measure",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnalysisAnnotation {
+    pub id: u64,
+    pub tool: AnalysisAnnotationTool,
+    /// Normalized [0..1] start/anchor point
+    pub x0: f32,
+    pub y0: f32,
+    /// Normalized [0..1] end point (for Box / Measure)
+    pub x1: f32,
+    pub y1: f32,
+    pub label: String,
+    pub color_hex: u32,
+    pub visible: bool,
+}
+
+impl Default for AnalysisAnnotation {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            tool: AnalysisAnnotationTool::Pin,
+            x0: 0.5,
+            y0: 0.5,
+            x1: 0.5,
+            y1: 0.5,
+            label: String::new(),
+            color_hex: 0xf59e0b,
+            visible: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnalysisAnnotationsStore {
+    pub next_id: u64,
+    pub by_path: BTreeMap<String, Vec<AnalysisAnnotation>>,
+}
+
+impl AnalysisAnnotationsStore {
+    pub fn add(&mut self, path_key: &str, mut ann: AnalysisAnnotation) -> u64 {
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        ann.id = self.next_id;
+        let list = self.by_path.entry(path_key.to_string()).or_default();
+        if ann.label.trim().is_empty() {
+            ann.label = match ann.tool {
+                AnalysisAnnotationTool::Pin => format!("#{}", list.len() + 1),
+                AnalysisAnnotationTool::Box => format!("Region {}", list.len() + 1),
+                AnalysisAnnotationTool::Measure => format!("Span {}", list.len() + 1),
+                AnalysisAnnotationTool::Select => format!("Item {}", list.len() + 1),
+            };
+        }
+        let id = ann.id;
+        list.push(ann);
+        id
+    }
+
+    pub fn remove(&mut self, path_key: &str, id: u64) {
+        if let Some(list) = self.by_path.get_mut(path_key) {
+            list.retain(|a| a.id != id);
+        }
+    }
+
+    pub fn toggle_visible(&mut self, path_key: &str, id: u64) {
+        if let Some(list) = self.by_path.get_mut(path_key)
+            && let Some(a) = list.iter_mut().find(|a| a.id == id)
+        {
+            a.visible = !a.visible;
+        }
+    }
+}
+
+pub fn analysis_annotations_path() -> PathBuf {
+    app_config_dir().join("analysis_annotations.json")
+}
+
+pub fn load_analysis_annotations() -> AnalysisAnnotationsStore {
+    let path = analysis_annotations_path();
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_analysis_annotations(store: &AnalysisAnnotationsStore) {
+    let path = analysis_annotations_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(store) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Build a self-contained Markdown forensic evidence report for an analyzed photo.
+pub fn build_analysis_report_markdown(
+    file_name: &str,
+    path: &Path,
+    findings: &[EvidenceFinding],
+    annotations: &[AnalysisAnnotation],
+    notes: &[String],
+    img_dims: Option<(u32, u32)>,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("# Forensic Analysis Report — {file_name}\n\n"));
+    out.push_str(&format!("- **File:** `{}`\n", path.display()));
+    if let Some((w, h)) = img_dims {
+        out.push_str(&format!("- **Dimensions:** {w} × {h} px\n"));
+    }
+    out.push_str("\n## Evidence Findings\n\n");
+    for f in findings {
+        let sev = match f.severity {
+            EvidenceSeverity::Ok => "OK",
+            EvidenceSeverity::Warning => "WARN",
+            EvidenceSeverity::Info => "INFO",
+        };
+        out.push_str(&format!("- **[{sev}] {}:** {}\n", f.title, f.detail));
+    }
+    if !annotations.is_empty() {
+        out.push_str("\n## Markup Annotations\n\n");
+        for a in annotations {
+            let extra = if a.tool == AnalysisAnnotationTool::Measure
+                && let Some((w, h)) = img_dims
+            {
+                let dx = (a.x1 - a.x0) * w as f32;
+                let dy = (a.y1 - a.y0) * h as f32;
+                format!(" ({:.1} px)", (dx * dx + dy * dy).sqrt())
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "- **{}** ({}) at ({:.3}, {:.3})→({:.3}, {:.3}){extra}\n",
+                a.label,
+                a.tool.label(),
+                a.x0,
+                a.y0,
+                a.x1,
+                a.y1
+            ));
+        }
+    }
+    if !notes.is_empty() {
+        out.push_str("\n## Investigation Notes\n\n");
+        for (i, n) in notes.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", i + 1, n));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,5 +830,64 @@ mod tests {
         assert_eq!(cw, 5);
         assert_eq!(ch, 5);
         assert_eq!(cropped.len(), (cw * ch * 4) as usize);
+    }
+
+    #[test]
+    fn analysis_annotations_and_markdown_report_work() {
+        let mut store = AnalysisAnnotationsStore::default();
+        let key = "/shoots/IMG_001.JPG";
+        let id1 = store.add(
+            key,
+            AnalysisAnnotation {
+                tool: AnalysisAnnotationTool::Pin,
+                x0: 0.25,
+                y0: 0.40,
+                x1: 0.25,
+                y1: 0.40,
+                label: "#1".into(),
+                color_hex: 0xf59e0b,
+                visible: true,
+                ..AnalysisAnnotation::default()
+            },
+        );
+        let id2 = store.add(
+            key,
+            AnalysisAnnotation {
+                tool: AnalysisAnnotationTool::Measure,
+                x0: 0.1,
+                y0: 0.1,
+                x1: 0.6,
+                y1: 0.1,
+                label: "Span".into(),
+                color_hex: 0x22d3ee,
+                visible: true,
+                ..AnalysisAnnotation::default()
+            },
+        );
+        assert_ne!(id1, id2);
+        store.toggle_visible(key, id1);
+        assert!(!store.by_path[key][0].visible);
+
+        let findings = vec![EvidenceFinding {
+            title: "C2PA".into(),
+            detail: "Signed manifest verified".into(),
+            severity: EvidenceSeverity::Ok,
+            tooltip: None,
+        }];
+        let md = build_analysis_report_markdown(
+            "IMG_001.JPG",
+            Path::new(key),
+            &findings,
+            &store.by_path[key],
+            &["Shadow angle matches 14:30 UTC".into()],
+            Some((1000, 800)),
+        );
+        assert!(md.contains("# Forensic Analysis Report — IMG_001.JPG"));
+        assert!(md.contains("[OK] C2PA"));
+        assert!(md.contains("500.0 px"));
+        assert!(md.contains("Shadow angle matches 14:30 UTC"));
+
+        store.remove(key, id1);
+        assert_eq!(store.by_path[key].len(), 1);
     }
 }

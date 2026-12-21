@@ -635,6 +635,35 @@ impl PhotoApp {
                                 )),
                         )
                     })
+                    .child(
+                        div()
+                            .id("btn-faces-known-people")
+                            .size(px(28.0))
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(make_tooltip(format!(
+                                "Known People Database ({} saved)",
+                                self.known_people.people.len()
+                            )))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.set_main_view_mode(ViewMode::KnownPeople);
+                                if app.known_people_selected_ids.is_empty()
+                                    && let Some(first) = app.known_people.people.first()
+                                {
+                                    app.known_people_selected_ids.insert(first.id);
+                                    app.known_people_rename_buf.set_value(&first.name);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icons::icon(icons::BOOKMARK_STAR, 14.0, 0x86efac)),
+                    )
                     .child({
                         let teams_open = self.active_drawer == ActiveDrawer::Teams;
                         let active_teams = self.team_store.active_team_ids.len();

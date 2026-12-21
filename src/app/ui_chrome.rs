@@ -186,8 +186,11 @@ impl PhotoApp {
         let frame_pop = self.toolbar_popover == ToolbarPopover::Framing;
         let meta_pop = self.toolbar_popover == ToolbarPopover::MetaFilter;
         let sort_pop = self.toolbar_popover == ToolbarPopover::SortField;
-        let meta_filter_active =
-            self.quick_filter != QuickFilter::All || self.filter_face_cluster.is_some();
+        let meta_filter_active = self.quick_filter != QuickFilter::All
+            || self.filter_face_cluster.is_some()
+            || self.filter_person_shown != PersonShownFilter::Any
+            || self.filter_required_meta != RequiredMetadataFilter::Any
+            || !self.filter_missing_fields.is_empty();
         let any_color_filter = !self.filter_colors.is_empty();
         let search_focused = self.active_input == Some(InputFieldId::Search);
         let search_has_text = !self.search_input.value.is_empty();
@@ -442,6 +445,7 @@ impl PhotoApp {
                             ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
                             ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
                             ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),
+                            ViewMode::KnownPeople => (icons::TEAM_USERS, "Known People"),
                             _ => (icons::VIEW_GRID, "Back"),
                         };
                         row.child(
@@ -1181,17 +1185,18 @@ impl PhotoApp {
             ),
             ToolbarPopover::MetaFilter => (
                 self.meta_filter_btn_bounds.get(),
-                224.0_f32,
+                268.0_f32,
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(2.0))
                     .children(QuickFilter::ALL.into_iter().map(|qf| {
                         let active = self.quick_filter == qf;
                         div()
                             .id(ElementId::Name(SharedString::from(format!("pop-qf-{qf:?}"))))
                             .w_full()
                             .px_2p5()
-                            .py(px(5.0))
+                            .py(px(4.5))
                             .rounded_sm()
                             .flex()
                             .items_center()
@@ -1200,9 +1205,9 @@ impl PhotoApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
                             .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            .on_click(cx.listener(move |app, _, window, cx| {
                                 app.quick_filter = qf;
-                                app.toolbar_popover = ToolbarPopover::None;
+                                app.prune_selection_to_visible(window);
                                 cx.notify();
                             }))
                             .child(
@@ -1213,6 +1218,165 @@ impl PhotoApp {
                             )
                             .child(qf.label())
                     }))
+                    .child(pop_sep())
+                    // Person Shown tri-state row
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(2.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Person Shown"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .children(PersonShownFilter::ALL.into_iter().map(|pf| {
+                                        let active = self.filter_person_shown == pf;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "pop-pf-{pf:?}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .text_size(px(10.0))
+                                            .text_color(if active {
+                                                rgb(0xffffff)
+                                            } else {
+                                                rgb(TEXT_SECONDARY)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.filter_person_shown = pf;
+                                                app.prune_selection_to_visible(window);
+                                                cx.notify();
+                                            }))
+                                            .child(pf.label())
+                                    })),
+                            ),
+                    )
+                    // Required Metadata tri-state row
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(2.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Required"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .children(RequiredMetadataFilter::ALL.into_iter().map(|rf| {
+                                        let active = self.filter_required_meta == rf;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "pop-rf-{rf:?}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .text_size(px(10.0))
+                                            .text_color(if active {
+                                                rgb(0xffffff)
+                                            } else {
+                                                rgb(TEXT_SECONDARY)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.filter_required_meta = rf;
+                                                app.prune_selection_to_visible(window);
+                                                cx.notify();
+                                            }))
+                                            .child(rf.label())
+                                    })),
+                            ),
+                    )
+                    // Specific Missing Fields multi-select chips
+                    .child(
+                        div()
+                            .px_2()
+                            .pt(px(3.0))
+                            .pb(px(2.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Missing Specific Field(s):"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(3.0))
+                                    .children(MissingFieldKind::ALL.into_iter().map(|mf| {
+                                        let active = self.filter_missing_fields.contains(&mf);
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "pop-mf-{mf:?}"
+                                            ))))
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if active {
+                                                rgb(0x3a2512)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_ORANGE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_size(px(10.0))
+                                            .text_color(if active {
+                                                rgb(0xfdba74)
+                                            } else {
+                                                rgb(TEXT_SECONDARY)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if !app.filter_missing_fields.remove(&mf) {
+                                                    app.filter_missing_fields.insert(mf);
+                                                }
+                                                app.prune_selection_to_visible(window);
+                                                cx.notify();
+                                            }))
+                                            .child(mf.label())
+                                    })),
+                            ),
+                    )
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-qf-clear",
@@ -1547,6 +1711,142 @@ impl PhotoApp {
                             })
                     })),
             ),
+            ToolbarPopover::PlanningTemplate => (
+                self.planning_template_btn_bounds.get(),
+                238.0_f32,
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(self.templates.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .px_2()
+                                .py_2()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("No metadata templates saved yet"),
+                        )
+                    })
+                    .children(self.templates.iter().enumerate().map(|(ti, tpl)| {
+                        let tname = tpl.name.clone();
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "pop-ptpl-{ti}"
+                            ))))
+                            .w_full()
+                            .px_2p5()
+                            .py(px(5.0))
+                            .rounded_sm()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.toolbar_popover = ToolbarPopover::None;
+                                if let Some(mid) = app.planning_selected_mission_id.clone()
+                                    && let Some(tpl) = app.templates.get(ti).cloned()
+                                    && let Some(m) = app.mission_store.mission_mut(&mid)
+                                {
+                                    apply_template_to_mission(m, &tpl);
+                                    save_mission_store(&app.mission_store);
+                                    app.sync_mission_editor_buffers();
+                                    app.status_message = format!(
+                                        "Applied template '{}' to mission",
+                                        tpl.name
+                                    );
+                                }
+                                cx.notify();
+                            }))
+                            .child(tname)
+                            .when_some(tpl.shortcut_slot, |r, slot| {
+                                r.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!("⌃{slot}")),
+                                )
+                            })
+                    })),
+            ),
+            ToolbarPopover::AnalysisVerify => {
+                let coords = self
+                    .analysis_probed_coord
+                    .or_else(|| self.primary_photo_gps().map(|(a, b, _)| (a, b)));
+                (
+                    self.analysis_verify_btn_bounds.get(),
+                    236.0_f32,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(pop_item(
+                            "pop-ver-c2pa",
+                            "Content Credentials Verify".to_string(),
+                            "↗",
+                            false,
+                            Box::new(|app, _, cx| {
+                                app.open_external_url("https://verify.contentauthenticity.org/", cx);
+                            }),
+                        ))
+                        .child(pop_item(
+                            "pop-ver-meta",
+                            "Meta Content Seal".to_string(),
+                            "↗",
+                            false,
+                            Box::new(|app, _, cx| {
+                                app.open_external_url("https://www.meta.ai/identification/", cx);
+                            }),
+                        ))
+                        .child(pop_item(
+                            "pop-ver-synthid",
+                            "Google SynthID Detector".to_string(),
+                            "↗",
+                            false,
+                            Box::new(|app, _, cx| {
+                                app.open_external_url("https://deepmind.google/technologies/synthid/", cx);
+                            }),
+                        ))
+                        .child(pop_item(
+                            "pop-ver-whisperer",
+                            "ImageWhisperer Forensic".to_string(),
+                            "↗",
+                            false,
+                            Box::new(|app, _, cx| {
+                                app.open_external_url("https://imagewhisperer.org/", cx);
+                            }),
+                        ))
+                        .when_some(coords, |col, (lat, lon)| {
+                            let osm_url = format!(
+                                "https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map=16/{lat:.6}/{lon:.6}"
+                            );
+                            let gmaps_url = format!(
+                                "https://www.google.com/maps/search/?api=1&query={lat:.6},{lon:.6}"
+                            );
+                            col.child(pop_sep())
+                                .child(pop_item(
+                                    "pop-ver-osm",
+                                    "Open GPS in OpenStreetMap".to_string(),
+                                    "↗",
+                                    false,
+                                    Box::new(move |app, _, cx| {
+                                        app.open_external_url(&osm_url, cx);
+                                    }),
+                                ))
+                                .child(pop_item(
+                                    "pop-ver-gmaps",
+                                    "Open GPS in Google Maps".to_string(),
+                                    "↗",
+                                    false,
+                                    Box::new(move |app, _, cx| {
+                                        app.open_external_url(&gmaps_url, cx);
+                                    }),
+                                ))
+                        }),
+                )
+            }
             ToolbarPopover::InspectorTools => (
                 self.inspector_tools_btn_bounds.get(),
                 238.0_f32,
@@ -1622,7 +1922,9 @@ impl PhotoApp {
             self.toolbar_popover,
             ToolbarPopover::AnalysisChannel
                 | ToolbarPopover::AnalysisView
+                | ToolbarPopover::AnalysisVerify
                 | ToolbarPopover::PlanningColor
+                | ToolbarPopover::PlanningTemplate
         );
         let left_offset = if align_left {
             trigger_x.max(8.0)
@@ -2455,6 +2757,7 @@ impl PhotoApp {
         if !self.show_quick_template_modal {
             return None;
         }
+        let is_develop_mode = self.mode == ViewMode::Edit;
         let sel_count = self.selected_indices.len();
         let filtered = self.filtered_quick_template_indices();
         let cursor = if filtered.is_empty() {
@@ -2510,7 +2813,11 @@ impl PhotoApp {
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Quick-Apply Metadata Template"),
+                                                .child(if is_develop_mode {
+                                                    "Quick-Apply Develop Preset"
+                                                } else {
+                                                    "Quick-Apply Metadata Template"
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -2520,7 +2827,11 @@ impl PhotoApp {
                                                 .bg(rgb(0x1f3254))
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(0x93c5fd))
-                                                .child(format!("{sel_count} selected")),
+                                                .child(if is_develop_mode {
+                                                    format!("{} presets", self.develop_templates.len())
+                                                } else {
+                                                    format!("{sel_count} selected")
+                                                }),
                                         ),
                                 )
                                 .child(
@@ -2528,26 +2839,28 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .gap_2()
-                                        .child(
-                                            div()
-                                                .id("btn-qtpl-manage")
-                                                .px_2()
-                                                .py(px(2.0))
-                                                .rounded_sm()
-                                                .bg(rgb(BG_CARD))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_xs()
-                                                .text_color(rgb(0x93c5fd))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.close_quick_template_modal(cx);
-                                                    app.open_settings_window(
-                                                        SettingsTab::Templates,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child("Template Editor…"),
-                                        )
+                                        .when(!is_develop_mode, |r| {
+                                            r.child(
+                                                div()
+                                                    .id("btn-qtpl-manage")
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.close_quick_template_modal(cx);
+                                                        app.open_settings_window(
+                                                            SettingsTab::Templates,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child("Template Editor…"),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id("btn-qtpl-close")
@@ -2565,7 +2878,11 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::QuickTemplateFilter,
                             &self.quick_template_query,
-                            "Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…",
+                            if is_develop_mode {
+                                "Type develop preset name • ↑/↓ & Enter to apply…"
+                            } else {
+                                "Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…"
+                            },
                             false,
                             cx,
                         ))
@@ -2576,7 +2893,88 @@ impl PhotoApp {
                                 .justify_center()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("No matching metadata templates.")
+                                .child(if is_develop_mode {
+                                    "No develop presets saved yet — save one from Develop → Presets."
+                                } else {
+                                    "No matching metadata templates."
+                                })
+                                .into_any_element()
+                        } else if is_develop_mode {
+                            div()
+                                .id("quick-dev-tpl-list")
+                                .max_h(px(370.0))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(filtered.into_iter().enumerate().map(|(pos, idx)| {
+                                    let dt = &self.develop_templates[idx];
+                                    let is_cur = pos == cursor;
+                                    let summary = format!(
+                                        "Exp {:+.2} · Con {:+.0} · Sat {:+.0}{}",
+                                        dt.settings.exposure,
+                                        dt.settings.contrast,
+                                        dt.settings.saturation,
+                                        if dt.include_crop { " · +Crop" } else { "" }
+                                    );
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "qdtpl-row-{idx}"
+                                        ))))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(if is_cur {
+                                            rgb(0x23344f)
+                                        } else {
+                                            rgb(BG_CARD)
+                                        })
+                                        .border_1()
+                                        .border_color(if is_cur {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BORDER_SUBTLE)
+                                        })
+                                        .hover(|s| s.bg(rgb(0x283c5c)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.close_quick_template_modal(cx);
+                                            app.apply_develop_template_by_index(idx, window, cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(1.5))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(dt.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(summary),
+                                                ),
+                                        )
+                                        .when(is_cur, |r| {
+                                            r.child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .child("↵"),
+                                            )
+                                        })
+                                }))
                                 .into_any_element()
                         } else {
                             div()

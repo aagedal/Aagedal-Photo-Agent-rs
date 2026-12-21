@@ -1399,6 +1399,97 @@ pub fn save_workspace_settings(settings: &WorkspaceSettings) {
     }
 }
 
+/// Reusable Develop Preset / Template (matching SwiftUI `DevelopTemplate`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DevelopTemplate {
+    pub id: String,
+    pub name: String,
+    pub settings: crate::edits::EditSettings,
+    pub include_crop: bool,
+    pub shortcut_slot: Option<u8>,
+}
+
+impl Default for DevelopTemplate {
+    fn default() -> Self {
+        Self {
+            id: format!(
+                "dtpl_{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ),
+            name: "New Develop Preset".to_string(),
+            settings: crate::edits::EditSettings::default(),
+            include_crop: false,
+            shortcut_slot: None,
+        }
+    }
+}
+
+impl DevelopTemplate {
+    /// Apply this develop template onto `target`, preserving per-photo redactions, versions, and optionally crop/geometry.
+    pub fn apply_to(&self, target: &mut crate::edits::EditSettings) {
+        let keep_crop = target.crop;
+        let keep_rot = target.rotation_quarter_turns;
+        let keep_straighten = target.straighten_degrees;
+        let keep_flip_h = target.flip_horizontal;
+        let keep_flip_v = target.flip_vertical;
+        let keep_redactions = target.redactions.clone();
+        let keep_versions = target.versions.clone();
+        let keep_anon_layers: Vec<_> = target
+            .layers
+            .iter()
+            .filter(|l| l.anonymizer_enabled)
+            .cloned()
+            .collect();
+
+        *target = self.settings.clone();
+        target.redactions = keep_redactions;
+        target.versions = keep_versions;
+        if !keep_anon_layers.is_empty() {
+            for al in keep_anon_layers {
+                if !target.layers.iter().any(|l| l.id == al.id) {
+                    target.layers.push(al);
+                }
+            }
+        }
+        if !self.include_crop {
+            target.crop = keep_crop;
+            target.rotation_quarter_turns = keep_rot;
+            target.straighten_degrees = keep_straighten;
+            target.flip_horizontal = keep_flip_h;
+            target.flip_vertical = keep_flip_v;
+        }
+    }
+}
+
+pub fn develop_templates_path() -> PathBuf {
+    app_config_dir().join("develop_templates.json")
+}
+
+pub fn load_develop_templates() -> Vec<DevelopTemplate> {
+    let path = develop_templates_path();
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_develop_templates(templates: &[DevelopTemplate]) {
+    let path = develop_templates_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(templates) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1553,5 +1644,52 @@ mod tests {
         // Clearing works and out-of-range slots are ignored
         assign_template_shortcut(&mut tpls, 1, Some(0));
         assert_eq!(tpls[1].shortcut_slot, None);
+    }
+
+    #[test]
+    fn develop_template_apply_respects_include_crop_and_preserves_versions() {
+        let mut tpl_settings = crate::edits::EditSettings::default();
+        tpl_settings.exposure = 0.75;
+        tpl_settings.contrast = 20.0;
+        tpl_settings.rotation_quarter_turns = 1;
+        tpl_settings.crop = crate::edits::CropRect {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+        };
+
+        let tpl_no_crop = DevelopTemplate {
+            id: "t1".into(),
+            name: "Editorial Punch".into(),
+            settings: tpl_settings.clone(),
+            include_crop: false,
+            shortcut_slot: None,
+        };
+
+        let mut target = crate::edits::EditSettings::default();
+        target.rotation_quarter_turns = 3;
+        target.crop = crate::edits::CropRect {
+            x: 0.2,
+            y: 0.0,
+            w: 0.6,
+            h: 1.0,
+        };
+        target.save_named_version("Keep Me".to_string());
+
+        tpl_no_crop.apply_to(&mut target);
+        assert!((target.exposure - 0.75).abs() < 1e-5);
+        assert!((target.contrast - 20.0).abs() < 1e-5);
+        // Crop & rotation preserved when include_crop = false, and named versions preserved
+        assert_eq!(target.rotation_quarter_turns, 3);
+        assert!((target.crop.x - 0.2).abs() < 1e-5);
+        assert_eq!(target.versions.len(), 1);
+
+        let mut tpl_with_crop = tpl_no_crop;
+        tpl_with_crop.include_crop = true;
+        tpl_with_crop.apply_to(&mut target);
+        assert_eq!(target.rotation_quarter_turns, 1);
+        assert!((target.crop.x - 0.1).abs() < 1e-5);
+        assert_eq!(target.versions.len(), 1);
     }
 }

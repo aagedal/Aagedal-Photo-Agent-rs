@@ -1,4 +1,5 @@
 use super::*;
+use crate::conflict_recovery::{ConflictEntry, ConflictOrigin};
 
 #[derive(Debug, Clone)]
 pub(super) struct ActivityLogEntry {
@@ -12,6 +13,8 @@ pub(super) struct MetadataWriteJob {
     pub(super) path: PathBuf,
     pub(super) metadata: PhotoMetadata,
     pub(super) edits: Option<EditSettings>,
+    pub(super) origin: ConflictOrigin,
+    pub(super) force_overwrite_baseline: bool,
 }
 
 pub(super) enum MetadataWriterMsg {
@@ -22,6 +25,7 @@ pub(super) enum MetadataWriterMsg {
 pub(super) fn spawn_metadata_writer_thread(
     last_error: Arc<Mutex<Option<String>>>,
     xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>>,
+    conflict_inbox: Arc<Mutex<Vec<ConflictEntry>>>,
 ) -> Sender<MetadataWriterMsg> {
     let (tx, rx) = mpsc::channel::<MetadataWriterMsg>();
     std::thread::Builder::new()
@@ -54,18 +58,43 @@ pub(super) fn spawn_metadata_writer_thread(
                     if let Some(job) = latest_by_path.remove(&path) {
                         // Detect external XMP sidecar modification since we loaded/wrote it
                         let current_rev = sidecar_xmp_revision(&job.path);
+                        let expected_rev = xmp_baselines
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(&job.path).copied())
+                            .flatten();
                         let baseline_mismatch = xmp_baselines
                             .lock()
                             .ok()
                             .and_then(|map| map.get(&job.path).copied())
                             .map(|expected| expected != current_rev)
                             .unwrap_or(false);
-                        if baseline_mismatch {
-                            eprintln!(
-                                "[apa-meta-writer] External XMP sidecar changed on disk for {}; preserving unknown XMP tags during merge",
-                                job.path.display()
+
+                        if baseline_mismatch && !job.force_overwrite_baseline {
+                            let fname = job
+                                .path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("photo");
+                            let reason = format!(
+                                "External XMP sidecar changed on disk for {fname} while edits were pending."
                             );
+                            eprintln!("[apa-meta-writer] Conflict retained: {reason}");
+                            if let Ok(mut inbox) = conflict_inbox.lock() {
+                                inbox.push(ConflictEntry::new(
+                                    job.origin,
+                                    job.path.clone(),
+                                    reason.clone(),
+                                    job.metadata,
+                                    job.edits,
+                                    expected_rev,
+                                    current_rev,
+                                ));
+                            }
+                            batch_err = Some(reason);
+                            continue;
                         }
+
                         match write_metadata(&job.path, &job.metadata, job.edits.as_ref()) {
                             Ok(_) => {
                                 let updated_rev = sidecar_xmp_revision(&job.path);
@@ -81,6 +110,17 @@ pub(super) fn spawn_metadata_writer_thread(
                                     .unwrap_or("photo");
                                 let msg = format!("Metadata write failed ({fname}): {err}");
                                 eprintln!("[apa-meta-writer] {msg}");
+                                if let Ok(mut inbox) = conflict_inbox.lock() {
+                                    inbox.push(ConflictEntry::new(
+                                        job.origin,
+                                        job.path.clone(),
+                                        msg.clone(),
+                                        job.metadata,
+                                        job.edits,
+                                        expected_rev,
+                                        current_rev,
+                                    ));
+                                }
                                 batch_err = Some(msg);
                             }
                         }

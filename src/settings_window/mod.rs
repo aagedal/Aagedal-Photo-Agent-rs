@@ -156,11 +156,70 @@ impl SettingsTab {
         }
     }
 
-    pub fn search_terms(self) -> &'static [&'static str] {
+    const METADATA_FIELDS_SUBTAB_TERMS: &'static [&'static str] = &[
+        "Visible and required fields",
+        "Metadata Fields",
+        "Headline minimum length",
+        "Description minimum length",
+        "Reset Layout to Defaults",
+        "Editorial & Wire Details",
+        "Creator Contact Information",
+        "Creator Contact Info",
+        "Location Created",
+        "Location Shown",
+        "Headline",
+        "Description",
+        "Extended Description",
+        "Keywords",
+        "Person Shown",
+        "Creators",
+        "Copyright",
+        "Rights Usage Terms",
+        "Credit",
+        "Source",
+        "Caption Writer",
+        "Job ID",
+        "Event",
+        "City",
+        "State",
+        "Country",
+        "Sublocation",
+        "Digital Source Type",
+    ];
+
+    const STRUCTURED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
+        "Structured Keywords",
+        "Structured Keyword Lists",
+        "IPTC Media Topics",
+        "Parent Categories",
+        "Synonyms",
+        "List & IPTC Options",
+        "Active lists",
+    ];
+
+    const APPROVED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
+        "Approved Keywords",
+        "Approved list",
+        "When typing a non-approved keyword",
+        "Always allow keywords from a structured list",
+    ];
+
+    const BACKUP_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
+        "Import & Backup",
+        "Import / Export",
+        "Export lists",
+        "Restore from Backup",
+        "Backup",
+    ];
+
+    pub fn search_terms(self) -> Vec<&'static str> {
         match self {
-            Self::General => &[
+            Self::General => vec![
                 "General",
+                "Browser",
                 "Thumbnails",
+                "Always show sub-folders in browser",
+                "Sub-folders",
                 "Auto-Advance",
                 "Auto-Save",
                 "RAW",
@@ -168,34 +227,27 @@ impl SettingsTab {
                 "Sidebar",
                 "Startup",
             ],
-            Self::Metadata => &[
-                "Metadata",
-                "Default Creator",
-                "Copyright",
-                "Custom Variables",
-                "Metadata Fields",
-                "Visible and required fields",
-                "Headline minimum length",
-                "Description minimum length",
-                "Reset Layout to Defaults",
-                "Headline",
-                "Description",
-                "City",
-                "Country",
-            ],
-            Self::Templates => &["Templates", "Metadata Templates", "Presets", "Variables"],
-            Self::Keywords => &[
-                "Keywords",
-                "Structured Keywords",
-                "Approved Keywords",
-                "IPTC Media Topics",
-                "Parent Categories",
-                "Synonyms",
-                "When typing a non-approved keyword",
-                "Restore from Backup",
-                "Backup",
-            ],
-            Self::StructuredPersonShown => &[
+            Self::Metadata => {
+                let mut terms = vec![
+                    "Metadata",
+                    "Default Creator",
+                    "Copyright",
+                    "Custom Variables",
+                    "Place-name language",
+                    "Reverse Geocoding",
+                ];
+                terms.extend_from_slice(Self::METADATA_FIELDS_SUBTAB_TERMS);
+                terms
+            }
+            Self::Templates => vec!["Templates", "Metadata Templates", "Presets", "Variables"],
+            Self::Keywords => {
+                let mut terms = vec!["Keywords"];
+                terms.extend_from_slice(Self::STRUCTURED_KEYWORDS_SUBTAB_TERMS);
+                terms.extend_from_slice(Self::APPROVED_KEYWORDS_SUBTAB_TERMS);
+                terms.extend_from_slice(Self::BACKUP_KEYWORDS_SUBTAB_TERMS);
+                terms
+            }
+            Self::StructuredPersonShown => vec![
                 "Structured Person Shown",
                 "Person Shown",
                 "Add category names as keywords",
@@ -205,7 +257,7 @@ impl SettingsTab {
                 "Import File",
                 "Clear",
             ],
-            Self::Faces => &[
+            Self::Faces => vec![
                 "Faces",
                 "Face Recognition",
                 "Known People",
@@ -215,7 +267,7 @@ impl SettingsTab {
                 "Tiled Detection",
                 "Auto-Match",
             ],
-            Self::StructuredImport => &[
+            Self::StructuredImport => vec![
                 "Import",
                 "Backup",
                 "Lightroom",
@@ -225,21 +277,80 @@ impl SettingsTab {
                 "JSON",
                 "Code Replacements",
             ],
-            Self::Shortcuts => &["Shortcuts", "Keyboard", "Keybindings", "Control"],
+            Self::Shortcuts => vec!["Shortcuts", "Keyboard", "Keybindings", "Control"],
         }
     }
 
+    fn normalized_query_tokens(query: &str, stop_words: &[&str]) -> Vec<String> {
+        let raw: Vec<String> = query
+            .trim()
+            .split_whitespace()
+            .map(|t| t.to_lowercase())
+            .collect();
+        let filtered: Vec<String> = raw
+            .iter()
+            .filter(|tok| tok.as_str() != "&" && !stop_words.contains(&tok.as_str()))
+            .cloned()
+            .collect();
+        if filtered.is_empty() { raw } else { filtered }
+    }
+
+    pub fn recommended_metadata_subtab(query: &str) -> MetadataSettingsSubtab {
+        let tokens = Self::normalized_query_tokens(query, &["metadata"]);
+        if tokens.is_empty() {
+            return MetadataSettingsSubtab::General;
+        }
+        let matches_fields = tokens.iter().all(|tok| {
+            Self::METADATA_FIELDS_SUBTAB_TERMS
+                .iter()
+                .any(|term| term.to_lowercase().contains(tok.as_str()))
+        });
+        if matches_fields {
+            MetadataSettingsSubtab::Fields
+        } else {
+            MetadataSettingsSubtab::General
+        }
+    }
+
+    pub fn recommended_keywords_subtab(query: &str) -> KeywordsSettingsSubtab {
+        let tokens = Self::normalized_query_tokens(query, &["keywords", "keyword", "lists", "list"]);
+        if tokens.is_empty() {
+            return KeywordsSettingsSubtab::Structured;
+        }
+        let score = |terms: &[&str]| -> usize {
+            tokens
+                .iter()
+                .filter(|tok| terms.iter().any(|t| t.to_lowercase().contains(tok.as_str())))
+                .count()
+        };
+        let approved_score = score(Self::APPROVED_KEYWORDS_SUBTAB_TERMS);
+        let backup_score = score(Self::BACKUP_KEYWORDS_SUBTAB_TERMS);
+        let structured_score = score(Self::STRUCTURED_KEYWORDS_SUBTAB_TERMS);
+        if approved_score == tokens.len() && approved_score > structured_score {
+            return KeywordsSettingsSubtab::Approved;
+        }
+        if backup_score == tokens.len() && backup_score > structured_score {
+            return KeywordsSettingsSubtab::Backup;
+        }
+        if approved_score > structured_score && approved_score >= backup_score {
+            return KeywordsSettingsSubtab::Approved;
+        }
+        if backup_score > structured_score && backup_score > approved_score {
+            return KeywordsSettingsSubtab::Backup;
+        }
+        KeywordsSettingsSubtab::Structured
+    }
+
     pub fn matches_query(self, query: &str) -> bool {
-        let trimmed = query.trim().to_lowercase();
-        if trimmed.is_empty() {
+        let tokens = Self::normalized_query_tokens(query, &[]);
+        if tokens.is_empty() {
             return true;
         }
-        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
         let terms = self.search_terms();
         tokens.iter().all(|tok| {
             terms
                 .iter()
-                .any(|term| term.to_lowercase().contains(tok))
+                .any(|term| term.to_lowercase().contains(tok.as_str()))
         })
     }
 
@@ -360,6 +471,7 @@ pub struct SettingsWindow {
     person_new_name_buf: TextFieldBuffer,
     person_related_kw_buf: TextFieldBuffer,
     person_search_buf: TextFieldBuffer,
+    pending_sps_import_path: Option<PathBuf>,
 
     // Faces / Known People state
     known_search_buf: TextFieldBuffer,
@@ -394,6 +506,7 @@ impl SettingsWindow {
         app: Entity<PhotoApp>,
         initial_tab: SettingsTab,
         initial_template_index: Option<usize>,
+        initial_metadata_subtab: Option<MetadataSettingsSubtab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -426,7 +539,7 @@ impl SettingsWindow {
             _app_sub,
             focus_handle,
             active_tab: initial_tab,
-            metadata_subtab: MetadataSettingsSubtab::General,
+            metadata_subtab: initial_metadata_subtab.unwrap_or(MetadataSettingsSubtab::General),
             keywords_subtab: KeywordsSettingsSubtab::Structured,
             settings_search_buf: TextFieldBuffer::single_line(""),
             active_input: None,
@@ -456,6 +569,7 @@ impl SettingsWindow {
             person_new_name_buf: TextFieldBuffer::single_line(""),
             person_related_kw_buf: TextFieldBuffer::single_line(""),
             person_search_buf: TextFieldBuffer::single_line(""),
+            pending_sps_import_path: None,
             known_search_buf: TextFieldBuffer::single_line(""),
             known_rename_buf: TextFieldBuffer::single_line(""),
             neural_face_status: NeuralFaceStatus::probe(),
@@ -481,6 +595,8 @@ impl SettingsWindow {
     pub fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.active_tab = tab;
         self.active_input = None;
+        let q = self.settings_search_buf.value.clone();
+        self.sync_subtab_for_search(&q, tab);
         if tab == SettingsTab::Templates {
             self.sync_selected_template_into_buffers(cx);
         } else if tab == SettingsTab::StructuredImport {
@@ -488,6 +604,17 @@ impl SettingsWindow {
         } else if tab == SettingsTab::Faces {
             self.neural_face_status = NeuralFaceStatus::probe();
         }
+        cx.notify();
+    }
+
+    pub fn select_metadata_subtab(
+        &mut self,
+        subtab: MetadataSettingsSubtab,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_tab = SettingsTab::Metadata;
+        self.metadata_subtab = subtab;
+        self.active_input = None;
         cx.notify();
     }
 
@@ -1166,52 +1293,16 @@ impl SettingsWindow {
     }
 
     fn sync_subtab_for_search(&mut self, query: &str, tab: SettingsTab) {
-        let trimmed = query.trim().to_lowercase();
+        let trimmed = query.trim();
         if trimmed.is_empty() {
             return;
         }
-        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
         match tab {
             SettingsTab::Metadata => {
-                let field_terms = [
-                    "visible and required fields",
-                    "metadata fields",
-                    "headline minimum length",
-                    "description minimum length",
-                    "reset layout to defaults",
-                    "headline",
-                    "description",
-                    "city",
-                    "country",
-                ];
-                let matches_field = tokens
-                    .iter()
-                    .all(|tok| field_terms.iter().any(|t| t.contains(tok)));
-                self.metadata_subtab = if matches_field {
-                    MetadataSettingsSubtab::Fields
-                } else {
-                    MetadataSettingsSubtab::General
-                };
+                self.metadata_subtab = SettingsTab::recommended_metadata_subtab(trimmed);
             }
             SettingsTab::Keywords => {
-                let approved_terms = [
-                    "approved keywords",
-                    "when typing a non-approved keyword",
-                ];
-                let backup_terms = ["import / export", "restore from backup", "backup"];
-                if tokens
-                    .iter()
-                    .all(|tok| approved_terms.iter().any(|t| t.contains(tok)))
-                {
-                    self.keywords_subtab = KeywordsSettingsSubtab::Approved;
-                } else if tokens
-                    .iter()
-                    .all(|tok| backup_terms.iter().any(|t| t.contains(tok)))
-                {
-                    self.keywords_subtab = KeywordsSettingsSubtab::Backup;
-                } else {
-                    self.keywords_subtab = KeywordsSettingsSubtab::Structured;
-                }
+                self.keywords_subtab = SettingsTab::recommended_keywords_subtab(trimmed);
             }
             _ => {}
         }
@@ -1224,41 +1315,52 @@ impl SettingsWindow {
             multiple: false,
             prompt: Some("Import Structured Person Shown Tree (.txt or .json)".into()),
         });
-        let app_handle = self.app.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
                 && let Some(path) = paths.into_iter().next()
             {
-                match import_structured_keyword_file(&path) {
-                    Ok(mut lists) if !lists.is_empty() => {
-                        let mut imported = lists.remove(0);
-                        imported.id = "structured-person-shown".to_string();
-                        imported.name = "Structured Person Shown".to_string();
-                        let count = imported.count_leaves();
-                        app_handle.update(cx, |app, cx| {
-                            save_structured_person_shown(&imported);
-                            app.structured_person_shown = imported;
-                            cx.notify();
-                        });
-                        let _ = this.update(cx, |win, cx| {
-                            win.set_banner(
-                                true,
-                                format!("Imported Structured Person Shown ({count} names)"),
-                            );
-                            cx.notify();
-                        });
+                let _ = this.update(cx, |win, cx| {
+                    let has_existing = !win.app.read(cx).structured_person_shown.nodes.is_empty();
+                    if has_existing {
+                        win.pending_sps_import_path = Some(path);
+                        cx.notify();
+                    } else {
+                        win.perform_structured_person_shown_import(path, cx);
                     }
-                    Ok(_) => {}
-                    Err(e) => {
-                        let _ = this.update(cx, |win, cx| {
-                            win.set_banner(false, format!("Import failed: {e}"));
-                            cx.notify();
-                        });
-                    }
-                }
+                });
             }
         })
         .detach();
+    }
+
+    fn perform_structured_person_shown_import(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_sps_import_path = None;
+        match import_structured_keyword_file(&path) {
+            Ok(mut lists) if !lists.is_empty() => {
+                let mut imported = lists.remove(0);
+                imported.id = "structured-person-shown".to_string();
+                imported.name = "Structured Person Shown".to_string();
+                let count = imported.count_leaves();
+                self.app.update(cx, |app, cx| {
+                    save_structured_person_shown(&imported);
+                    app.structured_person_shown = imported;
+                    cx.notify();
+                });
+                self.set_banner(
+                    true,
+                    format!("Imported Structured Person Shown ({count} names)"),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.set_banner(false, format!("Import failed: {e}"));
+            }
+        }
+        cx.notify();
     }
 
     fn export_structured_person_shown(&mut self, cx: &mut Context<Self>) {
@@ -2140,6 +2242,52 @@ mod tests {
         assert_eq!(
             SettingsTab::search_selection(SettingsTab::General, "Structured Person Shown"),
             SettingsTab::StructuredPersonShown
+        );
+    }
+
+    #[test]
+    fn subtab_search_routing_handles_multi_token_queries_and_new_labels() {
+        assert!(SettingsTab::General.matches_query("sub-folders"));
+        assert!(SettingsTab::Keywords.matches_query("Import & Backup"));
+        assert!(
+            SettingsTab::Keywords
+                .matches_query("Always allow keywords from a structured list")
+        );
+        assert!(SettingsTab::Keywords.matches_query("List & IPTC Options"));
+        assert!(SettingsTab::Metadata.matches_query("Creator Contact Information"));
+
+        assert_eq!(
+            SettingsTab::recommended_keywords_subtab("approved list"),
+            KeywordsSettingsSubtab::Approved
+        );
+        assert_eq!(
+            SettingsTab::recommended_keywords_subtab("keywords backup"),
+            KeywordsSettingsSubtab::Backup
+        );
+        assert_eq!(
+            SettingsTab::recommended_keywords_subtab("Import & Backup"),
+            KeywordsSettingsSubtab::Backup
+        );
+        assert_eq!(
+            SettingsTab::recommended_keywords_subtab("export lists"),
+            KeywordsSettingsSubtab::Backup
+        );
+        assert_eq!(
+            SettingsTab::recommended_keywords_subtab("IPTC Media Topics"),
+            KeywordsSettingsSubtab::Structured
+        );
+
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("Creator Contact Information"),
+            MetadataSettingsSubtab::Fields
+        );
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("minimum length"),
+            MetadataSettingsSubtab::Fields
+        );
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("place-name language"),
+            MetadataSettingsSubtab::General
         );
     }
 }

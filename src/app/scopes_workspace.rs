@@ -201,15 +201,25 @@ impl PhotoApp {
         }
     }
 
-    pub(super) fn return_to_organize_workspace(&mut self, cx: &mut Context<Self>) {
-        if self.mode == ViewMode::Edit {
-            self.persist_current_edits_to_xmp();
+    pub(super) fn close_detached_scopes_if_leaving(
+        &mut self,
+        next_mode: ViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode == ViewMode::Edit && next_mode != ViewMode::Edit {
             self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
         }
-        if self.mode == ViewMode::Analysis {
+        if self.mode == ViewMode::Analysis && next_mode != ViewMode::Analysis {
             self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
             self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
         }
+    }
+
+    pub(super) fn return_to_organize_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
+        self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
         }
@@ -221,12 +231,8 @@ impl PhotoApp {
     pub(super) fn open_planning_workspace(&mut self, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
-            self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
         }
-        if self.mode == ViewMode::Analysis {
-            self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
-            self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
-        }
+        self.close_detached_scopes_if_leaving(ViewMode::Planning, cx);
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
         }
@@ -248,12 +254,8 @@ impl PhotoApp {
     pub(super) fn open_deliver_workspace(&mut self, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
-            self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
         }
-        if self.mode == ViewMode::Analysis {
-            self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
-            self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
-        }
+        self.close_detached_scopes_if_leaving(ViewMode::Deliver, cx);
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
         }
@@ -283,6 +285,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Analysis, cx);
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
         }
@@ -332,6 +335,7 @@ impl PhotoApp {
 
     pub(super) fn select_mission(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.planning_selected_mission_id = id;
+        self.planning_selected_contact_idx = 0;
         self.planning_collapsed_categories.clear();
         self.planning_expanded_categories.clear();
         self.planning_people_undo = None;
@@ -372,10 +376,71 @@ impl PhotoApp {
         } else {
             self.mission_gps_buf.clear();
         }
-        self.mission_contact_name_buf.set_value(&m.contact.name);
-        self.mission_contact_email_buf.set_value(&m.contact.email);
-        self.mission_contact_phone_buf.set_value(&m.contact.phone);
+        let active_contact = if !m.contacts.is_empty() {
+            let idx = self
+                .planning_selected_contact_idx
+                .min(m.contacts.len() - 1);
+            self.planning_selected_contact_idx = idx;
+            m.contacts[idx].clone()
+        } else {
+            self.planning_selected_contact_idx = 0;
+            m.contact.clone()
+        };
+        self.mission_contact_name_buf.set_value(&active_contact.name);
+        self.mission_contact_role_buf.set_value(&active_contact.role);
+        self.mission_contact_email_buf.set_value(&active_contact.email);
+        self.mission_contact_phone_buf.set_value(&active_contact.phone);
         self.mission_notes_buf.set_value(&m.shoot_notes);
+    }
+
+    pub(super) fn add_mission_contact(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.planning_selected_mission_id.clone() else {
+            return;
+        };
+        if let Some(m) = self.mission_store.mission_mut(&id) {
+            if m.contacts.is_empty() {
+                if !m.contact.is_empty() {
+                    m.contacts.push(m.contact.clone());
+                } else {
+                    m.contacts.push(MissionContact::default());
+                }
+            }
+            m.contacts.push(MissionContact::default());
+            self.planning_selected_contact_idx = m.contacts.len() - 1;
+            self.mission_store.touch_and_sync_mission(&id);
+            save_mission_store(&self.mission_store);
+            self.sync_mission_editor_buffers();
+            self.active_input = Some(InputFieldId::MissionContactName);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn remove_mission_contact(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.planning_selected_mission_id.clone() else {
+            return;
+        };
+        if let Some(m) = self.mission_store.mission_mut(&id) {
+            if idx < m.contacts.len() {
+                m.contacts.remove(idx);
+            }
+            m.normalize_contacts();
+            self.planning_selected_contact_idx = self
+                .planning_selected_contact_idx
+                .min(m.contacts.len().saturating_sub(1));
+            self.mission_store.touch_and_sync_mission(&id);
+            save_mission_store(&self.mission_store);
+            if let Some(cur) = self.current_dir.clone() {
+                self.refresh_active_folder_mission_context(&cur);
+            }
+            self.sync_mission_editor_buffers();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn select_mission_contact(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.planning_selected_contact_idx = idx;
+        self.sync_mission_editor_buffers();
+        cx.notify();
     }
 
     pub(super) fn commit_mission_editor_buffers(&mut self, edited_field: InputFieldId) {
@@ -449,14 +514,33 @@ impl PhotoApp {
                         self.planning_map_center = (clamp_lat(lat), lon);
                     }
                 }
-                InputFieldId::MissionContactName => {
-                    m.contact.name = self.mission_contact_name_buf.value.clone();
-                }
-                InputFieldId::MissionContactEmail => {
-                    m.contact.email = self.mission_contact_email_buf.value.clone();
-                }
-                InputFieldId::MissionContactPhone => {
-                    m.contact.phone = self.mission_contact_phone_buf.value.clone();
+                InputFieldId::MissionContactName
+                | InputFieldId::MissionContactRole
+                | InputFieldId::MissionContactEmail
+                | InputFieldId::MissionContactPhone => {
+                    if m.contacts.is_empty() {
+                        m.contacts.push(m.contact.clone());
+                    }
+                    let idx = self
+                        .planning_selected_contact_idx
+                        .min(m.contacts.len() - 1);
+                    self.planning_selected_contact_idx = idx;
+                    match edited_field {
+                        InputFieldId::MissionContactName => {
+                            m.contacts[idx].name = self.mission_contact_name_buf.value.clone();
+                        }
+                        InputFieldId::MissionContactRole => {
+                            m.contacts[idx].role = self.mission_contact_role_buf.value.clone();
+                        }
+                        InputFieldId::MissionContactEmail => {
+                            m.contacts[idx].email = self.mission_contact_email_buf.value.clone();
+                        }
+                        InputFieldId::MissionContactPhone => {
+                            m.contacts[idx].phone = self.mission_contact_phone_buf.value.clone();
+                        }
+                        _ => {}
+                    }
+                    m.normalize_contacts();
                 }
                 InputFieldId::MissionNotes => {
                     m.shoot_notes = self.mission_notes_buf.value.clone();
@@ -482,13 +566,10 @@ impl PhotoApp {
         };
         if let Some(m) = self.mission_store.mission_mut(mission_id) {
             mutate(m);
-            if m.prioritized_people != before.prioritized_people
-                || m.metadata.keywords != before.metadata.keywords
-            {
+            if m.prioritized_people != before.prioritized_people {
                 self.planning_people_undo = Some((
                     action_label.to_string(),
                     before.prioritized_people,
-                    before.metadata.keywords,
                 ));
                 self.mission_store.touch_and_sync_mission(mission_id);
                 save_mission_store(&self.mission_store);
@@ -503,12 +584,11 @@ impl PhotoApp {
         let Some(mid) = self.planning_selected_mission_id.clone() else {
             return;
         };
-        let Some((label, prev_people, prev_kws)) = self.planning_people_undo.take() else {
+        let Some((label, prev_people)) = self.planning_people_undo.take() else {
             return;
         };
         if let Some(m) = self.mission_store.mission_mut(&mid) {
             m.prioritized_people = prev_people;
-            m.metadata.keywords = prev_kws;
             self.mission_store.touch_and_sync_mission(&mid);
             save_mission_store(&self.mission_store);
             if let Some(cur) = self.current_dir.clone() {
@@ -532,7 +612,6 @@ impl PhotoApp {
             return;
         }
         let sps = self.structured_person_shown.clone();
-        let cats_as_kw = self.structured_person_shown_categories_as_keywords;
 
         if let Some(cat) = sps.category_activation_for_name_or_label(trimmed)
             && !cat.is_empty()
@@ -550,14 +629,16 @@ impl PhotoApp {
                             .as_deref()
                             .filter(|s| !s.trim().is_empty())
                             .unwrap_or(&cat_name);
-                        merged = parse_mission_people_list(&entry.name, &merged, Some(cat_label));
+                        merged = merge_structured_people_names(
+                            std::slice::from_ref(&entry.name),
+                            &merged,
+                            Some(cat_label),
+                        );
                     }
+                    // Do not add category or related keywords to mission metadata here:
+                    // prioritized people are not yet confirmed in any image. Structured keywords
+                    // are applied later when a person is actually added to specific images.
                     m.prioritized_people = merged;
-                    for rk in &cat.related_keywords {
-                        if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(rk)) {
-                            m.metadata.keywords.push(rk.clone());
-                        }
-                    }
                 },
             );
             self.status_message = format!("Added {count} people from category '{cat_name}'");
@@ -567,23 +648,14 @@ impl PhotoApp {
 
         if let Some(act) = sps.activation_for_name(trimmed) {
             let cat_label = act.category_keywords.last().cloned();
-            let joined = act.values.join("\n");
             self.mutate_mission_people_with_undo(mission_id, &format!("Add {trimmed}"), |m| {
-                m.prioritized_people =
-                    parse_mission_people_list(&joined, &m.prioritized_people, cat_label.as_deref());
-                let mut side_kws = act.related_keywords.clone();
-                if cats_as_kw {
-                    for ck in &act.category_keywords {
-                        if !side_kws.iter().any(|k| k.eq_ignore_ascii_case(ck)) {
-                            side_kws.push(ck.clone());
-                        }
-                    }
-                }
-                for rk in side_kws {
-                    if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(&rk)) {
-                        m.metadata.keywords.push(rk);
-                    }
-                }
+                // Only store the people (with their category label for grouping) in prioritized_people;
+                // category/related keywords are applied later when a person is tagged on specific photos.
+                m.prioritized_people = merge_structured_people_names(
+                    &act.values,
+                    &m.prioritized_people,
+                    cat_label.as_deref(),
+                );
             });
             cx.notify();
             return;
@@ -628,11 +700,15 @@ impl PhotoApp {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(&cat.category_name);
-                updated = parse_mission_people_list(&entry.name, &updated, Some(cat_label));
+                updated = merge_structured_people_names(
+                    std::slice::from_ref(&entry.name),
+                    &updated,
+                    Some(cat_label),
+                );
             }
         } else if let Some(act) = sps.activation_for_name(trimmed) {
             let cat_label = act.category_keywords.last().map(String::as_str);
-            updated = parse_mission_people_list(&act.values.join("\n"), &updated, cat_label);
+            updated = merge_structured_people_names(&act.values, &updated, cat_label);
         } else {
             updated = parse_mission_people_list(trimmed, &updated, None);
         }
@@ -816,12 +892,19 @@ impl PhotoApp {
                 && let Some(dir) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |app, _window, cx| {
-                    app.mission_store.link_folder(&mission_id, &dir);
-                    save_mission_store(&app.mission_store);
-                    if let Some(cur) = app.current_dir.clone() {
-                        app.refresh_active_folder_mission_context(&cur);
+                    match app.mission_store.link_folder(&mission_id, &dir) {
+                        Ok(()) => {
+                            save_mission_store(&app.mission_store);
+                            if let Some(cur) = app.current_dir.clone() {
+                                app.refresh_active_folder_mission_context(&cur);
+                            }
+                            app.status_message =
+                                format!("Linked folder '{}' to mission", dir.display());
+                        }
+                        Err(err) => {
+                            app.status_message = format!("Could not link folder: {err}");
+                        }
                     }
-                    app.status_message = format!("Linked folder '{}' to mission", dir.display());
                     cx.notify();
                 });
             }
@@ -847,14 +930,22 @@ impl PhotoApp {
                 && let Some(new_dir) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |app, _window, cx| {
-                    app.mission_store
-                        .relocate_linked_folder(&mission_id, &old_path, &new_dir);
-                    save_mission_store(&app.mission_store);
-                    if let Some(cur) = app.current_dir.clone() {
-                        app.refresh_active_folder_mission_context(&cur);
+                    match app
+                        .mission_store
+                        .relocate_linked_folder(&mission_id, &old_path, &new_dir)
+                    {
+                        Ok(()) => {
+                            save_mission_store(&app.mission_store);
+                            if let Some(cur) = app.current_dir.clone() {
+                                app.refresh_active_folder_mission_context(&cur);
+                            }
+                            app.status_message =
+                                format!("Relocated linked folder to '{}'", new_dir.display());
+                        }
+                        Err(err) => {
+                            app.status_message = format!("Could not relocate folder: {err}");
+                        }
                     }
-                    app.status_message =
-                        format!("Relocated linked folder to '{}'", new_dir.display());
                     cx.notify();
                 });
             }
@@ -890,7 +981,11 @@ impl PhotoApp {
         let Some(dir) = self.current_dir.clone() else {
             return;
         };
-        self.mission_store.link_folder(mission_id, &dir);
+        if let Err(err) = self.mission_store.link_folder(mission_id, &dir) {
+            self.status_message = format!("Could not link folder: {err}");
+            cx.notify();
+            return;
+        }
         save_mission_store(&self.mission_store);
         if let Some(m) = self.mission_store.mission(mission_id).cloned() {
             // Activate any attached match teams in TeamStore so jersey codes resolve immediately
@@ -906,6 +1001,18 @@ impl PhotoApp {
             self.refresh_active_folder_mission_context(&dir);
             self.status_message = format!("Linked mission '{title}' to active folder");
         }
+        cx.notify();
+    }
+
+    /// Opens the Ingest drawer pre-bound to a planned mission ("Ingest This Shoot…").
+    pub(super) fn ingest_planned_mission(&mut self, mission_id: &str, cx: &mut Context<Self>) {
+        if self.is_ingesting {
+            self.status_message = "Wait for the active ingest to finish first".to_string();
+            cx.notify();
+            return;
+        }
+        self.apply_ingest_mission(Some(mission_id.to_string()), cx);
+        self.active_drawer = ActiveDrawer::Ingest;
         cx.notify();
     }
 
@@ -934,7 +1041,7 @@ impl PhotoApp {
         if let Some(restored) = self.planning_deleted_undo.pop() {
             let rid = restored.id.clone();
             let title = restored.display_title();
-            self.mission_store.upsert(restored);
+            self.mission_store.upsert_preserving_timestamp(restored);
             save_mission_store(&self.mission_store);
             self.select_mission(Some(rid), cx);
             self.status_message = format!("Restored mission '{title}'");

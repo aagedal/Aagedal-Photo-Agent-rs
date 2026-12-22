@@ -922,6 +922,7 @@ impl PhotoApp {
         // Bottom Pane: Inline Two-Column Mission Editor
         let editor_pane = if let Some(mission) = selected_mission {
             let m_id = mission.id.clone();
+            let m_id_ingest = mission.id.clone();
             let m_id_link = mission.id.clone();
             let m_id_stamp = mission.id.clone();
             let m_id_dup = mission.id.clone();
@@ -1205,12 +1206,38 @@ impl PhotoApp {
                                         ),
                                 ),
                         )
-                        // Right icon actions: Open Linked Folder / Link / Stamp / Duplicate / Delete
+                        // Right icon actions: Ingest / Open Linked Folder / Link / Stamp / Duplicate / Delete
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_1()
+                                .child(
+                                    div()
+                                        .id("m-ingest-shoot")
+                                        .h(px(26.0))
+                                        .px_2()
+                                        .rounded_sm()
+                                        .bg(rgb(0x1f3254))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(0x28416e)))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(0xdbeafe))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Ingest This Shoot… (pre-select this mission in Ingest)",
+                                        ))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.ingest_planned_mission(&m_id_ingest, cx);
+                                        }))
+                                        .child(icons::icon(icons::INGEST, 12.0, 0x93c5fd))
+                                        .child("Ingest…"),
+                                )
                                 .when_some(linked_folder, |r, folder| {
                                     let tip = format!("Open linked folder: {}", folder.display());
                                     r.child(
@@ -2921,8 +2948,23 @@ impl PhotoApp {
                                             )
                                         }),
                                 )
-                                // Contact & Notes Card
-                                .child(
+                                // Contacts & Notes Card (supports multiple contacts)
+                                .child({
+                                    let contacts_list: Vec<MissionContact> = if !mission.contacts.is_empty() {
+                                        mission.contacts.clone()
+                                    } else if !mission.contact.is_empty() {
+                                        vec![mission.contact.clone()]
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let active_c_idx = self
+                                        .planning_selected_contact_idx
+                                        .min(contacts_list.len().saturating_sub(1));
+                                    let contact_hdr = if contacts_list.len() > 1 {
+                                        format!("NOTES & CONTACTS ({})", contacts_list.len())
+                                    } else {
+                                        "NOTES & CONTACT".to_string()
+                                    };
                                     div()
                                         .p_2p5()
                                         .rounded_md()
@@ -2934,19 +2976,110 @@ impl PhotoApp {
                                         .gap_1p5()
                                         .child(
                                             div()
-                                                .id("plan-notes-hdr")
                                                 .flex()
                                                 .items_center()
-                                                .gap_1()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .tooltip(make_tooltip(
-                                                    "Private contact & filing notes shown in Deliver (never written to IPTC)",
-                                                ))
-                                                .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
-                                                .child("NOTES & CONTACT"),
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .id("plan-notes-hdr")
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .tooltip(make_tooltip(
+                                                            "Private contacts & filing notes shown in Deliver (never written to IPTC)",
+                                                        ))
+                                                        .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
+                                                        .child(contact_hdr),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("m-contact-add")
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Add another contact person for this shoot",
+                                                        ))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.add_mission_contact(cx);
+                                                        }))
+                                                        .child("+ Add Contact"),
+                                                ),
                                         )
+                                        .when(contacts_list.len() > 1, |card| {
+                                            card.child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap_1()
+                                                    .children(contacts_list.iter().enumerate().map(|(ci, entry)| {
+                                                        let selected = ci == active_c_idx;
+                                                        let label = if entry.is_empty() {
+                                                            format!("Contact {}", ci + 1)
+                                                        } else {
+                                                            entry.display_summary()
+                                                        };
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(format!(
+                                                                "m-contact-tab-{ci}"
+                                                            ))))
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_full()
+                                                            .bg(if selected {
+                                                                rgb(0x1f3254)
+                                                            } else {
+                                                                rgb(BG_CARD)
+                                                            })
+                                                            .border_1()
+                                                            .border_color(if selected {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(BORDER_SUBTLE)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .text_size(px(10.0))
+                                                            .text_color(if selected {
+                                                                rgb(0xdbeafe)
+                                                            } else {
+                                                                rgb(TEXT_SECONDARY)
+                                                            })
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                app.select_mission_contact(ci, cx);
+                                                            }))
+                                                            .child(label)
+                                                            .child(
+                                                                div()
+                                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                                        "m-contact-rm-{ci}"
+                                                                    ))))
+                                                                    .text_color(rgb(TEXT_MUTED))
+                                                                    .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                                                    .cursor_pointer()
+                                                                    .tooltip(make_tooltip("Remove contact"))
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        app.remove_mission_contact(ci, cx);
+                                                                    }))
+                                                                    .child("×"),
+                                                            )
+                                                    })),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .flex()
@@ -2955,10 +3088,23 @@ impl PhotoApp {
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactName,
                                                     &self.mission_contact_name_buf,
-                                                    "Contact",
+                                                    "Name",
                                                     false,
                                                     cx,
                                                 )))
+                                                .child(div().flex_1().child(self.render_text_box(
+                                                    InputFieldId::MissionContactRole,
+                                                    &self.mission_contact_role_buf,
+                                                    "Role / Desk",
+                                                    false,
+                                                    cx,
+                                                ))),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactEmail,
                                                     &self.mission_contact_email_buf,
@@ -3049,8 +3195,8 @@ impl PhotoApp {
                                             "Shoot notes…",
                                             true,
                                             cx,
-                                        )),
-                                )
+                                        ))
+                                })
                         })
                 })
                 .into_any_element()

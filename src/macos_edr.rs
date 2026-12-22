@@ -866,6 +866,78 @@ mod imp {
             self.detach();
         }
     }
+
+    /// Sets the macOS Dock & Application Switcher icon (`[NSApp setApplicationIconImage:]`)
+    /// from embedded RGBA PNG bytes (pre-masked to Apple's continuous squircle with standard
+    /// Dock inset padding and drop shadow so bare binary launches match native `.app` icons).
+    pub fn set_application_icon_png(png_bytes: &[u8]) -> bool {
+        if png_bytes.is_empty() {
+            return false;
+        }
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let result = (|| -> bool {
+                let ns_app_cls = cls(c"NSApplication");
+                if ns_app_cls.is_null() {
+                    return false;
+                }
+                let ns_app = msg_ptr(ns_app_cls, sel(c"sharedApplication"));
+                if ns_app.is_null() {
+                    return false;
+                }
+
+                let ns_data_cls = cls(c"NSData");
+                let ns_image_cls = cls(c"NSImage");
+                if ns_data_cls.is_null() || ns_image_cls.is_null() {
+                    return false;
+                }
+
+                let msg_data_with_bytes: unsafe extern "C" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *const c_void,
+                    usize,
+                ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
+                let data = msg_data_with_bytes(
+                    ns_data_cls,
+                    sel(c"dataWithBytes:length:"),
+                    png_bytes.as_ptr() as *const c_void,
+                    png_bytes.len(),
+                );
+                if data.is_null() {
+                    return false;
+                }
+
+                let alloc_img = msg_ptr(ns_image_cls, sel(c"alloc"));
+                if alloc_img.is_null() {
+                    return false;
+                }
+                let msg_ptr_1: unsafe extern "C" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *mut c_void,
+                ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
+                let image = msg_ptr_1(alloc_img, sel(c"initWithData:"), data);
+                if image.is_null() {
+                    return false;
+                }
+
+                let msg_void_1: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                msg_void_1(ns_app, sel(c"setApplicationIconImage:"), image);
+
+                let dock_tile = msg_ptr(ns_app, sel(c"dockTile"));
+                if !dock_tile.is_null() {
+                    msg_void(dock_tile, sel(c"display"));
+                }
+
+                objc_release(image);
+                true
+            })();
+            objc_autoreleasePoolPop(pool);
+            result
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -893,9 +965,13 @@ mod imp {
         ) {
         }
     }
+
+    pub fn set_application_icon_png(_png_bytes: &[u8]) -> bool {
+        false
+    }
 }
 
-pub use imp::MacEdrPhotoHost;
+pub use imp::{MacEdrPhotoHost, set_application_icon_png};
 
 #[cfg(test)]
 mod tests {
@@ -935,5 +1011,21 @@ mod tests {
         assert!((f32::from(sq.origin.y) - 50.0).abs() < 0.1);
         assert!((f32::from(sq.size.width) - 400.0).abs() < 0.1);
         assert!((f32::from(sq.size.height) - 400.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn embedded_dock_icon_is_valid_squircle_masked_rgba_png() {
+        let bytes: &[u8] = include_bytes!("../assets/AppIcon-dock.png");
+        let decoded = image::load_from_memory(bytes)
+            .expect("AppIcon-dock.png must decode as a valid PNG")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (512, 512));
+        // Corners must be transparent (Apple macOS Dock inset & continuous squircle mask)
+        assert_eq!(decoded.get_pixel(0, 0)[3], 0);
+        assert_eq!(decoded.get_pixel(511, 0)[3], 0);
+        assert_eq!(decoded.get_pixel(0, 511)[3], 0);
+        assert_eq!(decoded.get_pixel(511, 511)[3], 0);
+        // Center artwork must be opaque
+        assert_eq!(decoded.get_pixel(256, 256)[3], 255);
     }
 }

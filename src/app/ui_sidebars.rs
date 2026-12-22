@@ -998,6 +998,7 @@ impl PhotoApp {
                                 let is_sel =
                                     self.planning_selected_mission_id.as_deref() == Some(&m.id);
                                 let id_click = m.id.clone();
+                                let id_ingest = m.id.clone();
                                 let col_hex = parse_mission_hex(&m.color_hex);
                                 let has_gps = m.metadata.gps_latitude.is_some()
                                     && m.metadata.gps_longitude.is_some();
@@ -1064,13 +1065,49 @@ impl PhotoApp {
                                                             .child(m.display_title()),
                                                     ),
                                             )
-                                            .when(m.is_ingested(), |r| {
-                                                r.child(icons::icon(
-                                                    icons::CHECK,
-                                                    10.0,
-                                                    ACCENT_GREEN,
-                                                ))
-                                            }),
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .flex_shrink_0()
+                                                    .when(m.is_ingested(), |r| {
+                                                        r.child(icons::icon(
+                                                            icons::CHECK,
+                                                            10.0,
+                                                            ACCENT_GREEN,
+                                                        ))
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("plan-side-ingest-{i}"),
+                                                            )))
+                                                            .size(px(18.0))
+                                                            .rounded_sm()
+                                                            .hover(|s| s.bg(rgb(0x2d4469)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip(
+                                                                "Ingest This Shoot…",
+                                                            ))
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    app.ingest_planned_mission(
+                                                                        &id_ingest, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(icons::icon(
+                                                                icons::INGEST,
+                                                                10.5,
+                                                                0x93c5fd,
+                                                            )),
+                                                    ),
+                                            ),
                                     )
                                     .child(
                                         div()

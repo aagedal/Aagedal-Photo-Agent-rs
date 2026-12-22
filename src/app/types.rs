@@ -714,6 +714,7 @@ pub enum InputFieldId {
     MissionImportPeopleCat,
     FolderQuickAddPerson,
     MissionContactName,
+    MissionContactRole,
     MissionContactEmail,
     MissionContactPhone,
     MissionNotes,

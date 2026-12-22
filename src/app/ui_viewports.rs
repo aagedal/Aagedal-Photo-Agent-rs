@@ -1110,6 +1110,29 @@ impl PhotoApp {
                             } else {
                                 format!("{} Missing", issues.len())
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("cap-metadata-settings")
+                            .h(px(22.0))
+                            .px_2()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Open Metadata Fields Settings…"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.open_settings_metadata_fields(cx);
+                            }))
+                            .child(icons::icon(icons::SETTINGS, 10.5, TEXT_MUTED))
+                            .child("Fields…"),
                     ),
             );
 

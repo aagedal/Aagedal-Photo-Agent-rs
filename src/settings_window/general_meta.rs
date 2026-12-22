@@ -9,6 +9,7 @@ impl SettingsWindow {
         let thumb_fill = app_ref.thumb_fill;
         let show_filename = app_ref.show_filename;
         let show_format_badge = app_ref.show_format_badge;
+        let browser_always_show_subfolders = app_ref.browser_always_show_subfolders;
         let pair_raw_jpeg = app_ref.pair_raw_jpeg;
         let auto_advance = app_ref.auto_advance;
         let auto_save_metadata = app_ref.auto_save_metadata;
@@ -66,6 +67,22 @@ impl SettingsWindow {
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
                                     a.show_format_badge = !a.show_format_badge;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-always-show-subfolders",
+                            "Always Show Sub-folders in Browser",
+                            "Show a sub-folder strip above the image grid whenever the open folder contains sub-folders (when off, sub-folders are still suggested whenever a folder has no images)",
+                            browser_always_show_subfolders,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.browser_always_show_subfolders =
+                                        !a.browser_always_show_subfolders;
                                     a.save_workspace_settings();
                                     cx.notify();
                                 });

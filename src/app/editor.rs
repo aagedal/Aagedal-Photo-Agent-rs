@@ -25,6 +25,7 @@ impl PhotoApp {
         } else {
             self.maybe_auto_save_dirty_form(cx);
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Edit, cx);
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
@@ -758,7 +759,13 @@ impl PhotoApp {
         if should_skip_empty_new_sidecar(&path, &meta_clone, Some(&settings)) {
             return;
         }
-        self.enqueue_metadata_write(path, meta_clone, Some(settings));
+        self.enqueue_metadata_write_with_origin(
+            path,
+            meta_clone,
+            Some(settings),
+            crate::conflict_recovery::ConflictOrigin::PrimaryDevelop,
+            false,
+        );
     }
 
     pub(super) fn reset_current_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {

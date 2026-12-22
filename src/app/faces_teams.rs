@@ -418,6 +418,7 @@ impl PhotoApp {
         } else {
             self.maybe_auto_save_dirty_form(cx);
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Faces, cx);
         self.set_main_view_mode(ViewMode::Faces);
         self.expanded_face_cluster = cluster_id;
         self.selected_face_detections.clear();

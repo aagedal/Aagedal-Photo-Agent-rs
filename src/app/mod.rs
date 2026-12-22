@@ -5,6 +5,9 @@ use crate::analysis::{
     load_analysis_annotations, load_analysis_notes, render_analysis_bgra8,
     save_analysis_annotations, save_analysis_notes,
 };
+use crate::conflict_recovery::{
+    ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
+};
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
@@ -56,13 +59,14 @@ use crate::metadata_tools::{
     effective_timestamp, preview_find_replace, shift_timestamp_string,
 };
 use crate::planning::{
-    FolderMissionContext, MissionClipSeam, MissionColorPreset, MissionPerson, MissionPlanStore,
-    PlannedMission, PlanningSnapInterval, PlanningTimelineHoursMode, PrioritizedSuggestion,
-    MONTH_NAMES, apply_template_to_mission, calendar_year_options, compute_drag_create_range,
-    compute_rolling_seam_boundary, find_day_clip_seams, format_minutes_hhmm,
-    group_mission_people_by_category, load_folder_mission_context_with_owner, load_mission_store,
-    merge_mission_and_roster_people, monday_first_month_cells, normalize_person_key, now_unix_ms,
-    parse_mission_hex, parse_mission_people_list, place_day_clips, prioritized_suggestions,
+    FolderMissionContext, MissionClipSeam, MissionColorPreset, MissionContact, MissionPerson,
+    MissionPlanStore, PlannedMission, PlanningSnapInterval, PlanningTimelineHoursMode,
+    PrioritizedSuggestion, MONTH_NAMES, apply_template_to_mission, calendar_year_options,
+    compute_drag_create_range, compute_rolling_seam_boundary, find_day_clip_seams,
+    format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
+    load_mission_store, merge_mission_and_roster_people, merge_structured_people_names,
+    monday_first_month_cells, normalize_person_key, now_unix_ms, parse_mission_hex,
+    parse_mission_people_list, place_day_clips, prioritized_suggestions,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
@@ -70,7 +74,7 @@ use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
     load_rename_recipes, path_file_name, save_rename_recipes,
 };
-use crate::settings_window::{SettingsTab, SettingsWindow};
+use crate::settings_window::{MetadataSettingsSubtab, SettingsTab, SettingsWindow};
 use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
     load_shortcut_profile, resolve_shortcut_with_profile,
@@ -91,7 +95,7 @@ use crate::templates::{
     WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
     find_template_for_shortcut, import_templates_from_path, load_custom_variables,
     load_develop_templates, load_favorites, load_keyword_tree, load_templates,
-    load_workspace_settings, normalize_planning_visible_days, resolve_metadata_in_place,
+    load_workspace_settings, normalize_planning_visible_days,
     resolve_variables, save_custom_variables, save_develop_templates, save_favorites,
     save_keyword_tree, save_templates, save_workspace_settings, toggle_media_topic,
     toggle_structured_keyword,
@@ -162,6 +166,12 @@ pub struct PhotoApp {
     meta_writer_tx: Sender<MetadataWriterMsg>,
     meta_write_error: Arc<Mutex<Option<String>>>,
     xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>>,
+    conflict_inbox: Arc<Mutex<Vec<ConflictEntry>>>,
+    conflict_store: ConflictRecoveryStore,
+    conflict_review_snapshot: Option<ConflictSnapshot>,
+    conflict_export_receipt: Option<ConflictExportReceipt>,
+    conflict_confirm_discard_without_backup: bool,
+    conflict_review_error: Option<String>,
     confirm_quit_while_busy: bool,
 
     // Layout & navigation
@@ -209,6 +219,7 @@ pub struct PhotoApp {
     thumb_slider_dragging: bool,
     pub(crate) thumb_fill: bool,
     pub(crate) show_format_badge: bool,
+    pub(crate) browser_always_show_subfolders: bool,
     pub(crate) show_filename: bool,
     grid_width: Rc<Cell<f32>>,
     loupe_viewport_size: Rc<Cell<(f32, f32)>>,
@@ -502,13 +513,15 @@ pub struct PhotoApp {
     mission_add_kw_buf: TextFieldBuffer,
     mission_add_person_buf: TextFieldBuffer,
     mission_contact_name_buf: TextFieldBuffer,
+    mission_contact_role_buf: TextFieldBuffer,
     mission_contact_email_buf: TextFieldBuffer,
     mission_contact_phone_buf: TextFieldBuffer,
+    planning_selected_contact_idx: usize,
     mission_notes_buf: TextFieldBuffer,
     planning_show_more_iptc: bool,
     planning_collapsed_categories: HashSet<String>,
     planning_expanded_categories: HashSet<String>,
-    planning_people_undo: Option<(String, Vec<MissionPerson>, Vec<String>)>,
+    planning_people_undo: Option<(String, Vec<MissionPerson>)>,
     planning_show_import_people: bool,
     planning_import_people_buf: TextFieldBuffer,
     planning_import_people_cat_buf: TextFieldBuffer,
@@ -739,15 +752,23 @@ impl PhotoApp {
         let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let conflict_inbox: Arc<Mutex<Vec<ConflictEntry>>> = Arc::new(Mutex::new(Vec::new()));
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
             meta_writer_tx: spawn_metadata_writer_thread(
                 Arc::clone(&meta_write_error),
                 Arc::clone(&xmp_baselines),
+                Arc::clone(&conflict_inbox),
             ),
             meta_write_error,
             xmp_baselines,
+            conflict_inbox,
+            conflict_store: ConflictRecoveryStore::new(),
+            conflict_review_snapshot: None,
+            conflict_export_receipt: None,
+            conflict_confirm_discard_without_backup: false,
+            conflict_review_error: None,
             confirm_quit_while_busy: false,
             mode: ViewMode::Browser,
             pending_startup_workspace_tab: None,
@@ -793,6 +814,7 @@ impl PhotoApp {
             thumb_slider_dragging: false,
             thumb_fill: ws.thumb_fill,
             show_format_badge: ws.show_format_badge,
+            browser_always_show_subfolders: ws.browser_always_show_subfolders,
             show_filename: ws.show_filename,
             grid_width: Rc::new(Cell::new(820.0)),
             loupe_viewport_size: Rc::new(Cell::new((960.0, 640.0))),
@@ -1064,8 +1086,10 @@ impl PhotoApp {
             mission_add_kw_buf: TextFieldBuffer::single_line(""),
             mission_add_person_buf: TextFieldBuffer::single_line(""),
             mission_contact_name_buf: TextFieldBuffer::single_line(""),
+            mission_contact_role_buf: TextFieldBuffer::single_line(""),
             mission_contact_email_buf: TextFieldBuffer::single_line(""),
             mission_contact_phone_buf: TextFieldBuffer::single_line(""),
+            planning_selected_contact_idx: 0,
             mission_notes_buf: TextFieldBuffer::multi_line(""),
             planning_show_more_iptc: false,
             planning_collapsed_categories: HashSet::new(),
@@ -1301,6 +1325,7 @@ impl PhotoApp {
             thumb_fill: self.thumb_fill,
             show_filename: self.show_filename,
             show_format_badge: self.show_format_badge,
+            browser_always_show_subfolders: self.browser_always_show_subfolders,
             show_sidebar: self.show_sidebar,
             show_inspector: self.show_inspector,
             show_face_bar: self.show_face_bar,
@@ -1357,17 +1382,27 @@ impl PhotoApp {
 
     /// Open (or focus & switch tab in) the native macOS-style Settings window.
     pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
-        self.open_settings_window_inner(tab, None, cx);
+        self.open_settings_window_inner(tab, None, None, cx);
+    }
+
+    pub(crate) fn open_settings_metadata_fields(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(
+            SettingsTab::Metadata,
+            None,
+            Some(MetadataSettingsSubtab::Fields),
+            cx,
+        );
     }
 
     pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
-        self.open_settings_window_inner(SettingsTab::Templates, Some(tpl_idx), cx);
+        self.open_settings_window_inner(SettingsTab::Templates, Some(tpl_idx), None, cx);
     }
 
     fn open_settings_window_inner(
         &mut self,
         tab: SettingsTab,
         template_idx: Option<usize>,
+        metadata_subtab: Option<MetadataSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
         if let Some(handle) = self.settings_window {
@@ -1375,6 +1410,8 @@ impl PhotoApp {
                 .update(cx, |win_view, window, cx| {
                     if let Some(idx) = template_idx {
                         win_view.open_template_at(idx, cx);
+                    } else if let Some(sub) = metadata_subtab {
+                        win_view.select_metadata_subtab(sub, cx);
                     } else {
                         win_view.select_tab(tab, cx);
                     }
@@ -1401,7 +1438,9 @@ impl PhotoApp {
         };
         let open_task = cx.open_window(options, move |window, cx| {
             window.set_window_title("Settings — Aagedal Photo Agent");
-            cx.new(|cx| SettingsWindow::new(app_entity, tab, template_idx, window, cx))
+            cx.new(|cx| {
+                SettingsWindow::new(app_entity, tab, template_idx, metadata_subtab, window, cx)
+            })
         });
         cx.spawn(async move |this, cx| {
             if let Ok(handle) = open_task.await {
@@ -1802,12 +1841,253 @@ impl PhotoApp {
 
     /// Queue an asynchronous metadata/XMP write onto the dedicated coalescing background thread
     /// so rating (`0–5`), labeling (`6–9`), and metadata saves have ZERO UI-thread disk latency.
-    fn enqueue_metadata_write(&self, path: PathBuf, metadata: PhotoMetadata, edits: Option<EditSettings>) {
-        let _ = self.meta_writer_tx.send(MetadataWriterMsg::Write(Box::new(MetadataWriteJob {
+    fn enqueue_metadata_write(
+        &self,
+        path: PathBuf,
+        metadata: PhotoMetadata,
+        edits: Option<EditSettings>,
+    ) {
+        self.enqueue_metadata_write_with_origin(
             path,
             metadata,
             edits,
-        })));
+            ConflictOrigin::CaptionMetadata,
+            false,
+        );
+    }
+
+    fn enqueue_metadata_write_with_origin(
+        &self,
+        path: PathBuf,
+        metadata: PhotoMetadata,
+        edits: Option<EditSettings>,
+        origin: ConflictOrigin,
+        force_overwrite_baseline: bool,
+    ) {
+        let _ = self
+            .meta_writer_tx
+            .send(MetadataWriterMsg::Write(Box::new(MetadataWriteJob {
+                path,
+                metadata,
+                edits,
+                origin,
+                force_overwrite_baseline,
+            })));
+    }
+
+    /// Pull any newly retained write conflicts from the background writer inbox into the UI store.
+    pub(super) fn drain_conflict_inbox(&mut self) {
+        let drained: Vec<ConflictEntry> = self
+            .conflict_inbox
+            .lock()
+            .ok()
+            .map(|mut guard| guard.drain(..).collect())
+            .unwrap_or_default();
+        if !drained.is_empty() {
+            for entry in drained {
+                self.conflict_store.retain(entry);
+            }
+            // Invalidate any stale open review receipt if the queue changed
+            self.conflict_export_receipt = None;
+            self.conflict_confirm_discard_without_backup = false;
+        }
+    }
+
+    pub(super) fn open_conflict_review(
+        &mut self,
+        photo_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.drain_conflict_inbox();
+        let target = photo_path.or_else(|| self.conflict_store.first_conflict_photo());
+        let Some(target_path) = target else {
+            self.conflict_review_snapshot = None;
+            self.conflict_export_receipt = None;
+            self.conflict_confirm_discard_without_backup = false;
+            self.conflict_review_error = None;
+            cx.notify();
+            return;
+        };
+        match self.conflict_store.begin_review(&target_path) {
+            Ok(snapshot) => {
+                self.conflict_review_snapshot = Some(snapshot);
+                self.conflict_export_receipt = None;
+                self.conflict_confirm_discard_without_backup = false;
+                self.conflict_review_error = None;
+            }
+            Err(err) => {
+                self.conflict_review_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_conflict_review(&mut self, cx: &mut Context<Self>) {
+        self.conflict_review_snapshot = None;
+        self.conflict_export_receipt = None;
+        self.conflict_confirm_discard_without_backup = false;
+        self.conflict_review_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn export_active_conflict_recovery(&mut self, cx: &mut Context<Self>) {
+        self.drain_conflict_inbox();
+        let Some(snapshot) = self.conflict_review_snapshot.clone() else {
+            return;
+        };
+        let stem = snapshot
+            .photo_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("photo");
+        let suggested = format!("{stem}_recovery.json");
+        let default_dir = dirs::desktop_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(dest))) = receiver.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.drain_conflict_inbox();
+                    let protected: Vec<PathBuf> =
+                        app.photos.iter().map(|e| e.path.clone()).collect();
+                    match app
+                        .conflict_store
+                        .export_recovery_file(&snapshot, &dest, &protected)
+                    {
+                        Ok(receipt) => {
+                            app.conflict_export_receipt = Some(receipt);
+                            app.conflict_confirm_discard_without_backup = false;
+                            app.conflict_review_error = None;
+                            app.status_message = format!(
+                                "Recovery file saved and verified: {}",
+                                dest.display()
+                            );
+                        }
+                        Err(err) => {
+                            app.conflict_review_error = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn discard_active_conflict(&mut self, cx: &mut Context<Self>) {
+        self.drain_conflict_inbox();
+        let Some(snapshot) = self.conflict_review_snapshot.clone() else {
+            return;
+        };
+        let receipt = self.conflict_export_receipt.clone();
+        let protected: Vec<PathBuf> = self.photos.iter().map(|e| e.path.clone()).collect();
+        match self
+            .conflict_store
+            .verify_and_discard(&snapshot, receipt.as_ref(), &protected)
+        {
+            Ok(result) => {
+                // Reload the photo's saved on-disk metadata/edits if it's currently in memory
+                let bundle = read_metadata(&snapshot.photo_path);
+                self.metadata_map
+                    .insert(snapshot.photo_path.clone(), bundle.metadata);
+                if let Some(ed) = bundle.edits {
+                    self.edits.insert(snapshot.photo_path.clone(), ed);
+                } else {
+                    self.edits.remove(&snapshot.photo_path);
+                }
+                if let Ok(mut map) = self.xmp_baselines.lock() {
+                    map.insert(
+                        snapshot.photo_path.clone(),
+                        sidecar_xmp_revision(&snapshot.photo_path),
+                    );
+                }
+                self.sync_form_from_selection();
+                let exported_prefix = if result.used_backup_receipt {
+                    "exported "
+                } else {
+                    ""
+                };
+                let noun = if result.discarded_count == 1 {
+                    "edit"
+                } else {
+                    "edits"
+                };
+                self.status_message = format!(
+                    "Removed {} {exported_prefix}queued {noun}. Saved files and other photos' queued edits were kept.",
+                    result.discarded_count
+                );
+                if self.conflict_store.is_empty() {
+                    self.clear_meta_write_error();
+                }
+                if let Some(next_photo) = result.remaining_photo {
+                    self.open_conflict_review(Some(next_photo), cx);
+                } else {
+                    self.close_conflict_review(cx);
+                }
+            }
+            Err(err) => {
+                self.conflict_review_error = Some(err.to_string());
+                self.conflict_confirm_discard_without_backup = false;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn retry_active_conflict(&mut self, cx: &mut Context<Self>) {
+        self.drain_conflict_inbox();
+        let Some(snapshot) = self.conflict_review_snapshot.clone() else {
+            return;
+        };
+        if let Some(entry) = self.conflict_store.take_for_retry(&snapshot.photo_path) {
+            if let Ok(mut map) = self.xmp_baselines.lock() {
+                map.insert(
+                    entry.photo_path.clone(),
+                    sidecar_xmp_revision(&entry.photo_path),
+                );
+            }
+            self.enqueue_metadata_write_with_origin(
+                entry.photo_path,
+                entry.metadata,
+                entry.edits,
+                entry.origin,
+                true,
+            );
+            self.clear_meta_write_error();
+            self.status_message = "Retrying conflicted metadata write…".to_string();
+        }
+        if let Some(next_photo) = self.conflict_store.first_conflict_photo() {
+            self.open_conflict_review(Some(next_photo), cx);
+        } else {
+            self.close_conflict_review(cx);
+        }
+    }
+
+    pub(super) fn retry_all_conflicts(&mut self, cx: &mut Context<Self>) {
+        self.drain_conflict_inbox();
+        let entries = self.conflict_store.take_all_for_retry();
+        let count = entries.len();
+        for entry in entries {
+            if let Ok(mut map) = self.xmp_baselines.lock() {
+                map.insert(
+                    entry.photo_path.clone(),
+                    sidecar_xmp_revision(&entry.photo_path),
+                );
+            }
+            self.enqueue_metadata_write_with_origin(
+                entry.photo_path,
+                entry.metadata,
+                entry.edits,
+                entry.origin,
+                true,
+            );
+        }
+        self.clear_meta_write_error();
+        self.close_conflict_review(cx);
+        if count > 0 {
+            self.status_message = format!("Retrying {count} conflicted write(s)…");
+        }
+        cx.notify();
     }
 
     /// Synchronously wait (up to 3 seconds) for queued background metadata writes to complete.
@@ -1934,6 +2214,7 @@ impl PhotoApp {
 
 impl Render for PhotoApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drain_conflict_inbox();
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }
@@ -2946,6 +3227,7 @@ impl Render for PhotoApp {
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_quick_template_modal(cx))
+            .children(self.render_conflict_recovery_modal(cx))
     }
 }
 

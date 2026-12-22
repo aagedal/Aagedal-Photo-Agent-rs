@@ -70,6 +70,74 @@ impl DetachedScopeSizing {
     }
 }
 
+/// Computes the clamped output backing-pixel dimensions for a CPU-rendered scope viewport
+/// (matching SwiftUI `ScopeRenderRequest.outputPixelSize`, clamping each axis independently to 2048px).
+#[allow(dead_code)]
+pub fn scope_output_pixel_size(
+    width_pt: f32,
+    height_pt: f32,
+    backing_scale: f32,
+) -> Option<(u32, u32)> {
+    if width_pt <= 0.0 || height_pt <= 0.0 {
+        return None;
+    }
+    let scale = backing_scale.max(1.0);
+    let pw = (width_pt * scale).round().clamp(1.0, 2048.0);
+    let ph = (height_pt * scale).round().clamp(1.0, 2048.0);
+    Some((pw as u32, ph as u32))
+}
+
+/// Geometry metrics for waveform/parade guide-line label overlays, aligned to either a fixed
+/// 720×720 stretched GPU texture (`is_gpu_stretched = true`) or backing-pixel CPU renders
+/// (`is_gpu_stretched = false`). Matches SwiftUI `ScopeLabelsOverlay.LayoutMetrics`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScopeLabelLayoutMetrics {
+    pub label_margin: f32,
+    pub vertical_margin: f32,
+    pub font_size: f32,
+}
+
+impl ScopeLabelLayoutMetrics {
+    #[allow(dead_code)]
+    pub fn compute(
+        width_pt: f32,
+        height_pt: f32,
+        display_scale: f32,
+        is_gpu_stretched: bool,
+    ) -> Self {
+        if width_pt <= 0.0 || height_pt <= 0.0 {
+            return Self {
+                label_margin: 0.0,
+                vertical_margin: 0.0,
+                font_size: 8.0,
+            };
+        }
+        let width_scale = width_pt / 720.0;
+        let font_size = (20.0 * width_scale).max(8.0);
+        if is_gpu_stretched {
+            // Fixed 720×720 GPU texture (labelMargin=68, verticalMargin=16) blitted stretched.
+            return Self {
+                label_margin: (68.0 / 720.0) * width_pt,
+                vertical_margin: (16.0 / 720.0) * height_pt,
+                font_size,
+            };
+        }
+        let (pw, ph) =
+            scope_output_pixel_size(width_pt, height_pt, display_scale).unwrap_or((720, 720));
+        let pw_f = pw.max(1) as f32;
+        let ph_f = ph.max(1) as f32;
+        let px_scale = pw_f / 720.0;
+        let px_label_margin = ((68.0 * px_scale) as i32).max(24) as f32;
+        let px_vertical_margin = ((16.0 * px_scale) as i32).max(4) as f32;
+        Self {
+            label_margin: px_label_margin * (width_pt / pw_f),
+            vertical_margin: px_vertical_margin * (height_pt / ph_f),
+            font_size,
+        }
+    }
+}
+
 /// Standalone resizable window rendering a single live scope (Develop or Analysis).
 pub struct DetachedScopeWindow {
     app: Entity<PhotoApp>,
@@ -500,5 +568,25 @@ mod tests {
             .window_title(),
             "Analysis Selection — Vectorscope"
         );
+    }
+
+    #[test]
+    fn scope_label_metrics_align_gpu_vertical_margin_to_height_and_cpu_margins_to_backing_pixels() {
+        // Wide detached GPU scope (1440×500): vertical_margin scales with height (16/720 * 500 = 11.11pt),
+        // not width (32pt).
+        let gpu_wide = ScopeLabelLayoutMetrics::compute(1440.0, 500.0, 2.0, true);
+        assert!((gpu_wide.vertical_margin - (16.0 / 720.0 * 500.0)).abs() < 0.01);
+        assert!((gpu_wide.label_margin - (68.0 / 720.0 * 1440.0)).abs() < 0.01);
+
+        // Narrow Retina CPU selection mini-scope (180×128 pt @ 2× -> 360×256 px):
+        // CPU label_margin is 34 px -> 17 pt (not clamped to 24 pt).
+        let cpu_mini = ScopeLabelLayoutMetrics::compute(180.0, 128.0, 2.0, false);
+        assert!((cpu_mini.label_margin - 17.0).abs() < 0.5);
+        assert!((cpu_mini.vertical_margin - 4.0).abs() < 0.5);
+
+        // Wide Retina CPU detached scope (1440×500 pt @ 2× -> clamped to 2048 px wide):
+        // vertical_margin stays bounded by the clamped 2048 px render (< 25 pt).
+        let cpu_wide = ScopeLabelLayoutMetrics::compute(1440.0, 500.0, 2.0, false);
+        assert!(cpu_wide.vertical_margin < 25.0);
     }
 }

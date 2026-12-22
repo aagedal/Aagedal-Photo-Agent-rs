@@ -937,6 +937,68 @@ impl PhotoApp {
                                 }),
                         )
                     })
+                    // Conflict Recovery Pill (appears whenever unsaved edits were retained after a write conflict/failure)
+                    .when(!self.conflict_store.is_empty(), |row| {
+                        let count = self.conflict_store.total_count();
+                        let photo_count = self.conflict_store.photos_with_conflicts().len();
+                        row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id("tb-btn-conflict-review")
+                                        .h(px(28.0))
+                                        .px_2p5()
+                                        .rounded_full()
+                                        .bg(rgb(0x3b2612))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_ORANGE))
+                                        .hover(|s| s.bg(rgb(0x4c3016)))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xfdba74))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Review unsaved edits for a photo, optionally export a recovery file, retry, or discard them.",
+                                        ))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.open_conflict_review(None, cx);
+                                        }))
+                                        .child(icons::icon(icons::ALERT_TRIANGLE, 11.5, ACCENT_ORANGE))
+                                        .child(format!(
+                                            "{count} Conflict{}",
+                                            if photo_count == 1 && count == 1 { "" } else { "s" }
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("tb-btn-conflict-retry")
+                                        .h(px(28.0))
+                                        .px_2()
+                                        .rounded_full()
+                                        .bg(rgb(TB_PILL_BG))
+                                        .border_1()
+                                        .border_color(rgb(TB_PILL_BORDER))
+                                        .hover(|s| s.bg(rgb(TB_PILL_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Retry all queued conflicted writes"))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.retry_all_conflicts(cx);
+                                        }))
+                                        .child("Retry"),
+                                ),
+                        )
+                    })
                     // Settings Window Gear Button (Cmd/Ctrl+,)
                     .child(
                         div()
@@ -1100,6 +1162,17 @@ impl PhotoApp {
                         self.show_format_badge,
                         Box::new(|app, _, cx| {
                             app.show_format_badge = !app.show_format_badge;
+                            app.save_workspace_settings();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-f-subfolders",
+                        "Always Show Sub-folders".to_string(),
+                        "",
+                        self.browser_always_show_subfolders,
+                        Box::new(|app, _, cx| {
+                            app.browser_always_show_subfolders = !app.browser_always_show_subfolders;
                             app.save_workspace_settings();
                             cx.notify();
                         }),
@@ -3546,10 +3619,377 @@ impl PhotoApp {
         )
     }
 
+    pub(super) fn render_conflict_recovery_modal(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let snapshot = self.conflict_review_snapshot.as_ref()?;
+        let fname = snapshot
+            .photo_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("photo")
+            .to_string();
+        let full_path = snapshot.photo_path.display().to_string();
+        let origin = snapshot.origin;
+        let count = snapshot.request_count;
+        let noun = if count == 1 { "edit" } else { "edits" };
+        let receipt_path = self
+            .conflict_export_receipt
+            .as_ref()
+            .map(|r| r.export_path.display().to_string());
+        let has_receipt = receipt_path.is_some();
+        let confirm_no_backup = self.conflict_confirm_discard_without_backup;
+        let error_msg = self.conflict_review_error.clone();
+
+        Some(
+            div()
+                .id("conflict-recovery-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000b8))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.close_conflict_review(cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .id("conflict-recovery-card")
+                        .w(px(540.0))
+                        .p_5()
+                        .rounded_lg()
+                        .bg(rgb(0x1f1f24))
+                        .border_1()
+                        .border_color(rgb(0x3a3a44))
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        // Header
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(icons::icon(
+                                            icons::ALERT_TRIANGLE,
+                                            16.0,
+                                            ACCENT_ORANGE,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(origin.review_title()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_full()
+                                        .bg(rgb(0x2b2b34))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(origin.short_label()),
+                                ),
+                        )
+                        // Photo & reason details
+                        .child(
+                            div()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(rgb(0x17171b))
+                                .border_1()
+                                .border_color(rgb(0x2c2c34))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(fname.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(full_path),
+                                )
+                                .child(
+                                    div()
+                                        .pt_1()
+                                        .text_xs()
+                                        .text_color(rgb(0xfdba74))
+                                        .child(snapshot.reason.clone()),
+                                ),
+                        )
+                        // Explanation copy matching PR #146
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(format!(
+                                    "{count} queued {noun} for this photo will be included if you export a recovery file."
+                                ))
+                                .child(
+                                    "You can export the queued metadata and Develop settings to a JSON recovery file first, retry the write, or discard these edits without exporting. Your photo, saved files, and queued edits for other photos will be kept.",
+                                ),
+                        )
+                        // Export receipt status
+                        .child(if let Some(path_str) = receipt_path {
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(0x142a1e))
+                                .border_1()
+                                .border_color(rgb(ACCENT_GREEN))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x86efac))
+                                        .child(icons::icon(icons::CHECK, 12.0, 0x86efac))
+                                        .child("Recovery file saved and checked"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(path_str),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(
+                                    "Optional: export a recovery file first, or discard directly without a backup.",
+                                )
+                                .into_any_element()
+                        })
+                        // Error notice if export/discard validation failed
+                        .when_some(error_msg, |col, err| {
+                            col.child(
+                                div()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x3a1c22))
+                                    .border_1()
+                                    .border_color(rgb(0xe5484d))
+                                    .text_xs()
+                                    .text_color(rgb(0xfca5a5))
+                                    .child(err),
+                            )
+                        })
+                        // Inline confirmation step before discarding without a backup
+                        .when(confirm_no_backup && !has_receipt, |col| {
+                            col.child(
+                                div()
+                                    .p_2p5()
+                                    .rounded_md()
+                                    .bg(rgb(0x361d22))
+                                    .border_1()
+                                    .border_color(rgb(0xdc2626))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xfca5a5))
+                                            .child(origin.discard_confirm_title()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!(
+                                                "These queued edits for {fname} will be permanently removed without saving a recovery file. Your photo, saved metadata, and queued edits for other photos will be kept."
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_end()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("btn-conflict-confirm-cancel")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.conflict_confirm_discard_without_backup =
+                                                            false;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Cancel"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-conflict-confirm-discard")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(0xb91c1c))
+                                                    .hover(|s| s.bg(rgb(0xdc2626)))
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.discard_active_conflict(cx);
+                                                    }))
+                                                    .child("Discard Edits"),
+                                            ),
+                                    ),
+                            )
+                        })
+                        // Footer action row
+                        .child(
+                            div()
+                                .pt_1()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("btn-conflict-cancel")
+                                                .px_3()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.close_conflict_review(cx);
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-conflict-retry-one")
+                                                .px_3()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.retry_active_conflict(cx);
+                                                }))
+                                                .child("Retry Write"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("btn-conflict-export")
+                                                .px_3()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .hover(|s| s.bg(rgb(0x2563eb)))
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.export_active_conflict_recovery(cx);
+                                                }))
+                                                .child("Export Recovery File…"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-conflict-discard")
+                                                .px_3()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(rgb(0x4c1d24))
+                                                .border_1()
+                                                .border_color(rgb(0xb91c1c))
+                                                .hover(|s| s.bg(rgb(0x69222b)))
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(0xfca5a5))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    if has_receipt {
+                                                        app.discard_active_conflict(cx);
+                                                    } else {
+                                                        app.conflict_confirm_discard_without_backup =
+                                                            true;
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(if has_receipt {
+                                                    "Discard These Edits"
+                                                } else {
+                                                    "Discard Without Backup…"
+                                                }),
+                                        ),
+                                ),
+                        ),
+                ),
+        )
+    }
+
     pub(super) fn edr_overlay_blocked(&self) -> bool {
         self.show_shortcuts_help
             || self.show_raw_metadata_modal
             || self.show_quick_template_modal
+            || self.conflict_review_snapshot.is_some()
             || self.toolbar_popover != ToolbarPopover::None
             || self.context_menu.is_some()
             || self.zoom_level > 1.05

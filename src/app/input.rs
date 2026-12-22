@@ -112,6 +112,7 @@ impl PhotoApp {
             InputFieldId::MissionImportPeopleCat => &mut self.planning_import_people_cat_buf,
             InputFieldId::FolderQuickAddPerson => &mut self.folder_quick_add_person_buf,
             InputFieldId::MissionContactName => &mut self.mission_contact_name_buf,
+            InputFieldId::MissionContactRole => &mut self.mission_contact_role_buf,
             InputFieldId::MissionContactEmail => &mut self.mission_contact_email_buf,
             InputFieldId::MissionContactPhone => &mut self.mission_contact_phone_buf,
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
@@ -191,6 +192,7 @@ impl PhotoApp {
                 | InputFieldId::MissionImportPeopleCat
                 | InputFieldId::FolderQuickAddPerson
                 | InputFieldId::MissionContactName
+                | InputFieldId::MissionContactRole
                 | InputFieldId::MissionContactEmail
                 | InputFieldId::MissionContactPhone
                 | InputFieldId::MissionNotes
@@ -1119,6 +1121,7 @@ impl PhotoApp {
                             | InputFieldId::MissionInstructions
                             | InputFieldId::MissionGpsCoords
                             | InputFieldId::MissionContactName
+                            | InputFieldId::MissionContactRole
                             | InputFieldId::MissionContactEmail
                             | InputFieldId::MissionContactPhone
                             | InputFieldId::MissionNotes
@@ -1340,6 +1343,7 @@ impl PhotoApp {
                 } else {
                     self.maybe_auto_save_dirty_form(cx);
                 }
+                self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
                 self.set_main_view_mode(ViewMode::Browser);
                 self.reset_zoom_pan();
                 cx.notify();
@@ -1355,7 +1359,9 @@ impl PhotoApp {
             }
             ShortcutAction::SwapCompareCandidate => self.swap_compare_candidate(cx),
             ShortcutAction::Escape => {
-                if self.confirm_quit_while_busy {
+                if self.conflict_review_snapshot.is_some() {
+                    self.close_conflict_review(cx);
+                } else if self.confirm_quit_while_busy {
                     self.confirm_quit_while_busy = false;
                     self.status_message = "Quit cancelled — background work continues".to_string();
                     cx.notify();
@@ -1416,6 +1422,7 @@ impl PhotoApp {
                     } else {
                         self.maybe_auto_save_dirty_form(cx);
                     }
+                    self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
                     self.set_main_view_mode(ViewMode::Browser);
                     cx.notify();
                 }
@@ -2206,6 +2213,7 @@ impl PhotoApp {
             | InputFieldId::MissionVenue
             | InputFieldId::MissionGpsCoords
             | InputFieldId::MissionContactName
+            | InputFieldId::MissionContactRole
             | InputFieldId::MissionContactEmail
             | InputFieldId::MissionContactPhone
             | InputFieldId::MissionNotes => {

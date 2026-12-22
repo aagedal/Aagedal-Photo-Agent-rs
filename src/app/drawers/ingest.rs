@@ -290,16 +290,65 @@ impl PhotoApp {
                                         }),
                                 )
                                 .when_some(active_mission.as_ref(), |box_col, m| {
-                                    box_col.child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(0x86efac))
-                                            .child(format!(
-                                                "Active: {} · stamps mission metadata (excluding Person Shown) & links {} prioritized people",
-                                                m.display_title(),
-                                                m.prioritized_people.len()
-                                            )),
-                                    )
+                                    let active_contacts = m.non_empty_contacts();
+                                    let has_notes = !m.shoot_notes.trim().is_empty();
+                                    let contacts_summary = active_contacts
+                                        .iter()
+                                        .map(|c| c.display_summary())
+                                        .collect::<Vec<_>>()
+                                        .join(" · ");
+                                    let contacts_prefix = if active_contacts.len() == 1 {
+                                        "Contact"
+                                    } else {
+                                        "Contacts"
+                                    };
+                                    box_col
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x86efac))
+                                                .child(format!(
+                                                    "Active: {} · stamps mission metadata (excluding Person Shown) & links {} prioritized people",
+                                                    m.display_title(),
+                                                    m.prioritized_people.len()
+                                                )),
+                                        )
+                                        .when(!active_contacts.is_empty() || has_notes, |c| {
+                                            c.child(
+                                                div()
+                                                    .pt_1()
+                                                    .border_t_1()
+                                                    .border_color(rgb(0x253042))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(2.0))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(9.5))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child("Private Shoot Notes (not written to IPTC)"),
+                                                    )
+                                                    .when(!active_contacts.is_empty(), |r| {
+                                                        r.child(
+                                                            div()
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(TEXT_SECONDARY))
+                                                                .child(format!(
+                                                                    "{contacts_prefix}: {contacts_summary}"
+                                                                )),
+                                                        )
+                                                    })
+                                                    .when(has_notes, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .child(m.shoot_notes.trim().to_string()),
+                                                        )
+                                                    }),
+                                            )
+                                        })
                                 })
                                 .children(suggested_missions.into_iter().enumerate().map(
                                     |(i, (mid, title, date, time_lbl, reason))| {

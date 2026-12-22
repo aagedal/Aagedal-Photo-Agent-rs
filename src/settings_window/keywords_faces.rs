@@ -412,6 +412,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(0xfca5a5))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.pending_sps_import_path = None;
                                                             win.app.update(cx, |a, cx| {
                                                                 a.structured_person_shown =
                                                                     clear_structured_person_shown();
@@ -427,7 +428,76 @@ impl SettingsWindow {
                                                 )
                                             }),
                                     ),
-                            ),
+                            )
+                            .when_some(self.pending_sps_import_path.clone(), |card, pending_path| {
+                                let fname = path_file_name(&pending_path);
+                                let path_confirm = pending_path.clone();
+                                card.child(
+                                    div()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(rgb(0x332214))
+                                        .border_1()
+                                        .border_color(rgb(0xd97706))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .text_xs()
+                                                .text_color(rgb(0xfde68a))
+                                                .child(format!(
+                                                    "Replace current Structured Person Shown tree ({leaf_count} names) with “{fname}”?"
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .flex_shrink_0()
+                                                .child(
+                                                    div()
+                                                        .id("sps-import-cancel")
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.pending_sps_import_path = None;
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Cancel"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("sps-import-confirm")
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x991b1b))
+                                                        .hover(|s| s.bg(rgb(0xb91c1c)))
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                                            win.perform_structured_person_shown_import(
+                                                                path_confirm.clone(),
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child("Replace"),
+                                                ),
+                                        ),
+                                )
+                            }),
                     ),
             )
             // Inline embedded tree editor

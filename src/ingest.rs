@@ -86,6 +86,8 @@ pub struct IngestSummary {
     pub cancelled: bool,
     pub dest_dir: PathBuf,
     pub imported_folders: Vec<PathBuf>,
+    /// Destination folders that actually received at least one newly copied/moved file.
+    pub copied_folders: Vec<PathBuf>,
     pub ingested_paths: Vec<PathBuf>,
     pub errors: Vec<String>,
 }
@@ -349,7 +351,10 @@ pub fn run_ingest_batch_with_mission(
                         first_real_dest = Some(parent_buf.clone());
                     }
                     if !summary.imported_folders.contains(&parent_buf) {
-                        summary.imported_folders.push(parent_buf);
+                        summary.imported_folders.push(parent_buf.clone());
+                    }
+                    if !summary.copied_folders.contains(&parent_buf) {
+                        summary.copied_folders.push(parent_buf);
                     }
                 }
                 summary.ingested_paths.push(p);
@@ -801,6 +806,22 @@ pub fn sha256_file(path: &Path) -> Result<[u8; 32]> {
         hasher.update(&buf[..n]);
     }
     Ok(hasher.finalize())
+}
+
+/// Pure-Rust FIPS 180-4 SHA-256 over an in-memory byte slice.
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize()
+}
+
+/// Lowercase 64-character hex string for a 32-byte SHA-256 digest.
+pub fn sha256_hex(digest: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 struct Sha256 {

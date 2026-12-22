@@ -2762,11 +2762,53 @@ impl PhotoApp {
         }
         let is_develop_mode = self.mode == ViewMode::Edit;
         let sel_count = self.selected_indices.len();
+        let selected_file_name = self
+            .primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.file_name.clone());
+        let has_selected_image = selected_file_name.is_some();
+        let query_trimmed = self.quick_template_query.value.trim().to_string();
         let filtered = self.filtered_quick_template_indices();
         let cursor = if filtered.is_empty() {
             0
         } else {
             self.quick_template_cursor.min(filtered.len() - 1)
+        };
+        let meta_capture_summary: Option<String> = if !is_develop_mode && self.quick_template_creating {
+            self.selected_image_metadata_for_template().map(|(_, m)| {
+                let mut parts: Vec<String> = Vec::new();
+                if !m.headline.trim().is_empty() {
+                    parts.push("Headline".to_string());
+                }
+                if !m.description.trim().is_empty() {
+                    parts.push("Caption".to_string());
+                }
+                if !m.keywords.is_empty() {
+                    parts.push(format!("{} keyword(s)", m.keywords.len()));
+                }
+                if !m.person_shown.is_empty() {
+                    parts.push(format!("{} person(s)", m.person_shown.len()));
+                }
+                if !m.creators.is_empty() {
+                    parts.push("Creator".to_string());
+                }
+                if !m.copyright.trim().is_empty() || !m.credit.trim().is_empty() {
+                    parts.push("Rights/Credit".to_string());
+                }
+                if !m.location_created.city.trim().is_empty()
+                    || !m.location_created.country.trim().is_empty()
+                    || m.gps_latitude.is_some()
+                {
+                    parts.push("Location".to_string());
+                }
+                if parts.is_empty() {
+                    "No populated IPTC fields yet (saves blank template)".to_string()
+                } else {
+                    format!("Captures: {}", parts.join(" · "))
+                }
+            })
+        } else {
+            None
         };
 
         Some(
@@ -2842,6 +2884,63 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-qtpl-new-from-img")
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(if self.quick_template_creating {
+                                                    rgb(ACCENT_BLUE)
+                                                } else if has_selected_image {
+                                                    rgb(0x1f3629)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(if self.quick_template_creating {
+                                                    rgb(0x60a5fa)
+                                                } else if has_selected_image {
+                                                    rgb(0x2f6b47)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .hover(|s| {
+                                                    s.bg(if has_selected_image {
+                                                        rgb(0x284936)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                })
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(if self.quick_template_creating {
+                                                    rgb(0xffffff)
+                                                } else if has_selected_image {
+                                                    rgb(0x86efac)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(if !has_selected_image {
+                                                    "Select an image first to create a template from it"
+                                                } else if is_develop_mode {
+                                                    "Save current selected image's Develop edits as a new preset"
+                                                } else {
+                                                    "Save current selected image's metadata as a new template"
+                                                }))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    if app.quick_template_creating {
+                                                        app.quick_template_creating = false;
+                                                        app.active_input =
+                                                            Some(InputFieldId::QuickTemplateFilter);
+                                                        cx.notify();
+                                                    } else {
+                                                        app.begin_quick_template_create(None, cx);
+                                                    }
+                                                }))
+                                                .child("+ New from Image"),
+                                        )
                                         .when(!is_develop_mode, |r| {
                                             r.child(
                                                 div()
@@ -2878,6 +2977,172 @@ impl PhotoApp {
                                         ),
                                 ),
                         )
+                        // Inline Create Template from Current Selected Image panel
+                        .when(self.quick_template_creating, |modal| {
+                            let src_label = selected_file_name
+                                .as_deref()
+                                .unwrap_or("selected image");
+                            let dev_summary = if is_develop_mode {
+                                let ed = self.current_edits();
+                                Some(format!(
+                                    "Captures current edits · Exp {:+.2} · Con {:+.0} · Sat {:+.0}{}",
+                                    ed.exposure,
+                                    ed.contrast,
+                                    ed.saturation,
+                                    if self.develop_template_include_crop {
+                                        " · +Crop/Rotate"
+                                    } else {
+                                        ""
+                                    }
+                                ))
+                            } else {
+                                meta_capture_summary.clone()
+                            };
+                            modal.child(
+                                div()
+                                    .p_2p5()
+                                    .rounded_md()
+                                    .bg(rgb(0x16221c))
+                                    .border_1()
+                                    .border_color(rgb(0x2f6b47))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0x86efac))
+                                                    .child(if is_develop_mode {
+                                                        format!(
+                                                            "New Develop Preset from {src_label}"
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "New Metadata Template from {src_label}"
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-qtpl-create-cancel")
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.quick_template_creating = false;
+                                                        app.active_input =
+                                                            Some(InputFieldId::QuickTemplateFilter);
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Cancel"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(div().flex_1().child(if is_develop_mode {
+                                                self.render_text_box(
+                                                    InputFieldId::NewDevelopTemplateName,
+                                                    &self.new_develop_template_name_buf,
+                                                    "Preset name (Enter to save)…",
+                                                    false,
+                                                    cx,
+                                                )
+                                            } else {
+                                                self.render_text_box(
+                                                    InputFieldId::NewTemplateName,
+                                                    &self.new_template_name,
+                                                    "Template name (Enter to save)…",
+                                                    false,
+                                                    cx,
+                                                )
+                                            }))
+                                            .when(is_develop_mode, |row| {
+                                                row.child(
+                                                    div()
+                                                        .id("btn-qtpl-dev-crop")
+                                                        .px_2()
+                                                        .py_1()
+                                                        .rounded_sm()
+                                                        .bg(if self.develop_template_include_crop {
+                                                            rgb(0x253858)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .border_1()
+                                                        .border_color(
+                                                            if self.develop_template_include_crop {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(BORDER_SUBTLE)
+                                                            },
+                                                        )
+                                                        .text_xs()
+                                                        .text_color(
+                                                            if self.develop_template_include_crop {
+                                                                rgb(0x93c5fd)
+                                                            } else {
+                                                                rgb(TEXT_MUTED)
+                                                            },
+                                                        )
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Include crop & rotation in saved preset",
+                                                        ))
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.develop_template_include_crop =
+                                                                !app.develop_template_include_crop;
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Crop"),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .id("btn-qtpl-create-save")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .bg(rgb(ACCENT_GREEN))
+                                                    .hover(|s| s.bg(rgb(0x16a34a)))
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            let target = if is_develop_mode {
+                                                                InputFieldId::NewDevelopTemplateName
+                                                            } else {
+                                                                InputFieldId::NewTemplateName
+                                                            };
+                                                            app.handle_input_submit(
+                                                                target, window, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child("Save"),
+                                            ),
+                                    )
+                                    .when_some(dev_summary, |card, summary| {
+                                        card.child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(summary),
+                                        )
+                                    }),
+                            )
+                        })
                         .child(self.render_text_box(
                             InputFieldId::QuickTemplateFilter,
                             &self.quick_template_query,
@@ -2890,16 +3155,58 @@ impl PhotoApp {
                             cx,
                         ))
                         .child(if filtered.is_empty() {
+                            let seed_empty = query_trimmed.clone();
+                            let cta_label = if query_trimmed.is_empty() {
+                                if is_develop_mode {
+                                    "Create Develop Preset from Current Image".to_string()
+                                } else {
+                                    "Create Metadata Template from Current Image".to_string()
+                                }
+                            } else if is_develop_mode {
+                                format!("+ Create Develop Preset \"{query_trimmed}\" from Current Image")
+                            } else {
+                                format!("+ Create Metadata Template \"{query_trimmed}\" from Current Image")
+                            };
                             div()
                                 .py_6()
                                 .flex()
+                                .flex_col()
+                                .items_center()
                                 .justify_center()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(if is_develop_mode {
-                                    "No develop presets saved yet — save one from Develop → Presets."
-                                } else {
-                                    "No matching metadata templates."
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(if is_develop_mode {
+                                            "No matching develop presets."
+                                        } else {
+                                            "No matching metadata templates."
+                                        }),
+                                )
+                                .when(has_selected_image && !self.quick_template_creating, |box_col| {
+                                    box_col.child(
+                                        div()
+                                            .id("btn-qtpl-empty-create")
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(rgb(0x1f3629))
+                                            .border_1()
+                                            .border_color(rgb(0x2f6b47))
+                                            .hover(|s| s.bg(rgb(0x284936)))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(0x86efac))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.begin_quick_template_create(
+                                                    Some(seed_empty.clone()),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(cta_label),
+                                    )
                                 })
                                 .into_any_element()
                         } else if is_develop_mode {
@@ -3227,8 +3534,16 @@ impl PhotoApp {
                                 .border_color(rgb(BORDER_SUBTLE))
                                 .text_size(px(10.0))
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("↑/↓ select • Enter apply • ⌃1–9 instant apply assigned slot")
-                                .child("Click any + ⌃# pill to bind a shortcut"),
+                                .child(if is_develop_mode {
+                                    "↑/↓ select • Enter apply • + New from Image saves current edits"
+                                } else {
+                                    "↑/↓ select • Enter apply • ⌃1–9 instant apply assigned slot"
+                                })
+                                .child(if is_develop_mode {
+                                    "Esc close"
+                                } else {
+                                    "Click + ⌃# to bind shortcut • + New from Image to save"
+                                }),
                         ),
                 ),
         )

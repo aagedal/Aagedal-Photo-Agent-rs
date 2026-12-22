@@ -1015,10 +1015,16 @@ impl PhotoApp {
         // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
         if self.show_quick_template_modal {
             if key == "escape" {
-                self.close_quick_template_modal(cx);
+                if self.quick_template_creating {
+                    self.quick_template_creating = false;
+                    self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                    cx.notify();
+                } else {
+                    self.close_quick_template_modal(cx);
+                }
                 return;
             }
-            if key == "down" {
+            if !self.quick_template_creating && key == "down" {
                 let len = self.filtered_quick_template_indices().len();
                 if len > 0 {
                     self.quick_template_cursor = (self.quick_template_cursor + 1) % len;
@@ -1026,7 +1032,7 @@ impl PhotoApp {
                 }
                 return;
             }
-            if key == "up" {
+            if !self.quick_template_creating && key == "up" {
                 let len = self.filtered_quick_template_indices().len();
                 if len > 0 {
                     self.quick_template_cursor = if self.quick_template_cursor == 0 {
@@ -1975,7 +1981,15 @@ impl PhotoApp {
             InputFieldId::NewDevelopTemplateName => {
                 let name = self.new_develop_template_name_buf.value.clone();
                 self.save_current_as_develop_template(name, cx);
-                self.active_input = None;
+                if self.show_quick_template_modal {
+                    self.quick_template_creating = false;
+                    self.quick_template_query.clear();
+                    self.quick_template_cursor = 0;
+                    self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                    cx.notify();
+                } else {
+                    self.active_input = None;
+                }
             }
             InputFieldId::KnownPeopleRename => {
                 if self.known_people_selected_ids.len() == 1
@@ -1991,6 +2005,17 @@ impl PhotoApp {
                 cx.notify();
             }
             InputFieldId::NewTemplateName => {
+                if self.show_quick_template_modal && self.editing_template_index.is_none() {
+                    let name = self.new_template_name.value.clone();
+                    if self.save_metadata_template_from_selected(name, cx) {
+                        self.quick_template_creating = false;
+                        self.quick_template_query.clear();
+                        self.quick_template_cursor = 0;
+                        self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                        cx.notify();
+                    }
+                    return;
+                }
                 let name = self.new_template_name.value.trim().to_string();
                 if !name.is_empty() {
                     let snap = self.form.to_snapshot_metadata();

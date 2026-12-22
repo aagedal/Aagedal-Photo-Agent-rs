@@ -603,6 +603,7 @@ impl PhotoApp {
         self.show_quick_template_modal = true;
         self.quick_template_query.clear();
         self.quick_template_cursor = 0;
+        self.quick_template_creating = false;
         self.assigning_template_shortcut = None;
         self.toolbar_popover = ToolbarPopover::None;
         self.context_menu = None;
@@ -612,11 +613,95 @@ impl PhotoApp {
 
     pub(super) fn close_quick_template_modal(&mut self, cx: &mut Context<Self>) {
         self.show_quick_template_modal = false;
+        self.quick_template_creating = false;
         self.assigning_template_shortcut = None;
-        if self.active_input == Some(InputFieldId::QuickTemplateFilter) {
+        if matches!(
+            self.active_input,
+            Some(
+                InputFieldId::QuickTemplateFilter
+                    | InputFieldId::NewTemplateName
+                    | InputFieldId::NewDevelopTemplateName
+            )
+        ) {
             self.active_input = None;
         }
         cx.notify();
+    }
+
+    pub(super) fn begin_quick_template_create(
+        &mut self,
+        seed_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.primary_index.is_none() {
+            self.status_message = "Select an image first to create a template from it".to_string();
+            cx.notify();
+            return;
+        }
+        let seed = seed_name
+            .unwrap_or_else(|| self.quick_template_query.value.trim().to_string());
+        self.quick_template_creating = true;
+        if self.mode == ViewMode::Edit {
+            self.new_develop_template_name_buf.set_value(seed);
+            self.active_input = Some(InputFieldId::NewDevelopTemplateName);
+        } else {
+            self.editing_template_index = None;
+            self.new_template_name.set_value(seed);
+            self.active_input = Some(InputFieldId::NewTemplateName);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn selected_image_metadata_for_template(&self) -> Option<(String, PhotoMetadata)> {
+        let idx = self.primary_index?;
+        let entry = self.photos.get(idx)?;
+        let meta = if !self.form.is_multi {
+            let mut snap = self.form.to_snapshot_metadata();
+            if let Some(stored) = self.metadata_map.get(&entry.path) {
+                if snap.rating == 0 {
+                    snap.rating = stored.rating;
+                }
+                if snap.color_label == ColorLabel::None {
+                    snap.color_label = stored.color_label;
+                }
+                if snap.gps_latitude.is_none() {
+                    snap.gps_latitude = stored.gps_latitude;
+                    snap.gps_longitude = stored.gps_longitude;
+                }
+            }
+            snap
+        } else {
+            self.metadata_map
+                .get(&entry.path)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Some((entry.file_name.clone(), meta))
+    }
+
+    pub(super) fn save_metadata_template_from_selected(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((file_name, snap)) = self.selected_image_metadata_for_template() else {
+            self.status_message = "Select an image first to create a template from it".to_string();
+            cx.notify();
+            return false;
+        };
+        let trimmed = name.trim().to_string();
+        let label = if trimmed.is_empty() {
+            format!("Template {}", self.templates.len() + 1)
+        } else {
+            trimmed
+        };
+        let tpl = MetadataTemplate::from_metadata(label.clone(), &snap);
+        self.templates.push(tpl);
+        save_templates(&self.templates);
+        self.new_template_name.clear();
+        self.status_message = format!("Saved metadata template '{label}' from {file_name}");
+        cx.notify();
+        true
     }
 
     pub(super) fn filtered_quick_template_indices(&self) -> Vec<usize> {

@@ -1348,11 +1348,7 @@ impl PhotoApp {
                             .cursor_pointer()
                             .tooltip(make_tooltip("Open Quick-Apply Metadata Template palette (⌘T)"))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_quick_template_modal = true;
-                                app.quick_template_query.clear();
-                                app.quick_template_cursor = 0;
-                                app.active_input = Some(InputFieldId::QuickTemplateFilter);
-                                cx.notify();
+                                app.open_quick_template_modal(cx);
                             }))
                             .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY))
                             .child("Apply Template…"),

@@ -873,8 +873,8 @@ impl PhotoApp {
         m.title = title.to_string();
         m.metadata.headline = title.to_string();
         m.date = day.format("%Y-%m-%d").to_string();
-        m.start_minute = start_minute.clamp(0, 23 * 60 + 30);
-        m.end_minute = end_minute.clamp(m.start_minute + 30, 24 * 60);
+        m.start_minute = start_minute.clamp(0, 24 * 60 - 15);
+        m.end_minute = end_minute.clamp(m.start_minute + 15, 24 * 60);
         m.color_hex = color.hex().to_string();
         m.metadata.keywords = keywords.iter().map(|s| s.to_string()).collect();
         let id = m.id.clone();

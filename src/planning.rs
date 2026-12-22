@@ -1332,6 +1332,57 @@ pub fn calendar_year_options(displayed_year: i32, reference_year: i32) -> Vec<i3
     (lower..=upper).collect()
 }
 
+/// Format minutes-from-midnight (`0..=1440`) as `HH:MM`.
+pub fn format_minutes_hhmm(minute: i32) -> String {
+    let clamped = minute.clamp(0, 24 * 60);
+    format!("{:02}:{:02}", clamped / 60, clamped % 60)
+}
+
+/// Compute snapped `(start_minute, end_minute)` for drag-to-create on a day timeline track.
+/// Returns `None` while horizontal drag distance is under 6 px so single clicks never create clips.
+pub fn compute_drag_create_range(
+    start_x: f32,
+    current_x: f32,
+    origin_x: f32,
+    track_width: f32,
+    hours_mode: PlanningTimelineHoursMode,
+    snap_minutes: i32,
+    neighbor_edges: &[i32],
+) -> Option<(i32, i32)> {
+    if track_width <= 20.0 || (current_x - start_x).abs() < 6.0 {
+        return None;
+    }
+    let min_m = hours_mode.start_minute();
+    let max_m = hours_mode.end_minute();
+    let total_m = (max_m - min_m).max(60) as f32;
+    let step = snap_minutes.max(15);
+
+    let frac_start = ((start_x - origin_x) / track_width).clamp(0.0, 1.0);
+    let frac_curr = ((current_x - origin_x) / track_width).clamp(0.0, 1.0);
+    let raw_anchor = min_m + (frac_start * total_m).round() as i32;
+    let raw_curr = min_m + (frac_curr * total_m).round() as i32;
+
+    let mut start_edge = snap_minute_magnetic(raw_anchor, step, neighbor_edges, min_m, max_m);
+    let mut end_edge = snap_minute_magnetic(raw_curr, step, neighbor_edges, min_m, max_m);
+    if end_edge == start_edge {
+        if current_x >= start_x {
+            end_edge = (start_edge + step).min(max_m);
+            if end_edge == start_edge {
+                start_edge = (end_edge - step).max(min_m);
+            }
+        } else {
+            end_edge = (start_edge - step).max(min_m);
+            if end_edge == start_edge {
+                start_edge = (end_edge + step).min(max_m);
+            }
+        }
+    }
+
+    let s = start_edge.min(end_edge).clamp(min_m, max_m - step);
+    let e = start_edge.max(end_edge).clamp(s + step, max_m);
+    Some((s, e))
+}
+
 /// Snap a raw minute value to the given snap interval, magnetically snapping to nearby neighbor edges.
 #[allow(dead_code)]
 pub fn snap_minute_magnetic(
@@ -1767,5 +1818,37 @@ mod tests {
     fn magnetic_clip_move_snaps_start_or_end_to_neighbor_edges() {
         assert_eq!(snap_clip_move_magnetic(728, 120, &[720, 1080], 15, 0, 1440), 720);
         assert_eq!(snap_clip_move_magnetic(952, 120, &[720, 1080], 15, 0, 1440), 960);
+    }
+
+    #[test]
+    fn drag_create_range_handles_threshold_reverse_drag_and_magnetic_snap() {
+        // 18-hour daytime range (06:00..24:00 = 1080 min) across 1080 px -> 1 px = 1 min
+        let mode = PlanningTimelineHoursMode::Daytime;
+        // Below 6px threshold -> None
+        assert_eq!(
+            compute_drag_create_range(100.0, 105.0, 0.0, 1080.0, mode, 15, &[]),
+            None
+        );
+        // Forward drag from 09:00 (180px) to 11:30 (330px)
+        assert_eq!(
+            compute_drag_create_range(180.0, 330.0, 0.0, 1080.0, mode, 15, &[]),
+            Some((9 * 60, 11 * 60 + 30))
+        );
+        // Reverse right-to-left drag from 14:00 (480px) back to 12:00 (360px)
+        assert_eq!(
+            compute_drag_create_range(480.0, 360.0, 0.0, 1080.0, mode, 15, &[]),
+            Some((12 * 60, 14 * 60))
+        );
+        // Tiny drag >= 6px still produces at least one snap step (30 min)
+        assert_eq!(
+            compute_drag_create_range(180.0, 187.0, 0.0, 1080.0, mode, 30, &[]),
+            Some((9 * 60, 9 * 60 + 30))
+        );
+        // Magnetic snap to neighbor edge at 12:00 (720 min)
+        assert_eq!(
+            compute_drag_create_range(180.0, 368.0, 0.0, 1080.0, mode, 15, &[720]),
+            Some((9 * 60, 12 * 60))
+        );
+        assert_eq!(format_minutes_hhmm(9 * 60 + 5), "09:05");
     }
 }

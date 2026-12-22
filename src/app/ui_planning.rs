@@ -461,13 +461,22 @@ impl PhotoApp {
                                     .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
                             ),
                     )
-                    // Timeline clip track (double-click to create mission, drag clips to move/resize)
+                    // Timeline clip track (drag empty space or double-click to create mission, drag clips to move/resize)
                     .child({
                         let track_bounds_cell = self.planning_track_bounds.clone();
                         let day_clip_edges: Vec<(String, i32, i32)> = day_missions
                             .iter()
                             .map(|m| (m.id.clone(), m.start_minute, m.end_minute))
                             .collect();
+                        let day_all_edges: Vec<i32> = day_clip_edges
+                            .iter()
+                            .flat_map(|(_, s, e)| [*s, *e])
+                            .collect();
+                        let create_preview = self
+                            .planning_create_drag
+                            .as_ref()
+                            .filter(|draft| draft.active && draft.day == d)
+                            .map(|draft| (draft.start_minute, draft.end_minute));
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "plan-track-lane-{day_off}"
@@ -479,32 +488,61 @@ impl PhotoApp {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                    let b = app.planning_track_bounds.get();
+                                    let bw: f32 = b.size.width.into();
+                                    let ox: f32 = b.origin.x.into();
+                                    if bw <= 20.0 {
+                                        return;
+                                    }
+                                    app.active_input = None;
+                                    let mx: f32 = ev.position.x.into();
                                     if ev.click_count >= 2 {
-                                        let b = app.planning_track_bounds.get();
-                                        let bw: f32 = b.size.width.into();
-                                        let ox: f32 = b.origin.x.into();
-                                        if bw > 20.0 {
-                                            let mx: f32 = ev.position.x.into();
-                                            let frac = ((mx - ox) / bw).clamp(0.0, 0.96);
-                                            let step = app.planning_snap_interval.minutes();
-                                            let raw_min = start_min + (frac * total_min).round() as i32;
-                                            let snapped_start =
-                                                ((raw_min as f32 / step as f32).round() as i32 * step)
-                                                    .clamp(0, 23 * 60);
-                                            let snapped_end = (snapped_start + 120).min(24 * 60);
-                                            let color = MissionColorPreset::ALL
-                                                [app.mission_store.missions.len()
-                                                    % MissionColorPreset::ALL.len()];
-                                            app.create_mission_on_day(
-                                                d,
-                                                snapped_start,
-                                                snapped_end,
-                                                "New Mission",
-                                                color,
-                                                &[],
-                                                cx,
-                                            );
-                                        }
+                                        app.planning_create_drag = None;
+                                        let frac = ((mx - ox) / bw).clamp(0.0, 0.96);
+                                        let step = app.planning_snap_interval.minutes().max(15);
+                                        let min_m = app.planning_hours_mode.start_minute();
+                                        let max_m = app.planning_hours_mode.end_minute();
+                                        let raw_min = start_min + (frac * total_min).round() as i32;
+                                        let snapped_start =
+                                            ((raw_min as f32 / step as f32).round() as i32 * step)
+                                                .clamp(min_m, max_m - step);
+                                        let snapped_end = (snapped_start + 120).min(max_m);
+                                        let color = MissionColorPreset::ALL
+                                            [app.mission_store.missions.len()
+                                                % MissionColorPreset::ALL.len()];
+                                        app.create_mission_on_day(
+                                            d,
+                                            snapped_start,
+                                            snapped_end,
+                                            "New Mission",
+                                            color,
+                                            &[],
+                                            cx,
+                                        );
+                                    } else {
+                                        let frac = ((mx - ox) / bw).clamp(0.0, 1.0);
+                                        let step = app.planning_snap_interval.minutes().max(15);
+                                        let min_m = app.planning_hours_mode.start_minute();
+                                        let max_m = app.planning_hours_mode.end_minute();
+                                        let raw_min = start_min + (frac * total_min).round() as i32;
+                                        let anchor = snap_minute_magnetic(
+                                            raw_min,
+                                            step,
+                                            &day_all_edges,
+                                            min_m,
+                                            max_m,
+                                        );
+                                        app.planning_create_drag = Some(PlanningCreateDrag {
+                                            day: d,
+                                            origin_x: ox,
+                                            start_x: mx,
+                                            track_width: bw,
+                                            neighbor_edges: day_all_edges.clone(),
+                                            start_minute: anchor,
+                                            end_minute: (anchor + step).min(max_m),
+                                            active: false,
+                                        });
+                                        cx.notify();
                                     }
                                 }),
                             )
@@ -530,6 +568,55 @@ impl PhotoApp {
                                     .w(px(1.0))
                                     .bg(rgb(0x212128))
                             }))
+                            // Live ghost preview while drag-creating a new mission range
+                            .when_some(create_preview, |track, (ps, pe)| {
+                                let vis_start = (ps - start_min).max(0) as f32;
+                                let vis_end =
+                                    (pe - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
+                                let left_f = (vis_start / total_min).clamp(0.0, 0.96);
+                                let width_f = ((vis_end - vis_start) / total_min).clamp(0.03, 1.0 - left_f);
+                                let range_lbl = format!(
+                                    "{}–{}",
+                                    format_minutes_hhmm(ps),
+                                    format_minutes_hhmm(pe)
+                                );
+                                track.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(5.0))
+                                        .left(relative(left_f))
+                                        .w(relative(width_f))
+                                        .h(px((row_h - 10.0).max(29.0)))
+                                        .rounded_sm()
+                                        .bg(rgba(0x2563eb66))
+                                        .border_2()
+                                        .border_color(rgb(0x60a5fa))
+                                        .px_1p5()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .child("New Mission"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xdbeafe))
+                                                .child(range_lbl),
+                                        ),
+                                )
+                            })
                             // Mission Clips (drag body to move magnetically, drag left/right handles to resize)
                             .children(placed.into_iter().filter_map(|clip| {
                                 let m = self.mission_store.mission(&clip.mission_id)?;

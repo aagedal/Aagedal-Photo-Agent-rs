@@ -743,6 +743,18 @@ pub(super) struct PlanningClipDrag {
     pub(super) neighbor_edges: Vec<i32>,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct PlanningCreateDrag {
+    pub(super) day: chrono::NaiveDate,
+    pub(super) origin_x: f32,
+    pub(super) start_x: f32,
+    pub(super) track_width: f32,
+    pub(super) neighbor_edges: Vec<i32>,
+    pub(super) start_minute: i32,
+    pub(super) end_minute: i32,
+    pub(super) active: bool,
+}
+
 impl InputFieldId {
     pub(super) fn display_label(self) -> &'static str {
         match self {

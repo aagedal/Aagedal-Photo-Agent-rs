@@ -58,7 +58,8 @@ use crate::metadata_tools::{
 use crate::planning::{
     FolderMissionContext, MissionColorPreset, MissionPerson, MissionPlanStore, PlannedMission,
     PlanningSnapInterval, PlanningTimelineHoursMode, PrioritizedSuggestion, MONTH_NAMES,
-    apply_template_to_mission, calendar_year_options, group_mission_people_by_category,
+    apply_template_to_mission, calendar_year_options, compute_drag_create_range,
+    format_minutes_hhmm, group_mission_people_by_category,
     load_folder_mission_context_with_owner, load_mission_store, merge_mission_and_roster_people,
     monday_first_month_cells, normalize_person_key, now_unix_ms,
     parse_mission_hex, parse_mission_people_list, place_day_clips, prioritized_suggestions,
@@ -513,6 +514,7 @@ pub struct PhotoApp {
     planning_max_tracks_height: Option<f32>,
     planning_deleted_undo: Vec<PlannedMission>,
     planning_clip_drag: Option<PlanningClipDrag>,
+    planning_create_drag: Option<PlanningCreateDrag>,
     planning_track_bounds: Rc<Cell<Bounds<Pixels>>>,
     review_copy_prev_fill_only: bool,
 
@@ -1070,6 +1072,7 @@ impl PhotoApp {
             planning_max_tracks_height: None,
             planning_deleted_undo: Vec::new(),
             planning_clip_drag: None,
+            planning_create_drag: None,
             planning_track_bounds: Rc::new(Cell::new(Bounds::default())),
             review_copy_prev_fill_only: false,
             map_tiles: HashMap::new(),
@@ -2556,6 +2559,44 @@ impl Render for PhotoApp {
                         save_mission_store(&app.mission_store);
                         cx.notify();
                     }
+                } else if let Some(mut create) = app.planning_create_drag.clone() {
+                    if ev.dragging() && create.track_width > 20.0 {
+                        let mx: f32 = ev.position.x.into();
+                        if let Some((s, e)) = compute_drag_create_range(
+                            create.start_x,
+                            mx,
+                            create.origin_x,
+                            create.track_width,
+                            app.planning_hours_mode,
+                            app.planning_snap_interval.minutes(),
+                            &create.neighbor_edges,
+                        ) {
+                            create.start_minute = s;
+                            create.end_minute = e;
+                            create.active = true;
+                        } else {
+                            create.active = false;
+                        }
+                        app.planning_create_drag = Some(create);
+                        cx.notify();
+                    } else {
+                        app.planning_create_drag = None;
+                        if create.active {
+                            let color = MissionColorPreset::ALL
+                                [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                            app.create_mission_on_day(
+                                create.day,
+                                create.start_minute,
+                                create.end_minute,
+                                "New Mission",
+                                color,
+                                &[],
+                                cx,
+                            );
+                        } else {
+                            cx.notify();
+                        }
+                    }
                 } else if let Some(_start) = app.analysis_ann_drag_start {
                     if ev.dragging() {
                         let b = app.analysis_viewport_bounds.get();
@@ -2698,6 +2739,23 @@ impl Render for PhotoApp {
                         app.mission_store.sort_missions();
                         save_mission_store(&app.mission_store);
                         cx.notify();
+                    }
+                    if let Some(create) = app.planning_create_drag.take() {
+                        if create.active {
+                            let color = MissionColorPreset::ALL
+                                [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                            app.create_mission_on_day(
+                                create.day,
+                                create.start_minute,
+                                create.end_minute,
+                                "New Mission",
+                                color,
+                                &[],
+                                cx,
+                            );
+                        } else {
+                            cx.notify();
+                        }
                     }
                     if let (Some((x0, y0)), Some((x1, y1))) = (
                         app.analysis_ann_drag_start.take(),

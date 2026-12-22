@@ -1287,10 +1287,7 @@ impl PhotoApp {
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {
-                    let target = self
-                        .primary_index
-                        .or_else(|| self.visible_indices().first().copied());
-                    if let Some(idx) = target {
+                    if let Some(idx) = self.active_selected_photo_index() {
                         self.open_in_loupe(idx, window, cx);
                     }
                 }
@@ -1306,20 +1303,12 @@ impl PhotoApp {
                     self.set_main_view_mode(ViewMode::Browser);
                     self.reset_zoom_pan();
                     cx.notify();
-                } else {
-                    let target = self
-                        .primary_index
-                        .or_else(|| self.visible_indices().first().copied());
-                    if let Some(idx) = target {
-                        self.open_in_caption(idx, window, cx);
-                    }
+                } else if let Some(idx) = self.active_selected_photo_index() {
+                    self.open_in_caption(idx, window, cx);
                 }
             }
             ShortcutAction::OpenEdit => {
-                let target = self
-                    .primary_index
-                    .or_else(|| self.visible_indices().first().copied());
-                if let Some(idx) = target {
+                if let Some(idx) = self.active_selected_photo_index() {
                     self.reset_zoom_pan();
                     self.open_in_editor(idx, window, cx);
                 }

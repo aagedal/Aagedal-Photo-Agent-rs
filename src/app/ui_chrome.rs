@@ -292,11 +292,11 @@ impl PhotoApp {
                             PrimaryWorkspaceTab::Planning => app.open_planning_workspace(cx),
                             PrimaryWorkspaceTab::Organize => app.return_to_organize_workspace(cx),
                             PrimaryWorkspaceTab::Develop => {
-                                if app.mode != ViewMode::Edit {
-                                    if let Some(idx) = app
-                                        .primary_index
-                                        .or_else(|| app.visible_indices().first().copied())
-                                    {
+                                if let Some(idx) = app.active_selected_photo_index() {
+                                    let needs_open = app.mode != ViewMode::Edit
+                                        || app.editing_path.as_ref()
+                                            != app.photos.get(idx).map(|e| &e.path);
+                                    if needs_open {
                                         app.reset_zoom_pan();
                                         app.open_in_editor(idx, window, cx);
                                     }
@@ -304,10 +304,7 @@ impl PhotoApp {
                             }
                             PrimaryWorkspaceTab::Review => {
                                 if app.mode != ViewMode::Caption {
-                                    if let Some(idx) = app
-                                        .primary_index
-                                        .or_else(|| app.visible_indices().first().copied())
-                                    {
+                                    if let Some(idx) = app.active_selected_photo_index() {
                                         app.open_in_caption(idx, window, cx);
                                     }
                                 }

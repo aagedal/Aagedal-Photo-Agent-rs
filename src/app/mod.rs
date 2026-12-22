@@ -2097,10 +2097,7 @@ impl Render for PhotoApp {
                 app.open_expanded_face_view(initial, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewEdit, window, cx| {
-                if let Some(idx) = app
-                    .primary_index
-                    .or_else(|| app.visible_indices().first().copied())
-                {
+                if let Some(idx) = app.active_selected_photo_index() {
                     app.reset_zoom_pan();
                     app.open_in_editor(idx, window, cx);
                 }
@@ -2287,6 +2284,12 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|_, _: &menu_actions::ZoomWindow, window, _| {
                 window.zoom_window();
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, window, cx| {
+                    app.focus_handle.focus(window, cx);
+                }),
+            )
             .on_key_down(cx.listener(|app, ev, window, cx| {
                 app.handle_key_down(ev, window, cx);
             }))

@@ -1683,6 +1683,7 @@ impl PhotoApp {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                        app.active_input = None;
                         if ev.click_count >= 2 {
                             app.toggle_zoom(cx);
                         } else {
@@ -2473,6 +2474,7 @@ impl PhotoApp {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    app.active_input = None;
                                     if ev.click_count >= 2 {
                                         app.toggle_zoom(cx);
                                     } else {

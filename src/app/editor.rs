@@ -17,10 +17,19 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        if self.mode == ViewMode::Edit {
+            if self.editing_path.as_ref() != Some(&entry.path) {
+                self.persist_current_edits_to_xmp();
+            }
+        } else {
+            self.maybe_auto_save_dirty_form(cx);
+        }
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
+        self.sync_form_from_selection();
         self.set_main_view_mode(ViewMode::Edit);
+        self.focus_handle.focus(window, cx);
         self.show_before = false;
         self.active_input = None;
         self.selected_layer_id = None;
@@ -38,6 +47,10 @@ impl PhotoApp {
         self.working = None;
         self.working_proxy_960 = None;
         self.edit_base_cache = None;
+        self.rendered_hdr_linear = None;
+        if let Some(old) = self.rendered_preview.take() {
+            let _ = window.drop_image(old);
+        }
         self.edit_load_gen += 1;
         let generation = self.edit_load_gen;
         self.is_developing_raw = entry.is_raw;

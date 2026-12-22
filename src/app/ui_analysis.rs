@@ -807,6 +807,7 @@ impl PhotoApp {
                         .flex_col()
                         .gap(px(3.0))
                         .on_click(cx.listener(move |app, _, window, cx| {
+                            app.active_input = None;
                             app.selected_indices.clear();
                             app.selected_indices.insert(idx);
                             app.primary_index = Some(idx);

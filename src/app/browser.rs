@@ -196,7 +196,8 @@ impl PhotoApp {
                 self.save_workspace_settings();
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
-                self.sync_form_from_selection();
+                self.prune_selection_to_visible(window);
+                self.focus_handle.focus(window, cx);
                 if let Some(pending_tab) = self.pending_startup_workspace_tab.take()
                     && let Some(first_idx) = self.primary_index
                 {
@@ -1200,6 +1201,26 @@ impl PhotoApp {
         }
     }
 
+    /// Resolve the active selected photo index (preferring `primary_index` when valid and
+    /// consistent with `selected_indices`, then any selected photo, then the first visible photo).
+    pub(super) fn active_selected_photo_index(&self) -> Option<usize> {
+        if let Some(p) = self.primary_index
+            && p < self.photos.len()
+            && (self.selected_indices.is_empty() || self.selected_indices.contains(&p))
+        {
+            return Some(p);
+        }
+        if let Some(sel) = self
+            .selected_indices
+            .iter()
+            .copied()
+            .find(|&i| i < self.photos.len())
+        {
+            return Some(sel);
+        }
+        self.visible_indices().first().copied()
+    }
+
     pub(super) fn select_photo(
         &mut self,
         idx: usize,
@@ -1208,6 +1229,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_handle.focus(window, cx);
         if !cmd_toggle && !shift_range && self.primary_index != Some(idx) {
             self.maybe_auto_save_dirty_form(cx);
         }

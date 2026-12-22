@@ -17,6 +17,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        self.exit_loupe_fullscreen_if_needed(window);
         if self.mode == ViewMode::Edit {
             if self.editing_path.as_ref() != Some(&entry.path) {
                 self.persist_current_edits_to_xmp();

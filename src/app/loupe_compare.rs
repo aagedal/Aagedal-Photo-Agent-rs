@@ -2,6 +2,23 @@ use super::*;
 
 impl PhotoApp {
 
+    pub(super) fn exit_loupe_fullscreen_if_needed(&mut self, window: &mut Window) {
+        if self.loupe_entered_simple_fullscreen {
+            self.loupe_entered_simple_fullscreen = false;
+            if window.is_simple_fullscreen() {
+                window.toggle_simple_fullscreen();
+            }
+        }
+    }
+
+    pub(super) fn exit_loupe_to_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.exit_loupe_fullscreen_if_needed(window);
+        self.set_main_view_mode(ViewMode::Browser);
+        self.reset_zoom_pan();
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn open_in_loupe(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index >= self.photos.len() {
             return;
@@ -13,6 +30,11 @@ impl PhotoApp {
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
         self.set_main_view_mode(ViewMode::Loupe);
+        if !window.is_fullscreen() && !window.is_simple_fullscreen() {
+            window.toggle_simple_fullscreen();
+            self.loupe_entered_simple_fullscreen = true;
+        }
+        self.focus_handle.focus(window, cx);
         self.show_before = false;
         self.active_input = None;
         self.context_menu = None;
@@ -27,6 +49,7 @@ impl PhotoApp {
         if index >= self.photos.len() {
             return;
         }
+        self.exit_loupe_fullscreen_if_needed(window);
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
@@ -315,6 +338,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        self.exit_loupe_fullscreen_if_needed(window);
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }

@@ -1301,9 +1301,7 @@ impl PhotoApp {
                     }
                 }
                 ViewMode::Loupe => {
-                    self.set_main_view_mode(ViewMode::Browser);
-                    self.reset_zoom_pan();
-                    cx.notify();
+                    self.exit_loupe_to_browser(window, cx);
                 }
             },
             ShortcutAction::OpenCaption => {
@@ -1323,6 +1321,7 @@ impl PhotoApp {
                 }
             }
             ShortcutAction::OpenBrowser => {
+                self.exit_loupe_fullscreen_if_needed(window);
                 if self.mode == ViewMode::Edit {
                     self.persist_current_edits_to_xmp();
                 } else {
@@ -1396,6 +1395,8 @@ impl PhotoApp {
                     self.reset_zoom_pan();
                     self.status_message = "Zoom: Fit".to_string();
                     cx.notify();
+                } else if self.mode == ViewMode::Loupe {
+                    self.exit_loupe_to_browser(window, cx);
                 } else if self.mode != ViewMode::Browser {
                     if self.mode == ViewMode::Edit {
                         self.persist_current_edits_to_xmp();

@@ -176,6 +176,7 @@ pub struct PhotoApp {
     pub(crate) show_inspector: bool,
     pub(crate) show_face_bar: bool,
     show_loupe_hud: bool,
+    loupe_entered_simple_fullscreen: bool,
     pub(crate) show_face_boxes: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
@@ -757,6 +758,7 @@ impl PhotoApp {
             show_inspector: ws.show_inspector,
             show_face_bar: ws.show_face_bar,
             show_loupe_hud: true,
+            loupe_entered_simple_fullscreen: false,
             show_face_boxes: ws.show_face_boxes_in_loupe,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
@@ -2061,31 +2063,29 @@ impl Render for PhotoApp {
                     app.reprocess_preview(window, cx);
                 }
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::ViewPlanning, _, cx| {
+            .on_action(cx.listener(|app, _: &menu_actions::ViewPlanning, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
                 app.open_planning_workspace(cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::ViewBrowser, _, cx| {
+            .on_action(cx.listener(|app, _: &menu_actions::ViewBrowser, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
                 app.return_to_organize_workspace(cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::ViewDeliver, _, cx| {
+            .on_action(cx.listener(|app, _: &menu_actions::ViewDeliver, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
                 app.open_deliver_workspace(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewAnalysis, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
                 app.open_analysis_workspace(window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewLoupe, window, cx| {
-                if let Some(idx) = app
-                    .primary_index
-                    .or_else(|| app.visible_indices().first().copied())
-                {
+                if let Some(idx) = app.active_selected_photo_index() {
                     app.open_in_loupe(idx, window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewCaption, window, cx| {
-                if let Some(idx) = app
-                    .primary_index
-                    .or_else(|| app.visible_indices().first().copied())
-                {
+                if let Some(idx) = app.active_selected_photo_index() {
                     app.open_in_caption(idx, window, cx);
                 }
             }))
@@ -2093,6 +2093,7 @@ impl Render for PhotoApp {
                 app.open_in_compare(window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ViewFaces, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
                 let initial = app.filter_face_cluster;
                 app.open_expanded_face_view(initial, window, cx);
             }))
@@ -2822,62 +2823,82 @@ impl Render for PhotoApp {
                     }
                 }),
             )
-            .child(self.render_top_bar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .overflow_hidden()
-                    .when(self.show_sidebar, |row| {
-                        row.child(self.render_workspace_sidebar(cx))
-                    })
-                    .child(match self.mode {
-                        ViewMode::Planning => self.render_planning_center(cx).into_any_element(),
-                        ViewMode::Browser => self.render_browser_center(cx).into_any_element(),
-                        ViewMode::Loupe => self.render_loupe_center(cx).into_any_element(),
-                        ViewMode::Caption => self.render_caption_center(cx).into_any_element(),
-                        ViewMode::Compare => self.render_compare_center(cx).into_any_element(),
-                        ViewMode::Deliver => self.render_deliver_center(cx).into_any_element(),
-                        ViewMode::Analysis => self.render_analysis_center(cx).into_any_element(),
-                        ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
-                        ViewMode::KnownPeople => {
-                            self.render_known_people_center(cx).into_any_element()
-                        }
-                        ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
-                    })
-                    .children(self.render_drawer(cx))
-                    .when(
-                        self.show_inspector
-                            && !matches!(
-                                self.mode,
-                                ViewMode::Planning
-                                    | ViewMode::Caption
-                                    | ViewMode::Deliver
-                                    | ViewMode::Analysis
-                                    | ViewMode::Faces
-                                    | ViewMode::KnownPeople
-                            ),
-                        |row| {
-                            row.child(match self.mode {
-                                ViewMode::Edit => self.render_edit_inspector(cx).into_any_element(),
-                                ViewMode::Browser
-                                | ViewMode::Loupe
-                                | ViewMode::Compare
-                                | ViewMode::Planning
-                                | ViewMode::Caption
-                                | ViewMode::Deliver
-                                | ViewMode::Analysis
-                                | ViewMode::Faces
-                                | ViewMode::KnownPeople => {
-                                    self.render_metadata_inspector(cx).into_any_element()
-                                }
+            .when(self.mode == ViewMode::Loupe, |root| {
+                root.bg(rgb(0x000000))
+                    .child(self.render_loupe_center(cx))
+            })
+            .when(self.mode != ViewMode::Loupe, |root| {
+                root.child(self.render_top_bar(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .flex()
+                            .overflow_hidden()
+                            .when(self.show_sidebar, |row| {
+                                row.child(self.render_workspace_sidebar(cx))
                             })
-                        },
-                    ),
-            )
-            .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
-                col.child(self.render_status_bar(cx))
+                            .child(match self.mode {
+                                ViewMode::Planning => {
+                                    self.render_planning_center(cx).into_any_element()
+                                }
+                                ViewMode::Browser => {
+                                    self.render_browser_center(cx).into_any_element()
+                                }
+                                ViewMode::Loupe => unreachable!(),
+                                ViewMode::Caption => {
+                                    self.render_caption_center(cx).into_any_element()
+                                }
+                                ViewMode::Compare => {
+                                    self.render_compare_center(cx).into_any_element()
+                                }
+                                ViewMode::Deliver => {
+                                    self.render_deliver_center(cx).into_any_element()
+                                }
+                                ViewMode::Analysis => {
+                                    self.render_analysis_center(cx).into_any_element()
+                                }
+                                ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
+                                ViewMode::KnownPeople => {
+                                    self.render_known_people_center(cx).into_any_element()
+                                }
+                                ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
+                            })
+                            .children(self.render_drawer(cx))
+                            .when(
+                                self.show_inspector
+                                    && !matches!(
+                                        self.mode,
+                                        ViewMode::Planning
+                                            | ViewMode::Caption
+                                            | ViewMode::Deliver
+                                            | ViewMode::Analysis
+                                            | ViewMode::Faces
+                                            | ViewMode::KnownPeople
+                                    ),
+                                |row| {
+                                    row.child(match self.mode {
+                                        ViewMode::Edit => {
+                                            self.render_edit_inspector(cx).into_any_element()
+                                        }
+                                        ViewMode::Browser
+                                        | ViewMode::Loupe
+                                        | ViewMode::Compare
+                                        | ViewMode::Planning
+                                        | ViewMode::Caption
+                                        | ViewMode::Deliver
+                                        | ViewMode::Analysis
+                                        | ViewMode::Faces
+                                        | ViewMode::KnownPeople => {
+                                            self.render_metadata_inspector(cx).into_any_element()
+                                        }
+                                    })
+                                },
+                            ),
+                    )
+                    .when(self.mode != ViewMode::Browser || self.photos.is_empty(), |col| {
+                        col.child(self.render_status_bar(cx))
+                    })
             })
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))

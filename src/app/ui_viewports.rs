@@ -103,8 +103,8 @@ impl PhotoApp {
                     .map(|t| (t.width as f32, t.height as f32))
             })
             .unwrap_or((3.0, 2.0));
-        let avail_w = (vp_w - 32.0).max(120.0);
-        let avail_h = (vp_h - 32.0).max(120.0);
+        let avail_w = vp_w.max(120.0);
+        let avail_h = vp_h.max(120.0);
         let fit_scale = (avail_w / img_w).min(avail_h / img_h);
         let fit_w = (img_w * fit_scale).max(64.0);
         let fit_h = (img_h * fit_scale).max(64.0);
@@ -150,7 +150,7 @@ impl PhotoApp {
             .id("loupe-viewport")
             .flex_1()
             .w_full()
-            .bg(rgb(0x0f0f11))
+            .bg(rgb(0x000000))
             .relative()
             .overflow_hidden()
             .flex()
@@ -659,6 +659,25 @@ impl PhotoApp {
                                 app.trash_selection(window, cx);
                             }))
                             .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
+                    )
+                    .child(
+                        div()
+                            .id("loupe-btn-exit-fs")
+                            .size(px(26.0))
+                            .rounded_sm()
+                            .bg(rgba(0x18181cd8))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .tooltip(make_tooltip("Exit Full Screen (Space / Esc)"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.exit_loupe_to_browser(window, cx);
+                            }))
+                            .child(icons::icon(icons::CLOSE_X, 13.0, TEXT_PRIMARY)),
                     ),
             )
             // Bottom Info HUD overlay (toggled with `I`; omits duplicate rating/headline in Review mode)
@@ -795,16 +814,13 @@ impl PhotoApp {
                 )
             });
 
-        let filmstrip = self.render_shared_filmstrip(&visible, false, cx);
-
         div()
-            .flex_1()
-            .h_full()
+            .size_full()
+            .bg(rgb(0x000000))
             .flex()
             .flex_col()
             .overflow_hidden()
             .child(viewport)
-            .child(filmstrip)
             .into_any_element()
     }
 

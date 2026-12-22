@@ -350,7 +350,7 @@ impl PhotoApp {
             );
 
         // NLE Day Tracks — fits visible days tightly without empty vertical slack
-        let base_track_h = 46.0_f32;
+        let base_track_h = 48.0_f32;
         let natural_tracks_h =
             total_tracks_height(&self.mission_store, start_day, visible_days, base_track_h)
                 .max(base_track_h);
@@ -374,7 +374,8 @@ impl PhotoApp {
                 let is_today = d == today;
                 let day_missions = self.mission_store.missions_on_day(d);
                 let (placed, lanes) = place_day_clips(&day_missions);
-                let lane_h = 34.0_f32;
+                let day_seams: Vec<MissionClipSeam> = find_day_clip_seams(&placed);
+                let lane_h = 44.0_f32;
                 let row_h = (lanes as f32 * base_track_h).max(base_track_h);
 
                 div()
@@ -583,35 +584,40 @@ impl PhotoApp {
                                 track.child(
                                     div()
                                         .absolute()
-                                        .top(px(5.0))
+                                        .top(px(4.0))
                                         .left(relative(left_f))
                                         .w(relative(width_f))
-                                        .h(px((row_h - 10.0).max(29.0)))
+                                        .h(px(38.0))
                                         .rounded_sm()
                                         .bg(rgba(0x2563eb66))
                                         .border_2()
                                         .border_color(rgb(0x60a5fa))
                                         .px_1p5()
                                         .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_1()
+                                        .flex_col()
+                                        .justify_center()
+                                        .gap(px(1.0))
                                         .overflow_hidden()
                                         .child(
                                             div()
-                                                .min_w_0()
+                                                .w_full()
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
-                                                .text_xs()
+                                                .text_size(px(11.0))
+                                                .line_height(px(13.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(0xffffff))
                                                 .child("New Mission"),
                                         )
                                         .child(
                                             div()
-                                                .flex_shrink_0()
+                                                .w_full()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
                                                 .text_size(px(9.5))
+                                                .line_height(px(11.5))
                                                 .text_color(rgb(0xdbeafe))
                                                 .child(range_lbl),
                                         ),
@@ -625,7 +631,7 @@ impl PhotoApp {
                                     (clip.end_minute - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
                                 let left_f = (vis_start / total_min).clamp(0.0, 0.96);
                                 let width_f = ((vis_end - vis_start) / total_min).clamp(0.04, 1.0 - left_f);
-                                let top_px = 5.0 + clip.sub_lane as f32 * lane_h;
+                                let top_px = 4.0 + clip.sub_lane as f32 * lane_h;
                                 let is_sel = self.planning_selected_mission_id.as_deref()
                                     == Some(&m.id);
                                 let col_hex = parse_mission_hex(&m.color_hex);
@@ -643,7 +649,7 @@ impl PhotoApp {
                                 let neighbors_r = neighbors.clone();
 
                                 let clip_tip = format!(
-                                    "{} · {} (drag to move, edges to resize)",
+                                    "{} · {} (drag to move, edges to resize, Backspace to delete)",
                                     m.display_title(),
                                     m.sidebar_subtitle()
                                 );
@@ -657,7 +663,7 @@ impl PhotoApp {
                                         .top(px(top_px))
                                         .left(relative(left_f))
                                         .w(relative(width_f))
-                                        .h(px(29.0))
+                                        .h(px(38.0))
                                         .rounded_sm()
                                         .bg(rgb(col_hex))
                                         .border_2()
@@ -676,6 +682,8 @@ impl PhotoApp {
                                             MouseButton::Left,
                                             cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
                                                 cx.stop_propagation();
+                                                app.active_input = None;
+                                                app.planning_confirm_delete_id = None;
                                                 app.select_mission(Some(id_move.clone()), cx);
                                                 let mx: f32 = ev.position.x.into();
                                                 let tw: f32 =
@@ -734,24 +742,29 @@ impl PhotoApp {
                                                 .min_w_0()
                                                 .px_1()
                                                 .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1()
+                                                .flex_col()
+                                                .justify_center()
+                                                .gap(px(1.0))
                                                 .child(
                                                     div()
-                                                        .min_w_0()
+                                                        .w_full()
                                                         .overflow_hidden()
                                                         .whitespace_nowrap()
                                                         .text_ellipsis()
-                                                        .text_xs()
+                                                        .text_size(px(11.0))
+                                                        .line_height(px(13.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xffffff))
                                                         .child(m.display_title()),
                                                 )
                                                 .child(
                                                     div()
-                                                        .flex_shrink_0()
+                                                        .w_full()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
                                                         .text_size(px(9.5))
+                                                        .line_height(px(11.5))
                                                         .text_color(rgb(0xe2e8f0))
                                                         .child(m.time_range_label()),
                                                 ),
@@ -794,6 +807,114 @@ impl PhotoApp {
                                                 ),
                                         ),
                                 )
+                            }))
+                            // NLE Rolling-Edit Seam Handles between touching or colliding clips
+                            .children(day_seams.into_iter().enumerate().map(|(si, seam)| {
+                                let dragging_this = self.planning_seam_drag.as_ref().and_then(|d| {
+                                    (d.seam.left_clip_id == seam.left_clip_id
+                                        && d.seam.right_clip_id == seam.right_clip_id)
+                                        .then_some(d.current_boundary)
+                                });
+                                let active_min = dragging_this.unwrap_or_else(|| seam.indicator_minute());
+                                let frac = ((active_min - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                                let seam_col = if seam.is_overlapping { 0xf97316 } else { 0x06b6d4 };
+                                let seam_tip = if seam.is_overlapping {
+                                    "Drag to resolve overlap — adjusts left out-point and right in-point together"
+                                } else {
+                                    "Rolling edit — drag to adjust left out-point and right in-point together"
+                                };
+                                let seam_for_drag = seam.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-seam-{day_off}-{si}"
+                                    ))))
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(frac))
+                                    .ml(px(-11.0))
+                                    .w(px(22.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_col_resize()
+                                    .tooltip(make_tooltip(seam_tip))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            app.active_input = None;
+                                            let mx: f32 = ev.position.x.into();
+                                            let tw: f32 =
+                                                app.planning_track_bounds.get().size.width.into();
+                                            let init_boundary = seam_for_drag.indicator_minute();
+                                            if seam_for_drag.is_overlapping {
+                                                // Immediately snap colliding edges to the seam midpoint on grab
+                                                if let Some(left) = app
+                                                    .mission_store
+                                                    .mission_mut(&seam_for_drag.left_clip_id)
+                                                {
+                                                    left.end_minute = init_boundary;
+                                                }
+                                                if let Some(right) = app
+                                                    .mission_store
+                                                    .mission_mut(&seam_for_drag.right_clip_id)
+                                                {
+                                                    right.start_minute = init_boundary;
+                                                }
+                                            }
+                                            app.planning_seam_drag = Some(PlanningSeamDrag {
+                                                seam: seam_for_drag.clone(),
+                                                start_x: mx,
+                                                track_width: tw.max(120.0),
+                                                current_boundary: init_boundary,
+                                            });
+                                            cx.notify();
+                                        }),
+                                    )
+                                    // Vertical seam indicator line
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .w(px(if dragging_this.is_some() { 3.0 } else { 2.0 }))
+                                            .bg(rgb(seam_col)),
+                                    )
+                                    // Center sliding grip pill
+                                    .child(
+                                        div()
+                                            .px_1()
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .bg(rgb(seam_col))
+                                            .border_1()
+                                            .border_color(rgb(0x141417))
+                                            .text_size(px(8.5))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(0xffffff))
+                                            .child("⇄"),
+                                    )
+                                    // Live HH:MM readout badge while dragging
+                                    .when_some(dragging_this, |el, live_min| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(2.0))
+                                                .px_1()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x09090be8))
+                                                .border_1()
+                                                .border_color(rgb(seam_col))
+                                                .text_size(px(9.0))
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .whitespace_nowrap()
+                                                .child(format_minutes_hhmm(live_min)),
+                                        )
+                                    })
                             }))
                     })
             }));
@@ -2984,9 +3105,16 @@ impl PhotoApp {
                 .into_any_element()
         };
 
+        let confirm_delete_mission = self
+            .planning_confirm_delete_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .cloned();
+
         div()
             .flex_1()
             .h_full()
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -2995,6 +3123,114 @@ impl PhotoApp {
             .child(ruler)
             .child(day_tracks)
             .child(editor_pane)
+            .when_some(confirm_delete_mission, |root, m| {
+                let mid = m.id.clone();
+                let mtitle = m.display_title();
+                let mwhen = format!("{} · {}", m.date, m.time_range_label());
+                root.child(
+                    div()
+                        .id("plan-del-confirm-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x09090bc0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|app, _, _, cx| {
+                                app.planning_confirm_delete_id = None;
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("plan-del-confirm-card")
+                                .w(px(360.0))
+                                .p_4()
+                                .rounded_lg()
+                                .bg(rgb(BG_SIDEBAR))
+                                .border_1()
+                                .border_color(rgb(0x7f1d1d))
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Delete Metadata Clip?"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(mtitle),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(format!("{mwhen} · You can undo with ⌘Z.")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-plan-del-cancel")
+                                                .px_3()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.planning_confirm_delete_id = None;
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel (Esc)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-plan-del-confirm")
+                                                .px_3()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0xdc2626))
+                                                .hover(|s| s.bg(rgb(0xef4444)))
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.planning_confirm_delete_id = None;
+                                                    app.delete_mission_with_undo(&mid, cx);
+                                                }))
+                                                .child("Delete (Enter)"),
+                                        ),
+                                ),
+                        ),
+                )
+            })
     }
 
 

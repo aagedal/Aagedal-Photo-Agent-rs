@@ -56,12 +56,12 @@ use crate::metadata_tools::{
     effective_timestamp, preview_find_replace, shift_timestamp_string,
 };
 use crate::planning::{
-    FolderMissionContext, MissionColorPreset, MissionPerson, MissionPlanStore, PlannedMission,
-    PlanningSnapInterval, PlanningTimelineHoursMode, PrioritizedSuggestion, MONTH_NAMES,
-    apply_template_to_mission, calendar_year_options, compute_drag_create_range,
-    format_minutes_hhmm, group_mission_people_by_category,
-    load_folder_mission_context_with_owner, load_mission_store, merge_mission_and_roster_people,
-    monday_first_month_cells, normalize_person_key, now_unix_ms,
+    FolderMissionContext, MissionClipSeam, MissionColorPreset, MissionPerson, MissionPlanStore,
+    PlannedMission, PlanningSnapInterval, PlanningTimelineHoursMode, PrioritizedSuggestion,
+    MONTH_NAMES, apply_template_to_mission, calendar_year_options, compute_drag_create_range,
+    compute_rolling_seam_boundary, find_day_clip_seams, format_minutes_hhmm,
+    group_mission_people_by_category, load_folder_mission_context_with_owner, load_mission_store,
+    merge_mission_and_roster_people, monday_first_month_cells, normalize_person_key, now_unix_ms,
     parse_mission_hex, parse_mission_people_list, place_day_clips, prioritized_suggestions,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
@@ -515,8 +515,10 @@ pub struct PhotoApp {
     planning_calendar_menu_day: Option<chrono::NaiveDate>,
     planning_max_tracks_height: Option<f32>,
     planning_deleted_undo: Vec<PlannedMission>,
+    planning_confirm_delete_id: Option<String>,
     planning_clip_drag: Option<PlanningClipDrag>,
     planning_create_drag: Option<PlanningCreateDrag>,
+    planning_seam_drag: Option<PlanningSeamDrag>,
     planning_track_bounds: Rc<Cell<Bounds<Pixels>>>,
     review_copy_prev_fill_only: bool,
 
@@ -1075,8 +1077,10 @@ impl PhotoApp {
             planning_calendar_menu_day: None,
             planning_max_tracks_height: None,
             planning_deleted_undo: Vec::new(),
+            planning_confirm_delete_id: None,
             planning_clip_drag: None,
             planning_create_drag: None,
+            planning_seam_drag: None,
             planning_track_bounds: Rc::new(Cell::new(Bounds::default())),
             review_copy_prev_fill_only: false,
             map_tiles: HashMap::new(),
@@ -2513,6 +2517,38 @@ impl Render for PhotoApp {
                     } else if app.analysis_map_hover_coord.take().is_some() {
                         cx.notify();
                     }
+                } else if let Some(mut seam_drag) = app.planning_seam_drag.clone() {
+                    if ev.dragging() && seam_drag.track_width > 20.0 {
+                        let mx: f32 = ev.position.x.into();
+                        if let Some(boundary) = compute_rolling_seam_boundary(
+                            &seam_drag.seam,
+                            seam_drag.start_x,
+                            mx,
+                            seam_drag.track_width,
+                            app.planning_hours_mode,
+                            app.planning_snap_interval.minutes(),
+                        ) && boundary != seam_drag.current_boundary
+                        {
+                            seam_drag.current_boundary = boundary;
+                            if let Some(left) =
+                                app.mission_store.mission_mut(&seam_drag.seam.left_clip_id)
+                            {
+                                left.end_minute = boundary;
+                            }
+                            if let Some(right) =
+                                app.mission_store.mission_mut(&seam_drag.seam.right_clip_id)
+                            {
+                                right.start_minute = boundary;
+                            }
+                            app.planning_seam_drag = Some(seam_drag);
+                            cx.notify();
+                        }
+                    } else {
+                        app.planning_seam_drag = None;
+                        app.mission_store.sort_missions();
+                        save_mission_store(&app.mission_store);
+                        cx.notify();
+                    }
                 } else if let Some(drag) = app.planning_clip_drag.clone() {
                     if ev.dragging() && drag.track_width > 20.0 {
                         let mx: f32 = ev.position.x.into();
@@ -2740,6 +2776,11 @@ impl Render for PhotoApp {
                                 app.handle_map_click_coord(drag.panel, lat, lon, cx);
                             }
                         }
+                    }
+                    if app.planning_seam_drag.take().is_some() {
+                        app.mission_store.sort_missions();
+                        save_mission_store(&app.mission_store);
+                        cx.notify();
                     }
                     if app.planning_clip_drag.take().is_some() {
                         app.mission_store.sort_missions();

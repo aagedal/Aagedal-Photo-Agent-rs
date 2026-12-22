@@ -190,6 +190,9 @@ impl PhotoApp {
         }
         self.mode = new_mode;
         self.toolbar_popover = ToolbarPopover::None;
+        if new_mode != ViewMode::Planning {
+            self.planning_confirm_delete_id = None;
+        }
         if persist_primary_tab {
             self.pending_startup_workspace_tab = None;
             if new_mode.primary_workspace_tab().is_some() {

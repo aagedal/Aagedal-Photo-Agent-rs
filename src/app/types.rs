@@ -756,6 +756,14 @@ pub(super) struct PlanningCreateDrag {
     pub(super) active: bool,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct PlanningSeamDrag {
+    pub(super) seam: crate::planning::MissionClipSeam,
+    pub(super) start_x: f32,
+    pub(super) track_width: f32,
+    pub(super) current_boundary: i32,
+}
+
 impl InputFieldId {
     pub(super) fn display_label(self) -> &'static str {
         match self {

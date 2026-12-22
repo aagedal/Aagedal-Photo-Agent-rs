@@ -1151,6 +1151,19 @@ impl PhotoApp {
             return;
         }
 
+        // Planning clip delete confirmation dialog (Enter confirms, Esc cancels)
+        if self.planning_confirm_delete_id.is_some() {
+            if key == "escape" {
+                self.planning_confirm_delete_id = None;
+                cx.notify();
+            } else if key == "enter" || key == "return" {
+                if let Some(mid) = self.planning_confirm_delete_id.take() {
+                    self.delete_mission_with_undo(&mid, cx);
+                }
+            }
+            return;
+        }
+
         // If shortcuts cheatsheet modal is open, Esc / ? / H closes it
         if self.show_raw_metadata_modal {
             if key == "escape" {
@@ -1457,7 +1470,14 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::TrashSelection => {
-                if self.mode == ViewMode::Compare
+                if self.mode == ViewMode::Planning {
+                    if matches!(key, "backspace" | "delete")
+                        && let Some(mid) = self.planning_selected_mission_id.clone()
+                    {
+                        self.planning_confirm_delete_id = Some(mid);
+                        cx.notify();
+                    }
+                } else if self.mode == ViewMode::Compare
                     && self.compare_sub_mode == CompareSubMode::MultiFrame
                     && let Some(idx) = self.primary_index
                 {

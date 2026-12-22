@@ -1256,6 +1256,91 @@ pub struct PlacedMissionClip {
     pub end_minute: i32,
 }
 
+/// A shared boundary between two touching (flush) or colliding/overlapping clips on the same day,
+/// allowing a single NLE rolling-edit drag to move the left clip's out-point and right clip's
+/// in-point simultaneously.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissionClipSeam {
+    pub left_clip_id: String,
+    pub right_clip_id: String,
+    pub left_start_minute: i32,
+    pub left_end_minute: i32,
+    pub right_start_minute: i32,
+    pub right_end_minute: i32,
+    pub is_overlapping: bool,
+}
+
+impl MissionClipSeam {
+    /// Anchor minute where the rolling handle sits (exact cut when flush, overlap midpoint when colliding).
+    pub fn indicator_minute(&self) -> i32 {
+        if self.is_overlapping {
+            (self.left_end_minute + self.right_start_minute) / 2
+        } else {
+            self.left_end_minute
+        }
+    }
+
+    /// Valid `(min_boundary, max_boundary)` range keeping both clips at least `min_duration` minutes long.
+    pub fn rolling_bounds(&self, min_duration: i32) -> Option<(i32, i32)> {
+        let min_d = min_duration.max(15);
+        let lower = self.left_start_minute + min_d;
+        let upper = self.right_end_minute - min_d;
+        (lower <= upper).then_some((lower, upper))
+    }
+}
+
+/// Find flush or colliding adjacent clip pairs on a day so a rolling-edit handle can adjust
+/// the left clip's out-point and right clip's in-point together.
+pub fn find_day_clip_seams(placed: &[PlacedMissionClip]) -> Vec<MissionClipSeam> {
+    if placed.len() < 2 {
+        return Vec::new();
+    }
+    let mut ordered: Vec<&PlacedMissionClip> = placed.iter().collect();
+    ordered.sort_by_key(|c| (c.start_minute, c.end_minute));
+    let mut seams = Vec::new();
+    for pair in ordered.windows(2) {
+        let left = pair[0];
+        let right = pair[1];
+        let is_flush = left.end_minute == right.start_minute;
+        let is_colliding = left.end_minute > right.start_minute
+            && left.start_minute < right.start_minute
+            && left.end_minute < right.end_minute;
+        if is_flush || is_colliding {
+            let seam = MissionClipSeam {
+                left_clip_id: left.mission_id.clone(),
+                right_clip_id: right.mission_id.clone(),
+                left_start_minute: left.start_minute,
+                left_end_minute: left.end_minute,
+                right_start_minute: right.start_minute,
+                right_end_minute: right.end_minute,
+                is_overlapping: is_colliding,
+            };
+            if seam.rolling_bounds(15).is_some() {
+                seams.push(seam);
+            }
+        }
+    }
+    seams
+}
+
+/// Compute snapped & clamped shared boundary minute during a rolling-edit seam drag.
+pub fn compute_rolling_seam_boundary(
+    seam: &MissionClipSeam,
+    start_x: f32,
+    current_x: f32,
+    track_width: f32,
+    hours_mode: PlanningTimelineHoursMode,
+    snap_minutes: i32,
+) -> Option<i32> {
+    let (lower, upper) = seam.rolling_bounds(15)?;
+    let span = hours_mode.total_minutes().max(60) as f32;
+    let step = snap_minutes.max(1);
+    let raw_delta = ((current_x - start_x) / track_width.max(1.0)) * span;
+    let raw_target = seam.indicator_minute() + raw_delta.round() as i32;
+    let snapped = ((raw_target as f32 / step as f32).round() as i32) * step;
+    Some(snapped.clamp(lower, upper))
+}
+
 /// Greedy interval-packing layout for clips within a single day track.
 pub fn place_day_clips(missions: &[&PlannedMission]) -> (Vec<PlacedMissionClip>, usize) {
     let mut sorted: Vec<&PlannedMission> = missions.to_vec();
@@ -1850,5 +1935,87 @@ mod tests {
             Some((9 * 60, 12 * 60))
         );
         assert_eq!(format_minutes_hhmm(9 * 60 + 5), "09:05");
+    }
+
+    #[test]
+    fn rolling_seam_detects_flush_and_colliding_pairs_and_clamps_bounds() {
+        let flush = vec![
+            PlacedMissionClip {
+                mission_id: "a".into(),
+                sub_lane: 0,
+                start_minute: 10 * 60,
+                end_minute: 12 * 60,
+            },
+            PlacedMissionClip {
+                mission_id: "b".into(),
+                sub_lane: 0,
+                start_minute: 12 * 60,
+                end_minute: 14 * 60,
+            },
+        ];
+        let seams = find_day_clip_seams(&flush);
+        assert_eq!(seams.len(), 1);
+        assert!(!seams[0].is_overlapping);
+        assert_eq!(seams[0].indicator_minute(), 12 * 60);
+        assert_eq!(seams[0].rolling_bounds(15), Some((10 * 60 + 15, 14 * 60 - 15)));
+
+        // Colliding pair: 10:00..13:00 and 12:00..15:00 -> overlap midpoint 12:30
+        let colliding = vec![
+            PlacedMissionClip {
+                mission_id: "a".into(),
+                sub_lane: 0,
+                start_minute: 10 * 60,
+                end_minute: 13 * 60,
+            },
+            PlacedMissionClip {
+                mission_id: "b".into(),
+                sub_lane: 1,
+                start_minute: 12 * 60,
+                end_minute: 15 * 60,
+            },
+        ];
+        let cseams = find_day_clip_seams(&colliding);
+        assert_eq!(cseams.len(), 1);
+        assert!(cseams[0].is_overlapping);
+        assert_eq!(cseams[0].indicator_minute(), 12 * 60 + 30);
+
+        // Dragging right by +60px on a 1080px daytime track (+60 min) moves seam from 12:30 -> 13:30
+        let moved = compute_rolling_seam_boundary(
+            &cseams[0],
+            400.0,
+            460.0,
+            1080.0,
+            PlanningTimelineHoursMode::Daytime,
+            15,
+        );
+        assert_eq!(moved, Some(13 * 60 + 30));
+
+        // Dragging far past right clip's end clamps to right_end - 15
+        let clamped = compute_rolling_seam_boundary(
+            &cseams[0],
+            400.0,
+            900.0,
+            1080.0,
+            PlanningTimelineHoursMode::Daytime,
+            15,
+        );
+        assert_eq!(clamped, Some(15 * 60 - 15));
+
+        // Nested clip (fully inside left clip) must NOT create a rolling seam
+        let nested = vec![
+            PlacedMissionClip {
+                mission_id: "outer".into(),
+                sub_lane: 0,
+                start_minute: 9 * 60,
+                end_minute: 16 * 60,
+            },
+            PlacedMissionClip {
+                mission_id: "inner".into(),
+                sub_lane: 1,
+                start_minute: 11 * 60,
+                end_minute: 13 * 60,
+            },
+        ];
+        assert!(find_day_clip_seams(&nested).is_empty());
     }
 }

@@ -117,7 +117,7 @@ impl PhotoApp {
             .map(|c| (c.id, (c.name.clone(), c.face_ids.len())))
             .collect();
         let face_overlays: Vec<(u64, u64, crate::faces::FaceBox, Option<String>, usize)> =
-            if (self.show_face_boxes || self.manual_face_draw_mode) && !zoomed {
+            if ((self.show_face_boxes && self.show_loupe_hud) || self.manual_face_draw_mode) && !zoomed {
                 self.face_db
                     .detections
                     .iter()
@@ -442,244 +442,259 @@ impl PhotoApp {
                     .child("Loading preview...")
                     .into_any_element(),
             })
-            // Top-left status badges (Before/After, Zoom, Auto-Advance, Manual Face Draw)
-            .child(
-                div()
-                    .absolute()
-                    .top(px(12.0))
-                    .left(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(loupe_edr_active, |row| {
-                        row.child(
+            // Top-left status badges & top-right minimal actions (hidden together with HUD via `H`)
+            .when(self.show_loupe_hud, |vp| {
+                vp.child(
+                    div()
+                        .absolute()
+                        .top(px(12.0))
+                        .left(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(loupe_edr_active, |row| {
+                            row.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgba(0x133248e8))
+                                    .border_1()
+                                    .border_color(rgb(0x38bdf8))
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x7dd3fc))
+                                    .child(if loupe_edr_headroom > 1.05 {
+                                        format!("HDR · EDR {:.1}×", loupe_edr_headroom)
+                                    } else {
+                                        "HDR · EDR".to_string()
+                                    }),
+                            )
+                        })
+                        .when(self.manual_face_draw_mode, |row| {
+                            row.child(
+                                div()
+                                    .id("loupe-badge-draw")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgba(0x1b2d4ae8))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(rgb(0xbfdbfe))
+                                    .tooltip(make_tooltip("Drag on image to draw a manual face box"))
+                                    .child(icons::icon(icons::FACE_SCAN, 11.5, 0xbfdbfe))
+                                    .child("Draw"),
+                            )
+                        })
+                        .when(self.show_before, |row| {
+                            row.child(
+                                div()
+                                    .id("loupe-badge-before")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgba(0x141416d8))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_ORANGE))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .tooltip(make_tooltip("Showing original unedited image (\\)"))
+                                    .child("Before"),
+                            )
+                        })
+                        .when(zoomed, |row| {
+                            row.child(
+                                div()
+                                    .id("loupe-badge-zoom")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgba(0x141416d8))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .tooltip(make_tooltip("Drag to pan • Double-click or Z to fit"))
+                                    .child(format!("{:.0}%", self.zoom_level * 100.0)),
+                            )
+                        })
+                        .when(self.auto_advance, |row| {
+                            row.child(
+                                div()
+                                    .id("loupe-badge-auto")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgba(0x1b2e1ee0))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_GREEN))
+                                    .text_xs()
+                                    .text_color(rgb(0x86efac))
+                                    .tooltip(make_tooltip(
+                                        "Auto-advance after rating or labeling (Shift+A)",
+                                    ))
+                                    .child("Auto"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(12.0))
+                        .right(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
                             div()
-                                .px_2()
-                                .py_1()
+                                .id("loupe-btn-faces")
+                                .size(px(26.0))
                                 .rounded_sm()
-                                .bg(rgba(0x133248e8))
+                                .bg(rgba(0x18181cd8))
                                 .border_1()
-                                .border_color(rgb(0x38bdf8))
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(0x7dd3fc))
-                                .child(if loupe_edr_headroom > 1.05 {
-                                    format!("HDR · EDR {:.1}×", loupe_edr_headroom)
+                                .border_color(if self.show_face_boxes {
+                                    rgb(ACCENT_ORANGE)
                                 } else {
-                                    "HDR · EDR".to_string()
-                                }),
-                        )
-                    })
-                    .when(self.manual_face_draw_mode, |row| {
-                        row.child(
-                            div()
-                                .id("loupe-badge-draw")
-                                .px_2()
-                                .py_1()
-                                .rounded_sm()
-                                .bg(rgba(0x1b2d4ae8))
-                                .border_1()
-                                .border_color(rgb(ACCENT_BLUE))
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(rgb(0xbfdbfe))
-                                .tooltip(make_tooltip("Drag on image to draw a manual face box"))
-                                .child(icons::icon(icons::FACE_SCAN, 11.5, 0xbfdbfe))
-                                .child("Draw"),
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Toggle face bounding boxes (F)"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_face_boxes = !app.show_face_boxes;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::FACE_SCAN,
+                                    13.5,
+                                    if self.show_face_boxes {
+                                        ACCENT_ORANGE
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                )),
                         )
-                    })
-                    .when(self.show_before, |row| {
-                        row.child(
+                        .child(
                             div()
-                                .id("loupe-badge-before")
-                                .px_2()
-                                .py_1()
+                                .id("loupe-btn-draw-face")
+                                .size(px(26.0))
                                 .rounded_sm()
-                                .bg(rgba(0x141416d8))
+                                .bg(if self.manual_face_draw_mode {
+                                    rgba(0x1b2d4ae8)
+                                } else {
+                                    rgba(0x18181cd8)
+                                })
                                 .border_1()
-                                .border_color(rgb(ACCENT_ORANGE))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .tooltip(make_tooltip("Showing original unedited image (\\)"))
-                                .child("Before"),
+                                .border_color(if self.manual_face_draw_mode {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Draw manual face box on image"))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.manual_face_draw_mode = !app.manual_face_draw_mode;
+                                    if app.manual_face_draw_mode {
+                                        app.show_face_boxes = true;
+                                        app.zoom_level = 1.0;
+                                        app.pan_x = 0.0;
+                                        app.pan_y = 0.0;
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(
+                                    icons::PERSON_PLUS,
+                                    13.5,
+                                    if self.manual_face_draw_mode {
+                                        0x93c5fd
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                )),
                         )
-                    })
-                    .when(zoomed, |row| {
-                        row.child(
+                        .child(
                             div()
-                                .id("loupe-badge-zoom")
-                                .px_2()
-                                .py_1()
+                                .id("loupe-btn-zoom")
+                                .size(px(26.0))
                                 .rounded_sm()
-                                .bg(rgba(0x141416d8))
+                                .bg(rgba(0x18181cd8))
                                 .border_1()
-                                .border_color(rgb(ACCENT_BLUE))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .tooltip(make_tooltip("Drag to pan • Double-click or Z to fit"))
-                                .child(format!("{:.0}%", self.zoom_level * 100.0)),
+                                .border_color(if zoomed {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(if zoomed {
+                                    "Fit to view (Z)"
+                                } else {
+                                    "Zoom 100% (Z)"
+                                }))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toggle_zoom(cx);
+                                }))
+                                .child(icons::icon(
+                                    if zoomed { icons::EXPAND } else { icons::SEARCH },
+                                    13.0,
+                                    if zoomed { 0x93c5fd } else { TEXT_PRIMARY },
+                                )),
                         )
-                    })
-                    .when(self.auto_advance, |row| {
-                        row.child(
+                        .child(
                             div()
-                                .id("loupe-badge-auto")
-                                .px_2()
-                                .py_1()
+                                .id("loupe-btn-trash")
+                                .size(px(26.0))
                                 .rounded_sm()
-                                .bg(rgba(0x1b2e1ee0))
+                                .bg(rgba(0x2a1618d8))
                                 .border_1()
-                                .border_color(rgb(ACCENT_GREEN))
-                                .text_xs()
-                                .text_color(rgb(0x86efac))
-                                .tooltip(make_tooltip("Auto-advance after rating or labeling (Shift+A)"))
-                                .child("Auto"),
+                                .border_color(rgb(0x7f1d1d))
+                                .hover(|s| s.bg(rgb(0x451c20)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Move to reversible Trash (X)"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.trash_selection(window, cx);
+                                }))
+                                .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                         )
-                    }),
-            )
-            // Top-right minimal icon Loupe actions
-            .child(
-                div()
-                    .absolute()
-                    .top(px(12.0))
-                    .right(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id("loupe-btn-faces")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgba(0x18181cd8))
-                            .border_1()
-                            .border_color(if self.show_face_boxes {
-                                rgb(ACCENT_ORANGE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Toggle face bounding boxes (F)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_face_boxes = !app.show_face_boxes;
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                icons::FACE_SCAN,
-                                13.5,
-                                if self.show_face_boxes { ACCENT_ORANGE } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("loupe-btn-draw-face")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(if self.manual_face_draw_mode {
-                                rgba(0x1b2d4ae8)
-                            } else {
-                                rgba(0x18181cd8)
-                            })
-                            .border_1()
-                            .border_color(if self.manual_face_draw_mode {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Draw manual face box on image"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.manual_face_draw_mode = !app.manual_face_draw_mode;
-                                if app.manual_face_draw_mode {
-                                    app.show_face_boxes = true;
-                                    app.zoom_level = 1.0;
-                                    app.pan_x = 0.0;
-                                    app.pan_y = 0.0;
-                                }
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                icons::PERSON_PLUS,
-                                13.5,
-                                if self.manual_face_draw_mode { 0x93c5fd } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("loupe-btn-zoom")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgba(0x18181cd8))
-                            .border_1()
-                            .border_color(if zoomed {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(if zoomed { "Fit to view (Z)" } else { "Zoom 100% (Z)" }))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toggle_zoom(cx);
-                            }))
-                            .child(icons::icon(
-                                if zoomed { icons::EXPAND } else { icons::SEARCH },
-                                13.0,
-                                if zoomed { 0x93c5fd } else { TEXT_PRIMARY },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("loupe-btn-trash")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgba(0x2a1618d8))
-                            .border_1()
-                            .border_color(rgb(0x7f1d1d))
-                            .hover(|s| s.bg(rgb(0x451c20)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Move to reversible Trash (X)"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.trash_selection(window, cx);
-                            }))
-                            .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
-                    )
-                    .child(
-                        div()
-                            .id("loupe-btn-exit-fs")
-                            .size(px(26.0))
-                            .rounded_sm()
-                            .bg(rgba(0x18181cd8))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Exit Full Screen (Space / Esc)"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.exit_loupe_to_browser(window, cx);
-                            }))
-                            .child(icons::icon(icons::CLOSE_X, 13.0, TEXT_PRIMARY)),
-                    ),
-            )
+                        .child(
+                            div()
+                                .id("loupe-btn-exit-fs")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(rgba(0x18181cd8))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Exit Full Screen (Space / Esc)"))
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.exit_loupe_to_browser(window, cx);
+                                }))
+                                .child(icons::icon(icons::CLOSE_X, 13.0, TEXT_PRIMARY)),
+                        ),
+                )
+            })
             // Bottom Info HUD overlay (toggled with `I`; omits duplicate rating/headline in Review mode)
             .when(self.show_loupe_hud, |vp| {
                 let in_review = self.mode == ViewMode::Caption;

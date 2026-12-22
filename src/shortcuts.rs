@@ -940,10 +940,14 @@ pub fn resolve_shortcut(
     let k = key.to_ascii_lowercase();
     let ch = key_char.unwrap_or("");
 
-    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit mode, `H` toggles HDR Headroom Map)
+    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit, `H` toggles HDR Headroom Map; in Loupe, `H` toggles overlays)
     if ch == "?"
         || (mods.primary && k == "/")
-        || (!mods.primary && !mods.alt && !mods.shift && k == "h" && ctx != ShortcutContext::Edit)
+        || (!mods.primary
+            && !mods.alt
+            && !mods.shift
+            && k == "h"
+            && !matches!(ctx, ShortcutContext::Edit | ShortcutContext::Loupe))
         || (!mods.primary && !mods.alt && mods.shift && k == "/")
     {
         return Some(ShortcutAction::ToggleShortcutsHelp);
@@ -1152,6 +1156,7 @@ pub fn resolve_shortcut(
             "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
             "j" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleClippingOverlay),
             "h" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleHdrVisualize),
+            "h" if ctx == ShortcutContext::Loupe => return Some(ShortcutAction::ToggleInfoHud),
             "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
             "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
             "z" => return Some(ShortcutAction::ToggleZoom),
@@ -1412,8 +1417,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle Left Sidebar",
             },
             ShortcutDoc {
-                keys: "I / Cmd/Ctrl + I",
-                description: "Toggle Loupe HUD or Right Inspector",
+                keys: "H / I (Full Screen)",
+                description: "Hide / Show full-screen overlays and Info HUD (I toggles Inspector in Organize)",
             },
             ShortcutDoc {
                 keys: "F / Shift+F",
@@ -1524,6 +1529,10 @@ mod tests {
         );
         assert_eq!(
             resolve_shortcut("i", Some("i"), bare, ShortcutContext::Loupe),
+            Some(ShortcutAction::ToggleInfoHud)
+        );
+        assert_eq!(
+            resolve_shortcut("h", Some("h"), bare, ShortcutContext::Loupe),
             Some(ShortcutAction::ToggleInfoHud)
         );
         assert_eq!(

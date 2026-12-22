@@ -243,9 +243,9 @@ impl PhotoApp {
             let is_selected = active_primary_tab == Some(tab);
             let tip = match tab {
                 PrimaryWorkspaceTab::Planning => "Planning — Missions & Metadata Preprogramming",
-                PrimaryWorkspaceTab::Organize => "Organize — Photo Grid, Culling & Metadata (G)",
-                PrimaryWorkspaceTab::Develop => "Develop — Non-Destructive RAW/JXL Editing (D)",
-                PrimaryWorkspaceTab::Review => "Review — Caption Desk & Editorial Walkthrough",
+                PrimaryWorkspaceTab::Organize => "Organize — Photo Grid, Culling & Metadata (⌘G)",
+                PrimaryWorkspaceTab::Develop => "Develop — Non-Destructive RAW/JXL Editing (⌘E)",
+                PrimaryWorkspaceTab::Review => "Review — Caption Desk & Editorial Walkthrough (⇧⌘M)",
                 PrimaryWorkspaceTab::Deliver => "Deliver — Export & FTP/SFTP Upload Queue",
                 PrimaryWorkspaceTab::Analysis => "Analysis — Forensic Pixel & OSINT Geolocation",
             };
@@ -2148,7 +2148,7 @@ impl PhotoApp {
                                 })),
                         )
                         .child(
-                            menu_row("ctx-edit", "Edit Photo".to_string(), "D", false).on_click(
+                            menu_row("ctx-edit", "Edit Photo".to_string(), "⌘E", false).on_click(
                                 cx.listener(move |app, _, window, cx| {
                                     app.context_menu = None;
                                     app.reset_zoom_pan();
@@ -2750,7 +2750,7 @@ impl PhotoApp {
             .child(
                 div()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Space: Loupe  C: Compare  D: Edit  0-5: Stars  6-9: Color  X: Trash  Cmd+Z: Undo  ?: Shortcuts"),
+                    .child("Space: Loupe  ⌘E: Develop  ⌘G: Organize  ⇧⌘D: Compare  C: Crop (Develop)  0-5: Stars  6-9: Color  X: Trash  ⌘Z: Undo  ?: Shortcuts"),
             )
     }
     pub(super) fn render_quick_template_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

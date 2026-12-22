@@ -447,7 +447,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-edit-crop-toggle",
                                 icons::CROP,
-                                "Crop, Straighten & Flip (K)",
+                                "Crop, Straighten & Flip (C)",
                                 self.show_crop_panel || !cur_edits.crop.is_full(),
                                 cx,
                                 Box::new(|app, window, cx| {

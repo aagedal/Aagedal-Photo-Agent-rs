@@ -45,7 +45,7 @@ impl PhotoApp {
 
         self.editing_path = Some(entry.path.clone());
         self.working = None;
-        self.working_proxy_960 = None;
+        self.working_proxy_interactive = None;
         self.edit_base_cache = None;
         self.rendered_hdr_linear = None;
         if let Some(old) = self.rendered_preview.take() {
@@ -81,10 +81,10 @@ impl PhotoApp {
                             if app.edit_load_gen != generation {
                                 return false;
                             }
-                            let proxy_960 = (fast_working.linear.width.max(fast_working.linear.height) > 960)
-                                .then(|| fast_working.linear.downscale_max_edge(960));
+                            let proxy_interactive = (fast_working.linear.width.max(fast_working.linear.height) > INTERACTIVE_DRAG_MAX_EDGE)
+                                .then(|| fast_working.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE));
                             app.working = Some(fast_working);
-                            app.working_proxy_960 = proxy_960;
+                            app.working_proxy_interactive = proxy_interactive;
                             app.edit_base_cache = None;
                             app.reprocess_preview(window, cx);
                             true
@@ -140,10 +140,10 @@ impl PhotoApp {
                                 app.scope_scale = ScopeScale::HdrStops;
                             }
                         }
-                        let proxy_960 = (decoded.linear.width.max(decoded.linear.height) > 960)
-                            .then(|| decoded.linear.downscale_max_edge(960));
+                        let proxy_interactive = (decoded.linear.width.max(decoded.linear.height) > INTERACTIVE_DRAG_MAX_EDGE)
+                            .then(|| decoded.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE));
                         app.working = Some(decoded);
-                        app.working_proxy_960 = proxy_960;
+                        app.working_proxy_interactive = proxy_interactive;
                         app.edit_base_cache = None;
                         app.reprocess_preview(window, cx);
                     }
@@ -960,14 +960,26 @@ impl PhotoApp {
 
         // When interactively adjusting crop, show uncropped frame so the user sees the full canvas!
         let apply_crop = !self.show_crop_panel;
-        // During active slider/curve/crop drags, use a fast 960px proxy for 60fps feedback;
-        // on release, render full working resolution cleanly.
+        // During active slider/curve/crop/speed-edit drags: keep full crisp working resolution
+        // for fast per-pixel tone/color adjustments, and only step down to a high-res 1800px
+        // interactive proxy when expensive multi-pass spatial filters or mask layers are active.
         let interactive_drag = self.active_drag.is_some()
             || self.tone_curve_drag.is_some()
-            || self.crop_drag_kind.is_some();
+            || self.crop_drag_kind.is_some()
+            || self.speed_edit_drag.is_some();
 
-        let source_lin: &LinearImage = if interactive_drag {
-            self.working_proxy_960
+        let has_heavy_spatial_filters = settings.luma_noise_reduction > 0.5
+            || settings.chroma_noise_reduction > 0.5
+            || settings.clarity.abs() > 0.5
+            || settings.dehaze.abs() > 0.5
+            || settings.halation > 0.5
+            || settings.bloom > 0.5
+            || settings.edge_blur > 0.5
+            || settings.sharpness > 0.5
+            || !settings.layers.is_empty();
+
+        let source_lin: &LinearImage = if interactive_drag && has_heavy_spatial_filters {
+            self.working_proxy_interactive
                 .as_ref()
                 .unwrap_or(&working.linear)
         } else {

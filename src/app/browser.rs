@@ -139,7 +139,7 @@ impl PhotoApp {
         self.quick_filter = QuickFilter::All;
         self.search_input.clear();
         self.working = None;
-        self.working_proxy_960 = None;
+        self.working_proxy_interactive = None;
         self.edit_base_cache = None;
         self.editing_path = None;
         self.mode = ViewMode::Browser;

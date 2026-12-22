@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) const THUMB_MAX_EDGE: u32 = 380;
-pub(super) const WORKING_MAX_EDGE: u32 = 2048;
+pub(super) const WORKING_MAX_EDGE: u32 = 2560;
+pub(super) const INTERACTIVE_DRAG_MAX_EDGE: u32 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BrowserSplitMode {

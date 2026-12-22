@@ -967,6 +967,15 @@ impl PhotoApp {
             return;
         }
 
+        // Global Cmd/Ctrl+E enters Edit (Develop) mode for the selected image even while typing!
+        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("e") {
+            if let Some(idx) = self.active_selected_photo_index() {
+                self.reset_zoom_pan();
+                self.open_in_editor(idx, window, cx);
+            }
+            return;
+        }
+
         // Global Cmd/Ctrl+S (and Cmd/Ctrl+Shift+S to Expand {}) work even while typing
         if mods.primary && !mods.alt && key.eq_ignore_ascii_case("s") {
             if self.mode == ViewMode::Edit {

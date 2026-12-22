@@ -219,6 +219,16 @@ pub enum PrimaryWorkspaceTab {
 }
 
 impl PrimaryWorkspaceTab {
+    #[allow(dead_code)]
+    pub const ALL: [Self; 6] = [
+        Self::Planning,
+        Self::Organize,
+        Self::Develop,
+        Self::Review,
+        Self::Deliver,
+        Self::Analysis,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Planning => "Planning",
@@ -227,6 +237,18 @@ impl PrimaryWorkspaceTab {
             Self::Review => "Review",
             Self::Deliver => "Deliver",
             Self::Analysis => "Analysis",
+        }
+    }
+
+    pub fn from_label(raw: &str) -> Self {
+        match raw.trim() {
+            "Planning" => Self::Planning,
+            "Organize" => Self::Organize,
+            "Develop" => Self::Develop,
+            "Review" => Self::Review,
+            "Deliver" => Self::Deliver,
+            "Analysis" => Self::Analysis,
+            _ => Self::Organize,
         }
     }
 }
@@ -525,6 +547,9 @@ pub enum ToolbarPopover {
     AnalysisView,
     PlanningColor,
     PlanningTemplate,
+    PlanningMonth,
+    PlanningYear,
+    PlanningCalendarDay,
     AnalysisVerify,
     InspectorTools,
 }
@@ -684,6 +709,9 @@ pub enum InputFieldId {
     MissionMapSearch,
     MissionAddKeyword,
     MissionAddPerson,
+    MissionImportPeople,
+    MissionImportPeopleCat,
+    FolderQuickAddPerson,
     MissionContactName,
     MissionContactEmail,
     MissionContactPhone,

@@ -63,23 +63,27 @@ impl PhotoApp {
     }
 
     pub(super) fn update_scope_image(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
-        if !self.scopes_panel_visible() {
-            return;
-        }
+        self.last_develop_scope_bgra = Some((bgra.to_vec(), w, h));
         if self.mode == ViewMode::Edit {
             let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
-            for mode in expanded {
-                let (sw, sh) = match mode {
-                    ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
-                    _ => (240, 180),
-                };
-                let scope_bgra = render_scope_bgra8(bgra, w, h, mode, sw, sh);
-                if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
-                    && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
-                {
-                    let _ = window.drop_image(old);
+            if self.scopes_panel_visible() {
+                for mode in expanded {
+                    let (sw, sh) = match mode {
+                        ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
+                        _ => (240, 180),
+                    };
+                    let scope_bgra = render_scope_bgra8(bgra, w, h, mode, sw, sh);
+                    if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
+                        && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
+                    {
+                        let _ = window.drop_image(old);
+                    }
                 }
             }
+            self.refresh_open_detached_scopes_in(DetachedScopeContext::Develop, window);
+            return;
+        }
+        if !self.scopes_panel_visible() {
             return;
         }
         let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 240, 240);
@@ -96,31 +100,56 @@ impl PhotoApp {
         hdr_headroom_stops: f32,
         window: &mut Window,
     ) {
-        if !self.scopes_panel_visible() {
-            return;
-        }
         self.hdr_stats = HdrStats::from_linear(linear);
         if self.mode == ViewMode::Edit {
-            let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
-            for mode in expanded {
-                let (sw, sh) = match mode {
-                    ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
-                    _ => (240, 180),
-                };
+            if self.scopes_panel_visible() {
+                let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
+                for mode in expanded {
+                    let (sw, sh) = match mode {
+                        ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
+                        _ => (240, 180),
+                    };
+                    let scope_bgra = render_hdr_scope_bgra8(
+                        linear,
+                        mode,
+                        self.scope_scale,
+                        hdr_headroom_stops,
+                        sw,
+                        sh,
+                    );
+                    if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
+                        && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
+                    {
+                        let _ = window.drop_image(old);
+                    }
+                }
+            }
+            // Also refresh any open detached Develop scope windows using full linear HDR data
+            let detached_ids: Vec<DetachedScopeWindowId> = self
+                .detached_scope_windows
+                .keys()
+                .copied()
+                .filter(|id| id.context == DetachedScopeContext::Develop)
+                .collect();
+            for id in detached_ids {
+                let (rw, rh) = id.render_pixel_size();
                 let scope_bgra = render_hdr_scope_bgra8(
                     linear,
-                    mode,
+                    id.mode,
                     self.scope_scale,
                     hdr_headroom_stops,
-                    sw,
-                    sh,
+                    rw,
+                    rh,
                 );
-                if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
-                    && let Some(old) = self.develop_multi_scope_images.insert(mode, Arc::new(img))
+                if let Some(img) = bgra8_to_render_image(rw, rh, scope_bgra)
+                    && let Some(old) = self.detached_scope_images.insert(id, Arc::new(img))
                 {
                     let _ = window.drop_image(old);
                 }
             }
+            return;
+        }
+        if !self.scopes_panel_visible() {
             return;
         }
         let scope_bgra = render_hdr_scope_bgra8(
@@ -142,6 +171,14 @@ impl PhotoApp {
     /// when entering focused workspaces (`Review`, `Deliver`, `Analysis`, `Compare`) and restores
     /// the prior sidebar visibility when returning to `Planning`, `Organize`, or `Develop`.
     pub(super) fn set_main_view_mode(&mut self, new_mode: ViewMode) {
+        self.set_main_view_mode_with_persist(new_mode, true);
+    }
+
+    pub(super) fn set_main_view_mode_with_persist(
+        &mut self,
+        new_mode: ViewMode,
+        persist_primary_tab: bool,
+    ) {
         let old_focused = self.mode.uses_focused_workspace();
         let new_focused = new_mode.uses_focused_workspace();
         if !old_focused && new_focused {
@@ -153,11 +190,22 @@ impl PhotoApp {
         }
         self.mode = new_mode;
         self.toolbar_popover = ToolbarPopover::None;
+        if persist_primary_tab {
+            self.pending_startup_workspace_tab = None;
+            if new_mode.primary_workspace_tab().is_some() {
+                self.save_workspace_settings();
+            }
+        }
     }
 
     pub(super) fn return_to_organize_workspace(&mut self, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
+            self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
+        }
+        if self.mode == ViewMode::Analysis {
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
         }
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
@@ -170,6 +218,11 @@ impl PhotoApp {
     pub(super) fn open_planning_workspace(&mut self, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
+            self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
+        }
+        if self.mode == ViewMode::Analysis {
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
         }
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
@@ -192,6 +245,11 @@ impl PhotoApp {
     pub(super) fn open_deliver_workspace(&mut self, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
+            self.close_detached_scopes_in(DetachedScopeContext::Develop, cx);
+        }
+        if self.mode == ViewMode::Analysis {
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, cx);
+            self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
         }
         if self.mode == ViewMode::Caption {
             self.maybe_auto_save_dirty_form(cx);
@@ -271,6 +329,9 @@ impl PhotoApp {
 
     pub(super) fn select_mission(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.planning_selected_mission_id = id;
+        self.planning_collapsed_categories.clear();
+        self.planning_expanded_categories.clear();
+        self.planning_people_undo = None;
         self.sync_mission_editor_buffers();
         self.active_input = None;
         cx.notify();
@@ -321,24 +382,12 @@ impl PhotoApp {
         if let Some(m) = self.mission_store.mission_mut(&id) {
             match edited_field {
                 InputFieldId::MissionTitle => {
-                    let prev_title = m.title.clone();
-                    m.title = self.mission_title_buf.value.clone();
-                    if m.metadata.headline.trim().is_empty() || m.metadata.headline == prev_title {
-                        m.metadata.headline = m.title.clone();
-                        self.mission_headline_buf.set_value(&m.metadata.headline);
-                    }
+                    m.update_title(&self.mission_title_buf.value);
+                    self.mission_headline_buf.set_value(&m.metadata.headline);
                 }
                 InputFieldId::MissionHeadline => {
-                    let prev_hl = m.metadata.headline.clone();
-                    m.metadata.headline = self.mission_headline_buf.value.clone();
-                    // Sync clip title live when editing Headline (3.0.0-beta.9)
-                    if m.title.trim().is_empty()
-                        || m.title == "New Mission"
-                        || m.title == prev_hl
-                    {
-                        m.title = m.metadata.headline.clone();
-                        self.mission_title_buf.set_value(&m.title);
-                    }
+                    m.update_headline(&self.mission_headline_buf.value);
+                    self.mission_title_buf.set_value(&m.title);
                 }
                 InputFieldId::MissionDescription => {
                     m.metadata.description = self.mission_desc_buf.value.clone();
@@ -411,8 +460,403 @@ impl PhotoApp {
                 }
                 _ => {}
             }
+            self.mission_store.touch_and_sync_mission(&id);
             save_mission_store(&self.mission_store);
+            if let Some(cur) = self.current_dir.clone() {
+                self.refresh_active_folder_mission_context(&cur);
+            }
         }
+    }
+
+    pub(super) fn mutate_mission_people_with_undo(
+        &mut self,
+        mission_id: &str,
+        action_label: &str,
+        mutate: impl FnOnce(&mut PlannedMission),
+    ) {
+        let Some(before) = self.mission_store.mission(mission_id).cloned() else {
+            return;
+        };
+        if let Some(m) = self.mission_store.mission_mut(mission_id) {
+            mutate(m);
+            if m.prioritized_people != before.prioritized_people
+                || m.metadata.keywords != before.metadata.keywords
+            {
+                self.planning_people_undo = Some((
+                    action_label.to_string(),
+                    before.prioritized_people,
+                    before.metadata.keywords,
+                ));
+                self.mission_store.touch_and_sync_mission(mission_id);
+                save_mission_store(&self.mission_store);
+                if let Some(cur) = self.current_dir.clone() {
+                    self.refresh_active_folder_mission_context(&cur);
+                }
+            }
+        }
+    }
+
+    pub(super) fn undo_mission_people_change(&mut self, cx: &mut Context<Self>) {
+        let Some(mid) = self.planning_selected_mission_id.clone() else {
+            return;
+        };
+        let Some((label, prev_people, prev_kws)) = self.planning_people_undo.take() else {
+            return;
+        };
+        if let Some(m) = self.mission_store.mission_mut(&mid) {
+            m.prioritized_people = prev_people;
+            m.metadata.keywords = prev_kws;
+            self.mission_store.touch_and_sync_mission(&mid);
+            save_mission_store(&self.mission_store);
+            if let Some(cur) = self.current_dir.clone() {
+                self.refresh_active_folder_mission_context(&cur);
+            }
+            self.status_message = format!("Undid {label}");
+        }
+        cx.notify();
+    }
+
+    /// Add a typed person, `Name — Role`, Structured Person Shown leaf, or entire Structured
+    /// Person Shown category (`Category — Category (N)`) to `mission_id` with Undo & live folder sync.
+    pub(super) fn add_person_or_category_to_mission(
+        &mut self,
+        mission_id: &str,
+        raw_input: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let trimmed = raw_input.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let sps = self.structured_person_shown.clone();
+        let cats_as_kw = self.structured_person_shown_categories_as_keywords;
+
+        if let Some(cat) = sps.category_activation_for_name_or_label(trimmed)
+            && !cat.is_empty()
+        {
+            let cat_name = cat.category_name.clone();
+            let count = cat.entries.len();
+            self.mutate_mission_people_with_undo(
+                mission_id,
+                &format!("Add Category {cat_name}"),
+                |m| {
+                    let mut merged = m.prioritized_people.clone();
+                    for entry in &cat.entries {
+                        let cat_label = entry
+                            .parent_category_name
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(&cat_name);
+                        merged = parse_mission_people_list(&entry.name, &merged, Some(cat_label));
+                    }
+                    m.prioritized_people = merged;
+                    for rk in &cat.related_keywords {
+                        if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(rk)) {
+                            m.metadata.keywords.push(rk.clone());
+                        }
+                    }
+                },
+            );
+            self.status_message = format!("Added {count} people from category '{cat_name}'");
+            cx.notify();
+            return;
+        }
+
+        if let Some(act) = sps.activation_for_name(trimmed) {
+            let cat_label = act.category_keywords.last().cloned();
+            let joined = act.values.join("\n");
+            self.mutate_mission_people_with_undo(mission_id, &format!("Add {trimmed}"), |m| {
+                m.prioritized_people =
+                    parse_mission_people_list(&joined, &m.prioritized_people, cat_label.as_deref());
+                let mut side_kws = act.related_keywords.clone();
+                if cats_as_kw {
+                    for ck in &act.category_keywords {
+                        if !side_kws.iter().any(|k| k.eq_ignore_ascii_case(ck)) {
+                            side_kws.push(ck.clone());
+                        }
+                    }
+                }
+                for rk in side_kws {
+                    if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(&rk)) {
+                        m.metadata.keywords.push(rk);
+                    }
+                }
+            });
+            cx.notify();
+            return;
+        }
+
+        self.mutate_mission_people_with_undo(mission_id, &format!("Add {trimmed}"), |m| {
+            m.prioritized_people = parse_mission_people_list(trimmed, &m.prioritized_people, None);
+        });
+        cx.notify();
+    }
+
+    /// Add a person or Structured Person Shown category directly from an open photo tab's quick editor.
+    pub(super) fn add_person_or_category_to_active_folder(
+        &mut self,
+        raw_input: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let trimmed = raw_input.trim();
+        let Some(owner_dir) = self
+            .active_folder_mission_owner
+            .clone()
+            .or_else(|| self.current_dir.clone())
+        else {
+            return;
+        };
+        if trimmed.is_empty() {
+            return;
+        }
+        let existing_people = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|c| c.prioritized_people.clone())
+            .unwrap_or_default();
+        let mut updated = existing_people.clone();
+        let sps = self.structured_person_shown.clone();
+        if let Some(cat) = sps.category_activation_for_name_or_label(trimmed)
+            && !cat.is_empty()
+        {
+            for entry in &cat.entries {
+                let cat_label = entry
+                    .parent_category_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(&cat.category_name);
+                updated = parse_mission_people_list(&entry.name, &updated, Some(cat_label));
+            }
+        } else if let Some(act) = sps.activation_for_name(trimmed) {
+            let cat_label = act.category_keywords.last().map(String::as_str);
+            updated = parse_mission_people_list(&act.values.join("\n"), &updated, cat_label);
+        } else {
+            updated = parse_mission_people_list(trimmed, &updated, None);
+        }
+        self.commit_active_folder_people(owner_dir, updated, true, cx);
+    }
+
+    pub(super) fn commit_active_folder_people(
+        &mut self,
+        owner_dir: PathBuf,
+        new_people: Vec<MissionPerson>,
+        record_undo: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|c| c.prioritized_people.clone())
+            .unwrap_or_default();
+        if prev == new_people {
+            return;
+        }
+        if record_undo {
+            self.folder_quick_people_undo = Some(prev);
+        }
+        let fallback_title = owner_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Folder")
+            .to_string();
+        if let Some(ctx) = self.mission_store.update_folder_prioritized_people(
+            &owner_dir,
+            self.active_folder_mission_context.clone(),
+            &fallback_title,
+            new_people,
+        ) {
+            save_mission_store(&self.mission_store);
+            self.active_folder_mission_context = Some(ctx);
+            self.active_folder_mission_owner = Some(owner_dir);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn copy_mission_by_days(&mut self, id: &str, delta_days: i64, cx: &mut Context<Self>) {
+        if let Some(orig) = self.mission_store.mission(id).cloned() {
+            let copy = orig.copied_by_days(delta_days);
+            let cid = copy.id.clone();
+            self.mission_store.upsert(copy);
+            save_mission_store(&self.mission_store);
+            self.select_mission(Some(cid), cx);
+        }
+    }
+
+    pub(super) fn copy_selected_mission_to_day(
+        &mut self,
+        target_day: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.planning_selected_mission_id.clone()
+            && let Some(orig) = self.mission_store.mission(&id).cloned()
+        {
+            let copy = orig.copied_to_day(target_day);
+            let cid = copy.id.clone();
+            self.mission_store.upsert(copy);
+            save_mission_store(&self.mission_store);
+            self.select_mission(Some(cid), cx);
+            self.status_message = format!("Copied mission to {}", target_day.format("%b %e"));
+        }
+    }
+
+    pub(super) fn move_selected_mission_to_day(
+        &mut self,
+        target_day: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.planning_selected_mission_id.clone()
+            && let Some(orig) = self.mission_store.mission(&id).cloned()
+        {
+            let moved = orig.moved_to_day(target_day);
+            self.mission_store.upsert(moved);
+            save_mission_store(&self.mission_store);
+            self.sync_mission_editor_buffers();
+            self.status_message = format!("Moved mission to {}", target_day.format("%b %e"));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn copy_day_missions(
+        &mut self,
+        day: chrono::NaiveDate,
+        delta_days: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let day_missions: Vec<PlannedMission> = self
+            .mission_store
+            .missions_on_day(day)
+            .into_iter()
+            .cloned()
+            .collect();
+        if day_missions.is_empty() {
+            return;
+        }
+        let mut last_id = None;
+        for m in day_missions {
+            let copy = m.copied_by_days(delta_days);
+            last_id = Some(copy.id.clone());
+            self.mission_store.upsert(copy);
+        }
+        save_mission_store(&self.mission_store);
+        if let Some(cid) = last_id {
+            self.select_mission(Some(cid), cx);
+        }
+    }
+
+    pub(super) fn shift_day_missions(
+        &mut self,
+        day: chrono::NaiveDate,
+        delta_days: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<String> = self
+            .mission_store
+            .missions_on_day(day)
+            .into_iter()
+            .map(|m| m.id.clone())
+            .collect();
+        for id in ids {
+            if let Some(m) = self.mission_store.mission_mut(&id) {
+                m.shift_days(delta_days);
+            }
+        }
+        self.mission_store.sort_missions();
+        save_mission_store(&self.mission_store);
+        self.sync_mission_editor_buffers();
+        cx.notify();
+    }
+
+    pub(super) fn delete_day_missions(&mut self, day: chrono::NaiveDate, cx: &mut Context<Self>) {
+        let day_missions: Vec<PlannedMission> = self
+            .mission_store
+            .missions_on_day(day)
+            .into_iter()
+            .cloned()
+            .collect();
+        if day_missions.is_empty() {
+            return;
+        }
+        for m in &day_missions {
+            self.planning_deleted_undo.push(m.clone());
+            self.mission_store.delete(&m.id);
+        }
+        save_mission_store(&self.mission_store);
+        let next = self
+            .mission_store
+            .missions_in_window(self.planning_window_start, self.planning_visible_days)
+            .first()
+            .copied()
+            .or_else(|| self.mission_store.missions.first())
+            .map(|m| m.id.clone());
+        self.select_mission(next, cx);
+        self.status_message = format!(
+            "Deleted {} mission(s) on {} (⌘Z to undo)",
+            day_missions.len(),
+            day.format("%b %e")
+        );
+    }
+
+    pub(super) fn browse_and_link_folder_to_mission(
+        &mut self,
+        mission_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Link Project Folder to Mission".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.mission_store.link_folder(&mission_id, &dir);
+                    save_mission_store(&app.mission_store);
+                    if let Some(cur) = app.current_dir.clone() {
+                        app.refresh_active_folder_mission_context(&cur);
+                    }
+                    app.status_message = format!("Linked folder '{}' to mission", dir.display());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn relocate_mission_linked_folder(
+        &mut self,
+        mission_id: String,
+        old_path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Relocate Moved/Renamed Project Folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(new_dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, _window, cx| {
+                    app.mission_store
+                        .relocate_linked_folder(&mission_id, &old_path, &new_dir);
+                    save_mission_store(&app.mission_store);
+                    if let Some(cur) = app.current_dir.clone() {
+                        app.refresh_active_folder_mission_context(&cur);
+                    }
+                    app.status_message =
+                        format!("Relocated linked folder to '{}'", new_dir.display());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn create_mission_on_day(
@@ -456,6 +900,7 @@ impl PhotoApp {
                 save_team_store(&self.team_store);
             }
             let title = m.display_title();
+            self.refresh_active_folder_mission_context(&dir);
             self.status_message = format!("Linked mission '{title}' to active folder");
         }
         cx.notify();
@@ -508,58 +953,54 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        let eff = m.effective_metadata_for_ingest();
         for idx in &targets {
             if let Some(entry) = self.photos.get(*idx) {
                 let meta = self.metadata_map.entry(entry.path.clone()).or_default();
-                if !m.metadata.headline.trim().is_empty() {
-                    meta.headline = m.metadata.headline.clone();
+                if !eff.headline.trim().is_empty() {
+                    meta.headline = eff.headline.clone();
                 }
-                if !m.metadata.description.trim().is_empty() {
-                    meta.description = m.metadata.description.clone();
+                if !eff.description.trim().is_empty() {
+                    meta.description = eff.description.clone();
                 }
-                if !m.metadata.location_created.city.trim().is_empty() {
-                    meta.location_created.city = m.metadata.location_created.city.clone();
+                if !eff.location_created.city.trim().is_empty() {
+                    meta.location_created.city = eff.location_created.city.clone();
                 }
-                if !m.metadata.location_created.state.trim().is_empty() {
-                    meta.location_created.state = m.metadata.location_created.state.clone();
+                if !eff.location_created.state.trim().is_empty() {
+                    meta.location_created.state = eff.location_created.state.clone();
                 }
-                if !m.metadata.location_created.country.trim().is_empty() {
-                    meta.location_created.country = m.metadata.location_created.country.clone();
+                if !eff.location_created.country.trim().is_empty() {
+                    meta.location_created.country = eff.location_created.country.clone();
                 }
-                if !m.metadata.location_created.country_code.trim().is_empty() {
-                    meta.location_created.country_code =
-                        m.metadata.location_created.country_code.clone();
+                if !eff.location_created.country_code.trim().is_empty() {
+                    meta.location_created.country_code = eff.location_created.country_code.clone();
                 }
-                if !m.metadata.location_created.sublocation.trim().is_empty() {
-                    meta.location_created.sublocation =
-                        m.metadata.location_created.sublocation.clone();
+                if !eff.location_created.sublocation.trim().is_empty() {
+                    meta.location_created.sublocation = eff.location_created.sublocation.clone();
                 }
-                if !m.metadata.event.trim().is_empty() {
-                    meta.event = m.metadata.event.clone();
+                if !eff.event.trim().is_empty() {
+                    meta.event = eff.event.clone();
                 }
-                if !m.metadata.job_id.trim().is_empty() {
-                    meta.job_id = m.metadata.job_id.clone();
+                if !eff.job_id.trim().is_empty() {
+                    meta.job_id = eff.job_id.clone();
                 }
-                if !m.metadata.creators.is_empty() {
-                    meta.creators = m.metadata.creators.clone();
+                if !eff.creators.is_empty() {
+                    meta.creators = eff.creators.clone();
                 }
-                if !m.metadata.credit.trim().is_empty() {
-                    meta.credit = m.metadata.credit.clone();
+                if !eff.credit.trim().is_empty() {
+                    meta.credit = eff.credit.clone();
                 }
-                if !m.metadata.copyright.trim().is_empty() {
-                    meta.copyright = m.metadata.copyright.clone();
+                if !eff.copyright.trim().is_empty() {
+                    meta.copyright = eff.copyright.clone();
                 }
-                if !m.metadata.instructions.trim().is_empty() {
-                    meta.instructions = m.metadata.instructions.clone();
+                if !eff.instructions.trim().is_empty() {
+                    meta.instructions = eff.instructions.clone();
                 }
-                if m.include_gps
-                    && let (Some(lat), Some(lon)) =
-                        (m.metadata.gps_latitude, m.metadata.gps_longitude)
-                {
+                if let (Some(lat), Some(lon)) = (eff.gps_latitude, eff.gps_longitude) {
                     meta.gps_latitude = Some(lat);
                     meta.gps_longitude = Some(lon);
                 }
-                for kw in &m.metadata.keywords {
+                for kw in &eff.keywords {
                     if !meta.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
                         meta.keywords.push(kw.clone());
                     }
@@ -575,6 +1016,60 @@ impl PhotoApp {
             m.display_title(),
             targets.len()
         );
+        cx.notify();
+    }
+
+    pub(super) fn toggle_analysis_scope(
+        &mut self,
+        mode: ScopeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pos) = self.analysis_expanded_scopes.iter().position(|&m| m == mode) {
+            self.analysis_expanded_scopes.remove(pos);
+        } else {
+            self.analysis_expanded_scopes.push(mode);
+        }
+        self.save_workspace_settings();
+        self.refresh_analysis_render(window);
+        cx.notify();
+    }
+
+    pub(super) fn move_analysis_scope(
+        &mut self,
+        mode: ScopeMode,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(idx) = self.analysis_scope_order.iter().position(|&m| m == mode) {
+            let new_idx = (idx as isize + delta)
+                .clamp(0, self.analysis_scope_order.len().saturating_sub(1) as isize)
+                as usize;
+            if new_idx != idx {
+                let item = self.analysis_scope_order.remove(idx);
+                self.analysis_scope_order.insert(new_idx, item);
+                self.save_workspace_settings();
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn clear_analysis_region(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.analysis_region = None;
+        self.analysis_scope_selection_bgra = None;
+        self.analysis_selection_pixel_dims = None;
+        if let Some(old) = self.analysis_selection_waveform.take() {
+            let _ = window.drop_image(old);
+        }
+        if let Some(old) = self.analysis_selection_vectorscope.take() {
+            let _ = window.drop_image(old);
+        }
+        self.close_detached_scopes_in(DetachedScopeContext::AnalysisSelection, cx);
+        self.refresh_analysis_render(window);
         cx.notify();
     }
 
@@ -629,19 +1124,55 @@ impl PhotoApp {
             self.analysis_rendered_key = Some(key);
         }
 
-        // Update Analysis Scope (full image or selected region)
-        let (scope_src, sw, sh) = if let Some(region) = self.analysis_region {
-            crop_bgra8_region(&src_bgra, src_w, src_h, region)
-        } else {
-            (src_bgra, src_w, src_h)
-        };
-        let scope_bgra =
-            render_scope_bgra8(&scope_src, sw, sh, self.analysis_scope_mode, 240, 180);
-        if let Some(img) = bgra8_to_render_image(240, 180, scope_bgra)
-            && let Some(old) = self.analysis_scope_image.replace(Arc::new(img))
-        {
-            let _ = window.drop_image(old);
+        // Keep shared detached-scope full-image source updated even when user is on another tab
+        self.analysis_scope_full_bgra = Some((src_bgra.clone(), src_w, src_h));
+
+        // Render all expanded full-image stacked scope cards
+        let expanded: Vec<ScopeMode> = self.analysis_expanded_scopes.clone();
+        for mode in expanded {
+            let (sw, sh) = match mode {
+                ScopeMode::Vectorscope | ScopeMode::Chromaticity => (220, 220),
+                _ => (260, 185),
+            };
+            let scope_bgra = render_scope_bgra8(&src_bgra, src_w, src_h, mode, sw, sh);
+            if let Some(img) = bgra8_to_render_image(sw, sh, scope_bgra)
+                && let Some(old) = self.analysis_multi_scope_images.insert(mode, Arc::new(img))
+            {
+                let _ = window.drop_image(old);
+            }
         }
+
+        // Update selection crop + compact Waveform and Vectorscope mini-scopes
+        if let Some(region) = self.analysis_region {
+            let (sel_bgra, sw, sh) = crop_bgra8_region(&src_bgra, src_w, src_h, region);
+            self.analysis_selection_pixel_dims = Some((sw, sh));
+            self.analysis_scope_selection_bgra = Some((sel_bgra.clone(), sw, sh));
+            let wf_bgra = render_scope_bgra8(&sel_bgra, sw, sh, ScopeMode::Waveform, 180, 128);
+            if let Some(img) = bgra8_to_render_image(180, 128, wf_bgra)
+                && let Some(old) = self.analysis_selection_waveform.replace(Arc::new(img))
+            {
+                let _ = window.drop_image(old);
+            }
+            let vec_bgra = render_scope_bgra8(&sel_bgra, sw, sh, ScopeMode::Vectorscope, 128, 128);
+            if let Some(img) = bgra8_to_render_image(128, 128, vec_bgra)
+                && let Some(old) = self.analysis_selection_vectorscope.replace(Arc::new(img))
+            {
+                let _ = window.drop_image(old);
+            }
+        } else {
+            self.analysis_selection_pixel_dims = None;
+            self.analysis_scope_selection_bgra = None;
+            if let Some(old) = self.analysis_selection_waveform.take() {
+                let _ = window.drop_image(old);
+            }
+            if let Some(old) = self.analysis_selection_vectorscope.take() {
+                let _ = window.drop_image(old);
+            }
+        }
+
+        // Refresh any open detached Analysis scope windows live
+        self.refresh_open_detached_scopes_in(DetachedScopeContext::AnalysisFullImage, window);
+        self.refresh_open_detached_scopes_in(DetachedScopeContext::AnalysisSelection, window);
     }
 
 

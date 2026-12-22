@@ -41,7 +41,7 @@ use crate::geo::{
 };
 use crate::ingest::{
     IngestConfig, IngestMode, find_matching_date_folders, resolve_ingest_dest_dir,
-    resolve_ingest_dest_dir_for_photo, resolve_ingest_filename, run_ingest_batch_cancellable,
+    resolve_ingest_dest_dir_for_photo, resolve_ingest_filename, run_ingest_batch_with_mission,
     scan_ingest_sources, sha256_file,
 };
 use crate::macos_edr::MacEdrPhotoHost;
@@ -56,10 +56,14 @@ use crate::metadata_tools::{
     effective_timestamp, preview_find_replace, shift_timestamp_string,
 };
 use crate::planning::{
-    MissionColorPreset, MissionPlanStore, PlannedMission, PlanningSnapInterval,
-    PlanningTimelineHoursMode, apply_template_to_mission, load_mission_store,
-    monday_first_month_cells, month_title, parse_mission_hex, place_day_clips, save_mission_store,
-    shift_month, snap_clip_move_magnetic, snap_minute_magnetic,
+    FolderMissionContext, MissionColorPreset, MissionPerson, MissionPlanStore, PlannedMission,
+    PlanningSnapInterval, PlanningTimelineHoursMode, PrioritizedSuggestion, MONTH_NAMES,
+    apply_template_to_mission, calendar_year_options, group_mission_people_by_category,
+    load_folder_mission_context_with_owner, load_mission_store, merge_mission_and_roster_people,
+    monday_first_month_cells, normalize_person_key, now_unix_ms,
+    parse_mission_hex, parse_mission_people_list, place_day_clips, prioritized_suggestions,
+    save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
+    snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
 use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
@@ -74,19 +78,22 @@ use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
     AppBackupBundle, FlattenedKeywordEntry, MetadataImportMergeMode, StructuredImportPreview,
     StructuredKeywordList, StructuredMetadataBatch, load_structured_keyword_lists,
-    save_structured_keyword_lists, search_structured_keywords, toggle_structured_entry,
+    load_structured_person_shown, save_structured_keyword_lists, search_structured_keywords,
+    toggle_structured_entry,
 };
 use crate::teams::{
     TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
 };
 use crate::templates::{
-    DevelopTemplate, IPTC_MEDIA_TOPICS, KeywordCategory, MetadataTemplate, VARIABLE_CATALOG,
-    VariableContext, WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
+    ApprovedKeywordsMode, DevelopTemplate, IPTC_MEDIA_TOPICS, KeywordCategory, MetadataFieldId,
+    MetadataRequirementLevel, MetadataTemplate, VARIABLE_CATALOG, VariableContext,
+    WorkspaceSettings, assign_template_shortcut, export_templates_to_path,
     find_template_for_shortcut, import_templates_from_path, load_custom_variables,
     load_develop_templates, load_favorites, load_keyword_tree, load_templates,
-    load_workspace_settings, resolve_metadata_in_place, resolve_variables, save_custom_variables,
-    save_develop_templates, save_favorites, save_keyword_tree, save_templates,
-    save_workspace_settings, toggle_media_topic, toggle_structured_keyword,
+    load_workspace_settings, normalize_planning_visible_days, resolve_metadata_in_place,
+    resolve_variables, save_custom_variables, save_develop_templates, save_favorites,
+    save_keyword_tree, save_templates, save_workspace_settings, toggle_media_topic,
+    toggle_structured_keyword,
 };
 use crate::trash::{
     DiskTrashedItem, TrashBatch, delete_disk_trashed_item_permanently, empty_folder_trash,
@@ -121,6 +128,7 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod detached_scope;
 mod drawers;
 mod editor;
 mod faces_teams;
@@ -142,6 +150,7 @@ mod ui_sidebars;
 mod ui_viewports;
 mod writer;
 
+use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedScopeWindowId};
 pub use self::types::SortField;
 use self::types::*;
 use self::writer::*;
@@ -156,8 +165,12 @@ pub struct PhotoApp {
 
     // Layout & navigation
     mode: ViewMode,
+    pending_startup_workspace_tab: Option<PrimaryWorkspaceTab>,
     sidebar_before_focused: Option<bool>,
     pub(crate) settings_window: Option<WindowHandle<SettingsWindow>>,
+    detached_scope_windows: HashMap<DetachedScopeWindowId, WindowHandle<DetachedScopeWindow>>,
+    detached_scope_images: HashMap<DetachedScopeWindowId, Arc<RenderImage>>,
+    last_develop_scope_bgra: Option<(Vec<u8>, u32, u32)>,
     pub(crate) show_sidebar: bool,
     pub(crate) show_inspector: bool,
     pub(crate) show_face_bar: bool,
@@ -219,6 +232,12 @@ pub struct PhotoApp {
 
     // Folder & photo state (with multi-tab & dual split-pane browser session)
     current_dir: Option<PathBuf>,
+    active_folder_mission_context: Option<FolderMissionContext>,
+    active_folder_mission_owner: Option<PathBuf>,
+    show_folder_people_editor: bool,
+    folder_quick_add_person_buf: TextFieldBuffer,
+    folder_quick_people_undo: Option<Vec<MissionPerson>>,
+    folder_expanded_categories: HashSet<String>,
     browser_tabs: Vec<PathBuf>,
     active_tab_index: usize,
     browser_split_mode: BrowserSplitMode,
@@ -287,6 +306,13 @@ pub struct PhotoApp {
     pub(crate) show_inspector_contact: bool,
     pub(crate) show_inspector_loc_created: bool,
     pub(crate) show_inspector_loc_shown: bool,
+    pub(crate) structured_person_shown_categories_as_keywords: bool,
+    pub(crate) metadata_field_order: Vec<MetadataFieldId>,
+    pub(crate) metadata_field_requirements: BTreeMap<String, MetadataRequirementLevel>,
+    pub(crate) headline_min_len: usize,
+    pub(crate) description_min_len: usize,
+    pub(crate) approved_keywords_mode: ApprovedKeywordsMode,
+    pub(crate) approved_keywords: Vec<String>,
 
     // Variables, Default Stamp & Templates
     pub(crate) custom_vars: BTreeMap<String, String>,
@@ -306,6 +332,7 @@ pub struct PhotoApp {
     // Structured Keyword Lists & Offline IPTC Media Topics
     keyword_tree: Vec<KeywordCategory>,
     pub(crate) structured_keyword_lists: Vec<StructuredKeywordList>,
+    pub(crate) structured_person_shown: StructuredKeywordList,
     active_keyword_list_idx: usize,
     pub(crate) include_parent_keyword: bool,
     pub(crate) include_keyword_synonyms: bool,
@@ -339,6 +366,9 @@ pub struct PhotoApp {
     ingest_rename_buf: TextFieldBuffer,
     ingest_start_seq_buf: TextFieldBuffer,
     ingest_sample_meta: Option<(PathBuf, MetadataBundle)>,
+    ingest_mission_id: Option<String>,
+    ingest_pre_mission_subfolder: Option<String>,
+    ingest_capture_dates: Vec<chrono::NaiveDateTime>,
     is_ingesting: bool,
     ingest_cancel: Arc<AtomicBool>,
 
@@ -473,6 +503,14 @@ pub struct PhotoApp {
     mission_contact_phone_buf: TextFieldBuffer,
     mission_notes_buf: TextFieldBuffer,
     planning_show_more_iptc: bool,
+    planning_collapsed_categories: HashSet<String>,
+    planning_expanded_categories: HashSet<String>,
+    planning_people_undo: Option<(String, Vec<MissionPerson>, Vec<String>)>,
+    planning_show_import_people: bool,
+    planning_import_people_buf: TextFieldBuffer,
+    planning_import_people_cat_buf: TextFieldBuffer,
+    planning_calendar_menu_day: Option<chrono::NaiveDate>,
+    planning_max_tracks_height: Option<f32>,
     planning_deleted_undo: Vec<PlannedMission>,
     planning_clip_drag: Option<PlanningClipDrag>,
     planning_track_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -520,7 +558,16 @@ pub struct PhotoApp {
     analysis_loupe: bool,
     analysis_sweep_center: u8,
     analysis_inspector_tab: AnalysisInspectorTab,
+    #[allow(dead_code)]
     analysis_scope_mode: ScopeMode,
+    analysis_expanded_scopes: Vec<ScopeMode>,
+    analysis_scope_order: Vec<ScopeMode>,
+    analysis_multi_scope_images: HashMap<ScopeMode, Arc<RenderImage>>,
+    analysis_selection_waveform: Option<Arc<RenderImage>>,
+    analysis_selection_vectorscope: Option<Arc<RenderImage>>,
+    analysis_selection_pixel_dims: Option<(u32, u32)>,
+    analysis_scope_full_bgra: Option<(Vec<u8>, u32, u32)>,
+    analysis_scope_selection_bgra: Option<(Vec<u8>, u32, u32)>,
     analysis_region: Option<[f32; 4]>,
     analysis_region_drag_start: Option<(f32, f32)>,
     analysis_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -663,6 +710,7 @@ impl PhotoApp {
         let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
+        let structured_person_shown = load_structured_person_shown();
         let known_people = KnownPeopleDatabase::load();
         let mission_store = load_mission_store();
         let today = chrono::Local::now().date_naive();
@@ -677,6 +725,10 @@ impl PhotoApp {
         let develop_templates = load_develop_templates();
         let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
         let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
+        let analysis_expanded_scopes = ScopeMode::decode_analysis_expanded(&ws.analysis_expanded_scopes);
+        let analysis_scope_order = ScopeMode::decode_develop_order(&ws.analysis_scope_order);
+        let saved_primary_tab = PrimaryWorkspaceTab::from_label(&ws.last_primary_workspace_tab);
+        let planning_visible_days = normalize_planning_visible_days(ws.planning_visible_days);
 
         let meta_write_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
@@ -692,8 +744,12 @@ impl PhotoApp {
             xmp_baselines,
             confirm_quit_while_busy: false,
             mode: ViewMode::Browser,
+            pending_startup_workspace_tab: None,
             sidebar_before_focused: None,
             settings_window: None,
+            detached_scope_windows: HashMap::new(),
+            detached_scope_images: HashMap::new(),
+            last_develop_scope_bgra: None,
             show_sidebar: ws.show_sidebar,
             show_inspector: ws.show_inspector,
             show_face_bar: ws.show_face_bar,
@@ -751,6 +807,12 @@ impl PhotoApp {
             star_filter_bounds: Rc::new(Cell::new(Bounds::default())),
             star_filter_drag: None,
             current_dir: None,
+            active_folder_mission_context: None,
+            active_folder_mission_owner: None,
+            show_folder_people_editor: false,
+            folder_quick_add_person_buf: TextFieldBuffer::single_line(""),
+            folder_quick_people_undo: None,
+            folder_expanded_categories: HashSet::new(),
             browser_tabs: restored_tabs,
             active_tab_index: restored_tab_idx,
             browser_split_mode: BrowserSplitMode::Single,
@@ -813,6 +875,18 @@ impl PhotoApp {
             show_inspector_contact: ws.show_inspector_contact,
             show_inspector_loc_created: ws.show_inspector_loc_created,
             show_inspector_loc_shown: ws.show_inspector_loc_shown,
+            structured_person_shown_categories_as_keywords: ws
+                .structured_person_shown_categories_as_keywords,
+            metadata_field_order: if ws.metadata_field_order.is_empty() {
+                MetadataFieldId::DEFAULT_ORDER.to_vec()
+            } else {
+                ws.metadata_field_order.clone()
+            },
+            metadata_field_requirements: ws.metadata_field_requirements.clone(),
+            headline_min_len: ws.headline_min_len,
+            description_min_len: ws.description_min_len,
+            approved_keywords_mode: ws.approved_keywords_mode,
+            approved_keywords: ws.approved_keywords.clone(),
             custom_vars: load_custom_variables(),
             default_creator: ws.default_creator.clone(),
             default_copyright: ws.default_copyright.clone(),
@@ -828,6 +902,7 @@ impl PhotoApp {
             editing_template_index: None,
             keyword_tree: legacy_keyword_tree,
             structured_keyword_lists,
+            structured_person_shown,
             active_keyword_list_idx: 0,
             include_parent_keyword: ws.include_parent_keywords,
             include_keyword_synonyms: ws.include_keyword_synonyms,
@@ -863,6 +938,9 @@ impl PhotoApp {
             ingest_config,
             ingest_sources: Vec::new(),
             ingest_sample_meta: None,
+            ingest_mission_id: None,
+            ingest_pre_mission_subfolder: None,
+            ingest_capture_dates: Vec::new(),
             is_ingesting: false,
             ingest_cancel: Arc::new(AtomicBool::new(false)),
             upload_dest_name_buf: TextFieldBuffer::single_line(active_upload.name.clone()),
@@ -955,7 +1033,7 @@ impl PhotoApp {
             planning_displayed_year: chrono::Datelike::year(&today),
             planning_displayed_month: chrono::Datelike::month(&today),
             planning_window_start: today,
-            planning_visible_days: 7,
+            planning_visible_days,
             planning_selected_mission_id: initial_mission_id,
             planning_snap_interval: PlanningSnapInterval::FifteenMinutes,
             planning_hours_mode: PlanningTimelineHoursMode::Daytime,
@@ -982,6 +1060,14 @@ impl PhotoApp {
             mission_contact_phone_buf: TextFieldBuffer::single_line(""),
             mission_notes_buf: TextFieldBuffer::multi_line(""),
             planning_show_more_iptc: false,
+            planning_collapsed_categories: HashSet::new(),
+            planning_expanded_categories: HashSet::new(),
+            planning_people_undo: None,
+            planning_show_import_people: false,
+            planning_import_people_buf: TextFieldBuffer::multi_line(""),
+            planning_import_people_cat_buf: TextFieldBuffer::single_line(""),
+            planning_calendar_menu_day: None,
+            planning_max_tracks_height: None,
             planning_deleted_undo: Vec::new(),
             planning_clip_drag: None,
             planning_track_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -1021,6 +1107,14 @@ impl PhotoApp {
             analysis_sweep_center: 128,
             analysis_inspector_tab: AnalysisInspectorTab::Evidence,
             analysis_scope_mode: ScopeMode::Waveform,
+            analysis_expanded_scopes,
+            analysis_scope_order,
+            analysis_multi_scope_images: HashMap::new(),
+            analysis_selection_waveform: None,
+            analysis_selection_vectorscope: None,
+            analysis_selection_pixel_dims: None,
+            analysis_scope_full_bgra: None,
+            analysis_scope_selection_bgra: None,
             analysis_region: None,
             analysis_region_drag_start: None,
             analysis_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -1116,10 +1210,47 @@ impl PhotoApp {
             app.load_directory(dir, window, cx);
         }
 
+        // Restore last opened primary workspace tab (SwiftUI 3.0.0 parity)
+        match saved_primary_tab {
+            PrimaryWorkspaceTab::Organize => {}
+            PrimaryWorkspaceTab::Planning => {
+                app.set_main_view_mode_with_persist(ViewMode::Planning, false);
+            }
+            PrimaryWorkspaceTab::Deliver => {
+                app.set_main_view_mode_with_persist(ViewMode::Deliver, false);
+            }
+            PrimaryWorkspaceTab::Analysis => {
+                app.set_main_view_mode_with_persist(ViewMode::Analysis, false);
+                app.refresh_analysis_render(window);
+            }
+            PrimaryWorkspaceTab::Develop | PrimaryWorkspaceTab::Review => {
+                if !app.photos.is_empty() {
+                    if let Some(idx) = app.primary_index {
+                        if saved_primary_tab == PrimaryWorkspaceTab::Develop {
+                            app.open_in_editor(idx, window, cx);
+                        } else {
+                            app.open_in_caption(idx, window, cx);
+                        }
+                    }
+                } else {
+                    app.pending_startup_workspace_tab = Some(saved_primary_tab);
+                }
+            }
+        }
+
         app
     }
 
     fn log_activity(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.log_activity_with_folders(msg, is_error, Vec::new());
+    }
+
+    fn log_activity_with_folders(
+        &mut self,
+        msg: impl Into<String>,
+        is_error: bool,
+        imported_folders: Vec<PathBuf>,
+    ) {
         let message = msg.into();
         if message.trim().is_empty() {
             return;
@@ -1129,10 +1260,27 @@ impl PhotoApp {
             time,
             message,
             is_error,
+            imported_folders,
         });
         while self.activity_log.len() > 40 {
             self.activity_log.pop_back();
         }
+    }
+
+    pub(super) fn recent_imported_folders(&self) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for entry in &self.activity_log {
+            for folder in &entry.imported_folders {
+                if folder.is_dir() && seen.insert(folder.clone()) {
+                    out.push(folder.clone());
+                    if out.len() >= 8 {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn export_workspace_settings(&self) -> WorkspaceSettings {
@@ -1173,6 +1321,22 @@ impl PhotoApp {
             show_inspector_loc_shown: self.show_inspector_loc_shown,
             develop_expanded_scopes: ScopeMode::encode_develop_expanded(&self.develop_expanded_scopes),
             develop_scope_order: ScopeMode::encode_develop_order(&self.develop_scope_order),
+            analysis_expanded_scopes: ScopeMode::encode_develop_expanded(&self.analysis_expanded_scopes),
+            analysis_scope_order: ScopeMode::encode_develop_order(&self.analysis_scope_order),
+            last_primary_workspace_tab: self
+                .mode
+                .primary_workspace_tab()
+                .map(|t| t.label().to_string())
+                .unwrap_or_else(|| "Organize".to_string()),
+            planning_visible_days: normalize_planning_visible_days(self.planning_visible_days),
+            structured_person_shown_categories_as_keywords: self
+                .structured_person_shown_categories_as_keywords,
+            metadata_field_order: self.metadata_field_order.clone(),
+            metadata_field_requirements: self.metadata_field_requirements.clone(),
+            headline_min_len: self.headline_min_len,
+            description_min_len: self.description_min_len,
+            approved_keywords_mode: self.approved_keywords_mode,
+            approved_keywords: self.approved_keywords.clone(),
         }
     }
 

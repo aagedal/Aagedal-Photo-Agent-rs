@@ -4,6 +4,572 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
 
     pub(super) fn render_keywords_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_subtab = self.keywords_subtab;
+        div()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            // Segmented subtab bar: Structured Keywords | Approved Keywords | Import & Backup
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .p(px(2.0))
+                            .rounded_md()
+                            .bg(rgb(BG_GROUP))
+                            .border_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .gap(px(2.0))
+                            .children(KeywordsSettingsSubtab::ALL.into_iter().map(|st| {
+                                let active = active_subtab == st;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "kw-subtab-{st:?}"
+                                    ))))
+                                    .px_3p5()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_GROUP) })
+                                    .hover(|s| {
+                                        s.bg(if active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BG_CARD_HOVER)
+                                        })
+                                    })
+                                    .text_xs()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.keywords_subtab = st;
+                                        cx.notify();
+                                    }))
+                                    .child(st.title())
+                            })),
+                    ),
+            )
+            .child(match active_subtab {
+                KeywordsSettingsSubtab::Structured => {
+                    self.render_structured_keywords_subtab(cx).into_any_element()
+                }
+                KeywordsSettingsSubtab::Approved => {
+                    self.render_approved_keywords_subtab(cx).into_any_element()
+                }
+                KeywordsSettingsSubtab::Backup => {
+                    self.render_keywords_backup_subtab(cx).into_any_element()
+                }
+            })
+    }
+
+    fn render_approved_keywords_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (mode, approved) = {
+            let a = self.app.read(cx);
+            (a.approved_keywords_mode, a.approved_keywords.clone())
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            .child(
+                self.render_group_card("Approved Keywords Controlled Vocabulary")
+                    .child(
+                        Self::card_body()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("When typing a non-approved keyword"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .children(ApprovedKeywordsMode::ALL.into_iter().map(|m| {
+                                                let active = mode == m;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "appkw-mode-{m:?}"
+                                                    ))))
+                                                    .px_2p5()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                                                    .text_size(px(11.0))
+                                                    .text_color(if active {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.app.update(cx, |a, cx| {
+                                                            a.approved_keywords_mode = m;
+                                                            a.save_workspace_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child(m.label())
+                                            })),
+                                    ),
+                            )
+                            .child(Self::hairline())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::ApprovedKwAdd,
+                                        &self.approved_kw_add_buf,
+                                        "Add approved keyword(s), comma-separated (Enter)…",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(
+                                        div()
+                                            .id("appkw-add-btn")
+                                            .px_3()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .text_xs()
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.handle_submit(SettingsInputId::ApprovedKwAdd, cx);
+                                                cx.notify();
+                                            }))
+                                            .child("+ Add"),
+                                    ),
+                            )
+                            .child(if approved.is_empty() {
+                                div()
+                                    .py_3()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("No approved keywords configured yet.")
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1p5()
+                                    .children(approved.into_iter().enumerate().map(|(i, kw)| {
+                                        let kw_rm = kw.clone();
+                                        div()
+                                            .px_2()
+                                            .py(px(2.5))
+                                            .rounded_full()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_HAIRLINE))
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(kw)
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "appkw-rm-{i}"
+                                                    ))))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(ACCENT_RED)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.app.update(cx, |a, cx| {
+                                                            a.approved_keywords.retain(|k| k != &kw_rm);
+                                                            a.save_workspace_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child("×"),
+                                            )
+                                    }))
+                                    .into_any_element()
+                            }),
+                    ),
+            )
+    }
+
+    fn render_keywords_backup_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            .child(
+                self.render_group_card("Import / Export Keyword & Person Shown Lists")
+                    .child(
+                        Self::card_body()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("kw-bak-import")
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x2563eb)))
+                                            .text_xs()
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.pick_structured_keyword_file(cx);
+                                            }))
+                                            .child("Import Structured List…"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("kw-bak-export")
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_HAIRLINE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.export_selected_keyword_list(cx);
+                                            }))
+                                            .child("Export Active List (.txt)…"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("kw-bak-open-full")
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_HAIRLINE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.select_tab(SettingsTab::StructuredImport, cx);
+                                            }))
+                                            .child("Full App Backup / Restore…"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Export and import Photo Mechanic-style .txt trees or open Full App Backup to bundle all structured keyword lists, templates, teams, and Known People."),
+                            ),
+                    ),
+            )
+    }
+
+    pub(super) fn render_structured_person_shown_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (list, cats_as_kw) = {
+            let a = self.app.read(cx);
+            (
+                a.structured_person_shown.clone(),
+                a.structured_person_shown_categories_as_keywords,
+            )
+        };
+        let leaf_count = list.count_leaves();
+        let q = self.person_search_buf.value.trim().to_lowercase();
+        let entries: Vec<_> = list
+            .flatten()
+            .into_iter()
+            .filter(|e| {
+                q.is_empty()
+                    || e.name.to_lowercase().contains(&q)
+                    || e.synonyms.iter().any(|s| s.to_lowercase().contains(&q))
+            })
+            .take(200)
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            // Top bar: toggle + Import / Export / Clear
+            .child(
+                self.render_group_card("Structured Person Shown")
+                    .child(
+                        Self::card_body()
+                            .gap_2()
+                            .child(self.render_toggle_row(
+                                "set-sps-cats-as-kw",
+                                "Add category names as keywords",
+                                "When picking a structured person, also add the parent category path as Keywords",
+                                cats_as_kw,
+                                |win, cx| {
+                                    win.app.update(cx, |a, cx| {
+                                        a.structured_person_shown_categories_as_keywords =
+                                            !a.structured_person_shown_categories_as_keywords;
+                                        a.save_workspace_settings();
+                                        cx.notify();
+                                    });
+                                },
+                                cx,
+                            ))
+                            .child(Self::hairline())
+                            .child(
+                                div()
+                                    .py_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!(
+                                                "{leaf_count} name(s) • Group names under [Categories], add {{Synonyms}} for alternate spellings, and attach #keywords."
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .id("sps-import-file")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(ACCENT_BLUE))
+                                                    .hover(|s| s.bg(rgb(0x2563eb)))
+                                                    .text_xs()
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|win, _, _, cx| {
+                                                        win.pick_structured_person_shown_file(cx);
+                                                    }))
+                                                    .child("Import File…"),
+                                            )
+                                            .when(!list.nodes.is_empty(), |r| {
+                                                r.child(
+                                                    div()
+                                                        .id("sps-export-file")
+                                                        .px_2p5()
+                                                        .py_1()
+                                                        .rounded_md()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_HAIRLINE))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_xs()
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.export_structured_person_shown(cx);
+                                                        }))
+                                                        .child("Export .txt"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("sps-clear")
+                                                        .px_2p5()
+                                                        .py_1()
+                                                        .rounded_md()
+                                                        .bg(rgb(0x361d22))
+                                                        .hover(|s| s.bg(rgb(0x4c222a)))
+                                                        .text_xs()
+                                                        .text_color(rgb(0xfca5a5))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.app.update(cx, |a, cx| {
+                                                                a.structured_person_shown =
+                                                                    clear_structured_person_shown();
+                                                                cx.notify();
+                                                            });
+                                                            win.set_banner(
+                                                                true,
+                                                                "Cleared Structured Person Shown tree",
+                                                            );
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Clear"),
+                                                )
+                                            }),
+                                    ),
+                            ),
+                    ),
+            )
+            // Inline embedded tree editor
+            .child(
+                self.render_group_card("Inline Person Tree Editor")
+                    .child(
+                        Self::card_body()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1p5()
+                                    .child(div().w(px(150.0)).child(self.render_input(
+                                        SettingsInputId::PersonNewCategory,
+                                        &self.person_new_cat_buf,
+                                        "[Category] (e.g. Politics)",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::PersonNewName,
+                                        &self.person_new_name_buf,
+                                        "Person name (Enter to add)",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().w(px(150.0)).child(self.render_input(
+                                        SettingsInputId::PersonRelatedKw,
+                                        &self.person_related_kw_buf,
+                                        "#related keywords",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(
+                                        div()
+                                            .id("sps-add-entry")
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .text_xs()
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.handle_submit(SettingsInputId::PersonNewName, cx);
+                                                cx.notify();
+                                            }))
+                                            .child("+ Add"),
+                                    ),
+                            )
+                            .child(self.render_input(
+                                SettingsInputId::PersonSearch,
+                                &self.person_search_buf,
+                                "Search categories, names, or alternate spellings…",
+                                false,
+                                cx,
+                            ))
+                            .child(if entries.is_empty() {
+                                div()
+                                    .py_5()
+                                    .flex()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("No Structured Person Shown entries yet. Add a [Category] + Person above or click Import File…")
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .id("sps-tree-scroll")
+                                    .max_h(px(340.0))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .children(entries.into_iter().map(|entry| {
+                                        let indent = (entry.depth as f32) * 16.0;
+                                        div()
+                                            .pl(px(6.0 + indent))
+                                            .pr_2()
+                                            .py(px(3.5))
+                                            .rounded_sm()
+                                            .bg(if entry.non_exportable {
+                                                rgb(0x1f2026)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(if entry.non_exportable {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::NORMAL
+                                                            })
+                                                            .text_color(if entry.non_exportable {
+                                                                rgb(0x93c5fd)
+                                                            } else {
+                                                                rgb(TEXT_PRIMARY)
+                                                            })
+                                                            .child(if entry.non_exportable {
+                                                                format!("[{}]", entry.name)
+                                                            } else {
+                                                                entry.name
+                                                            }),
+                                                    )
+                                                    .when(!entry.synonyms.is_empty(), |r| {
+                                                        r.child(
+                                                            div()
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(0x93c5fd))
+                                                                .child(format!(
+                                                                    "{{{}}}",
+                                                                    entry.synonyms.join(", ")
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(entry.non_exportable, |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child("category"),
+                                                )
+                                            })
+                                    }))
+                                    .into_any_element()
+                            }),
+                    ),
+            )
+    }
+
+    fn render_structured_keywords_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (lists, inc_parents, inc_syns) = {
             let a = self.app.read(cx);
             (

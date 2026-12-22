@@ -447,9 +447,7 @@ impl PhotoApp {
                                     .cursor_pointer()
                                     .tooltip(make_tooltip("Clear Scope Region (Esc)"))
                                     .on_click(cx.listener(|app, _, window, cx| {
-                                        app.analysis_region = None;
-                                        app.refresh_analysis_render(window);
-                                        cx.notify();
+                                        app.clear_analysis_region(window, cx);
                                     }))
                                     .child(icons::icon(icons::CLOSE_X, 11.5, 0x67e8f9)),
                             )
@@ -1693,88 +1691,395 @@ impl PhotoApp {
                                     }))
                                     .into_any_element()
                             }
-                            AnalysisInspectorTab::Scopes => div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .children(
-                                            [
-                                                (ScopeMode::Waveform, "W", "Luma Waveform"),
-                                                (ScopeMode::Parade, "P", "RGB Parade"),
-                                                (ScopeMode::Vectorscope, "V", "Vectorscope"),
-                                                (ScopeMode::Chromaticity, "CIE", "CIE 1931 Chromaticity"),
-                                                (ScopeMode::Histogram, "H", "RGB Histogram"),
-                                            ]
-                                            .into_iter()
-                                            .map(|(sm, lbl, tip)| {
-                                                let active = self.analysis_scope_mode == sm;
+                            AnalysisInspectorTab::Scopes => {
+                                let ordered_scopes = self.analysis_scope_order.clone();
+                                let scope_count = ordered_scopes.len();
+                                let has_selection = self.analysis_region.is_some();
+                                let sel_dims = self.analysis_selection_pixel_dims;
+                                let sel_wf = self.analysis_selection_waveform.clone();
+                                let sel_vec = self.analysis_selection_vectorscope.clone();
+
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    // Selection Mini-Scopes Card (auto-shown above full-image cards when region selected)
+                                    .when(has_selection, |col| {
+                                        col.child(
+                                            div()
+                                                .rounded_md()
+                                                .bg(rgb(0x1f222b))
+                                                .border_1()
+                                                .border_color(rgb(0x2d4b7a))
+                                                .p_1p5()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .px_0p5()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_1()
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .child(icons::icon(
+                                                                    icons::BOX_DASHED,
+                                                                    10.5,
+                                                                    ACCENT_BLUE,
+                                                                ))
+                                                                .child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                                        .child("Selection"),
+                                                                )
+                                                                .when_some(sel_dims, |r, (sw, sh)| {
+                                                                    r.child(
+                                                                        div()
+                                                                            .text_size(px(10.0))
+                                                                            .text_color(rgb(TEXT_MUTED))
+                                                                            .child(format!("{sw}×{sh}")),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id("an-mini-clear-sel")
+                                                                .size(px(18.0))
+                                                                .rounded_sm()
+                                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .cursor_pointer()
+                                                                .tooltip(make_tooltip(
+                                                                    "Clear the selected scope region (Esc)",
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    |app, _, window, cx| {
+                                                                        app.clear_analysis_region(
+                                                                            window, cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child(icons::icon(
+                                                                    icons::CLOSE_X,
+                                                                    10.0,
+                                                                    TEXT_SECONDARY,
+                                                                )),
+                                                        ),
+                                                )
+                                                // Side-by-side Waveform (flex) + Vectorscope (square 120px)
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_start()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .flex()
+                                                                .flex_col()
+                                                                .gap(px(3.0))
+                                                                .child(
+                                                                    div()
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_between()
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(10.0))
+                                                                                .text_color(rgb(
+                                                                                    TEXT_SECONDARY,
+                                                                                ))
+                                                                                .child("Waveform"),
+                                                                        )
+                                                                        .child(
+                                                                            self.render_detached_scope_btn(
+                                                                                "an-sel-wf",
+                                                                                DetachedScopeWindowId {
+                                                                                    context: DetachedScopeContext::AnalysisSelection,
+                                                                                    mode: ScopeMode::Waveform,
+                                                                                },
+                                                                                cx,
+                                                                            ),
+                                                                        ),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .h(px(116.0))
+                                                                        .rounded_sm()
+                                                                        .overflow_hidden()
+                                                                        .bg(rgb(0x000000))
+                                                                        .border_1()
+                                                                        .border_color(rgb(0x282830))
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .child(match sel_wf {
+                                                                            Some(im) => img(im)
+                                                                                .size_full()
+                                                                                .object_fit(
+                                                                                    ObjectFit::Fill,
+                                                                                )
+                                                                                .into_any_element(),
+                                                                            None => div()
+                                                                                .text_size(px(10.0))
+                                                                                .text_color(rgb(
+                                                                                    TEXT_MUTED,
+                                                                                ))
+                                                                                .child("—")
+                                                                                .into_any_element(),
+                                                                        }),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .w(px(116.0))
+                                                                .flex_shrink_0()
+                                                                .flex()
+                                                                .flex_col()
+                                                                .gap(px(3.0))
+                                                                .child(
+                                                                    div()
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_between()
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(10.0))
+                                                                                .text_color(rgb(
+                                                                                    TEXT_SECONDARY,
+                                                                                ))
+                                                                                .child("Vectorscope"),
+                                                                        )
+                                                                        .child(
+                                                                            self.render_detached_scope_btn(
+                                                                                "an-sel-vec",
+                                                                                DetachedScopeWindowId {
+                                                                                    context: DetachedScopeContext::AnalysisSelection,
+                                                                                    mode: ScopeMode::Vectorscope,
+                                                                                },
+                                                                                cx,
+                                                                            ),
+                                                                        ),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .size(px(116.0))
+                                                                        .rounded_sm()
+                                                                        .overflow_hidden()
+                                                                        .bg(rgb(0x000000))
+                                                                        .border_1()
+                                                                        .border_color(rgb(0x282830))
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .child(match sel_vec {
+                                                                            Some(im) => img(im)
+                                                                                .size_full()
+                                                                                .object_fit(
+                                                                                    ObjectFit::Contain,
+                                                                                )
+                                                                                .into_any_element(),
+                                                                            None => div()
+                                                                                .text_size(px(10.0))
+                                                                                .text_color(rgb(
+                                                                                    TEXT_MUTED,
+                                                                                ))
+                                                                                .child("—")
+                                                                                .into_any_element(),
+                                                                        }),
+                                                                ),
+                                                        ),
+                                                ),
+                                        )
+                                    })
+                                    // Stacked, collapsible, reorderable full-image scope cards
+                                    .children(ordered_scopes.into_iter().enumerate().map(|(pos, mode)| {
+                                        let expanded = self.analysis_expanded_scopes.contains(&mode);
+                                        let card_h = match mode {
+                                            ScopeMode::Vectorscope => 210.0,
+                                            ScopeMode::Chromaticity => 195.0,
+                                            _ => 170.0,
+                                        };
+                                        let scope_img =
+                                            self.analysis_multi_scope_images.get(&mode).cloned();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "an-scope-card-{mode:?}"
+                                            ))))
+                                            .rounded_md()
+                                            .bg(rgb(0x212126))
+                                            .border_1()
+                                            .border_color(rgb(0x303038))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
                                                 div()
-                                                    .id(ElementId::Name(SharedString::from(format!(
-                                                        "an-sc-{sm:?}"
-                                                    ))))
-                                                    .flex_1()
-                                                    .py(px(3.5))
-                                                    .rounded_sm()
-                                                    .bg(if active {
-                                                        rgb(BG_CARD_HOVER)
-                                                    } else {
-                                                        rgb(BG_CARD)
-                                                    })
+                                                    .px_2()
+                                                    .py(px(5.5))
                                                     .flex()
-                                                    .justify_center()
-                                                    .text_xs()
-                                                    .text_color(if active {
-                                                        rgb(TEXT_PRIMARY)
-                                                    } else {
-                                                        rgb(TEXT_MUTED)
-                                                    })
-                                                    .cursor_pointer()
-                                                    .tooltip(make_tooltip(tip))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.analysis_scope_mode = sm;
-                                                        app.refresh_analysis_render(window);
-                                                        cx.notify();
-                                                    }))
-                                                    .child(lbl)
-                                            }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("an-scope-box")
-                                        .w_full()
-                                        .h(px(210.0))
-                                        .rounded_md()
-                                        .overflow_hidden()
-                                        .bg(rgb(0x0b0b0d))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .tooltip(make_tooltip(if self.analysis_region.is_some() {
-                                            "Analyzing dragged region selection (Esc to clear)"
-                                        } else {
-                                            "Analyzing full image — drag on canvas to scope a sub-region"
-                                        }))
-                                        .child(match &self.analysis_scope_image {
-                                            Some(sc) => img(sc.clone())
-                                                .size_full()
-                                                .object_fit(ObjectFit::Contain)
-                                                .into_any_element(),
-                                            None => div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child("—")
-                                                .into_any_element(),
-                                        }),
-                                )
-                                .into_any_element(),
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("an-scope-toggle-{mode:?}"),
+                                                            )))
+                                                            .flex_1()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.toggle_analysis_scope(
+                                                                        mode, window, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(icons::icon(
+                                                                if expanded {
+                                                                    icons::CHEVRON_DOWN
+                                                                } else {
+                                                                    icons::CHEVRON_RIGHT
+                                                                },
+                                                                9.5,
+                                                                TEXT_SECONDARY,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_weight(
+                                                                        gpui::FontWeight::SEMIBOLD,
+                                                                    )
+                                                                    .text_color(if expanded {
+                                                                        rgb(TEXT_PRIMARY)
+                                                                    } else {
+                                                                        rgb(TEXT_SECONDARY)
+                                                                    })
+                                                                    .child(mode.full_label()),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(3.0))
+                                                            .child(self.render_detached_scope_btn(
+                                                                "an-full-sc",
+                                                                DetachedScopeWindowId {
+                                                                    context: DetachedScopeContext::AnalysisFullImage,
+                                                                    mode,
+                                                                },
+                                                                cx,
+                                                            ))
+                                                            .when(pos > 0, |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(format!(
+                                                                                "an-scope-up-{mode:?}"
+                                                                            )),
+                                                                        ))
+                                                                        .px(px(2.0))
+                                                                        .rounded_sm()
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(BG_CARD_HOVER))
+                                                                        })
+                                                                        .cursor_pointer()
+                                                                        .tooltip(make_tooltip(
+                                                                            "Move scope up",
+                                                                        ))
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                app.move_analysis_scope(
+                                                                                    mode, -1, cx,
+                                                                                );
+                                                                            },
+                                                                        ))
+                                                                        .child(icons::icon(
+                                                                            icons::CHEVRON_UP,
+                                                                            9.0,
+                                                                            TEXT_MUTED,
+                                                                        )),
+                                                                )
+                                                            })
+                                                            .when(pos + 1 < scope_count, |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .id(ElementId::Name(
+                                                                            SharedString::from(format!(
+                                                                                "an-scope-dn-{mode:?}"
+                                                                            )),
+                                                                        ))
+                                                                        .px(px(2.0))
+                                                                        .rounded_sm()
+                                                                        .hover(|s| {
+                                                                            s.bg(rgb(BG_CARD_HOVER))
+                                                                        })
+                                                                        .cursor_pointer()
+                                                                        .tooltip(make_tooltip(
+                                                                            "Move scope down",
+                                                                        ))
+                                                                        .on_click(cx.listener(
+                                                                            move |app, _, _, cx| {
+                                                                                app.move_analysis_scope(
+                                                                                    mode, 1, cx,
+                                                                                );
+                                                                            },
+                                                                        ))
+                                                                        .child(icons::icon(
+                                                                            icons::CHEVRON_DOWN,
+                                                                            9.0,
+                                                                            TEXT_MUTED,
+                                                                        )),
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
+                                            .when(expanded, |card| {
+                                                card.child(
+                                                    div()
+                                                        .mx(px(5.0))
+                                                        .mb(px(5.0))
+                                                        .h(px(card_h))
+                                                        .rounded_sm()
+                                                        .overflow_hidden()
+                                                        .bg(rgb(0x000000))
+                                                        .border_1()
+                                                        .border_color(rgb(0x282830))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(match scope_img {
+                                                            Some(sc) => img(sc)
+                                                                .size_full()
+                                                                .object_fit(ObjectFit::Contain)
+                                                                .into_any_element(),
+                                                            None => div()
+                                                                .text_xs()
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .child("No image")
+                                                                .into_any_element(),
+                                                        }),
+                                                )
+                                            })
+                                    }))
+                                    .into_any_element()
+                            }
                             AnalysisInspectorTab::Metadata => {
                                 let kv_row = |k: &'static str, v: String| {
                                     div()

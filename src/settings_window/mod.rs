@@ -17,13 +17,15 @@ use crate::shortcuts::{
 };
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
-    StructuredKeywordNode, StructuredMetadataBatch, build_import_preview, export_app_backup,
-    export_structured_keywords_text, import_app_backup, import_structured_keyword_file,
-    parse_pm_code_replacements, parse_structured_metadata_file, save_structured_keyword_lists,
+    StructuredKeywordNode, StructuredMetadataBatch, build_import_preview,
+    clear_structured_person_shown, export_app_backup, export_structured_keywords_text,
+    import_app_backup, import_structured_keyword_file, parse_pm_code_replacements,
+    parse_structured_metadata_file, save_structured_keyword_lists, save_structured_person_shown,
 };
 use crate::templates::{
-    FieldApplyMode, MetadataTemplate, app_config_dir, assign_template_shortcut,
-    export_templates_to_path, import_templates_from_path, save_custom_variables, save_templates,
+    ApprovedKeywordsMode, FieldApplyMode, MetadataFieldId, MetadataRequirementLevel,
+    MetadataTemplate, app_config_dir, assign_template_shortcut, export_templates_to_path,
+    import_templates_from_path, save_custom_variables, save_templates,
 };
 use crate::ui::icons;
 use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
@@ -56,22 +58,60 @@ mod templates;
 use self::templates::TemplateEditorBuffers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetadataSettingsSubtab {
+    General,
+    Fields,
+}
+
+impl MetadataSettingsSubtab {
+    pub const ALL: [Self; 2] = [Self::General, Self::Fields];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Fields => "Metadata Fields",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeywordsSettingsSubtab {
+    Structured,
+    Approved,
+    Backup,
+}
+
+impl KeywordsSettingsSubtab {
+    pub const ALL: [Self; 3] = [Self::Structured, Self::Approved, Self::Backup];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Structured => "Structured Keywords",
+            Self::Approved => "Approved Keywords",
+            Self::Backup => "Import & Backup",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
     Metadata,
     Templates,
     Keywords,
+    StructuredPersonShown,
     Faces,
     StructuredImport,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Metadata,
         Self::Templates,
         Self::Keywords,
+        Self::StructuredPersonShown,
         Self::Faces,
         Self::StructuredImport,
         Self::Shortcuts,
@@ -83,6 +123,7 @@ impl SettingsTab {
             Self::Metadata => "Metadata",
             Self::Templates => "Templates",
             Self::Keywords => "Keywords",
+            Self::StructuredPersonShown => "Structured Person Shown",
             Self::Faces => "Faces & People",
             Self::StructuredImport => "Import & Backup",
             Self::Shortcuts => "Shortcuts",
@@ -92,9 +133,10 @@ impl SettingsTab {
     pub fn subtitle(self) -> &'static str {
         match self {
             Self::General => "Workspace appearance, culling workflow, and startup preferences",
-            Self::Metadata => "Default IPTC stamp values and custom {variable} tokens",
+            Self::Metadata => "Default IPTC stamp values, custom {variables}, and customizable Metadata Fields",
             Self::Templates => "Create, organize, and edit reusable IPTC/XMP metadata templates",
-            Self::Keywords => "Manage Photo Mechanic & Lightroom hierarchical structured keyword lists",
+            Self::Keywords => "Structured Keyword trees, Approved Keywords vocabulary, and list backups",
+            Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms}, and #keywords",
             Self::Faces => "Face clustering sensitivity and global Known People identity library",
             Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
             Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
@@ -107,15 +149,118 @@ impl SettingsTab {
             Self::Metadata => icons::META_FILTER_CIRCLE,
             Self::Templates => icons::TEMPLATES,
             Self::Keywords => icons::TAG_LIST,
+            Self::StructuredPersonShown => icons::TEAM_USERS,
             Self::Faces => icons::FACE_SCAN,
             Self::StructuredImport => icons::STRUCTURED_DOC,
             Self::Shortcuts => icons::KEYBOARD,
         }
     }
+
+    pub fn search_terms(self) -> &'static [&'static str] {
+        match self {
+            Self::General => &[
+                "General",
+                "Thumbnails",
+                "Auto-Advance",
+                "Auto-Save",
+                "RAW",
+                "Sort Order",
+                "Sidebar",
+                "Startup",
+            ],
+            Self::Metadata => &[
+                "Metadata",
+                "Default Creator",
+                "Copyright",
+                "Custom Variables",
+                "Metadata Fields",
+                "Visible and required fields",
+                "Headline minimum length",
+                "Description minimum length",
+                "Reset Layout to Defaults",
+                "Headline",
+                "Description",
+                "City",
+                "Country",
+            ],
+            Self::Templates => &["Templates", "Metadata Templates", "Presets", "Variables"],
+            Self::Keywords => &[
+                "Keywords",
+                "Structured Keywords",
+                "Approved Keywords",
+                "IPTC Media Topics",
+                "Parent Categories",
+                "Synonyms",
+                "When typing a non-approved keyword",
+                "Restore from Backup",
+                "Backup",
+            ],
+            Self::StructuredPersonShown => &[
+                "Structured Person Shown",
+                "Person Shown",
+                "Add category names as keywords",
+                "category names",
+                "Alternate spellings",
+                "Related keywords",
+                "Import File",
+                "Clear",
+            ],
+            Self::Faces => &[
+                "Faces",
+                "Face Recognition",
+                "Known People",
+                "AuraFace",
+                "SCRFD",
+                "Similarity Threshold",
+                "Tiled Detection",
+                "Auto-Match",
+            ],
+            Self::StructuredImport => &[
+                "Import",
+                "Backup",
+                "Lightroom",
+                "lrcat",
+                "CSV",
+                "TSV",
+                "JSON",
+                "Code Replacements",
+            ],
+            Self::Shortcuts => &["Shortcuts", "Keyboard", "Keybindings", "Control"],
+        }
+    }
+
+    pub fn matches_query(self, query: &str) -> bool {
+        let trimmed = query.trim().to_lowercase();
+        if trimmed.is_empty() {
+            return true;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let terms = self.search_terms();
+        tokens.iter().all(|tok| {
+            terms
+                .iter()
+                .any(|term| term.to_lowercase().contains(tok))
+        })
+    }
+
+    pub fn search_selection(current: Self, query: &str) -> Self {
+        if query.trim().is_empty() {
+            return current;
+        }
+        if current.matches_query(query) {
+            return current;
+        }
+        Self::ALL
+            .into_iter()
+            .find(|t| t.matches_query(query))
+            .unwrap_or(current)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum SettingsInputId {
+    // Settings global search
+    SettingsSearch,
     // Metadata defaults & custom vars
     DefaultCreator,
     DefaultCopyright,
@@ -155,11 +300,17 @@ enum SettingsInputId {
     TplGpsLat,
     TplGpsLon,
     TplGeoSearch,
-    // Structured Keywords
+    // Structured Keywords & Approved Keywords
     KwNewListName,
     KwNewCategory,
     KwNewTag,
     KwSearch,
+    ApprovedKwAdd,
+    // Structured Person Shown
+    PersonNewCategory,
+    PersonNewName,
+    PersonRelatedKw,
+    PersonSearch,
     // Faces / Known People
     KnownPeopleSearch,
     RenameKnownPerson(u64),
@@ -173,6 +324,9 @@ pub struct SettingsWindow {
     _app_sub: Subscription,
     focus_handle: FocusHandle,
     active_tab: SettingsTab,
+    metadata_subtab: MetadataSettingsSubtab,
+    keywords_subtab: KeywordsSettingsSubtab,
+    settings_search_buf: TextFieldBuffer,
     active_input: Option<SettingsInputId>,
     last_tpl_var_target: SettingsInputId,
     banner_message: Option<(bool, String)>,
@@ -193,12 +347,19 @@ pub struct SettingsWindow {
     tpl_buf: TemplateEditorBuffers,
     tpl_show_locations: bool,
 
-    // Structured Keywords state
+    // Structured Keywords & Approved Keywords state
     selected_kw_list_index: usize,
     kw_new_list_buf: TextFieldBuffer,
     kw_new_cat_buf: TextFieldBuffer,
     kw_new_tag_buf: TextFieldBuffer,
     kw_search_buf: TextFieldBuffer,
+    approved_kw_add_buf: TextFieldBuffer,
+
+    // Structured Person Shown inline editor state
+    person_new_cat_buf: TextFieldBuffer,
+    person_new_name_buf: TextFieldBuffer,
+    person_related_kw_buf: TextFieldBuffer,
+    person_search_buf: TextFieldBuffer,
 
     // Faces / Known People state
     known_search_buf: TextFieldBuffer,
@@ -265,6 +426,9 @@ impl SettingsWindow {
             _app_sub,
             focus_handle,
             active_tab: initial_tab,
+            metadata_subtab: MetadataSettingsSubtab::General,
+            keywords_subtab: KeywordsSettingsSubtab::Structured,
+            settings_search_buf: TextFieldBuffer::single_line(""),
             active_input: None,
             last_tpl_var_target: SettingsInputId::TplDescription,
             banner_message: None,
@@ -287,6 +451,11 @@ impl SettingsWindow {
             kw_new_cat_buf: TextFieldBuffer::single_line(""),
             kw_new_tag_buf: TextFieldBuffer::single_line(""),
             kw_search_buf: TextFieldBuffer::single_line(""),
+            approved_kw_add_buf: TextFieldBuffer::single_line(""),
+            person_new_cat_buf: TextFieldBuffer::single_line(""),
+            person_new_name_buf: TextFieldBuffer::single_line(""),
+            person_related_kw_buf: TextFieldBuffer::single_line(""),
+            person_search_buf: TextFieldBuffer::single_line(""),
             known_search_buf: TextFieldBuffer::single_line(""),
             known_rename_buf: TextFieldBuffer::single_line(""),
             neural_face_status: NeuralFaceStatus::probe(),
@@ -506,6 +675,7 @@ impl SettingsWindow {
 
     fn buffer_mut(&mut self, id: SettingsInputId) -> Option<&mut TextFieldBuffer> {
         match id {
+            SettingsInputId::SettingsSearch => Some(&mut self.settings_search_buf),
             SettingsInputId::DefaultCreator => Some(&mut self.default_creator_buf),
             SettingsInputId::DefaultCopyright => Some(&mut self.default_copyright_buf),
             SettingsInputId::DefaultCredit => Some(&mut self.default_credit_buf),
@@ -547,6 +717,11 @@ impl SettingsWindow {
             SettingsInputId::KwNewCategory => Some(&mut self.kw_new_cat_buf),
             SettingsInputId::KwNewTag => Some(&mut self.kw_new_tag_buf),
             SettingsInputId::KwSearch => Some(&mut self.kw_search_buf),
+            SettingsInputId::ApprovedKwAdd => Some(&mut self.approved_kw_add_buf),
+            SettingsInputId::PersonNewCategory => Some(&mut self.person_new_cat_buf),
+            SettingsInputId::PersonNewName => Some(&mut self.person_new_name_buf),
+            SettingsInputId::PersonRelatedKw => Some(&mut self.person_related_kw_buf),
+            SettingsInputId::PersonSearch => Some(&mut self.person_search_buf),
             SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
             SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
@@ -679,7 +854,12 @@ impl SettingsWindow {
             }
             match action {
                 TextKeyAction::Changed => {
-                    if Self::is_template_field(field) {
+                    if field == SettingsInputId::SettingsSearch {
+                        let q = self.settings_search_buf.value.clone();
+                        let next_tab = SettingsTab::search_selection(self.active_tab, &q);
+                        self.active_tab = next_tab;
+                        self.sync_subtab_for_search(&q, next_tab);
+                    } else if Self::is_template_field(field) {
                         self.commit_template_buffers(cx);
                     } else if Self::is_default_meta_field(field) {
                         self.commit_metadata_defaults(cx);
@@ -831,6 +1011,7 @@ impl SettingsWindow {
                                         name: cat_name.clone(),
                                         non_exportable: false,
                                         synonyms: Vec::new(),
+                                        related_keywords: Vec::new(),
                                         children: Vec::new(),
                                     };
                                     if !tag_name.is_empty() {
@@ -855,6 +1036,111 @@ impl SettingsWindow {
                     self.set_banner(true, "Added structured keyword entry");
                 }
             }
+            SettingsInputId::ApprovedKwAdd => {
+                let raw = self.approved_kw_add_buf.value.trim().to_string();
+                if !raw.is_empty() {
+                    let mut added = 0usize;
+                    self.app.update(cx, |app, cx| {
+                        for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                            if !app
+                                .approved_keywords
+                                .iter()
+                                .any(|k| k.eq_ignore_ascii_case(tok))
+                            {
+                                app.approved_keywords.push(tok.to_string());
+                                added += 1;
+                            }
+                        }
+                        app.save_workspace_settings();
+                        cx.notify();
+                    });
+                    self.approved_kw_add_buf.clear();
+                    if added > 0 {
+                        self.set_banner(true, format!("Added {added} approved keyword(s)"));
+                    }
+                }
+            }
+            SettingsInputId::PersonNewCategory
+            | SettingsInputId::PersonNewName
+            | SettingsInputId::PersonRelatedKw => {
+                let cat_name = self.person_new_cat_buf.value.trim().to_string();
+                let person_name = self.person_new_name_buf.value.trim().to_string();
+                let rel_kw = self.person_related_kw_buf.value.trim().to_string();
+                if !cat_name.is_empty() || !person_name.is_empty() {
+                    self.app.update(cx, |app, cx| {
+                        let list = &mut app.structured_person_shown;
+                        let related: Vec<String> = rel_kw
+                            .split(',')
+                            .map(|s| s.trim().trim_start_matches('#').trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if !cat_name.is_empty() {
+                            if let Some(cat_node) = list
+                                .nodes
+                                .iter_mut()
+                                .find(|n| n.non_exportable && n.name.eq_ignore_ascii_case(&cat_name))
+                            {
+                                if !person_name.is_empty() {
+                                    if let Some(existing) = cat_node
+                                        .children
+                                        .iter_mut()
+                                        .find(|c| c.name.eq_ignore_ascii_case(&person_name))
+                                    {
+                                        for rk in &related {
+                                            if !existing
+                                                .related_keywords
+                                                .iter()
+                                                .any(|x| x.eq_ignore_ascii_case(rk))
+                                            {
+                                                existing.related_keywords.push(rk.clone());
+                                            }
+                                        }
+                                    } else {
+                                        cat_node.children.push(StructuredKeywordNode {
+                                            name: person_name.clone(),
+                                            non_exportable: false,
+                                            synonyms: Vec::new(),
+                                            related_keywords: related,
+                                            children: Vec::new(),
+                                        });
+                                    }
+                                }
+                            } else {
+                                let mut cat_node = StructuredKeywordNode {
+                                    name: cat_name.clone(),
+                                    non_exportable: true,
+                                    synonyms: Vec::new(),
+                                    related_keywords: Vec::new(),
+                                    children: Vec::new(),
+                                };
+                                if !person_name.is_empty() {
+                                    cat_node.children.push(StructuredKeywordNode {
+                                        name: person_name.clone(),
+                                        non_exportable: false,
+                                        synonyms: Vec::new(),
+                                        related_keywords: related,
+                                        children: Vec::new(),
+                                    });
+                                }
+                                list.nodes.push(cat_node);
+                            }
+                        } else if !person_name.is_empty() {
+                            list.nodes.push(StructuredKeywordNode {
+                                name: person_name.clone(),
+                                non_exportable: false,
+                                synonyms: Vec::new(),
+                                related_keywords: related,
+                                children: Vec::new(),
+                            });
+                        }
+                        save_structured_person_shown(list);
+                        cx.notify();
+                    });
+                    self.person_new_name_buf.clear();
+                    self.person_related_kw_buf.clear();
+                    self.set_banner(true, "Updated Structured Person Shown tree");
+                }
+            }
             SettingsInputId::RenameKnownPerson(pid) => {
                 let new_name = self.known_rename_buf.value.trim().to_string();
                 if !new_name.is_empty() {
@@ -877,6 +1163,125 @@ impl SettingsWindow {
                 self.active_input = None;
             }
         }
+    }
+
+    fn sync_subtab_for_search(&mut self, query: &str, tab: SettingsTab) {
+        let trimmed = query.trim().to_lowercase();
+        if trimmed.is_empty() {
+            return;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        match tab {
+            SettingsTab::Metadata => {
+                let field_terms = [
+                    "visible and required fields",
+                    "metadata fields",
+                    "headline minimum length",
+                    "description minimum length",
+                    "reset layout to defaults",
+                    "headline",
+                    "description",
+                    "city",
+                    "country",
+                ];
+                let matches_field = tokens
+                    .iter()
+                    .all(|tok| field_terms.iter().any(|t| t.contains(tok)));
+                self.metadata_subtab = if matches_field {
+                    MetadataSettingsSubtab::Fields
+                } else {
+                    MetadataSettingsSubtab::General
+                };
+            }
+            SettingsTab::Keywords => {
+                let approved_terms = [
+                    "approved keywords",
+                    "when typing a non-approved keyword",
+                ];
+                let backup_terms = ["import / export", "restore from backup", "backup"];
+                if tokens
+                    .iter()
+                    .all(|tok| approved_terms.iter().any(|t| t.contains(tok)))
+                {
+                    self.keywords_subtab = KeywordsSettingsSubtab::Approved;
+                } else if tokens
+                    .iter()
+                    .all(|tok| backup_terms.iter().any(|t| t.contains(tok)))
+                {
+                    self.keywords_subtab = KeywordsSettingsSubtab::Backup;
+                } else {
+                    self.keywords_subtab = KeywordsSettingsSubtab::Structured;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pick_structured_person_shown_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import Structured Person Shown Tree (.txt or .json)".into()),
+        });
+        let app_handle = self.app.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                match import_structured_keyword_file(&path) {
+                    Ok(mut lists) if !lists.is_empty() => {
+                        let mut imported = lists.remove(0);
+                        imported.id = "structured-person-shown".to_string();
+                        imported.name = "Structured Person Shown".to_string();
+                        let count = imported.count_leaves();
+                        app_handle.update(cx, |app, cx| {
+                            save_structured_person_shown(&imported);
+                            app.structured_person_shown = imported;
+                            cx.notify();
+                        });
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(
+                                true,
+                                format!("Imported Structured Person Shown ({count} names)"),
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        let _ = this.update(cx, |win, cx| {
+                            win.set_banner(false, format!("Import failed: {e}"));
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn export_structured_person_shown(&mut self, cx: &mut Context<Self>) {
+        let list = self.app.read(cx).structured_person_shown.clone();
+        let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&dir, Some("Structured_Person_Shown.txt"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                let text = export_structured_keywords_text(&list);
+                let res = std::fs::write(&path, text);
+                let _ = this.update(cx, |win, cx| {
+                    match res {
+                        Ok(()) => win.set_banner(
+                            true,
+                            format!("Exported Structured Person Shown to {}", path_file_name(&path)),
+                        ),
+                        Err(e) => win.set_banner(false, format!("Export failed: {e}")),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn insert_var_into_template(&mut self, token: &str, cx: &mut Context<Self>) {
@@ -1502,12 +1907,28 @@ impl Render for SettingsWindow {
                     )
                     .child(
                         div()
+                            .px_2p5()
+                            .pb_2()
+                            .child(self.render_input(
+                                SettingsInputId::SettingsSearch,
+                                &self.settings_search_buf,
+                                "Search settings…",
+                                false,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .px_2p5()
                             .flex()
                             .flex_col()
                             .gap(px(3.0))
-                            .children(SettingsTab::ALL.into_iter().map(|tab| {
+                            .children(
+                                SettingsTab::ALL
+                                    .into_iter()
+                                    .filter(|tab| tab.matches_query(&self.settings_search_buf.value))
+                                    .map(|tab| {
                                 let active = self.active_tab == tab;
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
@@ -1688,6 +2109,9 @@ impl Render for SettingsWindow {
                                 SettingsTab::Keywords => {
                                     self.render_keywords_tab(cx).into_any_element()
                                 }
+                                SettingsTab::StructuredPersonShown => {
+                                    self.render_structured_person_shown_tab(cx).into_any_element()
+                                }
                                 SettingsTab::Faces => self.render_faces_tab(cx).into_any_element(),
                                 SettingsTab::StructuredImport => {
                                     self.render_structured_import_tab(cx).into_any_element()
@@ -1698,5 +2122,24 @@ impl Render for SettingsWindow {
                             }),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_search_routes_controls_to_their_reorganized_tabs() {
+        assert!(SettingsTab::StructuredPersonShown.matches_query("Structured Person Shown"));
+        assert!(!SettingsTab::Faces.matches_query("Structured Person Shown"));
+        assert!(!SettingsTab::Keywords.matches_query("Structured Person Shown"));
+        assert!(SettingsTab::StructuredPersonShown.matches_query("category names"));
+        assert!(SettingsTab::Keywords.matches_query("restore backup"));
+        assert!(SettingsTab::Metadata.matches_query("Metadata Fields"));
+        assert_eq!(
+            SettingsTab::search_selection(SettingsTab::General, "Structured Person Shown"),
+            SettingsTab::StructuredPersonShown
+        );
     }
 }

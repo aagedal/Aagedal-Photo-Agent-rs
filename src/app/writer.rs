@@ -5,6 +5,7 @@ pub(super) struct ActivityLogEntry {
     pub(super) time: String,
     pub(super) message: String,
     pub(super) is_error: bool,
+    pub(super) imported_folders: Vec<PathBuf>,
 }
 
 pub(super) struct MetadataWriteJob {

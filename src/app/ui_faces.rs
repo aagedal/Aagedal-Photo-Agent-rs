@@ -52,17 +52,54 @@ impl PhotoApp {
                     .collect();
                 let sel_count = selected_in_cluster.len();
 
-                // Live team roster + Known People suggestions (computed only while actively renaming!)
-                let (roster_suggestions, known_suggestions) = if is_renaming {
-                    let roster_query = self.face_rename_buf.value.as_str();
-                    let roster = self.team_store.search_members(roster_query, 6);
-                    let known: Vec<String> = self
-                        .known_people
-                        .search(roster_query, 6)
+                // Live Mission + Roster + Structured Person Shown + Known People suggestions (while renaming)
+                let (prio_name_suggestions, roster_code_suggestions) = if is_renaming {
+                    let rename_query = self.face_rename_buf.value.as_str();
+                    let prioritized_pairs: Vec<(String, Option<String>)> = self
+                        .prioritized_folder_people()
                         .into_iter()
+                        .map(|(p, src)| (p.name, Some(src.to_string())))
+                        .collect();
+                    let mut other_names: Vec<String> = self
+                        .known_people
+                        .people
+                        .iter()
                         .map(|p| p.name.clone())
                         .collect();
-                    (roster, known)
+                    for name in self.structured_person_shown.all_searchable_names() {
+                        other_names.push(name);
+                    }
+                    let assigned_other: HashSet<String> = self
+                        .face_db
+                        .clusters
+                        .iter()
+                        .filter(|c| !c.ignored && c.id != cid)
+                        .filter_map(|c| c.name.as_deref())
+                        .map(normalize_person_key)
+                        .collect();
+                    let prio = prioritized_suggestions(
+                        rename_query,
+                        &prioritized_pairs,
+                        &other_names,
+                        &HashSet::new(),
+                        &assigned_other,
+                        10,
+                    );
+                    let prio_keys: HashSet<String> = prio
+                        .iter()
+                        .map(|s| normalize_person_key(&s.canonical))
+                        .collect();
+                    // Keep jersey-code matches (e.g. typing "9" or "nor9") available too
+                    let roster_codes: Vec<_> = if !rename_query.trim().is_empty() {
+                        self.team_store
+                            .search_members(rename_query, 6)
+                            .into_iter()
+                            .filter(|m| !prio_keys.contains(&normalize_person_key(&m.member.name)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (prio, roster_codes)
                 } else {
                     (Vec::new(), Vec::new())
                 };
@@ -707,77 +744,115 @@ impl PhotoApp {
                                 )),
                         )
                     })
-                    // Active Known People + Team Roster quick-assign bar
-                    .when(!roster_suggestions.is_empty() || !known_suggestions.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .mr_1()
-                                        .child("Quick Name:"),
-                                )
-                                .children(known_suggestions.into_iter().enumerate().map(
-                                    |(i, kname)| {
-                                        let kn = kname.clone();
+                    // Active Mission + Roster + Known People + Structured Person Shown quick-assign bar
+                    .when(
+                        !prio_name_suggestions.is_empty() || !roster_code_suggestions.is_empty(),
+                        |col| {
+                            col.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .child(
                                         div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "exp-known-pick-{i}"
-                                            ))))
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_full()
-                                            .bg(rgb(0x1f3629))
-                                            .border_1()
-                                            .border_color(rgb(0x2f6b47))
-                                            .hover(|s| s.bg(rgb(0x284936)))
                                             .text_size(px(10.5))
-                                            .text_color(rgb(0x86efac))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.rename_cluster_with_team_lookup(
-                                                    cid, &kn, window, cx,
-                                                );
-                                            }))
-                                            .child(format!("★ {kname}"))
-                                    },
-                                ))
-                                .children(roster_suggestions.into_iter().enumerate().map(
-                                    |(i, m)| {
-                                        let full_name = m.member.name.clone();
-                                        let label = m.display_label();
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "exp-roster-pick-{i}"
-                                            ))))
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_full()
-                                            .bg(rgb(0x1f2b3f))
-                                            .border_1()
-                                            .border_color(rgb(0x36507a))
-                                            .hover(|s| s.bg(rgb(0x2a3b57)))
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(0xbfdbfe))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.rename_cluster_with_team_lookup(
-                                                    cid,
-                                                    &full_name,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(label)
-                                    },
-                                )),
-                        )
-                    })
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .mr_1()
+                                            .child("Quick Name:"),
+                                    )
+                                    .children(prio_name_suggestions.into_iter().enumerate().map(
+                                        |(i, sug)| {
+                                            let pick_name = sug.canonical.clone();
+                                            let badge = sug.badge.clone();
+                                            let is_dim = sug.is_dimmed;
+                                            let is_mission = badge.as_deref() == Some("Mission");
+                                            let is_roster = badge.as_deref() == Some("Roster");
+                                            let (bg, border, fg) = if is_dim {
+                                                (0x1b1c20, 0x2d2f38, TEXT_MUTED)
+                                            } else if is_mission {
+                                                (0x1b2940, 0x36507a, 0xbfdbfe)
+                                            } else if is_roster {
+                                                (0x1f3629, 0x2f6b47, 0x86efac)
+                                            } else {
+                                                (0x232035, 0x453b73, 0xd8b4fe)
+                                            };
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-prio-pick-{i}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_full()
+                                                .bg(rgb(bg))
+                                                .border_1()
+                                                .border_color(rgb(border))
+                                                .hover(|s| s.bg(rgb(0x2a3b57)))
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(fg))
+                                                .cursor_pointer()
+                                                .when(is_dim, |chip| {
+                                                    chip.tooltip(make_tooltip(
+                                                        "Already assigned to another face group in this folder",
+                                                    ))
+                                                })
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.rename_cluster_with_team_lookup(
+                                                        cid,
+                                                        &pick_name,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(sug.canonical)
+                                                .when_some(badge, |chip, b| {
+                                                    chip.child(
+                                                        div()
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(rgba(0x00000044))
+                                                            .text_size(px(8.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(b),
+                                                    )
+                                                })
+                                        },
+                                    ))
+                                    .children(roster_code_suggestions.into_iter().enumerate().map(
+                                        |(i, m)| {
+                                            let full_name = m.member.name.clone();
+                                            let label = m.display_label();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "exp-roster-pick-{i}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_full()
+                                                .bg(rgb(0x1f2b3f))
+                                                .border_1()
+                                                .border_color(rgb(0x36507a))
+                                                .hover(|s| s.bg(rgb(0x2a3b57)))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(0xbfdbfe))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.rename_cluster_with_team_lookup(
+                                                        cid,
+                                                        &full_name,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(label)
+                                        },
+                                    )),
+                            )
+                        },
+                    )
                     // Batch selection & Move/Split toolbar for faces inside this group
                     .child(
                         div()

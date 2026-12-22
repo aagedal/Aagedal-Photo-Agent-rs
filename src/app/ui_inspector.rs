@@ -50,9 +50,10 @@ impl PhotoApp {
             .take(8)
             .collect();
         let suggested_persons: Vec<String> = folder_persons
-            .into_iter()
+            .iter()
             .filter(|p| !self.form.person_shown.iter().any(|ep| ep.eq_ignore_ascii_case(p)))
             .take(8)
+            .cloned()
             .collect();
         let live_headline_preview = if self.form.headline.value.contains('{') {
             Some(self.resolve_preview_for_primary(&self.form.headline.value))
@@ -165,25 +166,107 @@ impl PhotoApp {
                     .collect()
             })
             .unwrap_or_default();
-        let mission_priority_people: Vec<String> = self
-            .current_dir
-            .as_deref()
-            .and_then(|d| self.mission_store.mission_for_folder(d))
-            .map(|m| {
-                m.prioritized_people
-                    .iter()
-                    .filter(|p| {
-                        !p.trim().is_empty()
-                            && !self
-                                .form
-                                .person_shown
-                                .iter()
-                                .any(|ep| ep.eq_ignore_ascii_case(p))
-                    })
-                    .cloned()
-                    .collect()
+        let prioritized_folder_people = self.prioritized_folder_people();
+        let active_mission_title: Option<String> = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|c| c.mission_title.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                self.current_dir
+                    .as_deref()
+                    .and_then(|d| self.mission_store.mission_for_folder(d))
+                    .map(|m| m.display_title())
+            });
+        let active_folder_explicit_people: Vec<MissionPerson> = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|c| c.prioritized_people.clone())
+            .or_else(|| {
+                self.current_dir
+                    .as_deref()
+                    .and_then(|d| self.mission_store.mission_for_folder(d))
+                    .map(|m| m.prioritized_people.clone())
             })
             .unwrap_or_default();
+        let add_person_focused = self.active_input == Some(InputFieldId::AddPerson);
+        let add_person_query = self.form.add_person.value.trim();
+        let person_shown_suggestions: Vec<PrioritizedSuggestion> =
+            if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
+                let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
+                    .iter()
+                    .map(|(p, src)| (p.name.clone(), Some((*src).to_string())))
+                    .collect();
+                let mut other_people: Vec<String> = self.structured_person_shown.all_searchable_names();
+                for kp in &self.known_people.people {
+                    other_people.push(kp.name.clone());
+                }
+                for fp in &folder_persons {
+                    other_people.push(fp.clone());
+                }
+                let excl: HashSet<String> = self
+                    .form
+                    .person_shown
+                    .iter()
+                    .map(|p| normalize_person_key(p))
+                    .collect();
+                prioritized_suggestions(
+                    add_person_query,
+                    &prioritized_pairs,
+                    &other_people,
+                    &excl,
+                    &HashSet::new(),
+                    12,
+                )
+            } else {
+                Vec::new()
+            };
+        let quick_editor_suggestions: Vec<(String, bool)> = if self.show_folder_people_editor
+            && self.active_input == Some(InputFieldId::FolderQuickAddPerson)
+            && !self.folder_quick_add_person_buf.value.trim().is_empty()
+        {
+            let q = self.folder_quick_add_person_buf.value.trim().to_lowercase();
+            let existing_keys: HashSet<String> = active_folder_explicit_people
+                .iter()
+                .map(|p| normalize_person_key(&p.name))
+                .collect();
+            let mut out: Vec<(String, bool)> = Vec::new();
+            for label in self.structured_person_shown.all_searchable_category_labels() {
+                if label.to_lowercase().contains(&q) {
+                    out.push((label, true));
+                    if out.len() >= 4 {
+                        break;
+                    }
+                }
+            }
+            for name in self.structured_person_shown.all_searchable_names() {
+                let norm = normalize_person_key(&name);
+                if !existing_keys.contains(&norm)
+                    && norm.contains(&q)
+                    && !out.iter().any(|(s, _)| s.eq_ignore_ascii_case(&name))
+                {
+                    out.push((name, false));
+                    if out.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+            for kp in &self.known_people.people {
+                let norm = normalize_person_key(&kp.name);
+                if !existing_keys.contains(&norm)
+                    && norm.contains(&q)
+                    && !out.iter().any(|(s, _)| s.eq_ignore_ascii_case(&kp.name))
+                {
+                    out.push((kp.name.clone(), false));
+                    if out.len() >= 10 {
+                        break;
+                    }
+                }
+            }
+            out
+        } else {
+            Vec::new()
+        };
 
         let tools_pop = self.toolbar_popover == ToolbarPopover::InspectorTools;
         let tools_bounds = self.inspector_tools_btn_bounds.clone();
@@ -929,7 +1012,7 @@ impl PhotoApp {
                         })),
                 )
             })
-            // Person Shown chips + add input + Team Manager quick button
+            // Person Shown chips + add input + Priority People editor & Team Manager buttons
             .child(
                 div()
                     .flex()
@@ -939,73 +1022,367 @@ impl PhotoApp {
                     .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Person Shown"))
                     .child(
                         div()
-                            .id("btn-insp-open-teams")
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded_sm()
-                            .bg(if self.active_drawer == ActiveDrawer::Teams {
-                                rgb(0x283a56)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .text_size(px(10.0))
-                            .text_color(rgb(0x93c5fd))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Teams
-                                };
-                                cx.notify();
-                            }))
-                            .child(if self.team_store.active_team_ids.is_empty() {
-                                "Teams".to_string()
-                            } else {
-                                format!("Teams ({})", self.team_store.active_team_ids.len())
-                            }),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("btn-insp-folder-people")
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(if self.show_folder_people_editor {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.show_folder_people_editor {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(
+                                        "Edit prioritized people for this folder / linked mission",
+                                    ))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_folder_people_editor =
+                                            !app.show_folder_people_editor;
+                                        cx.notify();
+                                    }))
+                                    .child(if active_folder_explicit_people.is_empty() {
+                                        "Priority".to_string()
+                                    } else {
+                                        format!("Priority ({})", active_folder_explicit_people.len())
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-insp-open-teams")
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(if self.active_drawer == ActiveDrawer::Teams {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
+                                            ActiveDrawer::None
+                                        } else {
+                                            ActiveDrawer::Teams
+                                        };
+                                        cx.notify();
+                                    }))
+                                    .child(if self.team_store.active_team_ids.is_empty() {
+                                        "Teams".to_string()
+                                    } else {
+                                        format!("Teams ({})", self.team_store.active_team_ids.len())
+                                    }),
+                            ),
                     ),
             )
-            // Mission Priority People quick-add strip (from linked Planning mission)
-            .when(!mission_priority_people.is_empty(), |col| {
+            // Inline Folder Priority People quick editor (synced two-way with linked Mission)
+            .when(self.show_folder_people_editor, |col| {
+                let buckets = group_mission_people_by_category(&active_folder_explicit_people);
+                let title_label = active_mission_title
+                    .as_deref()
+                    .map(|t| format!("Mission priority · {t}"))
+                    .unwrap_or_else(|| "Folder Priority People".to_string());
+                let has_undo = self.folder_quick_people_undo.is_some();
+                let has_any = !active_folder_explicit_people.is_empty();
+                let owner_for_clear = self
+                    .active_folder_mission_owner
+                    .clone()
+                    .or_else(|| self.current_dir.clone());
+                let owner_for_undo = owner_for_clear.clone();
+                let owner_for_rm = owner_for_clear.clone();
+                let existing_people_clone = active_folder_explicit_people.clone();
+
                 col.child(
                     div()
                         .w_full()
-                        .min_w_0()
+                        .p_2()
+                        .rounded_md()
+                        .bg(rgb(0x161b24))
+                        .border_1()
+                        .border_color(rgb(0x2b3c58))
                         .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
+                        .flex_col()
+                        .gap_1p5()
                         .child(
                             div()
-                                .text_size(px(9.5))
-                                .text_color(rgb(0x93c5fd))
-                                .child("Mission:"),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(title_label),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when(has_undo, |r| {
+                                            let owner_u = owner_for_undo.clone();
+                                            r.child(
+                                                div()
+                                                    .id("btn-insp-fp-undo")
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if let (Some(owner), Some(prev)) = (
+                                                            owner_u.clone(),
+                                                            app.folder_quick_people_undo.take(),
+                                                        ) {
+                                                            app.commit_active_folder_people(
+                                                                owner, prev, false, cx,
+                                                            );
+                                                        }
+                                                    }))
+                                                    .child("Undo"),
+                                            )
+                                        })
+                                        .when(has_any, |r| {
+                                            let owner_c = owner_for_clear.clone();
+                                            r.child(
+                                                div()
+                                                    .id("btn-insp-fp-clear")
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x3a1d24))
+                                                    .hover(|s| s.bg(rgb(0x52222c)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0xfca5a5))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if let Some(owner) = owner_c.clone() {
+                                                            app.commit_active_folder_people(
+                                                                owner,
+                                                                Vec::new(),
+                                                                true,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    }))
+                                                    .child("Clear"),
+                                            )
+                                        }),
+                                ),
                         )
-                        .children(mission_priority_people.iter().enumerate().map(|(i, mp)| {
-                            let mp_add = mp.clone();
+                        .child(self.render_text_box(
+                            InputFieldId::FolderQuickAddPerson,
+                            &self.folder_quick_add_person_buf,
+                            "Add person or SPS category (Enter)…",
+                            false,
+                            cx,
+                        ))
+                        .when(!quick_editor_suggestions.is_empty(), |box_col| {
+                            box_col.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(quick_editor_suggestions.into_iter().enumerate().map(
+                                        |(i, (val, is_cat))| {
+                                            let val_add = val.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "insp-fp-sug-{i}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_full()
+                                                .bg(if is_cat {
+                                                    rgb(0x1f3629)
+                                                } else {
+                                                    rgb(0x1f2b3f)
+                                                })
+                                                .border_1()
+                                                .border_color(if is_cat {
+                                                    rgb(0x2f6b47)
+                                                } else {
+                                                    rgb(0x36507a)
+                                                })
+                                                .hover(|s| s.bg(rgb(0x2a3b57)))
+                                                .text_size(px(10.0))
+                                                .text_color(if is_cat {
+                                                    rgb(0x86efac)
+                                                } else {
+                                                    rgb(0xbfdbfe)
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.add_person_or_category_to_active_folder(
+                                                        &val_add, cx,
+                                                    );
+                                                    app.folder_quick_add_person_buf.clear();
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("+ {val}"))
+                                        },
+                                    )),
+                            )
+                        })
+                        .when(buckets.is_empty(), |box_col| {
+                            box_col.child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("No prioritized people yet — add names or Structured Person Shown categories above."),
+                            )
+                        })
+                        .children(buckets.into_iter().enumerate().map(|(bi, bucket)| {
+                            let visible_limit = 20usize;
+                            let total = bucket.people.len();
+                            let bkey = bucket.key.clone();
+                            let expanded_all = self.folder_expanded_categories.contains(&bkey);
+                            let show_cnt = if expanded_all {
+                                total
+                            } else {
+                                total.min(visible_limit)
+                            };
+                            let hidden = total.saturating_sub(show_cnt);
+                            let owner_rm = owner_for_rm.clone();
+                            let existing_for_bucket = existing_people_clone.clone();
                             div()
-                                .id(ElementId::Name(SharedString::from(format!(
-                                    "insp-mp-{i}"
-                                ))))
-                                .px_1p5()
-                                .py(px(1.5))
-                                .rounded_full()
-                                .bg(rgb(0x1b2940))
-                                .border_1()
-                                .border_color(rgb(0x36507a))
-                                .hover(|s| s.bg(rgb(0x253959)))
-                                .text_size(px(10.5))
-                                .text_color(rgb(0xbfdbfe))
-                                .cursor_pointer()
-                                .tooltip(make_tooltip("Prioritized person from linked Mission — click to add"))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.form.add_person_in_form(&mp_add);
-                                    cx.notify();
-                                }))
-                                .child(format!("+ {mp}"))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!("{} ({total})", bucket.title)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .children(
+                                            bucket
+                                                .people
+                                                .into_iter()
+                                                .take(show_cnt)
+                                                .enumerate()
+                                                .map(|(pi, person)| {
+                                                    let pkey = normalize_person_key(&person.name);
+                                                    let owner_p = owner_rm.clone();
+                                                    let all_p = existing_for_bucket.clone();
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x1b2940))
+                                                        .border_1()
+                                                        .border_color(rgb(0x36507a))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0xbfdbfe))
+                                                        .child(person.name)
+                                                        .child(
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "insp-fp-rm-{bi}-{pi}"
+                                                                    )),
+                                                                ))
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .hover(|s| {
+                                                                    s.text_color(rgb(0xe5484d))
+                                                                })
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        if let Some(owner) =
+                                                                            owner_p.clone()
+                                                                        {
+                                                                            let next: Vec<
+                                                                                MissionPerson,
+                                                                            > = all_p
+                                                                                .iter()
+                                                                                .filter(|x| {
+                                                                                    normalize_person_key(
+                                                                                        &x.name,
+                                                                                    ) != pkey
+                                                                                })
+                                                                                .cloned()
+                                                                                .collect();
+                                                                            app.commit_active_folder_people(
+                                                                                owner, next, true,
+                                                                                cx,
+                                                                            );
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child("×"),
+                                                        )
+                                                }),
+                                        )
+                                        .when(hidden > 0 || expanded_all, |row| {
+                                            let bk = bkey.clone();
+                                            row.child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("insp-fp-more-{bi}"),
+                                                    )))
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_full()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if !app
+                                                            .folder_expanded_categories
+                                                            .remove(&bk)
+                                                        {
+                                                            app.folder_expanded_categories
+                                                                .insert(bk.clone());
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if expanded_all {
+                                                        "Show less".to_string()
+                                                    } else {
+                                                        format!("Show {hidden} more")
+                                                    }),
+                                            )
+                                        }),
+                                )
                         })),
                 )
             })
@@ -1159,34 +1536,130 @@ impl PhotoApp {
                     )
                 },
             )
-            .when(!suggested_persons.is_empty(), |col| {
+            .when(!person_shown_suggestions.is_empty(), |col| {
+                let header_text = if add_person_query.is_empty() {
+                    if let Some(ref mt) = active_mission_title {
+                        Some(format!("Mission priority · {mt}:"))
+                    } else if !self.team_store.active_team_ids.is_empty() {
+                        Some("Match roster priority:".to_string())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 col.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_wrap()
+                        .items_center()
                         .gap_1()
-                        .children(suggested_persons.iter().enumerate().map(|(i, sp)| {
-                            let sp_add = sp.clone();
+                        .when_some(header_text, |row, hdr| {
+                            row.child(
+                                div()
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(0x93c5fd))
+                                    .child(hdr),
+                            )
+                        })
+                        .children(person_shown_suggestions.iter().enumerate().map(|(i, sug)| {
+                            let name_add = sug.canonical.clone();
+                            let badge = sug.badge.clone();
+                            let is_mission = badge.as_deref() == Some("Mission");
+                            let is_roster = badge.as_deref() == Some("Roster");
+                            let (bg, border, fg) = if is_mission {
+                                (0x1b2940, 0x36507a, 0xbfdbfe)
+                            } else if is_roster {
+                                (0x1b3329, 0x2f6b47, 0x86efac)
+                            } else {
+                                (0x221e32, 0x3f3366, 0xc4b5fd)
+                            };
                             div()
-                                .id(ElementId::Name(SharedString::from(format!("sug-per-{i}"))))
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "sug-prio-per-{i}"
+                                ))))
                                 .px_1p5()
-                                .py(px(1.0))
+                                .py(px(1.5))
                                 .rounded_full()
-                                .bg(rgb(0x221e32))
+                                .bg(rgb(bg))
                                 .border_1()
-                                .border_color(rgb(0x3f3366))
-                                .hover(|s| s.bg(rgb(0x2e2845)))
-                                .text_xs()
-                                .text_color(rgb(0xc4b5fd))
+                                .border_color(rgb(border))
+                                .hover(|s| s.bg(rgb(0x283a56)))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(px(10.5))
+                                .text_color(rgb(fg))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.form.add_person_in_form(&sp_add);
+                                    if let Some(act) =
+                                        app.structured_person_shown.activation_for_name(&name_add)
+                                    {
+                                        for v in &act.values {
+                                            app.form.add_person_in_form(v);
+                                        }
+                                        for rk in &act.related_keywords {
+                                            app.form.add_keyword_in_form(rk);
+                                        }
+                                        if app.structured_person_shown_categories_as_keywords {
+                                            for ck in &act.category_keywords {
+                                                app.form.add_keyword_in_form(ck);
+                                            }
+                                        }
+                                    } else {
+                                        app.form.add_person_in_form(&name_add);
+                                    }
+                                    app.form.add_person.clear();
                                     cx.notify();
                                 }))
-                                .child(format!("+ {sp}"))
+                                .child(format!("+ {}", sug.canonical))
+                                .when_some(badge, |chip, b| {
+                                    chip.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(rgba(0x00000044))
+                                            .text_size(px(8.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(b),
+                                    )
+                                })
                         })),
                 )
             })
+            .when(
+                person_shown_suggestions.is_empty() && !suggested_persons.is_empty(),
+                |col| {
+                    col.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(suggested_persons.iter().enumerate().map(|(i, sp)| {
+                                let sp_add = sp.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("sug-per-{i}"))))
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x221e32))
+                                    .border_1()
+                                    .border_color(rgb(0x3f3366))
+                                    .hover(|s| s.bg(rgb(0x2e2845)))
+                                    .text_xs()
+                                    .text_color(rgb(0xc4b5fd))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.form.add_person_in_form(&sp_add);
+                                        cx.notify();
+                                    }))
+                                    .child(format!("+ {sp}"))
+                            })),
+                    )
+                },
+            )
             // Copyright
             .child(field_header("Copyright", Some(InputFieldId::Copyright), cx))
             .child(self.render_text_box(

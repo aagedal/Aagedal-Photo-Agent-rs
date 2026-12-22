@@ -159,6 +159,9 @@ pub const INSPECTOR_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" 
 // Tag / Structured Keywords (tag)
 pub const TAG_LIST: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 3.6H6.2A2.6 2.6 0 0 0 3.6 6.2v6.4a2.2 2.2 0 0 0 .64 1.56l6.7 6.7a2.2 2.2 0 0 0 3.12 0l6.4-6.4a2.2 2.2 0 0 0 0-3.12l-6.7-6.7a2.2 2.2 0 0 0-1.16-.64z"/><circle cx="8.2" cy="8.2" r="1.4" fill="#ffffff" stroke="none"/></svg>"##;
 
+// Pop-out detached window (macwindow.badge.plus)
+pub const POPOUT_WINDOW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/><polyline points="12.5 12 16.5 12 16.5 16"/><line x1="11" y1="17" x2="16.5" y2="12"/></svg>"##;
+
 // Document / Structured Metadata Import (doc.badge.arrow.up / table)
 pub const STRUCTURED_DOC: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="9.5" y1="9.5" x2="9.5" y2="20"/><line x1="3.5" y1="14.7" x2="20.5" y2="14.7"/></svg>"##;
 

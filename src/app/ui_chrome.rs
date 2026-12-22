@@ -1052,7 +1052,10 @@ impl PhotoApp {
         let pop_sep = || div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE));
 
         let (trigger_bounds, width_f, content) = match self.toolbar_popover {
-            ToolbarPopover::None => return None,
+            ToolbarPopover::None
+            | ToolbarPopover::PlanningMonth
+            | ToolbarPopover::PlanningYear
+            | ToolbarPopover::PlanningCalendarDay => return None,
             ToolbarPopover::Framing => (
                 self.framing_btn_bounds.get(),
                 232.0_f32,

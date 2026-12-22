@@ -1770,6 +1770,14 @@ impl ScopeMode {
     }
 
     pub fn decode_develop_expanded(raw: &str) -> Vec<Self> {
+        Self::decode_expanded_with_default(raw, &[Self::Waveform, Self::Vectorscope])
+    }
+
+    pub fn decode_analysis_expanded(raw: &str) -> Vec<Self> {
+        Self::decode_expanded_with_default(raw, &Self::DEVELOP_DEFAULT_ORDER)
+    }
+
+    pub fn decode_expanded_with_default(raw: &str, default_expanded: &[Self]) -> Vec<Self> {
         let trimmed = raw.trim();
         if trimmed == "none" {
             return Vec::new();
@@ -1784,10 +1792,27 @@ impl ScopeMode {
             }
         }
         if parsed.is_empty() {
-            vec![Self::Waveform, Self::Vectorscope]
+            default_expanded.to_vec()
         } else {
             parsed
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn reordered(order: &[Self], moving: Self, to: Self) -> Vec<Self> {
+        if moving == to {
+            return order.to_vec();
+        }
+        let Some(src) = order.iter().position(|&m| m == moving) else {
+            return order.to_vec();
+        };
+        let Some(dst) = order.iter().position(|&m| m == to) else {
+            return order.to_vec();
+        };
+        let mut next = order.to_vec();
+        let item = next.remove(src);
+        next.insert(dst, item);
+        next
     }
 
     pub fn encode_develop_expanded(modes: &[Self]) -> String {
@@ -7320,5 +7345,21 @@ mod tests {
         assert!((eff.exposure - 1.25).abs() < 1e-5);
         assert!((eff.sharpness - 45.0).abs() < 1e-5);
         assert_eq!(eff.tone_curve, s.tone_curve);
+    }
+
+    #[test]
+    fn analysis_scope_defaults_expanded_and_reorders_cleanly() {
+        assert_eq!(ScopeMode::decode_analysis_expanded("").len(), 4);
+        assert!(ScopeMode::decode_analysis_expanded("none").is_empty());
+        let partial = ScopeMode::decode_analysis_expanded("waveform,chromaticity");
+        assert_eq!(partial, vec![ScopeMode::Waveform, ScopeMode::Chromaticity]);
+
+        let reordered = ScopeMode::reordered(
+            &ScopeMode::DEVELOP_DEFAULT_ORDER,
+            ScopeMode::Chromaticity,
+            ScopeMode::Waveform,
+        );
+        assert_eq!(reordered[0], ScopeMode::Chromaticity);
+        assert_eq!(reordered[1], ScopeMode::Waveform);
     }
 }

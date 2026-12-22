@@ -85,6 +85,7 @@ pub struct IngestSummary {
     pub failed: usize,
     pub cancelled: bool,
     pub dest_dir: PathBuf,
+    pub imported_folders: Vec<PathBuf>,
     pub ingested_paths: Vec<PathBuf>,
     pub errors: Vec<String>,
 }
@@ -285,10 +286,25 @@ pub fn run_ingest_batch(
 }
 
 /// Execute ingest with cooperative cancellation between files.
+#[allow(dead_code)]
 pub fn run_ingest_batch_cancellable(
     config: &IngestConfig,
     sources: &[PathBuf],
     template: Option<&MetadataTemplate>,
+    custom_vars: &BTreeMap<String, String>,
+    cancel: &AtomicBool,
+) -> Result<IngestSummary> {
+    run_ingest_batch_with_mission(config, sources, template, None, custom_vars, cancel)
+}
+
+/// Execute ingest with optional Planned Mission metadata (already sanitized via
+/// `PlannedMission::effective_metadata_for_ingest`, so `person_shown` is never stamped)
+/// and cooperative cancellation between files.
+pub fn run_ingest_batch_with_mission(
+    config: &IngestConfig,
+    sources: &[PathBuf],
+    template: Option<&MetadataTemplate>,
+    mission_meta: Option<&PhotoMetadata>,
     custom_vars: &BTreeMap<String, String>,
     cancel: &AtomicBool,
 ) -> Result<IngestSummary> {
@@ -325,17 +341,32 @@ pub fn run_ingest_batch_cancellable(
             next_seq += 1;
             s
         });
-        match ingest_single_file(src, config, seq, template, custom_vars) {
+        match ingest_single_file(src, config, seq, template, mission_meta, custom_vars) {
             Ok(IngestFileOutcome::Ingested(p)) => {
-                if first_real_dest.is_none()
-                    && let Some(parent) = p.parent()
-                {
-                    first_real_dest = Some(parent.to_path_buf());
+                if let Some(parent) = p.parent() {
+                    let parent_buf = parent.to_path_buf();
+                    if first_real_dest.is_none() {
+                        first_real_dest = Some(parent_buf.clone());
+                    }
+                    if !summary.imported_folders.contains(&parent_buf) {
+                        summary.imported_folders.push(parent_buf);
+                    }
                 }
                 summary.ingested_paths.push(p);
                 summary.ingested += 1;
             }
-            Ok(IngestFileOutcome::SkippedDuplicate(_)) => summary.skipped += 1,
+            Ok(IngestFileOutcome::SkippedDuplicate(p)) => {
+                if let Some(parent) = p.parent() {
+                    let parent_buf = parent.to_path_buf();
+                    if first_real_dest.is_none() {
+                        first_real_dest = Some(parent_buf.clone());
+                    }
+                    if !summary.imported_folders.contains(&parent_buf) {
+                        summary.imported_folders.push(parent_buf);
+                    }
+                }
+                summary.skipped += 1;
+            }
             Err(err) => {
                 summary.failed += 1;
                 summary.errors.push(format!(
@@ -352,16 +383,106 @@ pub fn run_ingest_batch_cancellable(
     Ok(summary)
 }
 
+/// Suggest shoot split boundaries on a multi-event memory card where consecutive capture
+/// timestamps cross from one scheduled mission window into another.
+#[allow(dead_code)]
+pub fn mission_suggested_split_boundaries(
+    capture_dates: &[chrono::NaiveDateTime],
+    missions: &[&crate::planning::PlannedMission],
+) -> Vec<usize> {
+    if capture_dates.len() < 2 || missions.len() < 2 {
+        return Vec::new();
+    }
+    let mission_for = |dt: chrono::NaiveDateTime| -> Option<&str> {
+        let day_str = dt.date().format("%Y-%m-%d").to_string();
+        let mins = (dt.time().hour() * 60 + dt.time().minute()) as i32;
+        missions
+            .iter()
+            .find(|m| m.date == day_str && mins >= m.start_minute - 30 && mins <= m.end_minute + 30)
+            .map(|m| m.id.as_str())
+    };
+    use chrono::Timelike;
+    let mut splits = Vec::new();
+    let mut prev_mission: Option<&str> = None;
+    for (idx, dt) in capture_dates.iter().enumerate() {
+        let cur = mission_for(*dt);
+        if let Some(cur_id) = cur {
+            if let Some(prev_id) = prev_mission
+                && prev_id != cur_id
+            {
+                splits.push(idx);
+            }
+            prev_mission = Some(cur_id);
+        }
+    }
+    splits
+}
+
+fn stamp_mission_metadata(dst: &mut PhotoMetadata, mission: &PhotoMetadata) {
+    if !mission.headline.trim().is_empty() {
+        dst.headline = mission.headline.clone();
+    }
+    if !mission.description.trim().is_empty() {
+        dst.description = mission.description.clone();
+    }
+    if !mission.location_created.city.trim().is_empty() {
+        dst.location_created.city = mission.location_created.city.clone();
+    }
+    if !mission.location_created.state.trim().is_empty() {
+        dst.location_created.state = mission.location_created.state.clone();
+    }
+    if !mission.location_created.country.trim().is_empty() {
+        dst.location_created.country = mission.location_created.country.clone();
+    }
+    if !mission.location_created.country_code.trim().is_empty() {
+        dst.location_created.country_code = mission.location_created.country_code.clone();
+    }
+    if !mission.location_created.sublocation.trim().is_empty() {
+        dst.location_created.sublocation = mission.location_created.sublocation.clone();
+    }
+    if !mission.event.trim().is_empty() {
+        dst.event = mission.event.clone();
+    }
+    if !mission.job_id.trim().is_empty() {
+        dst.job_id = mission.job_id.clone();
+    }
+    if !mission.creators.is_empty() {
+        dst.creators = mission.creators.clone();
+    }
+    if !mission.credit.trim().is_empty() {
+        dst.credit = mission.credit.clone();
+    }
+    if !mission.copyright.trim().is_empty() {
+        dst.copyright = mission.copyright.clone();
+    }
+    if !mission.instructions.trim().is_empty() {
+        dst.instructions = mission.instructions.clone();
+    }
+    if let (Some(lat), Some(lon)) = (mission.gps_latitude, mission.gps_longitude) {
+        dst.gps_latitude = Some(lat);
+        dst.gps_longitude = Some(lon);
+    }
+    for kw in &mission.keywords {
+        if !dst.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
+            dst.keywords.push(kw.clone());
+        }
+    }
+    // Deliberately NEVER stamp `person_shown` during mission ingest!
+}
+
 fn ingest_single_file(
     src: &Path,
     config: &IngestConfig,
     seq: usize,
     template: Option<&MetadataTemplate>,
+    mission_meta: Option<&PhotoMetadata>,
     custom_vars: &BTreeMap<String, String>,
 ) -> Result<IngestFileOutcome> {
     let subfolder_uses_photo_meta = config.subfolder_pattern.contains('{');
-    let need_meta =
-        subfolder_uses_photo_meta || !config.rename_pattern.trim().is_empty() || template.is_some();
+    let need_meta = subfolder_uses_photo_meta
+        || !config.rename_pattern.trim().is_empty()
+        || template.is_some()
+        || mission_meta.is_some();
     let bundle = if need_meta {
         Some(read_metadata(src))
     } else {
@@ -482,19 +603,24 @@ fn ingest_single_file(
         }
     }
 
-    // Stamp metadata template if requested
-    if let Some(tpl) = template {
+    // Stamp mission metadata (excluding person_shown) and/or metadata template if requested
+    if mission_meta.is_some() || template.is_some() {
         let mut b = bundle.unwrap_or_else(|| read_metadata(&target_path));
-        tpl.apply_to(
-            &mut b.metadata,
-            &target_path,
-            &b.technical,
-            custom_vars,
-            seq,
-        );
+        if let Some(mm) = mission_meta {
+            stamp_mission_metadata(&mut b.metadata, mm);
+        }
+        if let Some(tpl) = template {
+            tpl.apply_to(
+                &mut b.metadata,
+                &target_path,
+                &b.technical,
+                custom_vars,
+                seq,
+            );
+        }
         b.metadata.has_saved_metadata = true;
         write_metadata(&target_path, &b.metadata, b.edits.as_ref())
-            .with_context(|| format!("apply template to {}", target_path.display()))?;
+            .with_context(|| format!("apply metadata to {}", target_path.display()))?;
         // Record pre-template source fingerprint so re-ingesting the same card skips duplicates
         // even though the embedded XMP changed the destination file's byte length.
         if let Some(final_name) = target_path.file_name().and_then(|s| s.to_str()) {
@@ -982,5 +1108,83 @@ mod tests {
         assert_eq!(found[0], dest.join("2026-12-19_Match"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ingest_with_mission_stamps_metadata_without_person_shown_and_tracks_folders() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_ingest_mission_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let card = base.join("CARD");
+        let dest = base.join("Library");
+        std::fs::create_dir_all(&card).unwrap();
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([90, 120, 150]));
+        let src_file = card.join("PRESS_01.png");
+        img.save(&src_file).unwrap();
+
+        let mut mission = crate::planning::PlannedMission::default();
+        mission.title = "Parliament Briefing".to_string();
+        mission.metadata.headline = "Parliament Briefing".to_string();
+        mission.metadata.location_created.city = "Oslo".to_string();
+        mission.metadata.keywords = vec!["Politics".to_string()];
+        mission.metadata.person_shown = vec!["Should Not Stamp".to_string()];
+        let effective = mission.effective_metadata_for_ingest();
+
+        let cfg = IngestConfig {
+            source_dir: card.clone(),
+            dest_root: dest.clone(),
+            subfolder_pattern: "2026-12-22_Parliament".to_string(),
+            rename_pattern: String::new(),
+            ..IngestConfig::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let summary = run_ingest_batch_with_mission(
+            &cfg,
+            &[src_file],
+            None,
+            Some(&effective),
+            &BTreeMap::new(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(summary.ingested, 1);
+        assert_eq!(summary.imported_folders.len(), 1);
+        assert_eq!(summary.imported_folders[0], dest.join("2026-12-22_Parliament"));
+
+        let read_back = read_metadata(&summary.ingested_paths[0]);
+        assert_eq!(read_back.metadata.headline, "Parliament Briefing");
+        assert_eq!(read_back.metadata.location_created.city, "Oslo");
+        assert!(read_back.metadata.person_shown.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mission_suggested_split_boundaries_detects_cross_mission_transition() {
+        let mut m1 = crate::planning::PlannedMission::default();
+        m1.id = "m1".to_string();
+        m1.date = "2026-12-22".to_string();
+        m1.start_minute = 9 * 60;
+        m1.end_minute = 11 * 60;
+
+        let mut m2 = crate::planning::PlannedMission::default();
+        m2.id = "m2".to_string();
+        m2.date = "2026-12-22".to_string();
+        m2.start_minute = 14 * 60;
+        m2.end_minute = 16 * 60;
+
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        let times = vec![
+            d.and_hms_opt(9, 15, 0).unwrap(),
+            d.and_hms_opt(10, 30, 0).unwrap(),
+            d.and_hms_opt(14, 10, 0).unwrap(),
+            d.and_hms_opt(15, 0, 0).unwrap(),
+        ];
+        let splits = mission_suggested_split_boundaries(&times, &[&m1, &m2]);
+        assert_eq!(splits, vec![2]);
     }
 }

@@ -1292,6 +1292,156 @@ pub fn toggle_media_topic(meta: &mut PhotoMetadata, code: &str, label: &str) -> 
     }
 }
 
+/// Editable IPTC Metadata field identifier for customizable ordering & requirement severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetadataFieldId {
+    Headline,
+    Description,
+    Keywords,
+    PersonShown,
+    Creator,
+    Copyright,
+    Credit,
+    Source,
+    City,
+    Country,
+    Sublocation,
+    Event,
+    Instructions,
+    JobId,
+}
+
+impl MetadataFieldId {
+    pub const DEFAULT_ORDER: [Self; 14] = [
+        Self::Headline,
+        Self::Description,
+        Self::Keywords,
+        Self::PersonShown,
+        Self::Creator,
+        Self::Copyright,
+        Self::Credit,
+        Self::Source,
+        Self::City,
+        Self::Country,
+        Self::Sublocation,
+        Self::Event,
+        Self::Instructions,
+        Self::JobId,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Description => "Description",
+            Self::Keywords => "Keywords",
+            Self::PersonShown => "Person Shown",
+            Self::Creator => "Creator",
+            Self::Copyright => "Copyright",
+            Self::Credit => "Credit",
+            Self::Source => "Source",
+            Self::City => "City",
+            Self::Country => "Country",
+            Self::Sublocation => "Sublocation",
+            Self::Event => "Event",
+            Self::Instructions => "Instructions",
+            Self::JobId => "Job ID",
+        }
+    }
+
+    pub fn move_before(order: &[Self], field: Self, target: Self) -> Vec<Self> {
+        if field == target {
+            return order.to_vec();
+        }
+        let Some(src) = order.iter().position(|&f| f == field) else {
+            return order.to_vec();
+        };
+        if !order.contains(&target) {
+            return order.to_vec();
+        }
+        let mut result = order.to_vec();
+        result.remove(src);
+        if let Some(dst) = result.iter().position(|&f| f == target) {
+            result.insert(dst, field);
+        }
+        result
+    }
+
+    /// Move `field` immediately after `target` (including after the last row).
+    pub fn move_after(order: &[Self], field: Self, target: Self) -> Vec<Self> {
+        if field == target {
+            return order.to_vec();
+        }
+        let Some(src) = order.iter().position(|&f| f == field) else {
+            return order.to_vec();
+        };
+        if !order.contains(&target) {
+            return order.to_vec();
+        }
+        let mut result = order.to_vec();
+        result.remove(src);
+        if let Some(dst) = result.iter().position(|&f| f == target) {
+            result.insert(dst + 1, field);
+        }
+        result
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MetadataRequirementLevel {
+    #[default]
+    Optional,
+    Recommended,
+    Required,
+}
+
+impl MetadataRequirementLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Optional => "Optional",
+            Self::Recommended => "Recommended",
+            Self::Required => "Required",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Optional => Self::Recommended,
+            Self::Recommended => Self::Required,
+            Self::Required => Self::Optional,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ApprovedKeywordsMode {
+    #[default]
+    Off,
+    Suggest,
+    Warn,
+    Strict,
+}
+
+impl ApprovedKeywordsMode {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Suggest, Self::Warn, Self::Strict];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Suggest => "Suggest",
+            Self::Warn => "Warn",
+            Self::Strict => "Strict",
+        }
+    }
+}
+
+/// Normalize Planning visible day-span choice (valid: 3, 5, 7; default: 5).
+pub fn normalize_planning_visible_days(days: usize) -> usize {
+    match days {
+        3 | 5 | 7 => days,
+        _ => 5,
+    }
+}
+
 /// Persistent workspace & browser display preferences stored in `app_config_dir()/settings.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -1336,6 +1486,23 @@ pub struct WorkspaceSettings {
     // Develop sidebar collapsible & reorderable multi-scope state (3.0.0-beta.10)
     pub develop_expanded_scopes: String,
     pub develop_scope_order: String,
+    // Analysis inspector collapsible & reorderable multi-scope state (all 4 expanded by default)
+    pub analysis_expanded_scopes: String,
+    pub analysis_scope_order: String,
+    // Last opened primary workspace tab ("Planning", "Organize", "Develop", "Review", "Deliver", "Analysis")
+    pub last_primary_workspace_tab: String,
+    // Planning timeline visible day count (3, 5, or 7; defaults to 5)
+    pub planning_visible_days: usize,
+    // Structured Person Shown option: also add category names as Keywords
+    pub structured_person_shown_categories_as_keywords: bool,
+    // Customizable IPTC Metadata Fields order, requirement levels, and min lengths
+    pub metadata_field_order: Vec<MetadataFieldId>,
+    pub metadata_field_requirements: BTreeMap<String, MetadataRequirementLevel>,
+    pub headline_min_len: usize,
+    pub description_min_len: usize,
+    // Approved Keywords controlled vocabulary
+    pub approved_keywords_mode: ApprovedKeywordsMode,
+    pub approved_keywords: Vec<String>,
 }
 
 impl Default for WorkspaceSettings {
@@ -1377,6 +1544,17 @@ impl Default for WorkspaceSettings {
             show_inspector_loc_shown: true,
             develop_expanded_scopes: "waveform,vectorscope".to_string(),
             develop_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
+            analysis_expanded_scopes: "waveform,vectorscope,parade,chromaticity".to_string(),
+            analysis_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
+            last_primary_workspace_tab: "Organize".to_string(),
+            planning_visible_days: 5,
+            structured_person_shown_categories_as_keywords: false,
+            metadata_field_order: MetadataFieldId::DEFAULT_ORDER.to_vec(),
+            metadata_field_requirements: BTreeMap::new(),
+            headline_min_len: 0,
+            description_min_len: 0,
+            approved_keywords_mode: ApprovedKeywordsMode::Off,
+            approved_keywords: Vec::new(),
         }
     }
 }
@@ -1691,5 +1869,23 @@ mod tests {
         assert_eq!(target.rotation_quarter_turns, 1);
         assert!((target.crop.x - 0.1).abs() < 1e-5);
         assert_eq!(target.versions.len(), 1);
+    }
+
+    #[test]
+    fn metadata_field_order_and_planning_visible_days_normalize_cleanly() {
+        let order = MetadataFieldId::DEFAULT_ORDER;
+        let last = *order.last().unwrap();
+        let first = order[0];
+        let after_last = MetadataFieldId::move_after(&order, first, last);
+        assert_eq!(after_last.last().copied(), Some(first));
+        let second = after_last[1];
+        let moved_before = MetadataFieldId::move_before(&after_last, first, second);
+        assert_eq!(moved_before[1], first);
+
+        assert_eq!(normalize_planning_visible_days(3), 3);
+        assert_eq!(normalize_planning_visible_days(5), 5);
+        assert_eq!(normalize_planning_visible_days(7), 7);
+        assert_eq!(normalize_planning_visible_days(4), 5);
+        assert_eq!(normalize_planning_visible_days(0), 5);
     }
 }

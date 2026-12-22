@@ -1787,19 +1787,36 @@ impl PhotoApp {
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
-            let (found, sample_meta) = cx
+            let (found, sample_meta, capture_dates) = cx
                 .background_executor()
                 .spawn(async move {
                     let found = scan_ingest_sources(&dir, recursive);
-                    let sample_meta = found
-                        .first()
-                        .map(|p| (p.clone(), read_metadata(p)));
-                    (found, sample_meta)
+                    let sample_meta = found.first().map(|p| (p.clone(), read_metadata(p)));
+                    let mut capture_dates: Vec<chrono::NaiveDateTime> = Vec::new();
+                    if !found.is_empty() {
+                        let max_samples = 24usize;
+                        let step = (found.len() / max_samples).max(1);
+                        for p in found.iter().step_by(step).take(max_samples) {
+                            let bundle = if sample_meta.as_ref().is_some_and(|(sp, _)| sp == p) {
+                                sample_meta.as_ref().map(|(_, b)| b.clone())
+                            } else {
+                                Some(read_metadata(p))
+                            };
+                            if let Some(dt) = bundle
+                                .as_ref()
+                                .and_then(|b| parse_ingest_capture_datetime(b, p))
+                            {
+                                capture_dates.push(dt);
+                            }
+                        }
+                    }
+                    (found, sample_meta, capture_dates)
                 })
                 .await;
             let _ = this.update_in(cx, |app, _window, cx| {
                 app.ingest_sources = found;
                 app.ingest_sample_meta = sample_meta;
+                app.ingest_capture_dates = capture_dates;
                 app.activity_text = "Idle".to_string();
                 app.status_message = format!(
                     "Found {} photo(s) ready to ingest from {}",
@@ -1869,6 +1886,14 @@ impl PhotoApp {
             .as_ref()
             .and_then(|name| self.templates.iter().find(|t| &t.name == name))
             .cloned();
+        let selected_mission = self
+            .ingest_mission_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .cloned();
+        let mission_meta = selected_mission
+            .as_ref()
+            .map(|m| m.effective_metadata_for_ingest());
         let custom_vars = self.custom_vars.clone();
 
         self.is_ingesting = true;
@@ -1885,7 +1910,14 @@ impl PhotoApp {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    run_ingest_batch_cancellable(&cfg, &sources, template.as_ref(), &custom_vars, &cancel)
+                    run_ingest_batch_with_mission(
+                        &cfg,
+                        &sources,
+                        template.as_ref(),
+                        mission_meta.as_ref(),
+                        &custom_vars,
+                        &cancel,
+                    )
                 })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -1894,10 +1926,38 @@ impl PhotoApp {
                 match res {
                     Ok(summary) => {
                         let dest_dir = summary.dest_dir.clone();
+                        let mut imported_folders = summary.imported_folders.clone();
+                        if imported_folders.is_empty() && dest_dir.is_dir() {
+                            imported_folders.push(dest_dir.clone());
+                        }
+                        if let Some(ref mission) = selected_mission
+                            && !imported_folders.is_empty()
+                        {
+                            for folder in &imported_folders {
+                                app.mission_store.link_folder(&mission.id, folder);
+                            }
+                            save_mission_store(&app.mission_store);
+                            if !mission.match_team_ids.is_empty() {
+                                for tid in &mission.match_team_ids {
+                                    if !app.team_store.active_team_ids.contains(tid) {
+                                        app.team_store.active_team_ids.push(tid.clone());
+                                    }
+                                }
+                                save_team_store(&app.team_store);
+                            }
+                        }
                         app.status_message = if summary.cancelled {
                             format!(
                                 "Ingest cancelled after {} photo(s) ({} skipped, {} failed)",
                                 summary.ingested, summary.skipped, summary.failed
+                            )
+                        } else if imported_folders.len() > 1 {
+                            format!(
+                                "Ingested {} photo(s) ({} skipped, {} failed) into {} folders",
+                                summary.ingested,
+                                summary.skipped,
+                                summary.failed,
+                                imported_folders.len()
                             )
                         } else {
                             format!(
@@ -1908,11 +1968,17 @@ impl PhotoApp {
                                 dest_dir.display()
                             )
                         };
-                        app.log_activity(app.status_message.clone(), summary.failed > 0);
+                        app.log_activity_with_folders(
+                            app.status_message.clone(),
+                            summary.failed > 0,
+                            imported_folders.clone(),
+                        );
                         app.active_drawer = ActiveDrawer::None;
-                        if dest_dir.is_dir() && (summary.ingested > 0 || summary.skipped > 0) {
+                        if !imported_folders.is_empty()
+                            && (summary.ingested > 0 || summary.skipped > 0)
+                        {
                             let ingested_paths = summary.ingested_paths.clone();
-                            app.load_directory(dest_dir, window, cx);
+                            app.open_imported_folders_as_tabs(imported_folders, window, cx);
                             if !summary.cancelled && summary.ingested > 0 {
                                 if auto_draft_after {
                                     // Chain Face Scan after Auto Draft finishes if both are enabled
@@ -1939,6 +2005,36 @@ impl PhotoApp {
             });
         })
         .detach();
+    }
+
+    pub(super) fn apply_ingest_mission(&mut self, mission_id: Option<String>, cx: &mut Context<Self>) {
+        match mission_id {
+            Some(id) => {
+                if let Some(m) = self.mission_store.mission(&id).cloned() {
+                    if self.ingest_pre_mission_subfolder.is_none() {
+                        self.ingest_pre_mission_subfolder =
+                            Some(self.ingest_subfolder_buf.value.clone());
+                    }
+                    self.ingest_mission_id = Some(id);
+                    let slug = crate::rename::sanitize_filename_stem(&m.display_title());
+                    if !slug.is_empty() {
+                        let pat = format!("{{date:YYYY-MM-DD}}_{slug}");
+                        self.ingest_subfolder_buf.set_value(&pat);
+                        self.ingest_config.subfolder_pattern = pat;
+                    }
+                    self.status_message =
+                        format!("Selected Planned Mission '{}' for ingest", m.display_title());
+                }
+            }
+            None => {
+                self.ingest_mission_id = None;
+                if let Some(prev) = self.ingest_pre_mission_subfolder.take() {
+                    self.ingest_subfolder_buf.set_value(&prev);
+                    self.ingest_config.subfolder_pattern = prev;
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn eject_location_volume(&mut self, path: PathBuf, label: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -2629,6 +2725,53 @@ impl PhotoApp {
         }
         cx.notify();
     }
+}
 
-
+fn parse_ingest_capture_datetime(
+    bundle: &MetadataBundle,
+    path: &Path,
+) -> Option<chrono::NaiveDateTime> {
+    let candidates = [
+        bundle.metadata.date_created.as_deref(),
+        bundle.technical.captured.as_deref(),
+    ];
+    for raw in candidates.into_iter().flatten() {
+        let s = raw.trim();
+        if s.is_empty() {
+            continue;
+        }
+        for fmt in [
+            "%Y-%m-%d %H:%M:%S",
+            "%Y:%m:%d %H:%M:%S",
+            "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%d %H:%M",
+            "%Y:%m:%d %H:%M",
+        ] {
+            if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
+                return Some(dt);
+            }
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+            return Some(dt.naive_local());
+        }
+        if s.len() >= 19 {
+            let prefix = &s[..19];
+            for fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M:%S"] {
+                if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(prefix, fmt) {
+                    return Some(dt);
+                }
+            }
+        }
+        if s.len() >= 10 {
+            let date_part = &s[..10];
+            for fmt in ["%Y-%m-%d", "%Y:%m:%d"] {
+                if let Ok(d) = chrono::NaiveDate::parse_from_str(date_part, fmt) {
+                    return d.and_hms_opt(12, 0, 0);
+                }
+            }
+        }
+    }
+    let mtime = std::fs::metadata(path).ok()?.modified().ok()?;
+    let dt: chrono::DateTime<chrono::Local> = mtime.into();
+    Some(dt.naive_local())
 }

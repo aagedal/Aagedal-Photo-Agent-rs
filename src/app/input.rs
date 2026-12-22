@@ -108,6 +108,9 @@ impl PhotoApp {
             InputFieldId::MissionMapSearch => &mut self.mission_map_search_buf,
             InputFieldId::MissionAddKeyword => &mut self.mission_add_kw_buf,
             InputFieldId::MissionAddPerson => &mut self.mission_add_person_buf,
+            InputFieldId::MissionImportPeople => &mut self.planning_import_people_buf,
+            InputFieldId::MissionImportPeopleCat => &mut self.planning_import_people_cat_buf,
+            InputFieldId::FolderQuickAddPerson => &mut self.folder_quick_add_person_buf,
             InputFieldId::MissionContactName => &mut self.mission_contact_name_buf,
             InputFieldId::MissionContactEmail => &mut self.mission_contact_email_buf,
             InputFieldId::MissionContactPhone => &mut self.mission_contact_phone_buf,
@@ -184,6 +187,9 @@ impl PhotoApp {
                 | InputFieldId::MissionMapSearch
                 | InputFieldId::MissionAddKeyword
                 | InputFieldId::MissionAddPerson
+                | InputFieldId::MissionImportPeople
+                | InputFieldId::MissionImportPeopleCat
+                | InputFieldId::FolderQuickAddPerson
                 | InputFieldId::MissionContactName
                 | InputFieldId::MissionContactEmail
                 | InputFieldId::MissionContactPhone
@@ -1381,9 +1387,7 @@ impl PhotoApp {
                     self.selected_face_detections.clear();
                     cx.notify();
                 } else if self.mode == ViewMode::Analysis && self.analysis_region.is_some() {
-                    self.analysis_region = None;
-                    self.refresh_analysis_render(window);
-                    cx.notify();
+                    self.clear_analysis_region(window, cx);
                 } else if self.zoom_level > 1.05 {
                     self.reset_zoom_pan();
                     self.status_message = "Zoom: Fit".to_string();
@@ -2078,13 +2082,19 @@ impl PhotoApp {
                 cx.notify();
             }
             InputFieldId::MissionAddKeyword => {
-                let kw = self.mission_add_kw_buf.value.trim().to_string();
-                if !kw.is_empty()
+                let raw = self.mission_add_kw_buf.value.trim().to_string();
+                if !raw.is_empty()
                     && let Some(id) = self.planning_selected_mission_id.clone()
                     && let Some(m) = self.mission_store.mission_mut(&id)
                 {
-                    if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(&kw)) {
-                        m.metadata.keywords.push(kw);
+                    let mut changed = false;
+                    for kw in raw.split([',', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+                        if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
+                            m.metadata.keywords.push(kw.to_string());
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         save_mission_store(&self.mission_store);
                     }
                     self.mission_add_kw_buf.clear();
@@ -2095,17 +2105,17 @@ impl PhotoApp {
                 let person = self.mission_add_person_buf.value.trim().to_string();
                 if !person.is_empty()
                     && let Some(id) = self.planning_selected_mission_id.clone()
-                    && let Some(m) = self.mission_store.mission_mut(&id)
                 {
-                    if !m
-                        .prioritized_people
-                        .iter()
-                        .any(|p| p.eq_ignore_ascii_case(&person))
-                    {
-                        m.prioritized_people.push(person);
-                        save_mission_store(&self.mission_store);
-                    }
+                    self.add_person_or_category_to_mission(&id, &person, cx);
                     self.mission_add_person_buf.clear();
+                }
+                cx.notify();
+            }
+            InputFieldId::FolderQuickAddPerson => {
+                let raw = self.folder_quick_add_person_buf.value.trim().to_string();
+                if !raw.is_empty() {
+                    self.add_person_or_category_to_active_folder(&raw, cx);
+                    self.folder_quick_add_person_buf.clear();
                 }
                 cx.notify();
             }

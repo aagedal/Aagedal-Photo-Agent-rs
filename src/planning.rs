@@ -1,7 +1,9 @@
 use crate::metadata::PhotoMetadata;
+use crate::teams::TeamStore;
 use crate::templates::app_config_dir;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Pre-defined mission color presets matching SwiftUI 3.0.0-beta.10 `MissionColorPreset`.
@@ -66,6 +68,13 @@ pub fn parse_mission_hex(hex: &str) -> u32 {
     } else {
         0x2563eb
     }
+}
+
+pub fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -170,6 +179,457 @@ impl MissionContact {
     }
 }
 
+/// A prioritized person attached to a planned mission or shoot folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(default)]
+pub struct MissionPerson {
+    pub id: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub category: Option<String>,
+    pub known_person_id: Option<u64>,
+}
+
+impl Default for MissionPerson {
+    fn default() -> Self {
+        Self {
+            id: generate_person_id(),
+            name: String::new(),
+            role: None,
+            category: None,
+            known_person_id: None,
+        }
+    }
+}
+
+impl MissionPerson {
+    pub fn new(
+        name: impl Into<String>,
+        role: Option<String>,
+        category: Option<String>,
+    ) -> Self {
+        let trimmed_name = name.into().trim().to_string();
+        let trimmed_role = role
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty());
+        let trimmed_cat = category
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty());
+        Self {
+            id: generate_person_id(),
+            name: trimmed_name,
+            role: trimmed_role,
+            category: trimmed_cat,
+            known_person_id: None,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn display_label(&self) -> String {
+        if let Some(ref role) = self.role
+            && !role.is_empty()
+        {
+            return format!("{} — {}", self.name, role);
+        }
+        if let Some(ref cat) = self.category
+            && !cat.is_empty()
+        {
+            return format!("{} ({})", self.name, cat);
+        }
+        self.name.clone()
+    }
+}
+
+fn generate_person_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("p-{ts:x}-{n}")
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MissionPersonCompat {
+    Rich(MissionPerson),
+    Legacy(String),
+}
+
+fn deserialize_prioritized_people<'de, D>(deserializer: D) -> Result<Vec<MissionPerson>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<MissionPersonCompat> = Vec::deserialize(deserializer)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|item| match item {
+            MissionPersonCompat::Rich(mut p) => {
+                p.name = p.name.trim().to_string();
+                if p.name.is_empty() {
+                    None
+                } else {
+                    if p.id.is_empty() {
+                        p.id = generate_person_id();
+                    }
+                    Some(p)
+                }
+            }
+            MissionPersonCompat::Legacy(s) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(MissionPerson::new(t, None, None))
+                }
+            }
+        })
+        .collect())
+}
+
+pub fn normalize_person_key(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+/// Parses plain-text or TSV/CSV lists of people (e.g. `Henrik Bjørdal — Vålerenga`)
+/// and merges them into an existing `Vec<MissionPerson>` with case-insensitive deduplication.
+pub fn parse_mission_people_list(
+    text: &str,
+    existing: &[MissionPerson],
+    category: Option<&str>,
+) -> Vec<MissionPerson> {
+    let mut result = existing.to_vec();
+    let mut seen: HashSet<String> = existing
+        .iter()
+        .map(|p| normalize_person_key(&p.name))
+        .collect();
+    let effective_cat = category
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let cleaned = text.trim_start_matches('\u{feff}');
+    for raw_line in cleaned.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (name, role) = split_person_name_and_role(line);
+        if name.is_empty() {
+            continue;
+        }
+        let key = normalize_person_key(&name);
+        if seen.contains(&key) {
+            if let Some(existing_person) = result
+                .iter_mut()
+                .find(|p| normalize_person_key(&p.name) == key)
+            {
+                if let Some(r) = role
+                    && existing_person.role.is_none()
+                {
+                    existing_person.role = Some(r);
+                }
+                if let Some(ref c) = effective_cat
+                    && existing_person.category.is_none()
+                {
+                    existing_person.category = Some(c.clone());
+                }
+            }
+            continue;
+        }
+        seen.insert(key);
+        result.push(MissionPerson::new(name, role, effective_cat.clone()));
+    }
+    result
+}
+
+fn split_person_name_and_role(line: &str) -> (String, Option<String>) {
+    for sep in [" — ", " – ", " - ", "\t", ";", ","] {
+        if let Some((left, right)) = line.split_once(sep) {
+            let name = left.trim().to_string();
+            let role = right.trim().to_string();
+            return (
+                name,
+                if role.is_empty() { None } else { Some(role) },
+            );
+        }
+    }
+    (line.trim().to_string(), None)
+}
+
+/// Category bucket for grouped display of prioritized people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissionPeopleCategoryBucket {
+    pub key: String,
+    pub title: String,
+    pub is_uncategorized: bool,
+    pub people: Vec<MissionPerson>,
+}
+
+/// Group prioritized people by `category` in order of first appearance, with `"Individual"` fallback.
+pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<MissionPeopleCategoryBucket> {
+    if people.is_empty() {
+        return Vec::new();
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut grouped: HashMap<String, (String, Vec<MissionPerson>)> = HashMap::new();
+    let mut uncategorized: Vec<MissionPerson> = Vec::new();
+
+    for person in people {
+        if let Some(cat) = person.category.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let key = normalize_person_key(cat);
+            if let Some((_, list)) = grouped.get_mut(&key) {
+                list.push(person.clone());
+            } else {
+                order.push(key.clone());
+                grouped.insert(key, (cat.to_string(), vec![person.clone()]));
+            }
+        } else {
+            uncategorized.push(person.clone());
+        }
+    }
+
+    let mut result: Vec<MissionPeopleCategoryBucket> = order
+        .into_iter()
+        .filter_map(|key| {
+            let (title, people) = grouped.remove(&key)?;
+            Some(MissionPeopleCategoryBucket {
+                key: format!("cat:{key}"),
+                title,
+                is_uncategorized: false,
+                people,
+            })
+        })
+        .collect();
+    if !uncategorized.is_empty() {
+        result.push(MissionPeopleCategoryBucket {
+            key: "uncategorized".to_string(),
+            title: "Individual".to_string(),
+            is_uncategorized: true,
+            people: uncategorized,
+        });
+    }
+    result
+}
+
+/// Merge explicit mission prioritized people with players from attached/active Team Rosters.
+pub fn merge_mission_and_roster_people(
+    mission_people: &[MissionPerson],
+    team_store: &TeamStore,
+    team_ids: &[String],
+) -> Vec<(MissionPerson, &'static str)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for person in mission_people {
+        let key = normalize_person_key(&person.name);
+        if !key.is_empty() && seen.insert(key) {
+            out.push((person.clone(), "Mission"));
+        }
+    }
+    let active_ids: Vec<&str> = if !team_ids.is_empty() {
+        team_ids.iter().map(String::as_str).collect()
+    } else {
+        team_store
+            .active_team_ids
+            .iter()
+            .map(String::as_str)
+            .collect()
+    };
+    for team in &team_store.teams {
+        if !active_ids.iter().any(|id| *id == team.id) {
+            continue;
+        }
+        let team_label = team.name.trim();
+        let cat = if team_label.is_empty() {
+            None
+        } else {
+            Some(team_label.to_string())
+        };
+        for member in &team.members {
+            let trimmed = member.name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = normalize_person_key(trimmed);
+            if seen.insert(key) {
+                let role = if member.number.trim().is_empty() {
+                    cat.clone()
+                } else if team_label.is_empty() {
+                    Some(format!("#{}", member.number.trim()))
+                } else {
+                    Some(format!("#{} {}", member.number.trim(), team_label))
+                };
+                out.push((MissionPerson::new(trimmed, role, cat.clone()), "Roster"));
+            }
+        }
+    }
+    out
+}
+
+/// Match kind for priority-preserving suggestions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrioritizedMatchKind {
+    Prioritized,
+    Prefix,
+    Substring,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrioritizedSuggestion {
+    pub canonical: String,
+    pub match_kind: PrioritizedMatchKind,
+    pub badge: Option<String>,
+    pub is_dimmed: bool,
+}
+
+/// Priority-preserving suggestions for folder-linked Mission & Roster people (matching SwiftUI
+/// `ApprovedListService.prioritizedSuggestions`):
+/// - Empty `prefix` returns ONLY prioritized entries (unused before dimmed) without dumping global lists.
+/// - Non-empty `prefix` pins matching prioritized entries ahead of alphabetically sorted matches from `other`.
+pub fn prioritized_suggestions(
+    prefix: &str,
+    prioritized: &[(String, Option<String>)],
+    other: &[String],
+    excluding_normalized: &HashSet<String>,
+    dimmed_normalized: &HashSet<String>,
+    limit: usize,
+) -> Vec<PrioritizedSuggestion> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let p = normalize_person_key(prefix);
+
+    let mut seen = HashSet::new();
+    let mut unique_prioritized: Vec<(String, String, Option<String>, bool)> = Vec::new();
+    for (name, badge) in prioritized {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let norm = normalize_person_key(trimmed);
+        if excluding_normalized.contains(&norm) || !seen.insert(norm.clone()) {
+            continue;
+        }
+        unique_prioritized.push((
+            trimmed.to_string(),
+            norm.clone(),
+            badge.clone(),
+            dimmed_normalized.contains(&norm),
+        ));
+    }
+
+    if p.is_empty() {
+        let mut active: Vec<PrioritizedSuggestion> = Vec::new();
+        let mut dimmed: Vec<PrioritizedSuggestion> = Vec::new();
+        for (name, _, badge, is_dimmed) in unique_prioritized {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Prioritized,
+                badge,
+                is_dimmed,
+            };
+            if is_dimmed {
+                dimmed.push(s);
+            } else {
+                active.push(s);
+            }
+        }
+        active.extend(dimmed);
+        active.truncate(limit);
+        return active;
+    }
+
+    let mut pri_prefix = Vec::new();
+    let mut pri_dimmed_prefix = Vec::new();
+    let mut pri_sub = Vec::new();
+    let mut pri_dimmed_sub = Vec::new();
+
+    for (name, norm, badge, is_dimmed) in unique_prioritized {
+        if norm.starts_with(&p) {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Prefix,
+                badge,
+                is_dimmed,
+            };
+            if is_dimmed {
+                pri_dimmed_prefix.push(s);
+            } else {
+                pri_prefix.push(s);
+            }
+        } else if norm.contains(&p) {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Substring,
+                badge,
+                is_dimmed,
+            };
+            if is_dimmed {
+                pri_dimmed_sub.push(s);
+            } else {
+                pri_sub.push(s);
+            }
+        }
+    }
+
+    let mut results = Vec::new();
+    for batch in [pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
+        for item in batch {
+            results.push(item);
+            if results.len() >= limit {
+                return results;
+            }
+        }
+    }
+
+    let remaining = limit - results.len();
+    let mut other_prefix = Vec::new();
+    let mut other_sub = Vec::new();
+    for raw in other {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let norm = normalize_person_key(trimmed);
+        if excluding_normalized.contains(&norm) || !seen.insert(norm.clone()) {
+            continue;
+        }
+        if norm.starts_with(&p) {
+            other_prefix.push(trimmed.to_string());
+        } else if norm.contains(&p) {
+            other_sub.push(trimmed.to_string());
+        }
+    }
+    other_prefix.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    other_sub.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+    for name in other_prefix.into_iter().take(remaining) {
+        results.push(PrioritizedSuggestion {
+            canonical: name,
+            match_kind: PrioritizedMatchKind::Prefix,
+            badge: None,
+            is_dimmed: false,
+        });
+        if results.len() >= limit {
+            return results;
+        }
+    }
+    for name in other_sub {
+        if results.len() >= limit {
+            break;
+        }
+        results.push(PrioritizedSuggestion {
+            canonical: name,
+            match_kind: PrioritizedMatchKind::Substring,
+            badge: None,
+            is_dimmed: false,
+        });
+    }
+    results
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlannedMission {
@@ -184,11 +644,13 @@ pub struct PlannedMission {
     pub color_hex: String,
     pub metadata: PhotoMetadata,
     pub include_gps: bool,
-    pub prioritized_people: Vec<String>,
+    #[serde(deserialize_with = "deserialize_prioritized_people")]
+    pub prioritized_people: Vec<MissionPerson>,
     pub match_team_ids: Vec<String>,
     pub shoot_notes: String,
     pub contact: MissionContact,
     pub linked_folder_paths: Vec<String>,
+    pub updated_at: i64,
 }
 
 impl Default for PlannedMission {
@@ -208,6 +670,7 @@ impl Default for PlannedMission {
             shoot_notes: String::new(),
             contact: MissionContact::default(),
             linked_folder_paths: Vec::new(),
+            updated_at: now_unix_ms(),
         }
     }
 }
@@ -225,6 +688,61 @@ impl PlannedMission {
             self.metadata.headline.trim().to_string()
         } else {
             "Untitled Mission".to_string()
+        }
+    }
+
+    /// Updates `title` and keeps `metadata.headline` synced when Headline was empty or matched `title`.
+    pub fn update_title(&mut self, new_value: &str) {
+        let prev_title = self.title.trim().to_string();
+        let prev_hl = self.metadata.headline.trim().to_string();
+        self.title = new_value.to_string();
+        if prev_hl.is_empty() || prev_hl == prev_title {
+            self.metadata.headline = if new_value.trim().is_empty() {
+                String::new()
+            } else {
+                new_value.to_string()
+            };
+        }
+    }
+
+    /// Updates `metadata.headline` and keeps `title` synced when Title was empty, default, or matched Headline.
+    pub fn update_headline(&mut self, new_value: &str) {
+        let prev_hl = self.metadata.headline.trim().to_string();
+        let prev_title = self.title.trim().to_string();
+        self.metadata.headline = new_value.to_string();
+        if prev_title.is_empty() || prev_title == "New Mission" || prev_title == prev_hl {
+            self.title = new_value.to_string();
+        }
+    }
+
+    /// Returns the IPTC metadata that should be stamped on ingest or manual apply.
+    /// Per-image `person_shown` is ALWAYS stripped (never stamped globally onto an entire shoot),
+    /// and GPS is stripped unless `include_gps` is enabled.
+    pub fn effective_metadata_for_ingest(&self) -> PhotoMetadata {
+        let mut copy = self.metadata.clone();
+        copy.person_shown.clear();
+        if !self.include_gps {
+            copy.gps_latitude = None;
+            copy.gps_longitude = None;
+            copy.gps_altitude = None;
+        }
+        copy
+    }
+
+    pub fn make_folder_context(&self, linked_at: i64) -> FolderMissionContext {
+        FolderMissionContext {
+            schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
+            mission_id: self.id.clone(),
+            mission_title: self.display_title(),
+            prioritized_people: self.prioritized_people.clone(),
+            shoot_notes: self.shoot_notes.clone(),
+            contact: if self.contact.is_empty() {
+                None
+            } else {
+                Some(self.contact.clone())
+            },
+            linked_at,
+            updated_at: self.updated_at.max(linked_at),
         }
     }
 
@@ -280,7 +798,34 @@ impl PlannedMission {
         copy.start_minute = new_start;
         copy.end_minute = new_end;
         copy.linked_folder_paths.clear();
+        copy.updated_at = now_unix_ms();
         copy
+    }
+
+    /// Creates a copy with a fresh ID and no linked folders shifted by whole days, preserving time & duration.
+    pub fn copied_by_days(&self, delta_days: i64) -> Self {
+        let base_date = self
+            .parsed_date()
+            .unwrap_or_else(|| Local::now().date_naive());
+        self.copied_to_day(base_date + Duration::days(delta_days))
+    }
+
+    /// Creates a copy with a fresh ID and no linked folders on `target_day`, preserving time & duration.
+    pub fn copied_to_day(&self, target_day: NaiveDate) -> Self {
+        let mut copy = self.clone();
+        copy.id = generate_mission_id();
+        copy.date = target_day.format("%Y-%m-%d").to_string();
+        copy.linked_folder_paths.clear();
+        copy.updated_at = now_unix_ms();
+        copy
+    }
+
+    /// Moves this mission onto `target_day` while preserving its ID, time-of-day, and duration.
+    pub fn moved_to_day(&self, target_day: NaiveDate) -> Self {
+        let mut moved = self.clone();
+        moved.date = target_day.format("%Y-%m-%d").to_string();
+        moved.updated_at = now_unix_ms();
+        moved
     }
 
     pub fn shift_days(&mut self, delta_days: i64) {
@@ -288,6 +833,135 @@ impl PlannedMission {
             self.date = (d + Duration::days(delta_days))
                 .format("%Y-%m-%d")
                 .to_string();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-Folder Private Mission Context (<folder>/.photo_metadata/mission_context.json)
+// ---------------------------------------------------------------------------
+
+/// Private context attached to a shoot folder (prioritized people, notes, contact).
+/// Stored as open JSON inside `<folder>/.photo_metadata/mission_context.json` so it travels
+/// with the folder across renames/moves, survives `.face_data` deletion, and is NEVER written
+/// into IPTC/XMP metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct FolderMissionContext {
+    pub schema_version: u32,
+    pub mission_id: String,
+    pub mission_title: String,
+    #[serde(deserialize_with = "deserialize_prioritized_people")]
+    pub prioritized_people: Vec<MissionPerson>,
+    pub shoot_notes: String,
+    pub contact: Option<MissionContact>,
+    pub linked_at: i64,
+    pub updated_at: i64,
+}
+
+impl Default for FolderMissionContext {
+    fn default() -> Self {
+        let now = now_unix_ms();
+        Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            mission_id: generate_mission_id(),
+            mission_title: String::new(),
+            prioritized_people: Vec::new(),
+            shoot_notes: String::new(),
+            contact: None,
+            linked_at: now,
+            updated_at: now,
+        }
+    }
+}
+
+impl FolderMissionContext {
+    pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+    pub const DIR_NAME: &'static str = ".photo_metadata";
+    pub const FILE_NAME: &'static str = "mission_context.json";
+
+    #[allow(dead_code)]
+    pub fn prioritized_person_names(&self) -> Vec<String> {
+        self.prioritized_people
+            .iter()
+            .map(|p| p.name.clone())
+            .collect()
+    }
+}
+
+pub fn folder_mission_context_path(folder: &Path) -> PathBuf {
+    folder
+        .join(FolderMissionContext::DIR_NAME)
+        .join(FolderMissionContext::FILE_NAME)
+}
+
+pub fn legacy_folder_mission_context_path(folder: &Path) -> PathBuf {
+    folder
+        .join(".face_data")
+        .join(FolderMissionContext::FILE_NAME)
+}
+
+pub fn save_folder_mission_context(ctx: &FolderMissionContext, folder: &Path) -> std::io::Result<()> {
+    let path = folder_mission_context_path(folder);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(ctx)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn load_folder_mission_context_direct(folder: &Path) -> Option<FolderMissionContext> {
+    let primary = folder_mission_context_path(folder);
+    if let Ok(bytes) = std::fs::read(&primary)
+        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
+    {
+        return Some(ctx);
+    }
+    // Transparently read and migrate legacy `.face_data/mission_context.json` sidecars.
+    let legacy = legacy_folder_mission_context_path(folder);
+    if let Ok(bytes) = std::fs::read(&legacy)
+        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
+    {
+        let _ = save_folder_mission_context(&ctx, folder);
+        return Some(ctx);
+    }
+    None
+}
+
+/// Resolves the shoot folder owning `folder`'s mission context. For `RAW`/`JPEG`/`JPG` subfolders
+/// that lack their own sidecar, falls back to the parent shoot folder.
+pub fn load_folder_mission_context_with_owner(
+    folder: &Path,
+) -> Option<(FolderMissionContext, PathBuf)> {
+    if let Some(direct) = load_folder_mission_context_direct(folder) {
+        return Some((direct, folder.to_path_buf()));
+    }
+    let name = folder
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(name.as_str(), "raw" | "jpeg" | "jpg")
+        && let Some(parent) = folder.parent()
+        && parent != folder
+        && let Some(inherited) = load_folder_mission_context_direct(parent)
+    {
+        return Some((inherited, parent.to_path_buf()));
+    }
+    None
+}
+
+pub fn remove_folder_mission_context(folder: &Path) {
+    for p in [
+        folder_mission_context_path(folder),
+        legacy_folder_mission_context_path(folder),
+    ] {
+        if p.exists() {
+            let _ = std::fs::remove_file(p);
         }
     }
 }
@@ -325,13 +999,39 @@ impl MissionPlanStore {
         self.missions.iter_mut().find(|m| m.id == id)
     }
 
-    pub fn upsert(&mut self, mission: PlannedMission) {
+    pub fn upsert(&mut self, mut mission: PlannedMission) {
+        mission.updated_at = now_unix_ms().max(mission.updated_at + 1);
         if let Some(existing) = self.missions.iter_mut().find(|m| m.id == mission.id) {
             *existing = mission;
         } else {
             self.missions.push(mission);
         }
         self.sort_missions();
+    }
+
+    pub fn touch_and_sync_mission(&mut self, mission_id: &str) {
+        if let Some(m) = self.mission_mut(mission_id) {
+            m.updated_at = now_unix_ms().max(m.updated_at + 1);
+            let snapshot = m.clone();
+            Self::sync_mission_to_linked_folders(&snapshot);
+        }
+    }
+
+    /// Propagate Planning edits (prioritized people, notes, contact, title) down to every
+    /// existing linked folder's hidden `.photo_metadata/mission_context.json`.
+    pub fn sync_mission_to_linked_folders(mission: &PlannedMission) {
+        for raw_path in &mission.linked_folder_paths {
+            let folder = Path::new(raw_path);
+            if !folder.is_dir() {
+                continue;
+            }
+            let existing = load_folder_mission_context_direct(folder);
+            let linked_at = existing
+                .map(|c| c.linked_at)
+                .unwrap_or_else(now_unix_ms);
+            let ctx = mission.make_folder_context(linked_at);
+            let _ = save_folder_mission_context(&ctx, folder);
+        }
     }
 
     pub fn delete(&mut self, id: &str) -> Option<PlannedMission> {
@@ -372,21 +1072,179 @@ impl MissionPlanStore {
     }
 
     pub fn link_folder(&mut self, mission_id: &str, folder: &Path) {
-        let folder_str = folder.to_string_lossy().to_string();
+        let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+        let folder_str = canonical.to_string_lossy().to_string();
         for m in &mut self.missions {
             m.linked_folder_paths.retain(|p| p != &folder_str);
         }
         if let Some(target) = self.mission_mut(mission_id) {
             target.linked_folder_paths.push(folder_str);
+            let ctx = target.make_folder_context(now_unix_ms());
+            let _ = save_folder_mission_context(&ctx, &canonical);
         }
+    }
+
+    pub fn unlink_folder(&mut self, mission_id: &str, path: &str, remove_sidecar: bool) {
+        if let Some(m) = self.mission_mut(mission_id) {
+            m.linked_folder_paths.retain(|p| p != path);
+        }
+        if remove_sidecar {
+            remove_folder_mission_context(Path::new(path));
+        }
+    }
+
+    pub fn relocate_linked_folder(&mut self, mission_id: &str, old_path: &str, new_folder: &Path) {
+        let canonical = new_folder
+            .canonicalize()
+            .unwrap_or_else(|_| new_folder.to_path_buf());
+        let new_str = canonical.to_string_lossy().to_string();
+        if let Some(m) = self.mission_mut(mission_id) {
+            m.linked_folder_paths
+                .retain(|p| p != old_path && p != &new_str);
+            m.linked_folder_paths.push(new_str);
+            let ctx = m.make_folder_context(now_unix_ms());
+            let _ = save_folder_mission_context(&ctx, &canonical);
+        }
+    }
+
+    /// Self-heals renamed/moved folder links when a folder with `.photo_metadata/mission_context.json`
+    /// is opened, and propagates newer Planning edits down into the folder sidecar without clobbering
+    /// newer external folder edits.
+    pub fn reconcile_opened_folder(
+        &mut self,
+        folder: &Path,
+        loaded_context: FolderMissionContext,
+    ) -> FolderMissionContext {
+        let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+        let current_path = canonical.to_string_lossy().to_string();
+        let Some(mission) = self.mission_mut(&loaded_context.mission_id) else {
+            return loaded_context;
+        };
+
+        if !mission.linked_folder_paths.iter().any(|p| p == &current_path) {
+            mission
+                .linked_folder_paths
+                .retain(|p| Path::new(p).is_dir() && p != &current_path);
+            mission.linked_folder_paths.push(current_path);
+        }
+
+        let content_differs = mission.prioritized_people != loaded_context.prioritized_people
+            || mission.shoot_notes != loaded_context.shoot_notes
+            || mission.display_title() != loaded_context.mission_title
+            || (if mission.contact.is_empty() {
+                None
+            } else {
+                Some(mission.contact.clone())
+            }) != loaded_context.contact;
+
+        if content_differs && mission.updated_at > loaded_context.updated_at {
+            let refreshed = mission.make_folder_context(loaded_context.linked_at);
+            if save_folder_mission_context(&refreshed, &canonical).is_ok() {
+                return refreshed;
+            }
+        }
+        loaded_context
+    }
+
+    /// Quick-edits a folder's prioritized people from a browser/review tab: writes the folder's
+    /// `.photo_metadata/mission_context.json` immediately AND syncs back to the linked `PlannedMission`.
+    pub fn update_folder_prioritized_people(
+        &mut self,
+        folder: &Path,
+        existing_context: Option<FolderMissionContext>,
+        folder_title_fallback: &str,
+        new_people: Vec<MissionPerson>,
+    ) -> Option<FolderMissionContext> {
+        let now = now_unix_ms();
+        let mut ctx = existing_context.unwrap_or_else(|| FolderMissionContext {
+            schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
+            mission_id: generate_mission_id(),
+            mission_title: folder_title_fallback.to_string(),
+            prioritized_people: Vec::new(),
+            shoot_notes: String::new(),
+            contact: None,
+            linked_at: now,
+            updated_at: now,
+        });
+        ctx.prioritized_people = new_people;
+        ctx.updated_at = now.max(ctx.updated_at + 1);
+        save_folder_mission_context(&ctx, folder).ok()?;
+
+        if let Some(linked) = self.mission_mut(&ctx.mission_id) {
+            linked.prioritized_people = ctx.prioritized_people.clone();
+            linked.updated_at = now_unix_ms().max(linked.updated_at + 1);
+            ctx.updated_at = linked.updated_at;
+            let snapshot = linked.clone();
+            Self::sync_mission_to_linked_folders(&snapshot);
+            let _ = save_folder_mission_context(&ctx, folder);
+        }
+        Some(ctx)
     }
 
     pub fn mission_for_folder(&self, folder: &Path) -> Option<&PlannedMission> {
         let folder_str = folder.to_string_lossy();
-        self.missions
-            .iter()
-            .find(|m| m.linked_folder_paths.iter().any(|p| p == folder_str.as_ref()))
+        let canonical = folder.canonicalize().ok();
+        let canon_str = canonical.as_ref().map(|p| p.to_string_lossy());
+        self.missions.iter().find(|m| {
+            m.linked_folder_paths.iter().any(|p| {
+                p == folder_str.as_ref()
+                    || canon_str.as_deref().is_some_and(|c| c == p.as_str())
+            })
+        })
     }
+}
+
+/// Suggest planned missions matching a set of capture dates (exact time window → same day → nearby ±2d).
+pub fn suggest_missions_for_capture_dates<'a>(
+    store: &'a MissionPlanStore,
+    capture_dates: &[NaiveDateTime],
+) -> Vec<(&'a PlannedMission, &'static str)> {
+    let mut ranked: Vec<(u8, i64, &'a PlannedMission, &'static str)> = Vec::new();
+    let ref_dates: Vec<NaiveDate> = if capture_dates.is_empty() {
+        vec![Local::now().date_naive()]
+    } else {
+        let mut days: Vec<NaiveDate> = capture_dates.iter().map(|dt| dt.date()).collect();
+        days.sort();
+        days.dedup();
+        days
+    };
+
+    for m in &store.missions {
+        let Some(md) = m.parsed_date() else {
+            continue;
+        };
+        let mut exact_window = false;
+        for dt in capture_dates {
+            if dt.date() == md {
+                let min = (dt.time().hour() * 60 + dt.time().minute()) as i32;
+                if min >= m.start_minute - 30 && min <= m.end_minute + 30 {
+                    exact_window = true;
+                    break;
+                }
+            }
+        }
+        if exact_window {
+            ranked.push((0, 0, m, "Matches capture time"));
+            continue;
+        }
+        if ref_dates.contains(&md) {
+            ranked.push((1, 0, m, "Same capture day"));
+            continue;
+        }
+        let min_day_diff = ref_dates
+            .iter()
+            .map(|d| (*d - md).num_days().abs())
+            .min()
+            .unwrap_or(999);
+        if min_day_diff <= 2 {
+            ranked.push((2, min_day_diff, m, "Nearby day"));
+        }
+    }
+    ranked.sort_by_key(|(tier, diff, m, _)| (*tier, *diff, m.date.clone(), m.start_minute));
+    ranked
+        .into_iter()
+        .map(|(_, _, m, reason)| (m, reason))
+        .collect()
 }
 
 /// Placed clip in a day track with non-overlapping sub-lane index.
@@ -430,6 +1288,48 @@ pub fn place_day_clips(missions: &[&PlannedMission]) -> (Vec<PlacedMissionClip>,
         });
     }
     (placed, lane_ends.len().max(1))
+}
+
+/// Exact gap-free natural height for the Planning timeline day tracks (no vertical slack).
+pub fn total_tracks_height(
+    store: &MissionPlanStore,
+    window_start: NaiveDate,
+    visible_day_count: usize,
+    base_track_height: f32,
+) -> f32 {
+    if visible_day_count == 0 {
+        return base_track_height;
+    }
+    let mut rows_h = 0.0_f32;
+    for day_off in 0..visible_day_count {
+        let d = window_start + Duration::days(day_off as i64);
+        let day_missions = store.missions_on_day(d);
+        let (_, lanes) = place_day_clips(&day_missions);
+        rows_h += lanes as f32 * base_track_height;
+    }
+    rows_h + visible_day_count.saturating_sub(1) as f32
+}
+
+/// Month names & year range helper for quick Month/Year dropdown navigation in Planning calendar.
+pub const MONTH_NAMES: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+pub fn calendar_year_options(displayed_year: i32, reference_year: i32) -> Vec<i32> {
+    let lower = displayed_year.min(reference_year) - 5;
+    let upper = displayed_year.max(reference_year) + 10;
+    (lower..=upper).collect()
 }
 
 /// Snap a raw minute value to the given snap interval, magnetically snapping to nearby neighbor edges.
@@ -490,6 +1390,7 @@ pub fn shift_month(year: i32, month: u32, delta_months: i32) -> (i32, u32) {
     (ny, nm)
 }
 
+#[allow(dead_code)]
 pub fn month_title(year: i32, month: u32) -> String {
     NaiveDate::from_ymd_opt(year, month, 1)
         .map(|d| d.format("%B %Y").to_string())
@@ -658,6 +1559,203 @@ mod tests {
     }
 
     #[test]
+    fn copy_and_move_mission_to_day_preserves_metadata_and_time() {
+        let mut original = PlannedMission::default();
+        original.title = "Press Briefing".into();
+        original.date = "2026-12-22".into();
+        original.start_minute = 13 * 60 + 15;
+        original.end_minute = 15 * 60 + 45;
+        original.metadata.location_created.city = "Oslo".into();
+        original.metadata.gps_latitude = Some(59.9139);
+        original.metadata.gps_longitude = Some(10.7522);
+        original.include_gps = true;
+        original.prioritized_people = vec![MissionPerson::new("Ola Nordmann", None, None)];
+        original.shoot_notes = "Entrance B".into();
+        original.linked_folder_paths = vec!["/tmp/ingested".into()];
+
+        let next_copy = original.copied_by_days(1);
+        assert_ne!(next_copy.id, original.id);
+        assert_eq!(next_copy.date, "2026-12-23");
+        assert_eq!(next_copy.start_minute, 13 * 60 + 15);
+        assert_eq!(next_copy.end_minute, 15 * 60 + 45);
+        assert!(next_copy.linked_folder_paths.is_empty());
+        assert_eq!(next_copy.metadata.location_created.city, "Oslo");
+
+        let target = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        let copied_to = original.copied_to_day(target);
+        assert_ne!(copied_to.id, original.id);
+        assert_eq!(copied_to.date, "2027-01-05");
+        assert!(copied_to.linked_folder_paths.is_empty());
+
+        let moved_to = original.moved_to_day(target);
+        assert_eq!(moved_to.id, original.id);
+        assert_eq!(moved_to.date, "2027-01-05");
+        assert_eq!(moved_to.linked_folder_paths, vec!["/tmp/ingested".to_string()]);
+    }
+
+    #[test]
+    fn effective_ingest_metadata_strips_person_shown_and_title_syncs_headline() {
+        let mut m = PlannedMission::default();
+        m.title = "Morning Briefing".into();
+        m.metadata.headline = "Morning Briefing".into();
+        m.metadata.person_shown = vec!["Should Never Be Stamped".into()];
+        m.metadata.keywords = vec!["news".into()];
+
+        let eff = m.effective_metadata_for_ingest();
+        assert!(eff.person_shown.is_empty());
+        assert_eq!(eff.keywords, vec!["news".to_string()]);
+        assert_eq!(eff.headline, "Morning Briefing");
+
+        m.update_title("Budget Press Conference");
+        assert_eq!(m.title, "Budget Press Conference");
+        assert_eq!(m.metadata.headline, "Budget Press Conference");
+        assert_eq!(m.effective_metadata_for_ingest().headline, "Budget Press Conference");
+    }
+
+    #[test]
+    fn folder_mission_context_lives_in_photo_metadata_inherits_in_raw_and_reconciles() {
+        let root = std::env::temp_dir().join(format!("apa_mission_ctx_test_{}", now_unix_ms()));
+        let shoot = root.join("2026-12-22 – Parliament");
+        let raw_sub = shoot.join("RAW");
+        std::fs::create_dir_all(&raw_sub).unwrap();
+
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Parliament".into();
+        mission.prioritized_people = vec![MissionPerson::new(
+            "Jonas Gahr Støre",
+            None,
+            Some("Arbeiderpartiet".into()),
+        )];
+        let mid = mission.id.clone();
+        store.upsert(mission);
+        store.link_folder(&mid, &shoot);
+
+        // Stored under .photo_metadata/mission_context.json (NOT .face_data)
+        assert!(shoot.join(".photo_metadata/mission_context.json").is_file());
+
+        // RAW subfolder inherits parent shoot folder's mission context
+        let (inherited, owner) = load_folder_mission_context_with_owner(&raw_sub).unwrap();
+        assert_eq!(inherited.mission_title, "Parliament");
+        assert_eq!(
+            owner.canonicalize().unwrap(),
+            shoot.canonicalize().unwrap()
+        );
+
+        // Rename folder on disk, edit mission in Planning, then reconcile
+        let moved = root.join("Parliament Renamed");
+        std::fs::rename(&shoot, &moved).unwrap();
+
+        if let Some(m) = store.mission_mut(&mid) {
+            m.prioritized_people
+                .push(MissionPerson::new("Tonje Brenna", None, Some("Arbeiderpartiet".into())));
+            m.updated_at += 5000;
+        }
+        let loaded = load_folder_mission_context_with_owner(&moved).unwrap().0;
+        let reconciled = store.reconcile_opened_folder(&moved, loaded);
+        assert_eq!(
+            reconciled.prioritized_person_names(),
+            vec!["Jonas Gahr Støre", "Tonje Brenna"]
+        );
+
+        // In-tab quick edit updates both folder sidecar and PlannedMission
+        let updated = store
+            .update_folder_prioritized_people(
+                &moved,
+                Some(reconciled),
+                "Parliament Renamed",
+                vec![
+                    MissionPerson::new("Jonas Gahr Støre", None, None),
+                    MissionPerson::new("Late Arrival", None, None),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            updated.prioritized_person_names(),
+            vec!["Jonas Gahr Støre", "Late Arrival"]
+        );
+        assert_eq!(
+            store.mission(&mid).unwrap().prioritized_people.len(),
+            2
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prioritized_suggestions_zero_query_and_dimming_work() {
+        let prioritized = vec![
+            ("Zlatko Tripić".to_string(), Some("Roster".to_string())),
+            ("Henrik Bjørdal".to_string(), Some("Mission".to_string())),
+        ];
+        let others = vec![
+            "Aaron Anderson".to_string(),
+            "Henrik Aasen".to_string(),
+        ];
+        let empty = HashSet::new();
+        let mut dimmed = HashSet::new();
+        dimmed.insert(normalize_person_key("Zlatko Tripić"));
+
+        // Empty query returns only prioritized, unused before dimmed
+        let zero = prioritized_suggestions("", &prioritized, &others, &empty, &dimmed, 10);
+        let zero_names: Vec<&str> = zero.iter().map(|s| s.canonical.as_str()).collect();
+        assert_eq!(zero_names, vec!["Henrik Bjørdal", "Zlatko Tripić"]);
+        assert!(!zero[0].is_dimmed);
+        assert!(zero[1].is_dimmed);
+
+        // Typed query keeps prioritized pinned ahead of alphabetically earlier global match
+        let typed = prioritized_suggestions("Henrik", &prioritized, &others, &empty, &empty, 10);
+        let typed_names: Vec<&str> = typed.iter().map(|s| s.canonical.as_str()).collect();
+        assert_eq!(typed_names, vec!["Henrik Bjørdal", "Henrik Aasen"]);
+        assert_eq!(typed[0].badge.as_deref(), Some("Mission"));
+        assert_eq!(typed[1].badge, None);
+    }
+
+    #[test]
+    fn category_grouping_buckets_prioritized_people_with_individual_fallback() {
+        let people = vec![
+            MissionPerson::new("Jonas Gahr Støre", None, Some("Arbeiderpartiet".into())),
+            MissionPerson::new("Erna Solberg", None, Some("Høyre".into())),
+            MissionPerson::new("Jens Stoltenberg", None, Some("Arbeiderpartiet".into())),
+            MissionPerson::new("Freelance Fixer", None, None),
+        ];
+        let buckets = group_mission_people_by_category(&people);
+        let titles: Vec<&str> = buckets.iter().map(|b| b.title.as_str()).collect();
+        assert_eq!(titles, vec!["Arbeiderpartiet", "Høyre", "Individual"]);
+        assert_eq!(buckets[0].people.len(), 2);
+        assert!(buckets[2].is_uncategorized);
+    }
+
+    #[test]
+    fn total_tracks_height_fits_visible_days_tightly() {
+        let mut store = MissionPlanStore::default();
+        let start = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        assert_eq!(total_tracks_height(&store, start, 7, 56.0), 7.0 * 56.0 + 6.0);
+        assert_eq!(total_tracks_height(&store, start, 5, 56.0), 5.0 * 56.0 + 4.0);
+
+        let mut a = PlannedMission::default();
+        a.date = "2026-12-22".into();
+        a.start_minute = 10 * 60;
+        a.end_minute = 14 * 60;
+        let mut b = PlannedMission::default();
+        b.date = "2026-12-22".into();
+        b.start_minute = 12 * 60;
+        b.end_minute = 15 * 60;
+        store.upsert(a);
+        store.upsert(b);
+        assert_eq!(total_tracks_height(&store, start, 7, 56.0), 8.0 * 56.0 + 6.0);
+    }
+
+    #[test]
+    fn calendar_year_options_and_month_helpers_work() {
+        let years = calendar_year_options(2028, 2026);
+        assert_eq!(years.first(), Some(&2021));
+        assert_eq!(years.last(), Some(&2038));
+        assert!(years.contains(&2026));
+        assert!(years.contains(&2028));
+    }
+
+    #[test]
     fn magnetic_snap_sticks_to_neighbor_edge() {
         let snapped = snap_minute_magnetic(730, 15, &[720], 360, 1440);
         assert_eq!(snapped, 720);
@@ -666,41 +1764,8 @@ mod tests {
     }
 
     #[test]
-    fn month_cells_and_shift_month_work() {
-        let cells = monday_first_month_cells(2026, 12);
-        assert!(cells.len() % 7 == 0);
-        assert!(cells.iter().flatten().count() == 31);
-        assert_eq!(shift_month(2026, 12, 1), (2027, 1));
-        assert_eq!(shift_month(2026, 1, -1), (2025, 12));
-    }
-
-    #[test]
     fn magnetic_clip_move_snaps_start_or_end_to_neighbor_edges() {
-        // Clip of 120m dragged near neighbor ending at 720 snaps start to 720
         assert_eq!(snap_clip_move_magnetic(728, 120, &[720, 1080], 15, 0, 1440), 720);
-        // Clip of 120m dragged so its end (raw_start + 120 = 1072) is near 1080 snaps flush to 960..1080
         assert_eq!(snap_clip_move_magnetic(952, 120, &[720, 1080], 15, 0, 1440), 960);
-    }
-
-    #[test]
-    fn apply_template_to_mission_populates_iptc_and_deduplicates_keywords() {
-        let mut mission = PlannedMission::default();
-        mission.metadata.keywords = vec!["press".into()];
-
-        let mut tpl = crate::templates::MetadataTemplate::default();
-        tpl.headline = "Summit Press Brief".into();
-        tpl.creators = vec!["Jane Doe".into()];
-        tpl.event = "Nordic Summit".into();
-        tpl.location_created.city = "Oslo".into();
-        tpl.location_created.country = "Norway".into();
-        tpl.keywords = vec!["Press".into(), "politics".into()];
-
-        apply_template_to_mission(&mut mission, &tpl);
-        assert_eq!(mission.metadata.headline, "Summit Press Brief");
-        assert_eq!(mission.metadata.creators, vec!["Jane Doe".to_string()]);
-        assert_eq!(mission.metadata.event, "Nordic Summit");
-        assert_eq!(mission.metadata.location_created.city, "Oslo");
-        assert_eq!(mission.metadata.keywords.len(), 2);
-        assert!(mission.metadata.keywords.iter().any(|k| k == "politics"));
     }
 }

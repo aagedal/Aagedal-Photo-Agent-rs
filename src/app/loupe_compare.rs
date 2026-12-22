@@ -26,6 +26,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Loupe, cx);
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
@@ -53,6 +54,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Caption, cx);
         self.selected_indices.clear();
         self.selected_indices.insert(index);
         self.primary_index = Some(index);
@@ -342,6 +344,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Compare, cx);
         let selected_vec: Vec<usize> = visible
             .iter()
             .copied()
@@ -540,6 +543,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.persist_current_edits_to_xmp();
         }
+        self.close_detached_scopes_if_leaving(ViewMode::Compare, cx);
         let idx = self
             .primary_index
             .or(self.compare_select_index)

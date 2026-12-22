@@ -1,5 +1,6 @@
 mod analysis;
 mod app;
+mod conflict_recovery;
 mod decoder;
 mod edits;
 mod export;
@@ -272,6 +273,11 @@ fn main() {
         ]);
         cx.set_menus(build_app_menus());
         cx.activate(true);
+        #[cfg(target_os = "macos")]
+        {
+            const APP_ICON_DOCK_PNG: &[u8] = include_bytes!("../assets/AppIcon-dock.png");
+            macos_edr::set_application_icon_png(APP_ICON_DOCK_PNG);
+        }
 
         let bounds = Bounds::centered(None, size(px(1480.0), px(920.0)), cx);
         let options = WindowOptions {

@@ -144,13 +144,38 @@ impl PlanningTimelineHoursMode {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+fn generate_contact_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("c-{ts:x}-{n}")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct MissionContact {
+    #[serde(default = "generate_contact_id")]
+    pub id: String,
     pub name: String,
     pub role: String,
     pub email: String,
     pub phone: String,
+}
+
+impl Default for MissionContact {
+    fn default() -> Self {
+        Self {
+            id: generate_contact_id(),
+            name: String::new(),
+            role: String::new(),
+            email: String::new(),
+            phone: String::new(),
+        }
+    }
 }
 
 impl MissionContact {
@@ -176,6 +201,17 @@ impl MissionContact {
             parts.push(self.phone.trim().to_string());
         }
         parts.join(" · ")
+    }
+
+    /// Compares two contact lists by user-facing fields (ignoring synthetic IDs from legacy JSON).
+    pub fn has_same_content(lhs: &[Self], rhs: &[Self]) -> bool {
+        lhs.len() == rhs.len()
+            && lhs.iter().zip(rhs.iter()).all(|(a, b)| {
+                a.name == b.name
+                    && a.role == b.role
+                    && a.phone == b.phone
+                    && a.email == b.email
+            })
     }
 }
 
@@ -341,6 +377,46 @@ pub fn parse_mission_people_list(
         }
         seen.insert(key);
         result.push(MissionPerson::new(name, role, effective_cat.clone()));
+    }
+    result
+}
+
+/// Merges already-canonical names (such as Structured Person Shown or Quick List entries)
+/// without splitting on commas/dashes or skipping `#`-prefixed strings.
+pub fn merge_structured_people_names(
+    names: &[String],
+    existing: &[MissionPerson],
+    category: Option<&str>,
+) -> Vec<MissionPerson> {
+    let mut result = existing.to_vec();
+    let mut seen: HashSet<String> = existing
+        .iter()
+        .map(|p| normalize_person_key(&p.name))
+        .collect();
+    let effective_cat = category
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    for raw_name in names {
+        let name = raw_name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let key = normalize_person_key(name);
+        if seen.contains(&key) {
+            if let Some(ref cat) = effective_cat
+                && let Some(existing_person) = result
+                    .iter_mut()
+                    .find(|p| normalize_person_key(&p.name) == key)
+                && existing_person.category.is_none()
+            {
+                existing_person.category = Some(cat.clone());
+            }
+            continue;
+        }
+        seen.insert(key);
+        result.push(MissionPerson::new(name, None, effective_cat.clone()));
     }
     result
 }
@@ -648,7 +724,10 @@ pub struct PlannedMission {
     pub prioritized_people: Vec<MissionPerson>,
     pub match_team_ids: Vec<String>,
     pub shoot_notes: String,
+    /// Legacy primary contact person (kept synced for backward compatibility with older JSON).
     pub contact: MissionContact,
+    /// All contact people attached to this assignment (private — never written to IPTC/XMP).
+    pub contacts: Vec<MissionContact>,
     pub linked_folder_paths: Vec<String>,
     pub updated_at: i64,
 }
@@ -669,6 +748,7 @@ impl Default for PlannedMission {
             match_team_ids: Vec::new(),
             shoot_notes: String::new(),
             contact: MissionContact::default(),
+            contacts: Vec::new(),
             linked_folder_paths: Vec::new(),
             updated_at: now_unix_ms(),
         }
@@ -676,6 +756,38 @@ impl Default for PlannedMission {
 }
 
 impl PlannedMission {
+    /// Ensure `contacts` and legacy `contact` stay mutually synchronized after deserialization or edits.
+    pub fn normalize_contacts(&mut self) {
+        if self.contacts.is_empty() && !self.contact.is_empty() {
+            self.contacts.push(self.contact.clone());
+        }
+        for c in &mut self.contacts {
+            if c.id.trim().is_empty() {
+                c.id = generate_contact_id();
+            }
+        }
+        self.contact = self
+            .non_empty_contacts()
+            .into_iter()
+            .next()
+            .or_else(|| self.contacts.first().cloned())
+            .unwrap_or_default();
+    }
+
+    pub fn non_empty_contacts(&self) -> Vec<MissionContact> {
+        if !self.contacts.is_empty() {
+            self.contacts
+                .iter()
+                .filter(|c| !c.is_empty())
+                .cloned()
+                .collect()
+        } else if !self.contact.is_empty() {
+            vec![self.contact.clone()]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn parsed_date(&self) -> Option<NaiveDate> {
         NaiveDate::parse_from_str(&self.date, "%Y-%m-%d").ok()
     }
@@ -730,19 +842,25 @@ impl PlannedMission {
     }
 
     pub fn make_folder_context(&self, linked_at: i64) -> FolderMissionContext {
+        let active_contacts = self.non_empty_contacts();
         FolderMissionContext {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: self.id.clone(),
             mission_title: self.display_title(),
             prioritized_people: self.prioritized_people.clone(),
             shoot_notes: self.shoot_notes.clone(),
-            contact: if self.contact.is_empty() {
+            contact: active_contacts.first().cloned(),
+            contacts: if active_contacts.is_empty() {
                 None
             } else {
-                Some(self.contact.clone())
+                Some(active_contacts)
             },
             linked_at,
-            updated_at: self.updated_at.max(linked_at),
+            updated_at: if self.updated_at > 0 {
+                self.updated_at
+            } else {
+                linked_at
+            },
         }
     }
 
@@ -854,7 +972,10 @@ pub struct FolderMissionContext {
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
     pub shoot_notes: String,
+    /// Legacy primary contact person (retained for backward compatibility with older sidecars).
     pub contact: Option<MissionContact>,
+    /// All contact people attached to this mission.
+    pub contacts: Option<Vec<MissionContact>>,
     pub linked_at: i64,
     pub updated_at: i64,
 }
@@ -869,6 +990,7 @@ impl Default for FolderMissionContext {
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
+            contacts: None,
             linked_at: now,
             updated_at: now,
         }
@@ -879,6 +1001,19 @@ impl FolderMissionContext {
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
     pub const DIR_NAME: &'static str = ".photo_metadata";
     pub const FILE_NAME: &'static str = "mission_context.json";
+
+    /// Non-empty contacts for this folder, falling back to legacy single `contact` if `contacts` is absent.
+    pub fn effective_contacts(&self) -> Vec<MissionContact> {
+        if let Some(ref list) = self.contacts {
+            return list.iter().filter(|c| !c.is_empty()).cloned().collect();
+        }
+        if let Some(ref c) = self.contact
+            && !c.is_empty()
+        {
+            return vec![c.clone()];
+        }
+        Vec::new()
+    }
 
     #[allow(dead_code)]
     pub fn prioritized_person_names(&self) -> Vec<String> {
@@ -1000,7 +1135,15 @@ impl MissionPlanStore {
     }
 
     pub fn upsert(&mut self, mut mission: PlannedMission) {
+        mission.normalize_contacts();
         mission.updated_at = now_unix_ms().max(mission.updated_at + 1);
+        self.upsert_preserving_timestamp(mission);
+    }
+
+    /// Upsert without bumping `mission.updated_at` (used for housekeeping, delete-undo,
+    /// and folder link updates so newer external folder sidecars are never clobbered).
+    pub fn upsert_preserving_timestamp(&mut self, mut mission: PlannedMission) {
+        mission.normalize_contacts();
         if let Some(existing) = self.missions.iter_mut().find(|m| m.id == mission.id) {
             *existing = mission;
         } else {
@@ -1011,19 +1154,36 @@ impl MissionPlanStore {
 
     pub fn touch_and_sync_mission(&mut self, mission_id: &str) {
         if let Some(m) = self.mission_mut(mission_id) {
+            m.normalize_contacts();
             m.updated_at = now_unix_ms().max(m.updated_at + 1);
             let snapshot = m.clone();
             Self::sync_mission_to_linked_folders(&snapshot);
         }
     }
 
-    /// Propagate Planning edits (prioritized people, notes, contact, title) down to every
+    /// Propagate Planning edits (prioritized people, notes, contacts, title) down to every
     /// existing linked folder's hidden `.photo_metadata/mission_context.json`.
     pub fn sync_mission_to_linked_folders(mission: &PlannedMission) {
+        Self::sync_mission_to_linked_folders_excluding(mission, None);
+    }
+
+    /// Propagate Planning edits down to linked folders while skipping `exclude_path` (e.g. a
+    /// folder whose sidecar was just written by an in-tab quick edit).
+    pub fn sync_mission_to_linked_folders_excluding(
+        mission: &PlannedMission,
+        exclude_path: Option<&Path>,
+    ) {
+        let excluded_canon = exclude_path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
         for raw_path in &mission.linked_folder_paths {
             let folder = Path::new(raw_path);
             if !folder.is_dir() {
                 continue;
+            }
+            if let Some(ref excl) = excluded_canon {
+                let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+                if canon == *excl {
+                    continue;
+                }
             }
             let existing = load_folder_mission_context_direct(folder);
             let linked_at = existing
@@ -1071,45 +1231,131 @@ impl MissionPlanStore {
             .collect()
     }
 
-    pub fn link_folder(&mut self, mission_id: &str, folder: &Path) {
+    /// Links `folder` to `mission_id` and persists `.photo_metadata/mission_context.json`.
+    /// Does NOT bump `mission.updated_at` so external folder edits are not clobbered.
+    pub fn link_folder(&mut self, mission_id: &str, folder: &Path) -> std::io::Result<()> {
         let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
         let folder_str = canonical.to_string_lossy().to_string();
+        let Some(target_snapshot) = self.mission(mission_id).cloned() else {
+            return Ok(());
+        };
+        let ctx = target_snapshot.make_folder_context(now_unix_ms());
+        save_folder_mission_context(&ctx, &canonical)?;
+
         for m in &mut self.missions {
             m.linked_folder_paths.retain(|p| p != &folder_str);
         }
         if let Some(target) = self.mission_mut(mission_id) {
             target.linked_folder_paths.push(folder_str);
-            let ctx = target.make_folder_context(now_unix_ms());
-            let _ = save_folder_mission_context(&ctx, &canonical);
         }
+        Ok(())
+    }
+
+    /// Records `folder` as ingested for `mission_id` without bumping `mission.updated_at` and
+    /// without clobbering any pre-existing folder sidecar on disk (creates one only if absent).
+    pub fn record_ingested_folder(
+        &mut self,
+        mission_id: &str,
+        folder: &Path,
+    ) -> std::io::Result<()> {
+        let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+        let folder_str = canonical.to_string_lossy().to_string();
+        if let Some(target_snapshot) = self.mission(mission_id).cloned()
+            && load_folder_mission_context_direct(&canonical).is_none()
+        {
+            let ctx = target_snapshot.make_folder_context(now_unix_ms());
+            save_folder_mission_context(&ctx, &canonical)?;
+        }
+        for m in &mut self.missions {
+            if m.id != mission_id {
+                m.linked_folder_paths.retain(|p| p != &folder_str);
+            }
+        }
+        if let Some(target) = self.mission_mut(mission_id)
+            && !target.linked_folder_paths.iter().any(|p| p == &folder_str)
+        {
+            target.linked_folder_paths.push(folder_str);
+        }
+        Ok(())
     }
 
     pub fn unlink_folder(&mut self, mission_id: &str, path: &str, remove_sidecar: bool) {
+        let target_canon = Path::new(path)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(path));
+        let target_canon_str = target_canon.to_string_lossy().to_string();
         if let Some(m) = self.mission_mut(mission_id) {
-            m.linked_folder_paths.retain(|p| p != path);
+            m.linked_folder_paths.retain(|p| {
+                let p_canon = Path::new(p)
+                    .canonicalize()
+                    .unwrap_or_else(|_| PathBuf::from(p));
+                p != path && p != &target_canon_str && p_canon != target_canon
+            });
         }
         if remove_sidecar {
-            remove_folder_mission_context(Path::new(path));
+            remove_folder_mission_context(&target_canon);
+            if Path::new(path) != target_canon.as_path() {
+                remove_folder_mission_context(Path::new(path));
+            }
         }
     }
 
-    pub fn relocate_linked_folder(&mut self, mission_id: &str, old_path: &str, new_folder: &Path) {
+    pub fn relocate_linked_folder(
+        &mut self,
+        mission_id: &str,
+        old_path: &str,
+        new_folder: &Path,
+    ) -> std::io::Result<()> {
         let canonical = new_folder
             .canonicalize()
             .unwrap_or_else(|_| new_folder.to_path_buf());
         let new_str = canonical.to_string_lossy().to_string();
+        let Some(snapshot) = self.mission(mission_id).cloned() else {
+            return Ok(());
+        };
+        let ctx = snapshot.make_folder_context(now_unix_ms());
+        save_folder_mission_context(&ctx, &canonical)?;
         if let Some(m) = self.mission_mut(mission_id) {
             m.linked_folder_paths
                 .retain(|p| p != old_path && p != &new_str);
             m.linked_folder_paths.push(new_str);
-            let ctx = m.make_folder_context(now_unix_ms());
-            let _ = save_folder_mission_context(&ctx, &canonical);
         }
+        Ok(())
+    }
+
+    /// Returns true if `path` looks like it lives on an unmounted removable/external volume
+    /// (e.g. `/Volumes/<Drive>/...`, `/media/...`, `/mnt/...`, `/run/media/...`) so offline
+    /// external drive links are preserved during folder reconciliation.
+    fn is_on_unmounted_external_volume(path: &Path) -> bool {
+        let mut comps = path.components();
+        let Some(std::path::Component::RootDir) = comps.next() else {
+            return false;
+        };
+        let Some(std::path::Component::Normal(top)) = comps.next() else {
+            return false;
+        };
+        let top_str = top.to_string_lossy();
+        if top_str == "Volumes" || top_str == "mnt" || top_str == "media" {
+            if let Some(std::path::Component::Normal(vol)) = comps.next() {
+                let mount_root = Path::new("/").join(top).join(vol);
+                return !mount_root.exists();
+            }
+        } else if top_str == "run"
+            && let Some(std::path::Component::Normal(sub)) = comps.next()
+            && sub == "media"
+            && let Some(std::path::Component::Normal(user)) = comps.next()
+            && let Some(std::path::Component::Normal(vol)) = comps.next()
+        {
+            let mount_root = Path::new("/run/media").join(user).join(vol);
+            return !mount_root.exists();
+        }
+        false
     }
 
     /// Self-heals renamed/moved folder links when a folder with `.photo_metadata/mission_context.json`
-    /// is opened, and propagates newer Planning edits down into the folder sidecar without clobbering
-    /// newer external folder edits.
+    /// is opened, preserves links on unmounted external drives, and propagates newer Planning edits
+    /// (compared at whole-second precision matching ISO-8601) without bumping `mission.updated_at`
+    /// or clobbering newer external folder edits.
     pub fn reconcile_opened_folder(
         &mut self,
         folder: &Path,
@@ -1122,22 +1368,23 @@ impl MissionPlanStore {
         };
 
         if !mission.linked_folder_paths.iter().any(|p| p == &current_path) {
-            mission
-                .linked_folder_paths
-                .retain(|p| Path::new(p).is_dir() && p != &current_path);
+            mission.linked_folder_paths.retain(|p| {
+                let pp = Path::new(p);
+                p != &current_path && (pp.is_dir() || Self::is_on_unmounted_external_volume(pp))
+            });
             mission.linked_folder_paths.push(current_path);
         }
 
         let content_differs = mission.prioritized_people != loaded_context.prioritized_people
             || mission.shoot_notes != loaded_context.shoot_notes
             || mission.display_title() != loaded_context.mission_title
-            || (if mission.contact.is_empty() {
-                None
-            } else {
-                Some(mission.contact.clone())
-            }) != loaded_context.contact;
+            || !MissionContact::has_same_content(
+                &mission.non_empty_contacts(),
+                &loaded_context.effective_contacts(),
+            );
 
-        if content_differs && mission.updated_at > loaded_context.updated_at {
+        let planning_is_newer = (mission.updated_at / 1000) > (loaded_context.updated_at / 1000);
+        if content_differs && planning_is_newer {
             let refreshed = mission.make_folder_context(loaded_context.linked_at);
             if save_folder_mission_context(&refreshed, &canonical).is_ok() {
                 return refreshed;
@@ -1147,7 +1394,8 @@ impl MissionPlanStore {
     }
 
     /// Quick-edits a folder's prioritized people from a browser/review tab: writes the folder's
-    /// `.photo_metadata/mission_context.json` immediately AND syncs back to the linked `PlannedMission`.
+    /// `.photo_metadata/mission_context.json` in a SINGLE disk write AND syncs back to the linked
+    /// `PlannedMission` and any other linked folders.
     pub fn update_folder_prioritized_people(
         &mut self,
         folder: &Path,
@@ -1163,20 +1411,26 @@ impl MissionPlanStore {
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
+            contacts: None,
             linked_at: now,
             updated_at: now,
         });
         ctx.prioritized_people = new_people;
-        ctx.updated_at = now.max(ctx.updated_at + 1);
+        let linked_prev_ts = self
+            .mission(&ctx.mission_id)
+            .map(|m| m.updated_at)
+            .unwrap_or(0);
+        let write_ts = now.max(ctx.updated_at + 1000).max(linked_prev_ts + 1000);
+        ctx.updated_at = write_ts;
+
+        // Single disk write for the active folder
         save_folder_mission_context(&ctx, folder).ok()?;
 
         if let Some(linked) = self.mission_mut(&ctx.mission_id) {
             linked.prioritized_people = ctx.prioritized_people.clone();
-            linked.updated_at = now_unix_ms().max(linked.updated_at + 1);
-            ctx.updated_at = linked.updated_at;
+            linked.updated_at = write_ts;
             let snapshot = linked.clone();
-            Self::sync_mission_to_linked_folders(&snapshot);
-            let _ = save_folder_mission_context(&ctx, folder);
+            Self::sync_mission_to_linked_folders_excluding(&snapshot, Some(folder));
         }
         Some(ctx)
     }
@@ -1543,6 +1797,9 @@ pub fn load_mission_store() -> MissionPlanStore {
         return MissionPlanStore::default();
     };
     let mut store: MissionPlanStore = serde_json::from_slice(&bytes).unwrap_or_default();
+    for m in &mut store.missions {
+        m.normalize_contacts();
+    }
     store.sort_missions();
     store
 }
@@ -1765,7 +2022,7 @@ mod tests {
         )];
         let mid = mission.id.clone();
         store.upsert(mission);
-        store.link_folder(&mid, &shoot);
+        store.link_folder(&mid, &shoot).unwrap();
 
         // Stored under .photo_metadata/mission_context.json (NOT .face_data)
         assert!(shoot.join(".photo_metadata/mission_context.json").is_file());
@@ -2017,5 +2274,156 @@ mod tests {
             },
         ];
         assert!(find_day_clip_seams(&nested).is_empty());
+    }
+
+    #[test]
+    fn reconcile_preserves_newer_external_edits_offline_drives_and_whole_second_precision() {
+        let root = std::env::temp_dir().join(format!("apa_reconcile_guards_{}", now_unix_ms()));
+        let orig = root.join("Shoot A");
+        std::fs::create_dir_all(&orig).unwrap();
+
+        let offline_drive = "/Volumes/NonExistentOfflineSSD_APA/Shoot B".to_string();
+        let old_ts = now_unix_ms() - 300_000;
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Summit".into();
+        mission.prioritized_people = vec![MissionPerson::new("Old Name", None, None)];
+        mission.linked_folder_paths = vec![offline_drive.clone()];
+        mission.updated_at = old_ts;
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+
+        store.record_ingested_folder(&mid, &orig).unwrap();
+        assert_eq!(store.mission(&mid).unwrap().updated_at, old_ts);
+
+        let moved = root.join("Shoot A Renamed");
+        std::fs::rename(&orig, &moved).unwrap();
+
+        // Newer external folder sidecar edit
+        let newer_external = FolderMissionContext {
+            schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
+            mission_id: mid.clone(),
+            mission_title: "Summit".into(),
+            prioritized_people: vec![MissionPerson::new("Newer External Name", None, None)],
+            shoot_notes: String::new(),
+            contact: None,
+            contacts: None,
+            linked_at: old_ts,
+            updated_at: now_unix_ms() - 10_000,
+        };
+        save_folder_mission_context(&newer_external, &moved).unwrap();
+
+        // First reconcile heals path AND keeps offline drive link without bumping mission.updated_at
+        let first = store.reconcile_opened_folder(&moved, newer_external);
+        assert_eq!(first.prioritized_person_names(), vec!["Newer External Name"]);
+        let paths = &store.mission(&mid).unwrap().linked_folder_paths;
+        assert!(paths.contains(&offline_drive));
+        assert!(paths.contains(&moved.canonicalize().unwrap().to_string_lossy().to_string()));
+        assert_eq!(store.mission(&mid).unwrap().updated_at, old_ts);
+
+        // Second reconcile STILL preserves the newer external edit
+        let second_loaded = load_folder_mission_context_with_owner(&moved).unwrap().0;
+        let second = store.reconcile_opened_folder(&moved, second_loaded);
+        assert_eq!(second.prioritized_person_names(), vec!["Newer External Name"]);
+
+        // Pre-existing sidecar is not clobbered by record_ingested_folder
+        store.record_ingested_folder(&mid, &moved).unwrap();
+        let after_rec = load_folder_mission_context_with_owner(&moved).unwrap().0;
+        assert_eq!(after_rec.prioritized_person_names(), vec!["Newer External Name"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_structured_people_names_preserves_commas_dashes_and_hash_prefix() {
+        let names = vec![
+            "Robert Downey, Jr.".to_string(),
+            "Anne-Marie - Guest".to_string(),
+            "#10 Player".to_string(),
+        ];
+        let merged = merge_structured_people_names(&names, &[], Some("VIP"));
+        let out_names: Vec<&str> = merged.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            out_names,
+            vec!["Robert Downey, Jr.", "Anne-Marie - Guest", "#10 Player"]
+        );
+        assert!(merged.iter().all(|p| p.role.is_none() && p.category.as_deref() == Some("VIP")));
+    }
+
+    #[test]
+    fn multiple_contacts_round_trip_and_decode_legacy_single_contact_json() {
+        let first = MissionContact {
+            name: "Kari Desk".into(),
+            role: "Picture Desk".into(),
+            phone: "+47 900 11 223".into(),
+            email: "desk@agency.no".into(),
+            ..Default::default()
+        };
+        let second = MissionContact {
+            name: "Ola Press".into(),
+            role: "Press Officer".into(),
+            phone: "+47 988 77 665".into(),
+            email: "press@event.no".into(),
+            ..Default::default()
+        };
+        let mut mission = PlannedMission::default();
+        mission.title = "Press Briefing".into();
+        mission.contacts = vec![first.clone(), second.clone()];
+        mission.normalize_contacts();
+
+        let json = serde_json::to_string(&mission).unwrap();
+        let mut decoded: PlannedMission = serde_json::from_str(&json).unwrap();
+        decoded.normalize_contacts();
+        let names: Vec<String> = decoded
+            .non_empty_contacts()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, vec!["Kari Desk", "Ola Press"]);
+        assert_eq!(decoded.contact.name, "Kari Desk");
+
+        // Copy preserves all contacts
+        let copied = decoded.copied_by_days(1);
+        assert_eq!(copied.non_empty_contacts().len(), 2);
+
+        // FolderMissionContext round-trips all contacts AND populates legacy `contact`
+        let ctx = decoded.make_folder_context(now_unix_ms());
+        let ctx_json = serde_json::to_string(&ctx).unwrap();
+        let decoded_ctx: FolderMissionContext = serde_json::from_str(&ctx_json).unwrap();
+        let ctx_emails: Vec<String> = decoded_ctx
+            .effective_contacts()
+            .into_iter()
+            .map(|c| c.email)
+            .collect();
+        assert_eq!(ctx_emails, vec!["desk@agency.no", "press@event.no"]);
+        assert_eq!(
+            decoded_ctx.contact.as_ref().map(|c| c.email.as_str()),
+            Some("desk@agency.no")
+        );
+
+        // Legacy single-contact JSON (no `contacts` array, no `MissionContact.id`) decodes cleanly
+        let legacy_mission_json = r#"{
+            "id": "m-legacy-1",
+            "title": "Legacy Shoot",
+            "date": "2026-12-22",
+            "start_minute": 600,
+            "end_minute": 720,
+            "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" }
+        }"#;
+        let mut legacy_m: PlannedMission = serde_json::from_str(legacy_mission_json).unwrap();
+        legacy_m.normalize_contacts();
+        assert_eq!(legacy_m.non_empty_contacts().len(), 1);
+        assert_eq!(legacy_m.non_empty_contacts()[0].name, "Legacy Contact");
+        assert_eq!(legacy_m.contact.email, "old@agency.no");
+
+        let legacy_ctx_json = r#"{
+            "schema_version": 1,
+            "mission_id": "m-legacy-1",
+            "mission_title": "Legacy Shoot",
+            "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" }
+        }"#;
+        let legacy_ctx: FolderMissionContext = serde_json::from_str(legacy_ctx_json).unwrap();
+        assert_eq!(legacy_ctx.effective_contacts().len(), 1);
+        assert_eq!(legacy_ctx.effective_contacts()[0].name, "Legacy Contact");
     }
 }

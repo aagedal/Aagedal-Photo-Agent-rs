@@ -1203,10 +1203,224 @@ impl PhotoApp {
             )
     }
 
+    fn render_browser_subfolders_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.subfolders.len();
+        div()
+            .id("browser-subfolders-bar")
+            .h(px(32.0))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .bg(rgb(0x1a1a1f))
+            .border_b_1()
+            .border_color(rgb(0x2a2a32))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(icons::icon(icons::FOLDER, 11.5, TEXT_MUTED))
+                    .child(format!("Sub-folders ({count})")),
+            )
+            .child(
+                div()
+                    .id("browser-subfolders-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .children(self.subfolders.iter().enumerate().map(|(i, sub)| {
+                        let name = sub
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Folder")
+                            .to_string();
+                        let sub_path = sub.clone();
+                        let tip = format!("Open {name}");
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "browser-subbar-{i}"
+                            ))))
+                            .flex_shrink_0()
+                            .px_2()
+                            .py(px(3.0))
+                            .rounded_md()
+                            .bg(rgb(0x24242b))
+                            .border_1()
+                            .border_color(rgb(0x32323c))
+                            .hover(|s| {
+                                s.bg(rgb(0x2c2c36))
+                                    .border_color(rgb(ACCENT_BLUE))
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(tip))
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.load_directory(sub_path.clone(), window, cx);
+                            }))
+                            .child(icons::icon(icons::FOLDER, 11.0, ACCENT_BLUE))
+                            .child(name)
+                    })),
+            )
+    }
+
     pub(super) fn render_browser_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.photos.is_empty() {
             // Keep face bar & browser tab bar mounted even on empty folders so switching between
             // empty and populated folders never shifts the grid or tab bar vertically (3.0.0-beta.9/10).
+            if let Some(ref open_dir) = self.current_dir
+                && !self.subfolders.is_empty()
+            {
+                let folder_name = open_dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("This Folder")
+                    .to_string();
+                let count = self.subfolders.len();
+                let noun = if count == 1 {
+                    "sub-folder"
+                } else {
+                    "sub-folders"
+                };
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(rgb(BG_CANVAS))
+                    .child(self.render_face_bar(cx))
+                    .child(self.render_browser_tab_bar(cx))
+                    .child(
+                        div()
+                            .id("empty-folder-subfolders-scroll")
+                            .flex_1()
+                            .w_full()
+                            .overflow_y_scroll()
+                            .p_6()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(icons::icon(icons::FOLDER, 32.0, TEXT_MUTED))
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!("No Images in {folder_name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(format!(
+                                                "This folder contains {count} {noun}. Choose one to open:"
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(720.0))
+                                    .flex()
+                                    .flex_wrap()
+                                    .justify_center()
+                                    .gap_2p5()
+                                    .children(self.subfolders.iter().enumerate().map(|(i, sub)| {
+                                        let name = sub
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("Folder")
+                                            .to_string();
+                                        let sub_path = sub.clone();
+                                        let tip = format!("Open {name}");
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "empty-subcard-{i}"
+                                            ))))
+                                            .w(px(190.0))
+                                            .px_3()
+                                            .py_2p5()
+                                            .rounded_md()
+                                            .bg(rgb(0x212126))
+                                            .border_1()
+                                            .border_color(rgb(0x32323c))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x282c38))
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(tip))
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.load_directory(sub_path.clone(), window, cx);
+                                            }))
+                                            .child(icons::icon(icons::FOLDER, 18.0, ACCENT_BLUE))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(name),
+                                            )
+                                            .child(icons::icon(
+                                                icons::CHEVRON_RIGHT,
+                                                10.0,
+                                                TEXT_MUTED,
+                                            ))
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("empty-sub-open-another")
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.open_folder_picker(window, cx);
+                                    }))
+                                    .child("Open Another Folder"),
+                            ),
+                    )
+                    .into_any_element();
+            }
+
             return div()
                 .flex_1()
                 .h_full()
@@ -1901,6 +2115,10 @@ impl PhotoApp {
             .overflow_hidden()
             .child(self.render_face_bar(cx))
             .child(self.render_browser_tab_bar(cx))
+            .when(
+                self.browser_always_show_subfolders && !self.subfolders.is_empty(),
+                |col| col.child(self.render_browser_subfolders_bar(cx)),
+            )
             .child(split_body)
             .child(footer)
             .into_any_element()

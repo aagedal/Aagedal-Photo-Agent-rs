@@ -131,6 +131,108 @@ impl FlattenedKeywordEntry {
     }
 }
 
+/// Canonical Unicode + case-insensitive key for structured keyword/category lookup.
+/// Handles common Latin NFC/NFD combining diacritic sequences (e.g. `e\u{0301}` == `é`)
+/// so macOS NFD paths/inputs and NFC strings match identically without external crates.
+fn canonical_keyword_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut composed = String::with_capacity(trimmed.len());
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(&comb) = chars.peek()
+            && let Some(precomposed) = compose_latin_diacritic(ch, comb)
+        {
+            chars.next();
+            for lc in precomposed.to_lowercase() {
+                composed.push(lc);
+            }
+            continue;
+        }
+        for lc in ch.to_lowercase() {
+            composed.push(lc);
+        }
+    }
+    composed
+}
+
+fn compose_latin_diacritic(base: char, comb: char) -> Option<char> {
+    match (base, comb) {
+        // Combining acute accent U+0301
+        ('a', '\u{0301}') => Some('á'),
+        ('A', '\u{0301}') => Some('Á'),
+        ('e', '\u{0301}') => Some('é'),
+        ('E', '\u{0301}') => Some('É'),
+        ('i', '\u{0301}') => Some('í'),
+        ('I', '\u{0301}') => Some('Í'),
+        ('o', '\u{0301}') => Some('ó'),
+        ('O', '\u{0301}') => Some('Ó'),
+        ('u', '\u{0301}') => Some('ú'),
+        ('U', '\u{0301}') => Some('Ú'),
+        ('y', '\u{0301}') => Some('ý'),
+        ('Y', '\u{0301}') => Some('Ý'),
+        ('c', '\u{0301}') => Some('ć'),
+        ('C', '\u{0301}') => Some('Ć'),
+        // Combining grave accent U+0300
+        ('a', '\u{0300}') => Some('à'),
+        ('A', '\u{0300}') => Some('À'),
+        ('e', '\u{0300}') => Some('è'),
+        ('E', '\u{0300}') => Some('È'),
+        ('i', '\u{0300}') => Some('ì'),
+        ('I', '\u{0300}') => Some('Ì'),
+        ('o', '\u{0300}') => Some('ò'),
+        ('O', '\u{0300}') => Some('Ò'),
+        ('u', '\u{0300}') => Some('ù'),
+        ('U', '\u{0300}') => Some('Ù'),
+        // Combining diaeresis U+0308
+        ('a', '\u{0308}') => Some('ä'),
+        ('A', '\u{0308}') => Some('Ä'),
+        ('e', '\u{0308}') => Some('ë'),
+        ('E', '\u{0308}') => Some('Ë'),
+        ('i', '\u{0308}') => Some('ï'),
+        ('I', '\u{0308}') => Some('Ï'),
+        ('o', '\u{0308}') => Some('ö'),
+        ('O', '\u{0308}') => Some('Ö'),
+        ('u', '\u{0308}') => Some('ü'),
+        ('U', '\u{0308}') => Some('Ü'),
+        ('y', '\u{0308}') => Some('ÿ'),
+        // Combining ring above U+030A (Nordic å/Å)
+        ('a', '\u{030a}') => Some('å'),
+        ('A', '\u{030a}') => Some('Å'),
+        // Combining circumflex U+0302
+        ('a', '\u{0302}') => Some('â'),
+        ('A', '\u{0302}') => Some('Â'),
+        ('e', '\u{0302}') => Some('ê'),
+        ('E', '\u{0302}') => Some('Ê'),
+        ('i', '\u{0302}') => Some('î'),
+        ('I', '\u{0302}') => Some('Î'),
+        ('o', '\u{0302}') => Some('ô'),
+        ('O', '\u{0302}') => Some('Ô'),
+        ('u', '\u{0302}') => Some('û'),
+        ('U', '\u{0302}') => Some('Û'),
+        // Combining tilde U+0303
+        ('a', '\u{0303}') => Some('ã'),
+        ('A', '\u{0303}') => Some('Ã'),
+        ('n', '\u{0303}') => Some('ñ'),
+        ('N', '\u{0303}') => Some('Ñ'),
+        ('o', '\u{0303}') => Some('õ'),
+        ('O', '\u{0303}') => Some('Õ'),
+        // Combining cedilla U+0327
+        ('c', '\u{0327}') => Some('ç'),
+        ('C', '\u{0327}') => Some('Ç'),
+        // Combining caron U+030C
+        ('c', '\u{030c}') => Some('č'),
+        ('C', '\u{030c}') => Some('Č'),
+        ('s', '\u{030c}') => Some('š'),
+        ('S', '\u{030c}') => Some('Š'),
+        ('z', '\u{030c}') => Some('ž'),
+        ('Z', '\u{030c}') => Some('Ž'),
+        _ => None,
+    }
+}
+
 impl StructuredKeywordList {
     pub fn count_nodes(&self) -> usize {
         fn count_rec(nodes: &[StructuredKeywordNode]) -> usize {
@@ -150,7 +252,9 @@ impl StructuredKeywordList {
     }
 
     /// Recursively collects all descendant non-container names under `node` in tree order,
-    /// de-duplicated case-insensitively, carrying each entry's immediate parent category name.
+    /// de-duplicated case- and canonical-Unicode-insensitively, carrying each entry's immediate
+    /// parent category name.
+    #[allow(dead_code)]
     pub fn descendant_entries(
         node: &StructuredKeywordNode,
         parent_category_name: Option<&str>,
@@ -166,7 +270,7 @@ impl StructuredKeywordList {
             for child in &current.children {
                 if !child.non_exportable {
                     let trimmed = child.name.trim();
-                    if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+                    if !trimmed.is_empty() && seen.insert(canonical_keyword_key(trimmed)) {
                         out.push(StructuredKeywordCategoryEntry {
                             name: trimmed.to_string(),
                             parent_category_name: current_cat
@@ -203,44 +307,90 @@ impl StructuredKeywordList {
         result
     }
 
-    /// Collect all non-empty categories with disambiguated labels (`"Name — Category (N)"` or
-    /// `"Name — Parent > Sub · Category (N)"` when category names collide).
+    /// Collect all non-empty categories in a single bottom-up pass (no O(N·depth) re-walks) with
+    /// disambiguated labels (`"Name — Category (N)"`, `"Name — Parent > Sub · Category (N)"`,
+    /// and `"… #2"` ordinal suffixes when duplicate categories collide).
     fn indexed_categories(&self) -> Vec<(String, Vec<String>, StructuredKeywordCategoryActivation)> {
-        let mut raw: Vec<(Vec<String>, &StructuredKeywordNode, Vec<StructuredKeywordCategoryEntry>)> =
-            Vec::new();
-        fn walk<'a>(
+        let mut raw: Vec<(
+            Vec<String>,
+            &StructuredKeywordNode,
+            Vec<StructuredKeywordCategoryEntry>,
+        )> = Vec::new();
+
+        fn collect_bottom_up<'a>(
             nodes: &'a [StructuredKeywordNode],
+            current_cat: Option<&'a str>,
             ancestors: &mut Vec<String>,
-            out: &mut Vec<(
+            raw_out: &mut Vec<(
                 Vec<String>,
                 &'a StructuredKeywordNode,
                 Vec<StructuredKeywordCategoryEntry>,
             )>,
-        ) {
+        ) -> Vec<StructuredKeywordCategoryEntry> {
+            let mut combined = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for node in nodes {
-                if node.non_exportable {
+                if !node.non_exportable {
                     let trimmed = node.name.trim();
+                    if !trimmed.is_empty() && seen.insert(canonical_keyword_key(trimmed)) {
+                        combined.push(StructuredKeywordCategoryEntry {
+                            name: trimmed.to_string(),
+                            parent_category_name: current_cat
+                                .map(|s| s.to_string())
+                                .filter(|s| !s.is_empty()),
+                        });
+                    }
+                    if !node.children.is_empty() {
+                        ancestors.push(node.name.clone());
+                        let child_entries =
+                            collect_bottom_up(&node.children, current_cat, ancestors, raw_out);
+                        ancestors.pop();
+                        for e in child_entries {
+                            if seen.insert(canonical_keyword_key(&e.name)) {
+                                combined.push(e);
+                            }
+                        }
+                    }
+                } else {
+                    let trimmed = node.name.trim();
+                    let next_cat = if trimmed.is_empty() {
+                        current_cat
+                    } else {
+                        Some(trimmed)
+                    };
+                    // Preserve pre-order listing of categories by reserving slot before recursing
+                    let slot = raw_out.len();
+                    let anc_snapshot = ancestors.clone();
                     if !trimmed.is_empty() {
-                        let desc = StructuredKeywordList::descendant_entries(node, Some(trimmed));
-                        if !desc.is_empty() {
-                            out.push((ancestors.clone(), node, desc));
+                        raw_out.push((anc_snapshot, node, Vec::new()));
+                    }
+                    ancestors.push(node.name.clone());
+                    let desc = collect_bottom_up(&node.children, next_cat, ancestors, raw_out);
+                    ancestors.pop();
+                    if !trimmed.is_empty() {
+                        if desc.is_empty() {
+                            raw_out.remove(slot);
+                        } else {
+                            raw_out[slot].2 = desc.clone();
+                        }
+                    }
+                    for e in desc {
+                        if seen.insert(canonical_keyword_key(&e.name)) {
+                            combined.push(e);
                         }
                     }
                 }
-                if !node.children.is_empty() {
-                    ancestors.push(node.name.clone());
-                    walk(&node.children, ancestors, out);
-                    ancestors.pop();
-                }
             }
+            combined
         }
+
         let mut ancestors = Vec::new();
-        walk(&self.nodes, &mut ancestors, &mut raw);
+        let _ = collect_bottom_up(&self.nodes, None, &mut ancestors, &mut raw);
 
         let mut counts_by_name: HashMap<String, usize> = HashMap::new();
         for (_, node, _) in &raw {
             *counts_by_name
-                .entry(node.name.trim().to_lowercase())
+                .entry(canonical_keyword_key(&node.name))
                 .or_insert(0) += 1;
         }
 
@@ -248,24 +398,33 @@ impl StructuredKeywordList {
         let mut seen_labels = std::collections::HashSet::new();
         for (anc, node, entries) in raw {
             let name = node.name.trim();
-            let norm = name.to_lowercase();
+            let norm = canonical_keyword_key(name);
             let count = entries.len();
-            let label = if counts_by_name.get(&norm).copied().unwrap_or(0) > 1 && !anc.is_empty() {
+            let mut candidate = if counts_by_name.get(&norm).copied().unwrap_or(0) > 1
+                && !anc.is_empty()
+            {
                 format!("{name} — {} · Category ({count})", anc.join(" > "))
             } else {
                 format!("{name} — Category ({count})")
             };
-            if seen_labels.insert(label.to_lowercase()) {
-                out.push((
-                    label,
-                    anc,
-                    StructuredKeywordCategoryActivation {
-                        category_name: name.to_string(),
-                        entries,
-                        related_keywords: node.related_keywords.clone(),
-                    },
-                ));
+            if !seen_labels.insert(canonical_keyword_key(&candidate)) {
+                let mut ordinal = 2usize;
+                while !seen_labels
+                    .insert(canonical_keyword_key(&format!("{candidate} #{ordinal}")))
+                {
+                    ordinal += 1;
+                }
+                candidate = format!("{candidate} #{ordinal}");
             }
+            out.push((
+                candidate,
+                anc,
+                StructuredKeywordCategoryActivation {
+                    category_name: name.to_string(),
+                    entries,
+                    related_keywords: node.related_keywords.clone(),
+                },
+            ));
         }
         out
     }
@@ -279,44 +438,47 @@ impl StructuredKeywordList {
             .collect()
     }
 
-    /// Resolve an exact disambiguated category label to its activation payload.
+    /// Resolve an exact disambiguated category label to its activation payload (NFC/NFD aware).
     #[allow(dead_code)]
     pub fn category_activation_for_label(
         &self,
         label: &str,
     ) -> Option<StructuredKeywordCategoryActivation> {
-        let needle = label.trim().to_lowercase();
+        let needle = canonical_keyword_key(label);
         if needle.is_empty() {
             return None;
         }
         self.indexed_categories()
             .into_iter()
-            .find(|(lbl, _, _)| lbl.to_lowercase() == needle)
+            .find(|(lbl, _, _)| canonical_keyword_key(lbl) == needle)
             .map(|(_, _, act)| act)
     }
 
-    /// Resolve either a disambiguated category label or a bare category name (case-insensitive).
+    /// Resolve either a disambiguated category label or a bare category name (canonical Unicode aware).
     pub fn category_activation_for_name_or_label(
         &self,
         name_or_label: &str,
     ) -> Option<StructuredKeywordCategoryActivation> {
-        let needle = name_or_label.trim().to_lowercase();
+        let needle = canonical_keyword_key(name_or_label);
         if needle.is_empty() {
             return None;
         }
         let indexed = self.indexed_categories();
-        if let Some((_, _, act)) = indexed.iter().find(|(lbl, _, _)| lbl.to_lowercase() == needle) {
+        if let Some((_, _, act)) = indexed
+            .iter()
+            .find(|(lbl, _, _)| canonical_keyword_key(lbl) == needle)
+        {
             return Some(act.clone());
         }
         indexed
             .into_iter()
-            .find(|(_, _, act)| act.category_name.to_lowercase() == needle)
+            .find(|(_, _, act)| canonical_keyword_key(&act.category_name) == needle)
             .map(|(_, _, act)| act)
     }
 
     /// Resolve a leaf name (or synonym) to its full activation payload (values + parent categories + `#related_keywords`).
     pub fn activation_for_name(&self, name: &str) -> Option<StructuredKeywordActivation> {
-        let needle = name.trim().to_lowercase();
+        let needle = canonical_keyword_key(name);
         if needle.is_empty() {
             return None;
         }
@@ -327,11 +489,11 @@ impl StructuredKeywordList {
         ) -> Option<StructuredKeywordActivation> {
             for node in nodes {
                 if !node.non_exportable {
-                    let matches = node.name.trim().to_lowercase() == needle
+                    let matches = canonical_keyword_key(&node.name) == needle
                         || node
                             .synonyms
                             .iter()
-                            .any(|s| s.trim().to_lowercase() == needle);
+                            .any(|s| canonical_keyword_key(s) == needle);
                     if matches {
                         let mut values = vec![node.name.trim().to_string()];
                         for syn in &node.synonyms {
@@ -1843,5 +2005,36 @@ MISSING_999.JPG,Other,Ignored,misc,,Oslo,1,Red
         let act = list.activation_for_name("Jonas Gahr Støre").unwrap();
         assert_eq!(act.related_keywords, vec!["politics".to_string()]);
         assert_eq!(act.category_keywords, vec!["Politics", "Arbeiderpartiet"]);
+    }
+
+    #[test]
+    fn duplicate_top_level_categories_disambiguated_with_ordinals_and_nfc_nfd_lookup() {
+        let tree_text = "[Café]\n\tAlice\n[Café]\n\tBob\n";
+        let list = parse_structured_keywords_text("People", tree_text);
+
+        let labels = list.all_searchable_category_labels();
+        assert_eq!(
+            labels,
+            vec![
+                "Café — Category (1)".to_string(),
+                "Café — Category (1) #2".to_string(),
+            ]
+        );
+
+        let first = list
+            .category_activation_for_label("Cafe\u{0301} — Category (1)")
+            .unwrap();
+        assert_eq!(
+            first.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["Alice"]
+        );
+
+        let second = list
+            .category_activation_for_label("Café — Category (1) #2")
+            .unwrap();
+        assert_eq!(
+            second.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["Bob"]
+        );
     }
 }

@@ -493,25 +493,78 @@ impl PhotoApp {
         let batch_mode = base_targets.len() > 1;
         let count = base_targets.len();
 
-        for (seq, idx) in base_targets.iter().enumerate() {
+        // Atomic preflight for {voiceMemoTranscript} before mutating or writing any photo
+        let mut preflight_targets: Vec<(usize, PathBuf, PhotoMetadata)> = Vec::new();
+        for idx in &base_targets {
             let group = self.expand_with_paired_siblings(&[*idx]);
             for gidx in group {
                 let Some(entry) = self.photos.get(gidx) else {
                     continue;
                 };
                 let path = entry.path.clone();
+                let mut preview = self.metadata_map.get(&path).cloned().unwrap_or_default();
+                self.form.write_into(&mut preview, batch_mode);
+                preflight_targets.push((gidx, path, preview));
+            }
+        }
+        let voice_memo_contexts = if expand_vars {
+            let refs: Vec<(&Path, &PhotoMetadata)> = preflight_targets
+                .iter()
+                .map(|(_, p, m)| (p.as_path(), m))
+                .collect();
+            match crate::templates::preflight_voice_memo_batch(
+                &refs,
+                crate::templates::load_voice_memo_transcript_for_photo,
+            ) {
+                Ok(ctxs) => ctxs,
+                Err(err) => {
+                    self.status_message = err.to_string();
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            vec![None; preflight_targets.len()]
+        };
+
+        let mut target_cursor = 0usize;
+        for (seq, idx) in base_targets.iter().enumerate() {
+            let group = self.expand_with_paired_siblings(&[*idx]);
+            for gidx in group {
+                let Some(entry) = self.photos.get(gidx) else {
+                    continue;
+                };
+                let vm_text = voice_memo_contexts
+                    .get(target_cursor)
+                    .and_then(|c| c.as_ref())
+                    .map(|c| c.reviewed_text.as_str());
+                target_cursor += 1;
+
+                let path = entry.path.clone();
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let meta = self.metadata_map.entry(path.clone()).or_default();
                 self.form.write_into(meta, batch_mode);
                 if expand_vars {
-                    resolve_metadata_in_place(meta, &path, &tech, &self.custom_vars, seq + 1);
+                    let _ = crate::templates::resolve_metadata_in_place_with_voice_memo(
+                        meta,
+                        &path,
+                        &tech,
+                        &self.custom_vars,
+                        seq + 1,
+                        vm_text,
+                    );
                     meta.headline = self.team_store.expand_inline_codes(&meta.headline);
                     meta.description = self.team_store.expand_inline_codes(&meta.description);
                 }
                 meta.has_saved_metadata = meta.has_descriptive_content();
                 let meta_clone = meta.clone();
                 let ed = self.edits.get(&path).cloned();
-                self.enqueue_metadata_write(path, meta_clone, ed);
+                let origin = if expand_vars {
+                    crate::conflict_recovery::ConflictOrigin::VariableProcessing
+                } else {
+                    crate::conflict_recovery::ConflictOrigin::CaptionMetadata
+                };
+                self.enqueue_metadata_write_with_origin(path, meta_clone, ed, origin, false);
             }
         }
 
@@ -542,6 +595,7 @@ impl PhotoApp {
             return;
         }
         let count = base_targets.len();
+        let mut preflight_items: Vec<(usize, PathBuf, PhotoMetadata)> = Vec::new();
         for (seq, idx) in base_targets.iter().enumerate() {
             let group = self.expand_with_paired_siblings(&[*idx]);
             for gidx in group {
@@ -550,11 +604,64 @@ impl PhotoApp {
                 };
                 let path = entry.path.clone();
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+                let mut preview = self.metadata_map.get(&path).cloned().unwrap_or_default();
+                tpl.apply_to(&mut preview, &path, &tech, &self.custom_vars, seq + 1);
+                preflight_items.push((gidx, path, preview));
+            }
+        }
+        let preflight_refs: Vec<(&Path, &PhotoMetadata)> = preflight_items
+            .iter()
+            .map(|(_, p, m)| (p.as_path(), m))
+            .collect();
+        let vm_contexts = match crate::templates::preflight_voice_memo_batch(
+            &preflight_refs,
+            crate::templates::load_voice_memo_transcript_for_photo,
+        ) {
+            Ok(ctxs) => ctxs,
+            Err(err) => {
+                self.status_message = err.to_string();
+                cx.notify();
+                return;
+            }
+        };
+
+        let mut cursor = 0usize;
+        for (seq, idx) in base_targets.iter().enumerate() {
+            let group = self.expand_with_paired_siblings(&[*idx]);
+            for gidx in group {
+                let Some(entry) = self.photos.get(gidx) else {
+                    continue;
+                };
+                let vm_text = vm_contexts
+                    .get(cursor)
+                    .and_then(|c| c.as_ref())
+                    .map(|c| c.reviewed_text.as_str());
+                cursor += 1;
+
+                let path = entry.path.clone();
+                let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let meta = self.metadata_map.entry(path.clone()).or_default();
                 tpl.apply_to(meta, &path, &tech, &self.custom_vars, seq + 1);
+                if crate::templates::VoiceMemoTranscriptPolicy::requires_voice_memo_transcript(meta)
+                {
+                    let _ = crate::templates::resolve_metadata_in_place_with_voice_memo(
+                        meta,
+                        &path,
+                        &tech,
+                        &self.custom_vars,
+                        seq + 1,
+                        vm_text,
+                    );
+                }
                 let meta_clone = meta.clone();
                 let ed = self.edits.get(&path).cloned();
-                self.enqueue_metadata_write(path, meta_clone, ed);
+                self.enqueue_metadata_write_with_origin(
+                    path,
+                    meta_clone,
+                    ed,
+                    crate::conflict_recovery::ConflictOrigin::VariableProcessing,
+                    false,
+                );
             }
         }
         self.sync_form_from_selection();
@@ -2015,15 +2122,25 @@ impl PhotoApp {
                         if imported_folders.is_empty() && dest_dir.is_dir() {
                             imported_folders.push(dest_dir.clone());
                         }
-                        if let Some(ref mission) = selected_mission
-                            && !imported_folders.is_empty()
+                        // Only attach/link Planned Mission context to folders that actually
+                        // received at least one copied file, re-fetching the latest PlannedMission
+                        // and preserving any pre-existing folder sidecars.
+                        if let Some(ref mission_snapshot) = selected_mission
+                            && !summary.copied_folders.is_empty()
                         {
-                            for folder in &imported_folders {
-                                app.mission_store.link_folder(&mission.id, folder);
+                            let latest_mission = app
+                                .mission_store
+                                .mission(&mission_snapshot.id)
+                                .cloned()
+                                .unwrap_or_else(|| mission_snapshot.clone());
+                            for folder in &summary.copied_folders {
+                                let _ = app
+                                    .mission_store
+                                    .record_ingested_folder(&latest_mission.id, folder);
                             }
                             save_mission_store(&app.mission_store);
-                            if !mission.match_team_ids.is_empty() {
-                                for tid in &mission.match_team_ids {
+                            if !latest_mission.match_team_ids.is_empty() {
+                                for tid in &latest_mission.match_team_ids {
                                     if !app.team_store.active_team_ids.contains(tid) {
                                         app.team_store.active_team_ids.push(tid.clone());
                                     }

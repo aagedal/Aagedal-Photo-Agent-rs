@@ -306,7 +306,7 @@ fn write_metadata_unlocked(
 }
 
 /// Lightweight on-disk revision fingerprint for detecting external sidecar/source edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileRevision {
     pub len: u64,
     pub modified: Option<std::time::SystemTime>,

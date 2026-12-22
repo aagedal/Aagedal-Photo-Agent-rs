@@ -78,11 +78,22 @@ impl PhotoApp {
             }
         }
 
-        let linked_mission = self
-            .current_dir
-            .as_deref()
-            .and_then(|d| self.mission_store.mission_for_folder(d))
-            .cloned();
+        let linked_mission_info: Option<(String, Vec<MissionContact>, String)> = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|ctx| {
+                (
+                    ctx.mission_title.clone(),
+                    ctx.effective_contacts(),
+                    ctx.shoot_notes.clone(),
+                )
+            })
+            .or_else(|| {
+                self.current_dir
+                    .as_deref()
+                    .and_then(|d| self.mission_store.mission_for_folder(d))
+                    .map(|m| (m.display_title(), m.non_empty_contacts(), m.shoot_notes.clone()))
+            });
         let active_upload_dest = self.active_upload_destination();
         let upload_dest_tip = format!(
             "Upload {target_count} queued photo(s) → {} ({})",
@@ -871,8 +882,13 @@ impl PhotoApp {
                             )),
                     ),
             )
-            // 4. Compact Linked Mission Context (icons instead of verbose headings)
-            .when_some(linked_mission, |col, m| {
+            // 4. Compact Linked Mission Context (supports multiple contacts & RAW/JPEG folder inheritance)
+            .when_some(linked_mission_info, |col, (mission_title, contacts, shoot_notes)| {
+                let contact_heading = if contacts.len() == 1 {
+                    "Contact Person"
+                } else {
+                    "Contacts"
+                };
                 col.child(
                     div()
                         .flex()
@@ -889,103 +905,121 @@ impl PhotoApp {
                                 .text_color(rgb(0x93c5fd))
                                 .tooltip(make_tooltip("Linked Planned Mission"))
                                 .child(icons::icon(icons::CALENDAR, 12.0, 0x93c5fd))
-                                .child(m.display_title()),
+                                .child(mission_title.clone()),
                         )
-                        .when(!m.contact.is_empty(), |card| {
+                        .when(!contacts.is_empty(), |card| {
                             card.child(
                                 div()
-                                    .id("del-mission-contact")
                                     .flex()
-                                    .items_start()
+                                    .flex_col()
                                     .gap_1p5()
-                                    .tooltip(make_tooltip("Mission Contact"))
-                                    .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                     .child(
                                         div()
+                                            .text_size(px(10.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(contact_heading),
+                                    )
+                                    .children(contacts.into_iter().enumerate().map(|(ci, contact)| {
+                                        let clean_email = contact.email.trim().to_string();
+                                        let clean_phone: String = contact
+                                            .phone
+                                            .chars()
+                                            .filter(|c| c.is_ascii_digit() || *c == '+')
+                                            .collect();
+                                        let subj = mission_title.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "del-mission-contact-{ci}"
+                                            ))))
                                             .flex()
-                                            .flex_col()
-                                            .gap(px(1.0))
+                                            .items_start()
+                                            .gap_1p5()
+                                            .tooltip(make_tooltip("Mission Contact"))
+                                            .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                             .child(
                                                 div()
-                                                    .text_xs()
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .child(m.contact.display_summary()),
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(1.0))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(contact.display_summary()),
+                                                    )
+                                                    .when(!clean_email.is_empty() || !clean_phone.is_empty(), |r| {
+                                                        r.child(
+                                                            div()
+                                                                .mt_1()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .when(!clean_email.is_empty(), |row| {
+                                                                    let mail_url = format!(
+                                                                        "mailto:{}?subject={}",
+                                                                        clean_email,
+                                                                        subj.replace(' ', "%20")
+                                                                    );
+                                                                    row.child(
+                                                                        div()
+                                                                            .id(ElementId::Name(SharedString::from(format!(
+                                                                                "del-mission-mail-{ci}"
+                                                                            ))))
+                                                                            .h(px(22.0))
+                                                                            .px_2()
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(BG_CARD))
+                                                                            .border_1()
+                                                                            .border_color(rgb(BORDER_SUBTLE))
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .gap_1()
+                                                                            .text_xs()
+                                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip(format!("Email {clean_email}")))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.open_external_url(&mail_url, cx);
+                                                                            }))
+                                                                            .child("Mail"),
+                                                                    )
+                                                                })
+                                                                .when(!clean_phone.is_empty(), |row| {
+                                                                    let sms_url = format!("sms:{clean_phone}");
+                                                                    row.child(
+                                                                        div()
+                                                                            .id(ElementId::Name(SharedString::from(format!(
+                                                                                "del-mission-sms-{ci}"
+                                                                            ))))
+                                                                            .h(px(22.0))
+                                                                            .px_2()
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(BG_CARD))
+                                                                            .border_1()
+                                                                            .border_color(rgb(BORDER_SUBTLE))
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .gap_1()
+                                                                            .text_xs()
+                                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                                            .cursor_pointer()
+                                                                            .tooltip(make_tooltip(format!("Message {clean_phone}")))
+                                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                                app.open_external_url(&sms_url, cx);
+                                                                            }))
+                                                                            .child("Message"),
+                                                                    )
+                                                                }),
+                                                        )
+                                                    }),
                                             )
-                                            .when(!m.contact.email.trim().is_empty() || !m.contact.phone.trim().is_empty(), |r| {
-                                                let clean_email = m.contact.email.trim().to_string();
-                                                let clean_phone: String = m
-                                                    .contact
-                                                    .phone
-                                                    .chars()
-                                                    .filter(|c| c.is_ascii_digit() || *c == '+')
-                                                    .collect();
-                                                let subj = m.display_title();
-                                                r.child(
-                                                    div()
-                                                        .mt_1()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .when(!clean_email.is_empty(), |row| {
-                                                            let mail_url = format!(
-                                                                "mailto:{}?subject={}",
-                                                                clean_email,
-                                                                subj.replace(' ', "%20")
-                                                            );
-                                                            row.child(
-                                                                div()
-                                                                    .id("del-mission-mail")
-                                                                    .h(px(22.0))
-                                                                    .px_2()
-                                                                    .rounded_sm()
-                                                                    .bg(rgb(BG_CARD))
-                                                                    .border_1()
-                                                                    .border_color(rgb(BORDER_SUBTLE))
-                                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .gap_1()
-                                                                    .text_xs()
-                                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                                    .cursor_pointer()
-                                                                    .tooltip(make_tooltip(format!("Email {}", clean_email)))
-                                                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                                                        app.open_external_url(&mail_url, cx);
-                                                                    }))
-                                                                    .child("Mail"),
-                                                            )
-                                                        })
-                                                        .when(!clean_phone.is_empty(), |row| {
-                                                            let sms_url = format!("sms:{clean_phone}");
-                                                            row.child(
-                                                                div()
-                                                                    .id("del-mission-sms")
-                                                                    .h(px(22.0))
-                                                                    .px_2()
-                                                                    .rounded_sm()
-                                                                    .bg(rgb(BG_CARD))
-                                                                    .border_1()
-                                                                    .border_color(rgb(BORDER_SUBTLE))
-                                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .gap_1()
-                                                                    .text_xs()
-                                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                                    .cursor_pointer()
-                                                                    .tooltip(make_tooltip(format!("Message {}", clean_phone)))
-                                                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                                                        app.open_external_url(&sms_url, cx);
-                                                                    }))
-                                                                    .child("Message"),
-                                                            )
-                                                        }),
-                                                )
-                                            }),
-                                    ),
+                                    })),
                             )
                         })
-                        .when(!m.shoot_notes.trim().is_empty(), |card| {
+                        .when(!shoot_notes.trim().is_empty(), |card| {
                             card.child(
                                 div()
                                     .id("del-mission-notes")
@@ -998,7 +1032,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(m.shoot_notes.clone()),
+                                            .child(shoot_notes),
                                     ),
                             )
                         }),

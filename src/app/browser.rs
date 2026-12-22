@@ -142,6 +142,7 @@ impl PhotoApp {
         self.working_proxy_interactive = None;
         self.edit_base_cache = None;
         self.editing_path = None;
+        self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
         self.mode = ViewMode::Browser;
         self.active_input = None;
         self.context_menu = None;
@@ -530,6 +531,7 @@ impl PhotoApp {
             self.load_directory(target, window, cx);
         }
         if self.mode != ViewMode::Browser {
+            self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
             self.set_main_view_mode(ViewMode::Browser);
         }
         cx.notify();
@@ -580,6 +582,11 @@ impl PhotoApp {
             self.active_tab_index = idx;
             let first_dir = self.browser_tabs[idx].clone();
             self.load_directory(first_dir, window, cx);
+        } else if let Some(fallback_folder) = unique.first().cloned() {
+            // When all 24 tabs are already occupied by other folders, still load the first
+            // imported folder into the active tab so the user isn't left stranded.
+            self.load_directory(fallback_folder, window, cx);
+            skipped = skipped.saturating_sub(1);
         }
         if skipped > 0 {
             let opened = unique.len().saturating_sub(skipped);
@@ -589,6 +596,7 @@ impl PhotoApp {
             );
         }
         if self.mode != ViewMode::Browser {
+            self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
             self.set_main_view_mode(ViewMode::Browser);
         }
         cx.notify();

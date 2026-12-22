@@ -192,7 +192,284 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         category: "Rating",
         example: "Green",
     },
+    VariableDoc {
+        token: "{voiceMemoTranscript}",
+        label: "Voice Memo Transcript",
+        category: "Audio",
+        example: "Spoken field note",
+    },
 ];
+
+pub const VOICE_MEMO_TRANSCRIPT_TOKEN: &str = "{voiceMemoTranscript}";
+
+/// Reviewed voice-memo transcript authority loaded from a photo's companion sidecar
+/// (`.photo_metadata/<filename>.metadata.json` or `.photo_metadata/<stem>.transcript.txt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceMemoTranscriptContext {
+    pub reviewed_text: String,
+    pub source_memo_filename: Option<String>,
+    pub memo_byte_count: Option<u64>,
+    pub memo_sha256: Option<String>,
+    pub association_profile: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceMemoTranscriptError {
+    Missing,
+    Empty,
+    SourceChanged,
+    IncompatibleDestinations(Vec<MetadataFieldId>),
+}
+
+impl std::fmt::Display for VoiceMemoTranscriptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => write!(
+                f,
+                "This photo has no voice-memo transcript."
+            ),
+            Self::Empty => write!(
+                f,
+                "This photo's voice-memo transcript is empty."
+            ),
+            Self::SourceChanged => write!(
+                f,
+                "The voice memo changed since it was linked. No transcript text was applied."
+            ),
+            Self::IncompatibleDestinations(fields) => {
+                let names: Vec<&str> = fields.iter().map(|fld| fld.display_name()).collect();
+                write!(
+                    f,
+                    "The voice-memo transcript cannot be inserted into: {}. Choose Headline, Description, or Instructions.",
+                    names.join(", ")
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for VoiceMemoTranscriptError {}
+
+/// Destination validation policy for `{voiceMemoTranscript}` (matching SwiftUI
+/// `VoiceMemoTranscriptVariablePolicy`): allows editorial prose fields only and rejects
+/// typed, repeatable, identifier, or controlled-vocabulary fields.
+pub struct VoiceMemoTranscriptPolicy;
+
+impl VoiceMemoTranscriptPolicy {
+    pub fn is_compatible_field(field: MetadataFieldId) -> bool {
+        matches!(
+            field,
+            MetadataFieldId::Headline | MetadataFieldId::Description | MetadataFieldId::Instructions
+        )
+    }
+
+    pub fn destination_fields(meta: &PhotoMetadata) -> Vec<MetadataFieldId> {
+        let mut fields = Vec::new();
+        let has_token = |s: &str| s.contains(VOICE_MEMO_TRANSCRIPT_TOKEN);
+        if has_token(&meta.headline) {
+            fields.push(MetadataFieldId::Headline);
+        }
+        if has_token(&meta.description) {
+            fields.push(MetadataFieldId::Description);
+        }
+        if meta.keywords.iter().any(|k| has_token(k)) {
+            fields.push(MetadataFieldId::Keywords);
+        }
+        if meta.person_shown.iter().any(|p| has_token(p)) {
+            fields.push(MetadataFieldId::PersonShown);
+        }
+        if meta.creators.iter().any(|c| has_token(c)) || has_token(&meta.creator_job_title) || has_token(&meta.caption_writer) {
+            fields.push(MetadataFieldId::Creator);
+        }
+        if has_token(&meta.copyright) || has_token(&meta.rights_usage_terms) {
+            fields.push(MetadataFieldId::Copyright);
+        }
+        if has_token(&meta.credit) {
+            fields.push(MetadataFieldId::Credit);
+        }
+        if has_token(&meta.source) {
+            fields.push(MetadataFieldId::Source);
+        }
+        if has_token(&meta.location_created.city)
+            || has_token(&meta.location_shown.city)
+            || has_token(&meta.contact.city)
+        {
+            fields.push(MetadataFieldId::City);
+        }
+        if has_token(&meta.location_created.country)
+            || has_token(&meta.location_created.country_code)
+            || has_token(&meta.location_shown.country)
+            || has_token(&meta.location_shown.country_code)
+            || has_token(&meta.contact.country)
+        {
+            fields.push(MetadataFieldId::Country);
+        }
+        if has_token(&meta.location_created.sublocation)
+            || has_token(&meta.location_shown.sublocation)
+            || has_token(&meta.location_created.state)
+            || has_token(&meta.location_shown.state)
+        {
+            fields.push(MetadataFieldId::Sublocation);
+        }
+        if has_token(&meta.event) {
+            fields.push(MetadataFieldId::Event);
+        }
+        if has_token(&meta.instructions) {
+            fields.push(MetadataFieldId::Instructions);
+        }
+        if has_token(&meta.job_id)
+            || has_token(&meta.contact.email)
+            || has_token(&meta.contact.phone)
+            || has_token(&meta.contact.website)
+        {
+            fields.push(MetadataFieldId::JobId);
+        }
+        fields
+    }
+
+    pub fn requires_voice_memo_transcript(meta: &PhotoMetadata) -> bool {
+        !Self::destination_fields(meta).is_empty()
+    }
+
+    pub fn validate_destinations(
+        meta: &PhotoMetadata,
+    ) -> Result<Vec<MetadataFieldId>, VoiceMemoTranscriptError> {
+        let destinations = Self::destination_fields(meta);
+        let incompatible: Vec<MetadataFieldId> = destinations
+            .iter()
+            .copied()
+            .filter(|f| !Self::is_compatible_field(*f))
+            .collect();
+        if !incompatible.is_empty() {
+            return Err(VoiceMemoTranscriptError::IncompatibleDestinations(
+                incompatible,
+            ));
+        }
+        Ok(destinations)
+    }
+}
+
+#[derive(Deserialize)]
+struct SwiftSidecarTranscriptEnvelope {
+    #[serde(rename = "voiceMemoTranscript")]
+    voice_memo_transcript: Option<SwiftSidecarTranscriptRecord>,
+}
+
+#[derive(Deserialize)]
+struct SwiftSidecarTranscriptRecord {
+    #[serde(rename = "sourceMemoFilename")]
+    source_memo_filename: Option<String>,
+    #[serde(rename = "memoByteCount")]
+    memo_byte_count: Option<u64>,
+    #[serde(rename = "memoSHA256")]
+    memo_sha256: Option<String>,
+    #[serde(rename = "associationProfileIdentifier")]
+    association_profile_identifier: Option<String>,
+    #[serde(rename = "reviewedText")]
+    reviewed_text: Option<String>,
+}
+
+/// Loads a photo's reviewed voice-memo transcript from Swift-compatible sidecar storage
+/// (`<folder>/.photo_metadata/<filename>.metadata.json` or `<stem>.transcript.txt`) and
+/// verifies linked audio memo integrity (byte count & SHA-256) when recorded.
+pub fn load_voice_memo_transcript_for_photo(
+    photo_path: &Path,
+) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError> {
+    let Some(folder) = photo_path.parent() else {
+        return Err(VoiceMemoTranscriptError::Missing);
+    };
+    let meta_dir = folder.join(".photo_metadata");
+    if let Some(fname) = photo_path.file_name().and_then(|s| s.to_str()) {
+        let sidecar = meta_dir.join(format!("{fname}.metadata.json"));
+        if let Ok(bytes) = std::fs::read(&sidecar)
+            && let Ok(env) = serde_json::from_slice::<SwiftSidecarTranscriptEnvelope>(&bytes)
+            && let Some(rec) = env.voice_memo_transcript
+        {
+            // Revalidate linked audio file integrity if byte count or SHA-256 was recorded
+            if let Some(ref memo_name) = rec.source_memo_filename {
+                let memo_path = folder.join(memo_name);
+                if let Ok(fs_meta) = std::fs::metadata(&memo_path) {
+                    if let Some(expected_len) = rec.memo_byte_count
+                        && fs_meta.len() != expected_len
+                    {
+                        return Err(VoiceMemoTranscriptError::SourceChanged);
+                    }
+                    if let Some(ref expected_sha) = rec.memo_sha256
+                        && !expected_sha.trim().is_empty()
+                    {
+                        let Ok(actual_digest) = crate::ingest::sha256_file(&memo_path) else {
+                            return Err(VoiceMemoTranscriptError::SourceChanged);
+                        };
+                        let actual_hex = crate::ingest::sha256_hex(&actual_digest);
+                        if !actual_hex.eq_ignore_ascii_case(expected_sha.trim()) {
+                            return Err(VoiceMemoTranscriptError::SourceChanged);
+                        }
+                    }
+                } else if rec.memo_byte_count.is_some() || rec.memo_sha256.is_some() {
+                    return Err(VoiceMemoTranscriptError::SourceChanged);
+                }
+            }
+            let text = rec.reviewed_text.unwrap_or_default();
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Err(VoiceMemoTranscriptError::Empty);
+            }
+            return Ok(VoiceMemoTranscriptContext {
+                reviewed_text: trimmed.to_string(),
+                source_memo_filename: rec.source_memo_filename,
+                memo_byte_count: rec.memo_byte_count,
+                memo_sha256: rec.memo_sha256,
+                association_profile: rec.association_profile_identifier,
+            });
+        }
+    }
+
+    if let Some(stem) = photo_path.file_stem().and_then(|s| s.to_str()) {
+        let txt_path = meta_dir.join(format!("{stem}.transcript.txt"));
+        if let Ok(raw) = std::fs::read_to_string(&txt_path) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(VoiceMemoTranscriptError::Empty);
+            }
+            return Ok(VoiceMemoTranscriptContext {
+                reviewed_text: trimmed.to_string(),
+                source_memo_filename: None,
+                memo_byte_count: None,
+                memo_sha256: None,
+                association_profile: None,
+            });
+        }
+    }
+
+    Err(VoiceMemoTranscriptError::Missing)
+}
+
+/// Atomic batch preflight for `{voiceMemoTranscript}` expansion (matching Swift PR #146):
+/// - Validates compatible destinations for every photo that contains `{voiceMemoTranscript}`.
+/// - Photos with `Missing` or `Empty` transcripts resolve to `None` (so `{voiceMemoTranscript}`
+///   is replaced cleanly with `""` while transcribed photos insert their text).
+/// - Any `SourceChanged` or `IncompatibleDestinations` error refuses the ENTIRE batch before any write.
+pub fn preflight_voice_memo_batch(
+    items: &[(&Path, &PhotoMetadata)],
+    loader: impl Fn(&Path) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError>,
+) -> Result<Vec<Option<VoiceMemoTranscriptContext>>, VoiceMemoTranscriptError> {
+    let mut resolved = Vec::with_capacity(items.len());
+    for (path, meta) in items {
+        if VoiceMemoTranscriptPolicy::requires_voice_memo_transcript(meta) {
+            let _ = VoiceMemoTranscriptPolicy::validate_destinations(meta)?;
+            match loader(path) {
+                Ok(ctx) => resolved.push(Some(ctx)),
+                Err(VoiceMemoTranscriptError::Missing | VoiceMemoTranscriptError::Empty) => {
+                    resolved.push(None);
+                }
+                Err(fatal) => return Err(fatal),
+            }
+        } else {
+            resolved.push(None);
+        }
+    }
+    Ok(resolved)
+}
 
 /// Context used to expand `{variable}` tokens for a specific photo during batch application or export.
 pub struct VariableContext<'a> {
@@ -204,7 +481,20 @@ pub struct VariableContext<'a> {
 }
 
 /// Resolve all `{variable}`, `{variable:format}`, and `{variable|fallback}` tokens in `input`.
+/// By default, `{voiceMemoTranscript}` remains unresolved unless a transcript context or
+/// `replace_missing_voice_memo_with_empty = true` is supplied via `resolve_variables_with_voice_memo`.
 pub fn resolve_variables(input: &str, ctx: &VariableContext<'_>) -> String {
+    resolve_variables_with_voice_memo(input, ctx, None, false)
+}
+
+/// Resolve all `{variable}` tokens with optional `{voiceMemoTranscript}` context and PR #146
+/// missing-transcript clearing semantics (`replace_missing_voice_memo_with_empty`).
+pub fn resolve_variables_with_voice_memo(
+    input: &str,
+    ctx: &VariableContext<'_>,
+    voice_memo_transcript: Option<&str>,
+    replace_missing_voice_memo_with_empty: bool,
+) -> String {
     if !input.contains('{') {
         return input.to_string();
     }
@@ -217,6 +507,18 @@ pub fn resolve_variables(input: &str, ctx: &VariableContext<'_>) -> String {
         let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
         let fmt = caps.get(2).map(|m| m.as_str());
         let fallback = caps.get(3).map(|m| m.as_str());
+
+        if name.eq_ignore_ascii_case("voicememotranscript") {
+            if let Some(text) = voice_memo_transcript {
+                return text.to_string();
+            } else if let Some(fb) = fallback {
+                return fb.to_string();
+            } else if replace_missing_voice_memo_with_empty {
+                return String::new();
+            } else {
+                return caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string();
+            }
+        }
 
         if let Some(val) = eval_variable(name, fmt, ctx) {
             if val.trim().is_empty()
@@ -735,6 +1037,29 @@ pub fn resolve_metadata_in_place(
     custom_vars: &BTreeMap<String, String>,
     sequence_index: usize,
 ) {
+    let _ = resolve_metadata_in_place_with_voice_memo(
+        meta,
+        photo_path,
+        technical,
+        custom_vars,
+        sequence_index,
+        None,
+    );
+}
+
+/// Resolve all `{variables}` inside `meta` with validated `{voiceMemoTranscript}` support
+/// (replacing missing transcripts cleanly with `""` while enforcing prose-only destinations).
+pub fn resolve_metadata_in_place_with_voice_memo(
+    meta: &mut PhotoMetadata,
+    photo_path: &Path,
+    technical: &TechnicalMeta,
+    custom_vars: &BTreeMap<String, String>,
+    sequence_index: usize,
+    voice_memo_transcript: Option<&str>,
+) -> Result<(), VoiceMemoTranscriptError> {
+    if VoiceMemoTranscriptPolicy::requires_voice_memo_transcript(meta) {
+        let _ = VoiceMemoTranscriptPolicy::validate_destinations(meta)?;
+    }
     let snapshot = meta.clone();
     let ctx = VariableContext {
         photo_path,
@@ -743,48 +1068,38 @@ pub fn resolve_metadata_in_place(
         custom_vars,
         sequence_index,
     };
+    let res = |s: &str| resolve_variables_with_voice_memo(s, &ctx, voice_memo_transcript, true);
 
-    meta.headline = resolve_variables(&meta.headline, &ctx);
-    meta.description = resolve_variables(&meta.description, &ctx);
-    meta.copyright = resolve_variables(&meta.copyright, &ctx);
-    meta.rights_usage_terms = resolve_variables(&meta.rights_usage_terms, &ctx);
-    meta.credit = resolve_variables(&meta.credit, &ctx);
-    meta.source = resolve_variables(&meta.source, &ctx);
-    meta.event = resolve_variables(&meta.event, &ctx);
-    meta.instructions = resolve_variables(&meta.instructions, &ctx);
-    meta.job_id = resolve_variables(&meta.job_id, &ctx);
-    meta.caption_writer = resolve_variables(&meta.caption_writer, &ctx);
-    meta.creator_job_title = resolve_variables(&meta.creator_job_title, &ctx);
-    meta.creators = meta
-        .creators
-        .iter()
-        .map(|c| resolve_variables(c, &ctx))
-        .collect();
-    meta.keywords = meta
-        .keywords
-        .iter()
-        .map(|k| resolve_variables(k, &ctx))
-        .collect();
-    meta.person_shown = meta
-        .person_shown
-        .iter()
-        .map(|p| resolve_variables(p, &ctx))
-        .collect();
-    meta.location_created.city = resolve_variables(&meta.location_created.city, &ctx);
-    meta.location_created.state = resolve_variables(&meta.location_created.state, &ctx);
-    meta.location_created.country = resolve_variables(&meta.location_created.country, &ctx);
-    meta.location_created.country_code = resolve_variables(&meta.location_created.country_code, &ctx);
-    meta.location_created.sublocation = resolve_variables(&meta.location_created.sublocation, &ctx);
-    meta.location_shown.city = resolve_variables(&meta.location_shown.city, &ctx);
-    meta.location_shown.state = resolve_variables(&meta.location_shown.state, &ctx);
-    meta.location_shown.country = resolve_variables(&meta.location_shown.country, &ctx);
-    meta.location_shown.country_code = resolve_variables(&meta.location_shown.country_code, &ctx);
-    meta.location_shown.sublocation = resolve_variables(&meta.location_shown.sublocation, &ctx);
-    meta.contact.city = resolve_variables(&meta.contact.city, &ctx);
-    meta.contact.country = resolve_variables(&meta.contact.country, &ctx);
-    meta.contact.email = resolve_variables(&meta.contact.email, &ctx);
-    meta.contact.phone = resolve_variables(&meta.contact.phone, &ctx);
-    meta.contact.website = resolve_variables(&meta.contact.website, &ctx);
+    meta.headline = res(&meta.headline);
+    meta.description = res(&meta.description);
+    meta.copyright = res(&meta.copyright);
+    meta.rights_usage_terms = res(&meta.rights_usage_terms);
+    meta.credit = res(&meta.credit);
+    meta.source = res(&meta.source);
+    meta.event = res(&meta.event);
+    meta.instructions = res(&meta.instructions);
+    meta.job_id = res(&meta.job_id);
+    meta.caption_writer = res(&meta.caption_writer);
+    meta.creator_job_title = res(&meta.creator_job_title);
+    meta.creators = meta.creators.iter().map(|c| res(c)).collect();
+    meta.keywords = meta.keywords.iter().map(|k| res(k)).collect();
+    meta.person_shown = meta.person_shown.iter().map(|p| res(p)).collect();
+    meta.location_created.city = res(&meta.location_created.city);
+    meta.location_created.state = res(&meta.location_created.state);
+    meta.location_created.country = res(&meta.location_created.country);
+    meta.location_created.country_code = res(&meta.location_created.country_code);
+    meta.location_created.sublocation = res(&meta.location_created.sublocation);
+    meta.location_shown.city = res(&meta.location_shown.city);
+    meta.location_shown.state = res(&meta.location_shown.state);
+    meta.location_shown.country = res(&meta.location_shown.country);
+    meta.location_shown.country_code = res(&meta.location_shown.country_code);
+    meta.location_shown.sublocation = res(&meta.location_shown.sublocation);
+    meta.contact.city = res(&meta.contact.city);
+    meta.contact.country = res(&meta.contact.country);
+    meta.contact.email = res(&meta.contact.email);
+    meta.contact.phone = res(&meta.contact.phone);
+    meta.contact.website = res(&meta.contact.website);
+    Ok(())
 }
 
 /// Assign a `Control + 1..9` shortcut slot to `templates[tpl_idx]`, clearing that slot from any
@@ -1451,6 +1766,7 @@ pub struct WorkspaceSettings {
     pub thumb_fill: bool,
     pub show_filename: bool,
     pub show_format_badge: bool,
+    pub browser_always_show_subfolders: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
     pub show_face_bar: bool,
@@ -1513,6 +1829,7 @@ impl Default for WorkspaceSettings {
             thumb_fill: false,
             show_filename: true,
             show_format_badge: false,
+            browser_always_show_subfolders: false,
             show_sidebar: true,
             show_inspector: true,
             show_face_bar: true,
@@ -1887,5 +2204,174 @@ mod tests {
         assert_eq!(normalize_planning_visible_days(7), 7);
         assert_eq!(normalize_planning_visible_days(4), 5);
         assert_eq!(normalize_planning_visible_days(0), 5);
+    }
+
+    #[test]
+    fn voice_memo_transcript_variable_behavior_policy_and_atomic_batch_preflight() {
+        let meta = PhotoMetadata {
+            location_created: LocationInfo {
+                city: "Oslo".into(),
+                country: "Norway".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let tech = TechnicalMeta::default();
+        let vars = BTreeMap::new();
+        let p = PathBuf::from("/virtual/shot.jpg");
+        let ctx = VariableContext {
+            photo_path: &p,
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &vars,
+            sequence_index: 1,
+        };
+
+        // Default resolve leaves {voiceMemoTranscript} unresolved without context
+        assert_eq!(
+            resolve_variables("Oslo: {voiceMemoTranscript}", &ctx),
+            "Oslo: {voiceMemoTranscript}"
+        );
+        // With replace_missing_voice_memo_with_empty = true, missing transcript clears cleanly
+        assert_eq!(
+            resolve_variables_with_voice_memo("Oslo: {voiceMemoTranscript}", &ctx, None, true),
+            "Oslo: "
+        );
+        // With transcript text provided, inserts reviewed text
+        assert_eq!(
+            resolve_variables_with_voice_memo(
+                "{country}, {city}: {voiceMemoTranscript}",
+                &ctx,
+                Some("Spoken field note"),
+                true
+            ),
+            "Norway, Oslo: Spoken field note"
+        );
+
+        // Destination policy allows prose fields and rejects typed/repeatable fields
+        let mut ok_meta = meta.clone();
+        ok_meta.description = "{country}, {city}: {voiceMemoTranscript}".into();
+        assert_eq!(
+            VoiceMemoTranscriptPolicy::validate_destinations(&ok_meta),
+            Ok(vec![MetadataFieldId::Description])
+        );
+        let mut bad_meta = meta.clone();
+        bad_meta.keywords = vec!["{voiceMemoTranscript}".into()];
+        assert_eq!(
+            VoiceMemoTranscriptPolicy::validate_destinations(&bad_meta),
+            Err(VoiceMemoTranscriptError::IncompatibleDestinations(vec![
+                MetadataFieldId::Keywords
+            ]))
+        );
+
+        // Batch with one transcribed photo and one without memo resolves both cleanly
+        let with_memo = PathBuf::from("/virtual/with-memo.jpg");
+        let no_memo = PathBuf::from("/virtual/no-memo.jpg");
+        let items = [
+            (with_memo.as_path(), &ok_meta),
+            (no_memo.as_path(), &ok_meta),
+        ];
+        let preflight = preflight_voice_memo_batch(&items, |path| {
+            if path == with_memo.as_path() {
+                Ok(VoiceMemoTranscriptContext {
+                    reviewed_text: "Spoken note".into(),
+                    source_memo_filename: Some("with-memo.WAV".into()),
+                    memo_byte_count: Some(20),
+                    memo_sha256: None,
+                    association_profile: Some("sony-test".into()),
+                })
+            } else {
+                Err(VoiceMemoTranscriptError::Missing)
+            }
+        })
+        .unwrap();
+        let mut m0 = ok_meta.clone();
+        let mut m1 = ok_meta.clone();
+        resolve_metadata_in_place_with_voice_memo(
+            &mut m0,
+            &with_memo,
+            &tech,
+            &vars,
+            1,
+            preflight[0].as_ref().map(|c| c.reviewed_text.as_str()),
+        )
+        .unwrap();
+        resolve_metadata_in_place_with_voice_memo(
+            &mut m1,
+            &no_memo,
+            &tech,
+            &vars,
+            2,
+            preflight[1].as_ref().map(|c| c.reviewed_text.as_str()),
+        )
+        .unwrap();
+        assert_eq!(m0.description, "Norway, Oslo: Spoken note");
+        assert_eq!(m1.description, "Norway, Oslo: ");
+
+        // One SourceChanged photo refuses the ENTIRE batch before any write
+        let refused = preflight_voice_memo_batch(&items, |path| {
+            if path == with_memo.as_path() {
+                Ok(VoiceMemoTranscriptContext {
+                    reviewed_text: "Spoken note".into(),
+                    source_memo_filename: None,
+                    memo_byte_count: None,
+                    memo_sha256: None,
+                    association_profile: None,
+                })
+            } else {
+                Err(VoiceMemoTranscriptError::SourceChanged)
+            }
+        });
+        assert_eq!(refused, Err(VoiceMemoTranscriptError::SourceChanged));
+    }
+
+    #[test]
+    fn voice_memo_sidecar_loader_reads_swift_json_and_detects_audio_tampering() {
+        let dir = std::env::temp_dir().join(format!(
+            "apa_vm_sidecar_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let meta_dir = dir.join(".photo_metadata");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+
+        let photo = dir.join("DSC00123.ARW");
+        let memo = dir.join("DSC00123.WAV");
+        let memo_bytes = b"RIFF-fake-wav-payload-2026";
+        std::fs::write(&photo, b"raw").unwrap();
+        std::fs::write(&memo, memo_bytes).unwrap();
+        let sha = crate::ingest::sha256_hex(&crate::ingest::sha256_bytes(memo_bytes));
+
+        let sidecar_json = serde_json::json!({
+            "voiceMemoTranscript": {
+                "schemaVersion": 1,
+                "sourceImageFilename": "DSC00123.ARW",
+                "sourceMemoFilename": "DSC00123.WAV",
+                "memoByteCount": memo_bytes.len(),
+                "memoSHA256": sha,
+                "associationProfileIdentifier": "sony-wav",
+                "reviewedText": "Prime minister arrives at Stortinget"
+            }
+        });
+        std::fs::write(
+            meta_dir.join("DSC00123.ARW.metadata.json"),
+            serde_json::to_string_pretty(&sidecar_json).unwrap(),
+        )
+        .unwrap();
+
+        // Valid memo loads cleanly
+        let loaded = load_voice_memo_transcript_for_photo(&photo).unwrap();
+        assert_eq!(loaded.reviewed_text, "Prime minister arrives at Stortinget");
+
+        // Modifying the WAV audio file triggers SourceChanged
+        std::fs::write(&memo, b"RIFF-changed-audio-bytes!!").unwrap();
+        assert_eq!(
+            load_voice_memo_transcript_for_photo(&photo),
+            Err(VoiceMemoTranscriptError::SourceChanged)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

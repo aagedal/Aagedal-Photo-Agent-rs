@@ -1972,6 +1972,7 @@ impl PhotoApp {
                         }),
                     )
                     .on_click(cx.listener(move |app, _, window, cx| {
+                        app.active_input = None;
                         app.context_menu = None;
                         if is_edit_mode {
                             app.persist_current_edits_to_xmp();

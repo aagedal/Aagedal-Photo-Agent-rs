@@ -24,7 +24,38 @@ pub struct StructuredKeywordNode {
     pub name: String,
     pub non_exportable: bool,
     pub synonyms: Vec<String>,
+    /// Optional `#keyword` side payloads (used by Structured Person Shown trees).
+    pub related_keywords: Vec<String>,
     pub children: Vec<StructuredKeywordNode>,
+}
+
+/// Descendant entry produced by activating a category (`[Container]`) node.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StructuredKeywordCategoryEntry {
+    pub name: String,
+    pub parent_category_name: Option<String>,
+}
+
+/// Bulk-add payload produced when selecting a category in Structured Person Shown or Keywords.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuredKeywordCategoryActivation {
+    pub category_name: String,
+    pub entries: Vec<StructuredKeywordCategoryEntry>,
+    pub related_keywords: Vec<String>,
+}
+
+impl StructuredKeywordCategoryActivation {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Leaf activation payload (primary value + synonyms + ancestor category names + `#related_keywords`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuredKeywordActivation {
+    pub values: Vec<String>,
+    pub category_keywords: Vec<String>,
+    pub related_keywords: Vec<String>,
 }
 
 /// A named controlled vocabulary / structured keyword list (multiple lists can be active at once).
@@ -106,6 +137,301 @@ impl StructuredKeywordList {
             nodes.iter().map(|n| 1 + count_rec(&n.children)).sum()
         }
         count_rec(&self.nodes)
+    }
+
+    pub fn count_leaves(&self) -> usize {
+        fn count_rec(nodes: &[StructuredKeywordNode]) -> usize {
+            nodes
+                .iter()
+                .map(|n| usize::from(!n.non_exportable) + count_rec(&n.children))
+                .sum()
+        }
+        count_rec(&self.nodes)
+    }
+
+    /// Recursively collects all descendant non-container names under `node` in tree order,
+    /// de-duplicated case-insensitively, carrying each entry's immediate parent category name.
+    pub fn descendant_entries(
+        node: &StructuredKeywordNode,
+        parent_category_name: Option<&str>,
+    ) -> Vec<StructuredKeywordCategoryEntry> {
+        let mut result = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        fn collect(
+            current: &StructuredKeywordNode,
+            current_cat: Option<&str>,
+            seen: &mut std::collections::HashSet<String>,
+            out: &mut Vec<StructuredKeywordCategoryEntry>,
+        ) {
+            for child in &current.children {
+                if !child.non_exportable {
+                    let trimmed = child.name.trim();
+                    if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+                        out.push(StructuredKeywordCategoryEntry {
+                            name: trimmed.to_string(),
+                            parent_category_name: current_cat
+                                .map(|s| s.to_string())
+                                .filter(|s| !s.is_empty()),
+                        });
+                    }
+                    if !child.children.is_empty() {
+                        collect(child, current_cat, seen, out);
+                    }
+                } else {
+                    let next_cat = child.name.trim();
+                    let effective = if next_cat.is_empty() {
+                        current_cat
+                    } else {
+                        Some(next_cat)
+                    };
+                    collect(child, effective, seen, out);
+                }
+            }
+        }
+        let init_cat = parent_category_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if node.non_exportable {
+                    let t = node.name.trim();
+                    if t.is_empty() { None } else { Some(t) }
+                } else {
+                    None
+                }
+            });
+        collect(node, init_cat, &mut seen, &mut result);
+        result
+    }
+
+    /// Collect all non-empty categories with disambiguated labels (`"Name — Category (N)"` or
+    /// `"Name — Parent > Sub · Category (N)"` when category names collide).
+    fn indexed_categories(&self) -> Vec<(String, Vec<String>, StructuredKeywordCategoryActivation)> {
+        let mut raw: Vec<(Vec<String>, &StructuredKeywordNode, Vec<StructuredKeywordCategoryEntry>)> =
+            Vec::new();
+        fn walk<'a>(
+            nodes: &'a [StructuredKeywordNode],
+            ancestors: &mut Vec<String>,
+            out: &mut Vec<(
+                Vec<String>,
+                &'a StructuredKeywordNode,
+                Vec<StructuredKeywordCategoryEntry>,
+            )>,
+        ) {
+            for node in nodes {
+                if node.non_exportable {
+                    let trimmed = node.name.trim();
+                    if !trimmed.is_empty() {
+                        let desc = StructuredKeywordList::descendant_entries(node, Some(trimmed));
+                        if !desc.is_empty() {
+                            out.push((ancestors.clone(), node, desc));
+                        }
+                    }
+                }
+                if !node.children.is_empty() {
+                    ancestors.push(node.name.clone());
+                    walk(&node.children, ancestors, out);
+                    ancestors.pop();
+                }
+            }
+        }
+        let mut ancestors = Vec::new();
+        walk(&self.nodes, &mut ancestors, &mut raw);
+
+        let mut counts_by_name: HashMap<String, usize> = HashMap::new();
+        for (_, node, _) in &raw {
+            *counts_by_name
+                .entry(node.name.trim().to_lowercase())
+                .or_insert(0) += 1;
+        }
+
+        let mut out = Vec::with_capacity(raw.len());
+        let mut seen_labels = std::collections::HashSet::new();
+        for (anc, node, entries) in raw {
+            let name = node.name.trim();
+            let norm = name.to_lowercase();
+            let count = entries.len();
+            let label = if counts_by_name.get(&norm).copied().unwrap_or(0) > 1 && !anc.is_empty() {
+                format!("{name} — {} · Category ({count})", anc.join(" > "))
+            } else {
+                format!("{name} — Category ({count})")
+            };
+            if seen_labels.insert(label.to_lowercase()) {
+                out.push((
+                    label,
+                    anc,
+                    StructuredKeywordCategoryActivation {
+                        category_name: name.to_string(),
+                        entries,
+                        related_keywords: node.related_keywords.clone(),
+                    },
+                ));
+            }
+        }
+        out
+    }
+
+    /// Typeahead labels for all non-empty categories (containers), formatted so typing the
+    /// category name is a prefix match (e.g. `"Arbeiderpartiet — Category (12)"`).
+    pub fn all_searchable_category_labels(&self) -> Vec<String> {
+        self.indexed_categories()
+            .into_iter()
+            .map(|(label, _, _)| label)
+            .collect()
+    }
+
+    /// Resolve an exact disambiguated category label to its activation payload.
+    #[allow(dead_code)]
+    pub fn category_activation_for_label(
+        &self,
+        label: &str,
+    ) -> Option<StructuredKeywordCategoryActivation> {
+        let needle = label.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        self.indexed_categories()
+            .into_iter()
+            .find(|(lbl, _, _)| lbl.to_lowercase() == needle)
+            .map(|(_, _, act)| act)
+    }
+
+    /// Resolve either a disambiguated category label or a bare category name (case-insensitive).
+    pub fn category_activation_for_name_or_label(
+        &self,
+        name_or_label: &str,
+    ) -> Option<StructuredKeywordCategoryActivation> {
+        let needle = name_or_label.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let indexed = self.indexed_categories();
+        if let Some((_, _, act)) = indexed.iter().find(|(lbl, _, _)| lbl.to_lowercase() == needle) {
+            return Some(act.clone());
+        }
+        indexed
+            .into_iter()
+            .find(|(_, _, act)| act.category_name.to_lowercase() == needle)
+            .map(|(_, _, act)| act)
+    }
+
+    /// Resolve a leaf name (or synonym) to its full activation payload (values + parent categories + `#related_keywords`).
+    pub fn activation_for_name(&self, name: &str) -> Option<StructuredKeywordActivation> {
+        let needle = name.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        fn find_rec(
+            nodes: &[StructuredKeywordNode],
+            cats: &mut Vec<String>,
+            needle: &str,
+        ) -> Option<StructuredKeywordActivation> {
+            for node in nodes {
+                if !node.non_exportable {
+                    let matches = node.name.trim().to_lowercase() == needle
+                        || node
+                            .synonyms
+                            .iter()
+                            .any(|s| s.trim().to_lowercase() == needle);
+                    if matches {
+                        let mut values = vec![node.name.trim().to_string()];
+                        for syn in &node.synonyms {
+                            let st = syn.trim();
+                            if !st.is_empty()
+                                && !values.iter().any(|v| v.eq_ignore_ascii_case(st))
+                            {
+                                values.push(st.to_string());
+                            }
+                        }
+                        return Some(StructuredKeywordActivation {
+                            values,
+                            category_keywords: cats.clone(),
+                            related_keywords: node.related_keywords.clone(),
+                        });
+                    }
+                }
+                if !node.children.is_empty() {
+                    if node.non_exportable {
+                        cats.push(node.name.trim().to_string());
+                    }
+                    let hit = find_rec(&node.children, cats, needle);
+                    if node.non_exportable {
+                        cats.pop();
+                    }
+                    if hit.is_some() {
+                        return hit;
+                    }
+                }
+            }
+            None
+        }
+        let mut cats = Vec::new();
+        find_rec(&self.nodes, &mut cats, &needle)
+    }
+
+    /// All non-container leaf names in tree order, deduplicated case-insensitively.
+    pub fn all_searchable_names(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for entry in self.flatten() {
+            if !entry.non_exportable {
+                let t = entry.name.trim();
+                if !t.is_empty() && seen.insert(t.to_lowercase()) {
+                    out.push(t.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// Search nodes in this list. When `include_containers` is true, non-empty category nodes
+    /// matching `query` are returned ahead of individual leaves.
+    #[allow(dead_code)]
+    pub fn search_entries(
+        &self,
+        query: &str,
+        limit: usize,
+        include_containers: bool,
+    ) -> Vec<FlattenedKeywordEntry> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let flat = self.flatten();
+        let mut results = Vec::new();
+        if include_containers {
+            let non_empty_cats: std::collections::HashSet<String> = self
+                .indexed_categories()
+                .into_iter()
+                .map(|(_, anc, act)| {
+                    format!("{}::{}", anc.join(">"), act.category_name.to_lowercase())
+                })
+                .collect();
+            for entry in &flat {
+                if entry.non_exportable {
+                    let key = format!("{}::{}", entry.path.join(">"), entry.name.to_lowercase());
+                    if non_empty_cats.contains(&key) && entry.name.to_lowercase().contains(&q) {
+                        results.push(entry.clone());
+                        if results.len() >= limit {
+                            return results;
+                        }
+                    }
+                }
+            }
+        }
+        for entry in flat {
+            if entry.non_exportable {
+                continue;
+            }
+            let matched = entry.name.to_lowercase().contains(&q)
+                || entry.synonyms.iter().any(|s| s.to_lowercase().contains(&q));
+            if matched {
+                results.push(entry);
+                if results.len() >= limit {
+                    break;
+                }
+            }
+        }
+        results
     }
 
     /// Flatten tree into ordered entries (suitable for tree UI rendering or search).
@@ -205,7 +531,28 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
             (leading_spaces / 4, trimmed_end.trim())
         };
 
-        if rest.is_empty() || rest.starts_with('#') || rest.starts_with("//") {
+        if rest.is_empty() || rest.starts_with("//") {
+            continue;
+        }
+
+        // Indented `#keyword` attaches a related keyword to the parent node (Structured Person Shown);
+        // top-level `#` remains a comment line.
+        if let Some(rk_raw) = rest.strip_prefix('#') {
+            let rk = rk_raw.trim();
+            if depth > 0 && !rk.is_empty() {
+                while stack.len() > 1 && stack.last().map(|(d, _)| *d >= depth).unwrap_or(false) {
+                    stack.pop();
+                }
+                if let Some((_, indices)) = stack.last()
+                    && let Some(parent) = get_node_mut(&mut roots, indices)
+                    && !parent
+                        .related_keywords
+                        .iter()
+                        .any(|e| e.eq_ignore_ascii_case(rk))
+                {
+                    parent.related_keywords.push(rk.to_string());
+                }
+            }
             continue;
         }
 
@@ -259,6 +606,7 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
             name,
             non_exportable,
             synonyms: inline_syns,
+            related_keywords: Vec::new(),
             children: Vec::new(),
         };
 
@@ -316,6 +664,9 @@ pub fn export_structured_keywords_text(list: &StructuredKeywordList) -> String {
             for syn in &node.synonyms {
                 out.push_str(&format!("{indent}\t{{{syn}}}\n"));
             }
+            for rk in &node.related_keywords {
+                out.push_str(&format!("{indent}\t#{rk}\n"));
+            }
             write_nodes(&node.children, depth + 1, out);
         }
     }
@@ -365,6 +716,7 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
                 name: cat.name.clone(),
                 non_exportable: false,
                 synonyms: Vec::new(),
+                related_keywords: Vec::new(),
                 children: cat
                     .tags
                     .iter()
@@ -372,6 +724,7 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
                         name: t.clone(),
                         non_exportable: false,
                         synonyms: Vec::new(),
+                        related_keywords: Vec::new(),
                         children: Vec::new(),
                     })
                     .collect(),
@@ -402,6 +755,43 @@ pub fn save_structured_keyword_lists(lists: &[StructuredKeywordList]) {
     if let Ok(json) = serde_json::to_string_pretty(lists) {
         let _ = std::fs::write(dir.join("structured_keywords.json"), json);
     }
+}
+
+/// Load the dedicated Structured Person Shown tree (`app_config_dir()/structured_person_shown.json`).
+pub fn load_structured_person_shown() -> StructuredKeywordList {
+    let path = app_config_dir().join("structured_person_shown.json");
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(list) = serde_json::from_str::<StructuredKeywordList>(&text)
+    {
+        return list;
+    }
+    StructuredKeywordList {
+        id: "structured-person-shown".to_string(),
+        name: "Structured Person Shown".to_string(),
+        enabled: true,
+        source_format: "person-shown".to_string(),
+        nodes: Vec::new(),
+    }
+}
+
+pub fn save_structured_person_shown(list: &StructuredKeywordList) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(list) {
+        let _ = std::fs::write(dir.join("structured_person_shown.json"), json);
+    }
+}
+
+pub fn clear_structured_person_shown() -> StructuredKeywordList {
+    let empty = StructuredKeywordList {
+        id: "structured-person-shown".to_string(),
+        name: "Structured Person Shown".to_string(),
+        enabled: true,
+        source_format: "person-shown".to_string(),
+        nodes: Vec::new(),
+    };
+    save_structured_person_shown(&empty);
+    empty
 }
 
 /// Import either a JSON keyword list archive OR a Photo Mechanic / Lightroom `.txt` structured list.
@@ -1381,5 +1771,77 @@ MISSING_999.JPG,Other,Ignored,misc,,Oslo,1,Red
         let map = parse_pm_code_replacements(txt);
         assert_eq!(map.get("nor9").map(String::as_str), Some("Erling Haaland"));
         assert_eq!(map.get("nor10").map(String::as_str), Some("Martin Ødegaard"));
+    }
+
+    #[test]
+    fn category_search_and_activation_expands_descendants_and_disambiguates() {
+        let tree_text = "\
+[Politics]
+\t[Arbeiderpartiet]
+\t\tJonas Gahr Støre
+\t\t\t#politics
+\t\tTonje Brenna
+\t[Høyre]
+\t\tErna Solberg
+\t\t[Youth Wing]
+\t\t\tOla Nordmann
+[Sports]
+\t[Empty Team]
+\t[Youth Wing]
+\t\tKari Nordmann
+";
+        let list = parse_structured_keywords_text("Structured Person Shown", tree_text);
+        let labels = list.all_searchable_category_labels();
+        assert!(labels.contains(&"Politics — Category (4)".to_string()));
+        assert!(labels.contains(&"Arbeiderpartiet — Category (2)".to_string()));
+        assert!(labels.contains(&"Høyre — Category (2)".to_string()));
+        assert!(labels.contains(&"Youth Wing — Politics > Høyre · Category (1)".to_string()));
+        assert!(labels.contains(&"Youth Wing — Sports · Category (1)".to_string()));
+        assert!(!labels.iter().any(|l| l.contains("Empty Team")));
+
+        let politics = list
+            .category_activation_for_name_or_label("Politics")
+            .unwrap();
+        let names: Vec<&str> = politics.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Jonas Gahr Støre",
+                "Tonje Brenna",
+                "Erna Solberg",
+                "Ola Nordmann"
+            ]
+        );
+        let parents: Vec<Option<&str>> = politics
+            .entries
+            .iter()
+            .map(|e| e.parent_category_name.as_deref())
+            .collect();
+        assert_eq!(
+            parents,
+            vec![
+                Some("Arbeiderpartiet"),
+                Some("Arbeiderpartiet"),
+                Some("Høyre"),
+                Some("Youth Wing")
+            ]
+        );
+
+        let sports_youth = list
+            .category_activation_for_label("Youth Wing — Sports · Category (1)")
+            .unwrap();
+        assert_eq!(sports_youth.entries.len(), 1);
+        assert_eq!(sports_youth.entries[0].name, "Kari Nordmann");
+
+        let with_containers = list.search_entries("arbeider", 20, true);
+        assert!(!with_containers.is_empty());
+        assert!(with_containers[0].non_exportable);
+        assert_eq!(with_containers[0].name, "Arbeiderpartiet");
+        let leaves_only = list.search_entries("arbeider", 20, false);
+        assert!(leaves_only.is_empty());
+
+        let act = list.activation_for_name("Jonas Gahr Støre").unwrap();
+        assert_eq!(act.related_keywords, vec!["politics".to_string()]);
+        assert_eq!(act.category_keywords, vec!["Politics", "Arbeiderpartiet"]);
     }
 }

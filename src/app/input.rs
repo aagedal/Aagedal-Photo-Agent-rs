@@ -108,6 +108,9 @@ impl PhotoApp {
             InputFieldId::MissionMapSearch => &mut self.mission_map_search_buf,
             InputFieldId::MissionAddKeyword => &mut self.mission_add_kw_buf,
             InputFieldId::MissionAddPerson => &mut self.mission_add_person_buf,
+            InputFieldId::MissionImportPeople => &mut self.planning_import_people_buf,
+            InputFieldId::MissionImportPeopleCat => &mut self.planning_import_people_cat_buf,
+            InputFieldId::FolderQuickAddPerson => &mut self.folder_quick_add_person_buf,
             InputFieldId::MissionContactName => &mut self.mission_contact_name_buf,
             InputFieldId::MissionContactEmail => &mut self.mission_contact_email_buf,
             InputFieldId::MissionContactPhone => &mut self.mission_contact_phone_buf,
@@ -184,6 +187,9 @@ impl PhotoApp {
                 | InputFieldId::MissionMapSearch
                 | InputFieldId::MissionAddKeyword
                 | InputFieldId::MissionAddPerson
+                | InputFieldId::MissionImportPeople
+                | InputFieldId::MissionImportPeopleCat
+                | InputFieldId::FolderQuickAddPerson
                 | InputFieldId::MissionContactName
                 | InputFieldId::MissionContactEmail
                 | InputFieldId::MissionContactPhone
@@ -961,6 +967,15 @@ impl PhotoApp {
             return;
         }
 
+        // Global Cmd/Ctrl+E enters Edit (Develop) mode for the selected image even while typing!
+        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("e") {
+            if let Some(idx) = self.active_selected_photo_index() {
+                self.reset_zoom_pan();
+                self.open_in_editor(idx, window, cx);
+            }
+            return;
+        }
+
         // Global Cmd/Ctrl+S (and Cmd/Ctrl+Shift+S to Expand {}) work even while typing
         if mods.primary && !mods.alt && key.eq_ignore_ascii_case("s") {
             if self.mode == ViewMode::Edit {
@@ -1009,10 +1024,16 @@ impl PhotoApp {
         // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
         if self.show_quick_template_modal {
             if key == "escape" {
-                self.close_quick_template_modal(cx);
+                if self.quick_template_creating {
+                    self.quick_template_creating = false;
+                    self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                    cx.notify();
+                } else {
+                    self.close_quick_template_modal(cx);
+                }
                 return;
             }
-            if key == "down" {
+            if !self.quick_template_creating && key == "down" {
                 let len = self.filtered_quick_template_indices().len();
                 if len > 0 {
                     self.quick_template_cursor = (self.quick_template_cursor + 1) % len;
@@ -1020,7 +1041,7 @@ impl PhotoApp {
                 }
                 return;
             }
-            if key == "up" {
+            if !self.quick_template_creating && key == "up" {
                 let len = self.filtered_quick_template_indices().len();
                 if len > 0 {
                     self.quick_template_cursor = if self.quick_template_cursor == 0 {
@@ -1126,6 +1147,19 @@ impl PhotoApp {
                     cx.notify();
                 }
                 TextKeyAction::Ignored => {}
+            }
+            return;
+        }
+
+        // Planning clip delete confirmation dialog (Enter confirms, Esc cancels)
+        if self.planning_confirm_delete_id.is_some() {
+            if key == "escape" {
+                self.planning_confirm_delete_id = None;
+                cx.notify();
+            } else if key == "enter" || key == "return" {
+                if let Some(mid) = self.planning_confirm_delete_id.take() {
+                    self.delete_mission_with_undo(&mid, cx);
+                }
             }
             return;
         }
@@ -1275,17 +1309,12 @@ impl PhotoApp {
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {
-                    let target = self
-                        .primary_index
-                        .or_else(|| self.visible_indices().first().copied());
-                    if let Some(idx) = target {
+                    if let Some(idx) = self.active_selected_photo_index() {
                         self.open_in_loupe(idx, window, cx);
                     }
                 }
                 ViewMode::Loupe => {
-                    self.set_main_view_mode(ViewMode::Browser);
-                    self.reset_zoom_pan();
-                    cx.notify();
+                    self.exit_loupe_to_browser(window, cx);
                 }
             },
             ShortcutAction::OpenCaption => {
@@ -1294,25 +1323,18 @@ impl PhotoApp {
                     self.set_main_view_mode(ViewMode::Browser);
                     self.reset_zoom_pan();
                     cx.notify();
-                } else {
-                    let target = self
-                        .primary_index
-                        .or_else(|| self.visible_indices().first().copied());
-                    if let Some(idx) = target {
-                        self.open_in_caption(idx, window, cx);
-                    }
+                } else if let Some(idx) = self.active_selected_photo_index() {
+                    self.open_in_caption(idx, window, cx);
                 }
             }
             ShortcutAction::OpenEdit => {
-                let target = self
-                    .primary_index
-                    .or_else(|| self.visible_indices().first().copied());
-                if let Some(idx) = target {
+                if let Some(idx) = self.active_selected_photo_index() {
                     self.reset_zoom_pan();
                     self.open_in_editor(idx, window, cx);
                 }
             }
             ShortcutAction::OpenBrowser => {
+                self.exit_loupe_fullscreen_if_needed(window);
                 if self.mode == ViewMode::Edit {
                     self.persist_current_edits_to_xmp();
                 } else {
@@ -1381,13 +1403,13 @@ impl PhotoApp {
                     self.selected_face_detections.clear();
                     cx.notify();
                 } else if self.mode == ViewMode::Analysis && self.analysis_region.is_some() {
-                    self.analysis_region = None;
-                    self.refresh_analysis_render(window);
-                    cx.notify();
+                    self.clear_analysis_region(window, cx);
                 } else if self.zoom_level > 1.05 {
                     self.reset_zoom_pan();
                     self.status_message = "Zoom: Fit".to_string();
                     cx.notify();
+                } else if self.mode == ViewMode::Loupe {
+                    self.exit_loupe_to_browser(window, cx);
                 } else if self.mode != ViewMode::Browser {
                     if self.mode == ViewMode::Edit {
                         self.persist_current_edits_to_xmp();
@@ -1448,7 +1470,14 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::TrashSelection => {
-                if self.mode == ViewMode::Compare
+                if self.mode == ViewMode::Planning {
+                    if matches!(key, "backspace" | "delete")
+                        && let Some(mid) = self.planning_selected_mission_id.clone()
+                    {
+                        self.planning_confirm_delete_id = Some(mid);
+                        cx.notify();
+                    }
+                } else if self.mode == ViewMode::Compare
                     && self.compare_sub_mode == CompareSubMode::MultiFrame
                     && let Some(idx) = self.primary_index
                 {
@@ -1971,7 +2000,15 @@ impl PhotoApp {
             InputFieldId::NewDevelopTemplateName => {
                 let name = self.new_develop_template_name_buf.value.clone();
                 self.save_current_as_develop_template(name, cx);
-                self.active_input = None;
+                if self.show_quick_template_modal {
+                    self.quick_template_creating = false;
+                    self.quick_template_query.clear();
+                    self.quick_template_cursor = 0;
+                    self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                    cx.notify();
+                } else {
+                    self.active_input = None;
+                }
             }
             InputFieldId::KnownPeopleRename => {
                 if self.known_people_selected_ids.len() == 1
@@ -1987,6 +2024,17 @@ impl PhotoApp {
                 cx.notify();
             }
             InputFieldId::NewTemplateName => {
+                if self.show_quick_template_modal && self.editing_template_index.is_none() {
+                    let name = self.new_template_name.value.clone();
+                    if self.save_metadata_template_from_selected(name, cx) {
+                        self.quick_template_creating = false;
+                        self.quick_template_query.clear();
+                        self.quick_template_cursor = 0;
+                        self.active_input = Some(InputFieldId::QuickTemplateFilter);
+                        cx.notify();
+                    }
+                    return;
+                }
                 let name = self.new_template_name.value.trim().to_string();
                 if !name.is_empty() {
                     let snap = self.form.to_snapshot_metadata();
@@ -2078,13 +2126,19 @@ impl PhotoApp {
                 cx.notify();
             }
             InputFieldId::MissionAddKeyword => {
-                let kw = self.mission_add_kw_buf.value.trim().to_string();
-                if !kw.is_empty()
+                let raw = self.mission_add_kw_buf.value.trim().to_string();
+                if !raw.is_empty()
                     && let Some(id) = self.planning_selected_mission_id.clone()
                     && let Some(m) = self.mission_store.mission_mut(&id)
                 {
-                    if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(&kw)) {
-                        m.metadata.keywords.push(kw);
+                    let mut changed = false;
+                    for kw in raw.split([',', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+                        if !m.metadata.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)) {
+                            m.metadata.keywords.push(kw.to_string());
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         save_mission_store(&self.mission_store);
                     }
                     self.mission_add_kw_buf.clear();
@@ -2095,17 +2149,17 @@ impl PhotoApp {
                 let person = self.mission_add_person_buf.value.trim().to_string();
                 if !person.is_empty()
                     && let Some(id) = self.planning_selected_mission_id.clone()
-                    && let Some(m) = self.mission_store.mission_mut(&id)
                 {
-                    if !m
-                        .prioritized_people
-                        .iter()
-                        .any(|p| p.eq_ignore_ascii_case(&person))
-                    {
-                        m.prioritized_people.push(person);
-                        save_mission_store(&self.mission_store);
-                    }
+                    self.add_person_or_category_to_mission(&id, &person, cx);
                     self.mission_add_person_buf.clear();
+                }
+                cx.notify();
+            }
+            InputFieldId::FolderQuickAddPerson => {
+                let raw = self.folder_quick_add_person_buf.value.trim().to_string();
+                if !raw.is_empty() {
+                    self.add_person_or_category_to_active_folder(&raw, cx);
+                    self.folder_quick_add_person_buf.clear();
                 }
                 cx.notify();
             }

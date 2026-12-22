@@ -243,6 +243,14 @@ impl PhotoApp {
                                                         .child(if is_hdr_scale { "HDR" } else { "SDR" }),
                                                 )
                                             })
+                                            .child(self.render_detached_scope_btn(
+                                                "dev-sc",
+                                                DetachedScopeWindowId {
+                                                    context: DetachedScopeContext::Develop,
+                                                    mode,
+                                                },
+                                                cx,
+                                            ))
                                             .when(pos > 0, |r| {
                                                 r.child(
                                                     div()
@@ -517,10 +525,76 @@ impl PhotoApp {
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(month_title(year, month)),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("plan-cal-month-btn")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if self.toolbar_popover == ToolbarPopover::PlanningMonth {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Choose month"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.toolbar_popover = if app.toolbar_popover
+                                                    == ToolbarPopover::PlanningMonth
+                                                {
+                                                    ToolbarPopover::None
+                                                } else {
+                                                    ToolbarPopover::PlanningMonth
+                                                };
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                MONTH_NAMES
+                                                    .get((month as usize).saturating_sub(1))
+                                                    .copied()
+                                                    .unwrap_or("Month"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("plan-cal-year-btn")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(if self.toolbar_popover == ToolbarPopover::PlanningYear {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Choose year"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.toolbar_popover = if app.toolbar_popover
+                                                    == ToolbarPopover::PlanningYear
+                                                {
+                                                    ToolbarPopover::None
+                                                } else {
+                                                    ToolbarPopover::PlanningYear
+                                                };
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{year}")),
+                                    ),
                             )
                             .child(
                                 div()
@@ -549,6 +623,78 @@ impl PhotoApp {
                                     .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_PRIMARY)),
                             ),
                     )
+                    // Inline Month dropdown grid
+                    .when(self.toolbar_popover == ToolbarPopover::PlanningMonth, |cal| {
+                        cal.child(
+                            div()
+                                .p_1p5()
+                                .rounded_md()
+                                .bg(rgb(0x222228))
+                                .border_1()
+                                .border_color(rgb(0x363642))
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .children(MONTH_NAMES.iter().enumerate().map(|(mi, mname)| {
+                                    let mnum = (mi + 1) as u32;
+                                    let cur = mnum == month;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-pick-mo-{mnum}"
+                                        ))))
+                                        .px_1p5()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(if cur { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                                        .hover(|s| s.bg(if cur { rgb(ACCENT_BLUE) } else { rgb(BG_CARD_HOVER) }))
+                                        .text_size(px(10.0))
+                                        .text_color(if cur { rgb(0xffffff) } else { rgb(TEXT_PRIMARY) })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.planning_displayed_month = mnum;
+                                            app.toolbar_popover = ToolbarPopover::None;
+                                            cx.notify();
+                                        }))
+                                        .child(&mname[..3])
+                                })),
+                        )
+                    })
+                    // Inline Year dropdown grid
+                    .when(self.toolbar_popover == ToolbarPopover::PlanningYear, |cal| {
+                        let years = calendar_year_options(year, chrono::Datelike::year(&today));
+                        cal.child(
+                            div()
+                                .p_1p5()
+                                .rounded_md()
+                                .bg(rgb(0x222228))
+                                .border_1()
+                                .border_color(rgb(0x363642))
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .children(years.into_iter().map(|y| {
+                                    let cur = y == year;
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "plan-pick-yr-{y}"
+                                        ))))
+                                        .px_1p5()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(if cur { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                                        .hover(|s| s.bg(if cur { rgb(ACCENT_BLUE) } else { rgb(BG_CARD_HOVER) }))
+                                        .text_size(px(10.0))
+                                        .text_color(if cur { rgb(0xffffff) } else { rgb(TEXT_PRIMARY) })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.planning_displayed_year = y;
+                                            app.toolbar_popover = ToolbarPopover::None;
+                                            cx.notify();
+                                        }))
+                                        .child(format!("{y}"))
+                                })),
+                        )
+                    })
                     // Weekday headers (M T W T F S S)
                     .child(
                         div()
@@ -622,6 +768,7 @@ impl PhotoApp {
                                         })
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.planning_window_start = d;
+                                            app.planning_calendar_menu_day = None;
                                             if let Some(first) =
                                                 app.mission_store.missions_on_day(d).first()
                                             {
@@ -631,6 +778,15 @@ impl PhotoApp {
                                                 cx.notify();
                                             }
                                         }))
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |app, _, _, cx| {
+                                                app.planning_calendar_menu_day = Some(d);
+                                                app.toolbar_popover =
+                                                    ToolbarPopover::PlanningCalendarDay;
+                                                cx.notify();
+                                            }),
+                                        )
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
@@ -659,6 +815,142 @@ impl PhotoApp {
                                 }
                             }))
                     })),
+            )
+            // Right-clicked calendar day quick actions (Copy/Move selected mission to day, Copy/Shift/Delete day missions)
+            .when_some(
+                (self.toolbar_popover == ToolbarPopover::PlanningCalendarDay)
+                    .then_some(self.planning_calendar_menu_day)
+                    .flatten(),
+                |col, menu_day| {
+                    let day_cnt = self.mission_store.missions_on_day(menu_day).len();
+                    let sel_m_title = self
+                        .planning_selected_mission_id
+                        .as_deref()
+                        .and_then(|id| self.mission_store.mission(id))
+                        .filter(|m| m.parsed_date() != Some(menu_day))
+                        .map(|m| m.display_title());
+                    let day_lbl = menu_day.format("%a %e %b").to_string();
+                    let action_btn =
+                        |id: &'static str, text: String, danger: bool, on_click: Box<dyn Fn(&mut PhotoApp, &mut Context<PhotoApp>)>| {
+                            div()
+                                .id(id)
+                                .px_2()
+                                .py(px(3.0))
+                                .rounded_sm()
+                                .hover(|s| s.bg(if danger { rgb(0x4c2026) } else { rgb(BG_CARD_HOVER) }))
+                                .text_size(px(10.5))
+                                .text_color(if danger { rgb(0xfca5a5) } else { rgb(TEXT_PRIMARY) })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    on_click(app, cx);
+                                    app.toolbar_popover = ToolbarPopover::None;
+                                    app.planning_calendar_menu_day = None;
+                                    cx.notify();
+                                }))
+                                .child(text)
+                        };
+                    col.child(
+                        div()
+                            .p_1p5()
+                            .rounded_md()
+                            .bg(rgb(0x222229))
+                            .border_1()
+                            .border_color(rgb(ACCENT_BLUE))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .pb(px(2.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x93c5fd))
+                                            .child(day_lbl.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("plan-cal-menu-x")
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.toolbar_popover = ToolbarPopover::None;
+                                                app.planning_calendar_menu_day = None;
+                                                cx.notify();
+                                            }))
+                                            .child("×"),
+                                    ),
+                            )
+                            .child(action_btn(
+                                "pcal-add",
+                                format!("+ Add Mission on {day_lbl}"),
+                                false,
+                                Box::new(move |app, cx| {
+                                    let color = MissionColorPreset::ALL
+                                        [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
+                                    app.create_mission_on_day(
+                                        menu_day,
+                                        12 * 60,
+                                        15 * 60,
+                                        "New Mission",
+                                        color,
+                                        &[],
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .when_some(sel_m_title, |mcol, stitle| {
+                                mcol.child(action_btn(
+                                    "pcal-copy-sel",
+                                    format!("Copy “{stitle}” here"),
+                                    false,
+                                    Box::new(move |app, cx| {
+                                        app.copy_selected_mission_to_day(menu_day, cx);
+                                    }),
+                                ))
+                                .child(action_btn(
+                                    "pcal-move-sel",
+                                    format!("Move “{stitle}” here"),
+                                    false,
+                                    Box::new(move |app, cx| {
+                                        app.move_selected_mission_to_day(menu_day, cx);
+                                    }),
+                                ))
+                            })
+                            .when(day_cnt > 0, |mcol| {
+                                mcol.child(action_btn(
+                                    "pcal-copy-next",
+                                    format!("Copy {day_cnt} Mission(s) → Next Day"),
+                                    false,
+                                    Box::new(move |app, cx| {
+                                        app.copy_day_missions(menu_day, 1, cx);
+                                    }),
+                                ))
+                                .child(action_btn(
+                                    "pcal-move-next",
+                                    format!("Move {day_cnt} Mission(s) → Next Day"),
+                                    false,
+                                    Box::new(move |app, cx| {
+                                        app.shift_day_missions(menu_day, 1, cx);
+                                    }),
+                                ))
+                                .child(action_btn(
+                                    "pcal-del-day",
+                                    format!("Delete {day_cnt} Mission(s)"),
+                                    true,
+                                    Box::new(move |app, cx| {
+                                        app.delete_day_missions(menu_day, cx);
+                                    }),
+                                ))
+                            }),
+                    )
+                },
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
             // Missions in visible day window
@@ -1940,6 +2232,80 @@ impl PhotoApp {
                                     .child(err_text),
                             )
                         })
+                        // Recent Imported Folders quick-open strip (reopen any shoot folder in a tab)
+                        .when_some(
+                            {
+                                let recent = self.recent_imported_folders();
+                                if recent.is_empty() { None } else { Some(recent) }
+                            },
+                            |c, recent_folders| {
+                                c.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_size(px(9.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("RECENT IMPORTED FOLDERS"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .children(recent_folders.into_iter().enumerate().map(
+                                                    |(fi, folder)| {
+                                                        let name = folder
+                                                            .file_name()
+                                                            .and_then(|s| s.to_str())
+                                                            .unwrap_or("Folder")
+                                                            .to_string();
+                                                        let tip = format!(
+                                                            "Open in tab: {}",
+                                                            folder.display()
+                                                        );
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("act-recent-imp-{fi}"),
+                                                            )))
+                                                            .px_1p5()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(0x1b2b44))
+                                                            .border_1()
+                                                            .border_color(rgb(0x305080))
+                                                            .hover(|s| s.bg(rgb(0x243b5e)))
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(3.0))
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(0x93c5fd))
+                                                            .cursor_pointer()
+                                                            .tooltip(make_tooltip(tip))
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.open_folder_in_new_tab_or_focus(
+                                                                        folder.clone(),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(icons::icon(
+                                                                icons::FOLDER,
+                                                                10.0,
+                                                                0x93c5fd,
+                                                            ))
+                                                            .child(name)
+                                                    },
+                                                )),
+                                        ),
+                                )
+                            },
+                        )
                         // Recent activity log
                         .when(!self.activity_log.is_empty(), |c| {
                             c.child(
@@ -1949,29 +2315,89 @@ impl PhotoApp {
                                     .overflow_y_scroll()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(3.0))
-                                    .children(self.activity_log.iter().map(|entry| {
+                                    .gap(px(4.0))
+                                    .children(self.activity_log.iter().enumerate().map(|(ei, entry)| {
+                                        let folders = entry.imported_folders.clone();
                                         div()
                                             .flex()
-                                            .items_start()
-                                            .gap_1p5()
-                                            .text_size(px(10.0))
+                                            .flex_col()
+                                            .gap(px(2.0))
                                             .child(
                                                 div()
-                                                    .flex_shrink_0()
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .child(entry.time.clone()),
+                                                    .flex()
+                                                    .items_start()
+                                                    .gap_1p5()
+                                                    .text_size(px(10.0))
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(entry.time.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .text_color(if entry.is_error {
+                                                                rgb(0xfca5a5)
+                                                            } else {
+                                                                rgb(TEXT_SECONDARY)
+                                                            })
+                                                            .child(entry.message.clone()),
+                                                    ),
                                             )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .text_color(if entry.is_error {
-                                                        rgb(0xfca5a5)
-                                                    } else {
-                                                        rgb(TEXT_SECONDARY)
-                                                    })
-                                                    .child(entry.message.clone()),
-                                            )
+                                            .when(!folders.is_empty(), |row| {
+                                                row.child(
+                                                    div()
+                                                        .pl_3()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .gap_1()
+                                                        .children(folders.into_iter().enumerate().map(
+                                                            |(fi, folder)| {
+                                                                let exists = folder.is_dir();
+                                                                let fname = folder
+                                                                    .file_name()
+                                                                    .and_then(|s| s.to_str())
+                                                                    .unwrap_or("Folder")
+                                                                    .to_string();
+                                                                div()
+                                                                    .id(ElementId::Name(
+                                                                        SharedString::from(format!(
+                                                                            "act-log-f-{ei}-{fi}"
+                                                                        )),
+                                                                    ))
+                                                                    .px_1p5()
+                                                                    .py(px(1.0))
+                                                                    .rounded_sm()
+                                                                    .bg(if exists {
+                                                                        rgb(0x1b2b44)
+                                                                    } else {
+                                                                        rgb(BG_CARD)
+                                                                    })
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(if exists {
+                                                                        rgb(0x93c5fd)
+                                                                    } else {
+                                                                        rgb(TEXT_MUTED)
+                                                                    })
+                                                                    .when(exists, |b| {
+                                                                        b.cursor_pointer().on_click(
+                                                                            cx.listener(
+                                                                                move |app, _, window, cx| {
+                                                                                    app.open_folder_in_new_tab_or_focus(
+                                                                                        folder.clone(),
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ),
+                                                                        )
+                                                                    })
+                                                                    .child(fname)
+                                                            },
+                                                        )),
+                                                )
+                                            })
                                     })),
                             )
                         }),

@@ -58,6 +58,28 @@ impl PhotoApp {
                     .as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Off (single destination)".to_string());
+                let suggested_missions: Vec<(String, String, String, String, &'static str)> =
+                    suggest_missions_for_capture_dates(
+                        &self.mission_store,
+                        &self.ingest_capture_dates,
+                    )
+                    .into_iter()
+                    .take(4)
+                    .map(|(m, reason)| {
+                        (
+                            m.id.clone(),
+                            m.display_title(),
+                            m.date.clone(),
+                            m.time_range_label(),
+                            reason,
+                        )
+                    })
+                    .collect();
+                let active_mission = self
+                    .ingest_mission_id
+                    .as_deref()
+                    .and_then(|id| self.mission_store.mission(id))
+                    .cloned();
 
                 div()
                     .id("drawer-ingest")
@@ -224,6 +246,149 @@ impl PhotoApp {
                                 )
                             }),
                     )
+                    // Suggested Planned Mission link (metadata stamp without Person Shown + live folder sync)
+                    .when(!suggested_missions.is_empty() || active_mission.is_some(), |col| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(0x161b24))
+                                .border_1()
+                                .border_color(if active_mission.is_some() {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(0x2b3648)
+                                })
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0x93c5fd))
+                                                .child("Planned Mission"),
+                                        )
+                                        .when(active_mission.is_some(), |row| {
+                                            row.child(
+                                                div()
+                                                    .id("btn-ingest-clear-mission")
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.apply_ingest_mission(None, cx);
+                                                    }))
+                                                    .child("Clear"),
+                                            )
+                                        }),
+                                )
+                                .when_some(active_mission.as_ref(), |box_col, m| {
+                                    box_col.child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x86efac))
+                                            .child(format!(
+                                                "Active: {} · stamps mission metadata (excluding Person Shown) & links {} prioritized people",
+                                                m.display_title(),
+                                                m.prioritized_people.len()
+                                            )),
+                                    )
+                                })
+                                .children(suggested_missions.into_iter().enumerate().map(
+                                    |(i, (mid, title, date, time_lbl, reason))| {
+                                        let is_active =
+                                            self.ingest_mission_id.as_deref() == Some(mid.as_str());
+                                        let mid_click = mid.clone();
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "ing-sug-mission-{i}"
+                                            ))))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .bg(if is_active {
+                                                rgb(0x1f3254)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if is_active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .hover(|s| s.bg(rgb(0x253959)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1p5()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if app.ingest_mission_id.as_deref()
+                                                    == Some(mid_click.as_str())
+                                                {
+                                                    app.apply_ingest_mission(None, cx);
+                                                } else {
+                                                    app.apply_ingest_mission(
+                                                        Some(mid_click.clone()),
+                                                        cx,
+                                                    );
+                                                }
+                                            }))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .text_ellipsis()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!(
+                                                                "{date} · {time_lbl} · {reason}"
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(if is_active {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(BG_SURFACE)
+                                                    })
+                                                    .text_size(px(9.5))
+                                                    .text_color(if is_active {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(0x93c5fd)
+                                                    })
+                                                    .child(if is_active { "Applied" } else { "Apply" }),
+                                            )
+                                    },
+                                )),
+                        )
+                    })
                     // Destination root + subfolder template
                     .child(
                         div()

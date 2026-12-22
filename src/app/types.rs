@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) const THUMB_MAX_EDGE: u32 = 380;
-pub(super) const WORKING_MAX_EDGE: u32 = 2048;
+pub(super) const WORKING_MAX_EDGE: u32 = 2560;
+pub(super) const INTERACTIVE_DRAG_MAX_EDGE: u32 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BrowserSplitMode {
@@ -219,6 +220,16 @@ pub enum PrimaryWorkspaceTab {
 }
 
 impl PrimaryWorkspaceTab {
+    #[allow(dead_code)]
+    pub const ALL: [Self; 6] = [
+        Self::Planning,
+        Self::Organize,
+        Self::Develop,
+        Self::Review,
+        Self::Deliver,
+        Self::Analysis,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Planning => "Planning",
@@ -227,6 +238,18 @@ impl PrimaryWorkspaceTab {
             Self::Review => "Review",
             Self::Deliver => "Deliver",
             Self::Analysis => "Analysis",
+        }
+    }
+
+    pub fn from_label(raw: &str) -> Self {
+        match raw.trim() {
+            "Planning" => Self::Planning,
+            "Organize" => Self::Organize,
+            "Develop" => Self::Develop,
+            "Review" => Self::Review,
+            "Deliver" => Self::Deliver,
+            "Analysis" => Self::Analysis,
+            _ => Self::Organize,
         }
     }
 }
@@ -525,6 +548,9 @@ pub enum ToolbarPopover {
     AnalysisView,
     PlanningColor,
     PlanningTemplate,
+    PlanningMonth,
+    PlanningYear,
+    PlanningCalendarDay,
     AnalysisVerify,
     InspectorTools,
 }
@@ -684,6 +710,9 @@ pub enum InputFieldId {
     MissionMapSearch,
     MissionAddKeyword,
     MissionAddPerson,
+    MissionImportPeople,
+    MissionImportPeopleCat,
+    FolderQuickAddPerson,
     MissionContactName,
     MissionContactEmail,
     MissionContactPhone,
@@ -713,6 +742,26 @@ pub(super) struct PlanningClipDrag {
     pub(super) orig_end_minute: i32,
     pub(super) track_width: f32,
     pub(super) neighbor_edges: Vec<i32>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PlanningCreateDrag {
+    pub(super) day: chrono::NaiveDate,
+    pub(super) origin_x: f32,
+    pub(super) start_x: f32,
+    pub(super) track_width: f32,
+    pub(super) neighbor_edges: Vec<i32>,
+    pub(super) start_minute: i32,
+    pub(super) end_minute: i32,
+    pub(super) active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PlanningSeamDrag {
+    pub(super) seam: crate::planning::MissionClipSeam,
+    pub(super) start_x: f32,
+    pub(super) track_width: f32,
+    pub(super) current_boundary: i32,
 }
 
 impl InputFieldId {

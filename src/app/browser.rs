@@ -89,6 +89,19 @@ impl PhotoApp {
         if let Some(img) = self.analysis_scope_image.take() {
             let _ = window.drop_image(img);
         }
+        for (_, img) in self.analysis_multi_scope_images.drain() {
+            let _ = window.drop_image(img);
+        }
+        if let Some(img) = self.analysis_selection_waveform.take() {
+            let _ = window.drop_image(img);
+        }
+        if let Some(img) = self.analysis_selection_vectorscope.take() {
+            let _ = window.drop_image(img);
+        }
+        self.analysis_selection_pixel_dims = None;
+        self.analysis_scope_full_bgra = None;
+        self.analysis_scope_selection_bgra = None;
+        self.last_develop_scope_bgra = None;
         self.analysis_sha256_cache.clear();
         self.analysis_sha256_inflight.clear();
         self.meta_tools_preview_key = None;
@@ -126,7 +139,7 @@ impl PhotoApp {
         self.quick_filter = QuickFilter::All;
         self.search_input.clear();
         self.working = None;
-        self.working_proxy_960 = None;
+        self.working_proxy_interactive = None;
         self.edit_base_cache = None;
         self.editing_path = None;
         self.mode = ViewMode::Browser;
@@ -142,6 +155,9 @@ impl PhotoApp {
         self.folder_trash_items = list_folder_trash(&dir);
         self.confirm_empty_trash = false;
         self.toolbar_popover = ToolbarPopover::None;
+        self.show_folder_people_editor = false;
+        self.folder_quick_people_undo = None;
+        self.refresh_active_folder_mission_context(&dir);
 
         match scan_directory(&dir) {
             Ok(entries) => {
@@ -180,7 +196,21 @@ impl PhotoApp {
                 self.save_workspace_settings();
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
-                self.sync_form_from_selection();
+                self.prune_selection_to_visible(window);
+                self.focus_handle.focus(window, cx);
+                if let Some(pending_tab) = self.pending_startup_workspace_tab.take()
+                    && let Some(first_idx) = self.primary_index
+                {
+                    match pending_tab {
+                        PrimaryWorkspaceTab::Develop => {
+                            self.open_in_editor(first_idx, window, cx);
+                        }
+                        PrimaryWorkspaceTab::Review => {
+                            self.open_in_caption(first_idx, window, cx);
+                        }
+                        _ => {}
+                    }
+                }
                 cx.notify();
 
                 self.spawn_thumbnail_and_metadata_loader(generation, window, cx);
@@ -422,7 +452,155 @@ impl PhotoApp {
     }
 
 
+    pub(super) fn refresh_active_folder_mission_context(&mut self, dir: &Path) {
+        if let Some((loaded, owner)) = load_folder_mission_context_with_owner(dir) {
+            let reconciled = self.mission_store.reconcile_opened_folder(&owner, loaded);
+            save_mission_store(&self.mission_store);
+            // Auto-activate any match team rosters linked to this mission
+            if let Some(m) = self.mission_store.mission(&reconciled.mission_id)
+                && !m.match_team_ids.is_empty()
+            {
+                let mut changed = false;
+                for tid in &m.match_team_ids {
+                    if !self.team_store.active_team_ids.contains(tid) {
+                        self.team_store.active_team_ids.push(tid.clone());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    save_team_store(&self.team_store);
+                }
+            }
+            self.active_folder_mission_context = Some(reconciled);
+            self.active_folder_mission_owner = Some(owner);
+        } else if let Some(m) = self.mission_store.mission_for_folder(dir).cloned() {
+            let ctx = m.make_folder_context(now_unix_ms());
+            let _ = save_folder_mission_context(&ctx, dir);
+            self.active_folder_mission_context = Some(ctx);
+            self.active_folder_mission_owner = Some(dir.to_path_buf());
+        } else {
+            self.active_folder_mission_context = None;
+            self.active_folder_mission_owner = Some(dir.to_path_buf());
+        }
+    }
+
+    /// Prioritized people for the active folder: explicit mission people first, then attached/active
+    /// Match/Event Roster players, deduplicated case-insensitively.
+    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
+        let mission_people: Vec<MissionPerson> = self
+            .active_folder_mission_context
+            .as_ref()
+            .map(|c| c.prioritized_people.clone())
+            .or_else(|| {
+                self.current_dir
+                    .as_deref()
+                    .and_then(|d| self.mission_store.mission_for_folder(d))
+                    .map(|m| m.prioritized_people.clone())
+            })
+            .unwrap_or_default();
+        let team_ids: Vec<String> = self
+            .active_folder_mission_context
+            .as_ref()
+            .and_then(|c| self.mission_store.mission(&c.mission_id))
+            .map(|m| m.match_team_ids.clone())
+            .unwrap_or_default();
+        merge_mission_and_roster_people(&mission_people, &self.team_store, &team_ids)
+    }
+
+    /// Open a folder in an existing tab if already open, or in a new tab (up to 24 tabs) and focus it.
+    pub(super) fn open_folder_in_new_tab_or_focus(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const MAX_BROWSER_TABS: usize = 24;
+        let target = dir.canonicalize().unwrap_or(dir);
+        if let Some(pos) = self.browser_tabs.iter().position(|t| {
+            t.canonicalize().unwrap_or_else(|_| t.clone()) == target
+        }) {
+            self.switch_browser_tab(pos, window, cx);
+        } else if self.current_dir.is_none() || self.browser_tabs.is_empty() {
+            self.load_directory(target, window, cx);
+        } else if self.browser_tabs.len() < MAX_BROWSER_TABS {
+            self.browser_tabs.push(target.clone());
+            self.active_tab_index = self.browser_tabs.len() - 1;
+            self.load_directory(target, window, cx);
+        } else {
+            self.load_directory(target, window, cx);
+        }
+        if self.mode != ViewMode::Browser {
+            self.set_main_view_mode(ViewMode::Browser);
+        }
+        cx.notify();
+    }
+
+    /// Open multiple imported shoot folders as browser tabs (up to 24 tabs), activating the first.
+    pub(super) fn open_imported_folders_as_tabs(
+        &mut self,
+        folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const MAX_BROWSER_TABS: usize = 24;
+        let mut unique: Vec<PathBuf> = Vec::new();
+        let mut seen = HashSet::new();
+        for f in folders {
+            if !f.is_dir() {
+                continue;
+            }
+            let canon = f.canonicalize().unwrap_or(f);
+            if seen.insert(canon.clone()) {
+                unique.push(canon);
+            }
+        }
+        if unique.is_empty() {
+            return;
+        }
+        let mut first_tab_idx: Option<usize> = None;
+        let mut skipped = 0usize;
+        for folder in &unique {
+            if let Some(pos) = self.browser_tabs.iter().position(|t| {
+                t.canonicalize().unwrap_or_else(|_| t.clone()) == *folder
+            }) {
+                if first_tab_idx.is_none() {
+                    first_tab_idx = Some(pos);
+                }
+            } else if self.browser_tabs.len() < MAX_BROWSER_TABS {
+                let idx = self.browser_tabs.len();
+                self.browser_tabs.push(folder.clone());
+                if first_tab_idx.is_none() {
+                    first_tab_idx = Some(idx);
+                }
+            } else {
+                skipped += 1;
+            }
+        }
+        if let Some(idx) = first_tab_idx {
+            self.active_tab_index = idx;
+            let first_dir = self.browser_tabs[idx].clone();
+            self.load_directory(first_dir, window, cx);
+        }
+        if skipped > 0 {
+            let opened = unique.len().saturating_sub(skipped);
+            self.status_message = format!(
+                "Opened {opened} of {} imported folders in tabs (tab limit reached). Reopen remaining from Activity.",
+                unique.len()
+            );
+        }
+        if self.mode != ViewMode::Browser {
+            self.set_main_view_mode(ViewMode::Browser);
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const MAX_BROWSER_TABS: usize = 24;
+        if self.browser_tabs.len() >= MAX_BROWSER_TABS {
+            self.status_message = format!("Maximum of {MAX_BROWSER_TABS} open tabs reached");
+            cx.notify();
+            return;
+        }
         let dir = self
             .current_dir
             .clone()
@@ -1023,6 +1201,26 @@ impl PhotoApp {
         }
     }
 
+    /// Resolve the active selected photo index (preferring `primary_index` when valid and
+    /// consistent with `selected_indices`, then any selected photo, then the first visible photo).
+    pub(super) fn active_selected_photo_index(&self) -> Option<usize> {
+        if let Some(p) = self.primary_index
+            && p < self.photos.len()
+            && (self.selected_indices.is_empty() || self.selected_indices.contains(&p))
+        {
+            return Some(p);
+        }
+        if let Some(sel) = self
+            .selected_indices
+            .iter()
+            .copied()
+            .find(|&i| i < self.photos.len())
+        {
+            return Some(sel);
+        }
+        self.visible_indices().first().copied()
+    }
+
     pub(super) fn select_photo(
         &mut self,
         idx: usize,
@@ -1031,6 +1229,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_handle.focus(window, cx);
         if !cmd_toggle && !shift_range && self.primary_index != Some(idx) {
             self.maybe_auto_save_dirty_form(cx);
         }

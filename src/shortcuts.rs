@@ -940,10 +940,14 @@ pub fn resolve_shortcut(
     let k = key.to_ascii_lowercase();
     let ch = key_char.unwrap_or("");
 
-    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit mode, `H` toggles HDR Headroom Map)
+    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit, `H` toggles HDR Headroom Map; in Loupe, `H` toggles overlays)
     if ch == "?"
         || (mods.primary && k == "/")
-        || (!mods.primary && !mods.alt && !mods.shift && k == "h" && ctx != ShortcutContext::Edit)
+        || (!mods.primary
+            && !mods.alt
+            && !mods.shift
+            && k == "h"
+            && !matches!(ctx, ShortcutContext::Edit | ShortcutContext::Loupe))
         || (!mods.primary && !mods.alt && mods.shift && k == "/")
     {
         return Some(ShortcutAction::ToggleShortcutsHelp);
@@ -955,6 +959,9 @@ pub fn resolve_shortcut(
     }
     if mods.primary && mods.alt && !mods.shift && k == "t" {
         return Some(ShortcutAction::NewTab);
+    }
+    if mods.primary && mods.alt && !mods.shift && k == "e" {
+        return Some(ShortcutAction::ExportSelection);
     }
 
     // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
@@ -977,6 +984,7 @@ pub fn resolve_shortcut(
             ("a", false) => Some(ShortcutAction::SelectAll),
             ("a", true) => Some(ShortcutAction::AutoDraftBatch),
             ("d", false) => Some(ShortcutAction::DeselectOthers),
+            ("d", true) => Some(ShortcutAction::ToggleCompare),
             ("c", false) => Some(ShortcutAction::CopyMetadata),
             ("v", false) => Some(ShortcutAction::PasteMetadata),
             ("p", true) => Some(ShortcutAction::CopyPreviousMetadata),
@@ -986,12 +994,14 @@ pub fn resolve_shortcut(
             ("z", false) => Some(ShortcutAction::Undo),
             ("z", true) | ("y", false) => Some(ShortcutAction::Redo),
             ("f", false) => Some(ShortcutAction::FocusSearch),
+            ("f", true) => Some(ShortcutAction::ToggleExpandedFaceView),
+            ("g", false) => Some(ShortcutAction::OpenBrowser),
             ("h", true) => Some(ShortcutAction::ToggleMetadataToolsDrawer),
             ("o", false) => Some(ShortcutAction::OpenFolder),
             ("w", false) => Some(ShortcutAction::CloseTab),
             ("q", false) => Some(ShortcutAction::Quit),
-            ("e", false) => Some(ShortcutAction::ToggleExportDrawer),
-            ("e", true) => Some(ShortcutAction::ExportSelection),
+            ("e", false) => Some(ShortcutAction::OpenEdit),
+            ("e", true) => Some(ShortcutAction::ToggleExportDrawer),
             ("i", true) => Some(ShortcutAction::ToggleIngestDrawer),
             ("u", false) => Some(ShortcutAction::ToggleUploadDrawer),
             ("r", false) => Some(ShortcutAction::RefreshFolder),
@@ -1108,11 +1118,15 @@ pub fn resolve_shortcut(
             "8" => return Some(ShortcutAction::SetColor(ColorLabel::Green)),
             "9" => return Some(ShortcutAction::SetColor(ColorLabel::Blue)),
 
-            // View modes
-            "space" => return Some(ShortcutAction::ToggleLoupe),
-            "enter" | "d" => return Some(ShortcutAction::OpenEdit),
-            "g" => return Some(ShortcutAction::OpenBrowser),
-            "c" => return Some(ShortcutAction::ToggleCompare),
+            // Within-view preview & culling actions (view changes use Cmd chords: ⌘E, ⌘G, ⇧⌘D, ⇧⌘M)
+            "space"
+                if matches!(
+                    ctx,
+                    ShortcutContext::Browser | ShortcutContext::Loupe | ShortcutContext::Compare
+                ) =>
+            {
+                return Some(ShortcutAction::ToggleLoupe);
+            }
             "tab" if ctx == ShortcutContext::Compare => {
                 return Some(ShortcutAction::SwapCompareCandidate);
             }
@@ -1121,14 +1135,20 @@ pub fn resolve_shortcut(
             "x" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleBrushErase),
             "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
 
-            // Metadata focus & drawers (in Edit mode, K toggles Crop tool)
-            "/" => return Some(ShortcutAction::FocusSearch),
-            "m" => return Some(ShortcutAction::FocusHeadline),
-            "k" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleCropTool),
-            "k" => return Some(ShortcutAction::FocusAddKeyword),
-            "p" => return Some(ShortcutAction::FocusAddPerson),
-            "t" => return Some(ShortcutAction::ToggleTemplatesDrawer),
-            "v" => return Some(ShortcutAction::ToggleVariablesDrawer),
+            // Develop in-view tools (C triggers Crop in Develop; K also supported)
+            "c" | "k" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleCropTool),
+
+            // Metadata focus & in-view drawers (not active in Edit so single keys stay Develop-scoped)
+            "/" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusSearch),
+            "m" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusHeadline),
+            "k" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusAddKeyword),
+            "p" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusAddPerson),
+            "t" if ctx != ShortcutContext::Edit => {
+                return Some(ShortcutAction::ToggleTemplatesDrawer);
+            }
+            "v" if ctx != ShortcutContext::Edit => {
+                return Some(ShortcutAction::ToggleVariablesDrawer);
+            }
 
             // Geometry, zoom & editing
             "[" => return Some(ShortcutAction::RotateCcw),
@@ -1136,13 +1156,14 @@ pub fn resolve_shortcut(
             "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
             "j" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleClippingOverlay),
             "h" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleHdrVisualize),
+            "h" if ctx == ShortcutContext::Loupe => return Some(ShortcutAction::ToggleInfoHud),
             "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
             "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
             "z" => return Some(ShortcutAction::ToggleZoom),
             "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
             "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
-            "e" => return Some(ShortcutAction::ToggleExportDrawer),
-            "u" => return Some(ShortcutAction::ToggleUploadDrawer),
+            "e" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleExportDrawer),
+            "u" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleUploadDrawer),
             "f2" => return Some(ShortcutAction::ToggleRenameDrawer),
 
             // Panels, sorting & folder
@@ -1163,10 +1184,10 @@ pub fn resolve_shortcut(
                     }
                 });
             }
-            "f" => return Some(ShortcutAction::ToggleFaceUi),
+            "f" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleFaceUi),
             "w" => return Some(ShortcutAction::CycleScopeMode),
-            "s" => return Some(ShortcutAction::CycleSortField),
-            "o" => return Some(ShortcutAction::OpenFolder),
+            "s" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::CycleSortField),
+            "o" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::OpenFolder),
             _ => {}
         }
     }
@@ -1192,24 +1213,24 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
         title: "Views & Navigation",
         items: &[
             ShortcutDoc {
-                keys: "Space",
+                keys: "Space (Organize)",
                 description: "Toggle Loupe full-screen preview",
             },
             ShortcutDoc {
-                keys: "D / Enter",
-                description: "Open photo in Edit mode",
+                keys: "Cmd/Ctrl + E",
+                description: "Open selected photo in Develop (Edit) mode",
             },
             ShortcutDoc {
-                keys: "C",
+                keys: "Cmd/Ctrl + Shift + D",
                 description: "Toggle Side-by-Side Compare mode",
             },
             ShortcutDoc {
-                keys: "Shift + C",
-                description: "Open fast Caption Workspace (walkthrough & validation)",
+                keys: "Cmd/Ctrl + Shift + M",
+                description: "Open Review / Caption Workspace",
             },
             ShortcutDoc {
-                keys: "G / Esc",
-                description: "Return to Browser Grid (or close overlay)",
+                keys: "Cmd/Ctrl + G / Esc",
+                description: "Return to Organize Grid (or close overlay)",
             },
             ShortcutDoc {
                 keys: "← → ↑ ↓",
@@ -1351,8 +1372,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle Before / After (Full or Split Wipe in Edit)",
             },
             ShortcutDoc {
-                keys: "J / K / Shift+W (Edit)",
-                description: "Clipping Overlay / Interactive Crop / WB Eyedropper",
+                keys: "C / J / Shift+W (Edit)",
+                description: "Interactive Crop / Clipping Overlay / WB Eyedropper",
             },
             ShortcutDoc {
                 keys: "Hold Q / Y / L / N (Edit)",
@@ -1383,7 +1404,7 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle 100% Zoom / Zoom in-out (or Grid size)",
             },
             ShortcutDoc {
-                keys: "E / Cmd+Shift+E",
+                keys: "Cmd+Shift+E / Cmd+Alt+E",
                 description: "Open Export Studio / Quick Export with preset",
             },
         ],
@@ -1396,8 +1417,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Toggle Left Sidebar",
             },
             ShortcutDoc {
-                keys: "I / Cmd/Ctrl + I",
-                description: "Toggle Loupe HUD or Right Inspector",
+                keys: "H / I (Full Screen)",
+                description: "Hide / Show full-screen overlays and Info HUD (I toggles Inspector in Organize)",
             },
             ShortcutDoc {
                 keys: "F / Shift+F",
@@ -1511,6 +1532,10 @@ mod tests {
             Some(ShortcutAction::ToggleInfoHud)
         );
         assert_eq!(
+            resolve_shortcut("h", Some("h"), bare, ShortcutContext::Loupe),
+            Some(ShortcutAction::ToggleInfoHud)
+        );
+        assert_eq!(
             resolve_shortcut("i", Some("i"), bare, ShortcutContext::Browser),
             Some(ShortcutAction::ToggleInspector)
         );
@@ -1528,11 +1553,53 @@ mod tests {
         );
         assert_eq!(
             resolve_shortcut("e", None, primary, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleExportDrawer)
+            Some(ShortcutAction::OpenEdit)
         );
         assert_eq!(
             resolve_shortcut("e", None, primary_shift, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleExportDrawer)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "e",
+                None,
+                ShortcutModifiers {
+                    primary: true,
+                    alt: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Browser
+            ),
             Some(ShortcutAction::ExportSelection)
+        );
+        assert_eq!(
+            resolve_shortcut("g", None, primary, ShortcutContext::Edit),
+            Some(ShortcutAction::OpenBrowser)
+        );
+        assert_eq!(
+            resolve_shortcut("d", None, primary_shift, ShortcutContext::Browser),
+            Some(ShortcutAction::ToggleCompare)
+        );
+        // Single-key shortcuts do not switch views; C in Develop triggers Crop
+        assert_eq!(
+            resolve_shortcut("d", Some("d"), bare, ShortcutContext::Browser),
+            None
+        );
+        assert_eq!(
+            resolve_shortcut("g", Some("g"), bare, ShortcutContext::Edit),
+            None
+        );
+        assert_eq!(
+            resolve_shortcut("c", Some("c"), bare, ShortcutContext::Browser),
+            None
+        );
+        assert_eq!(
+            resolve_shortcut("c", Some("c"), bare, ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleCropTool)
+        );
+        assert_eq!(
+            resolve_shortcut("space", None, bare, ShortcutContext::Edit),
+            None
         );
         assert_eq!(
             resolve_shortcut("v", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),

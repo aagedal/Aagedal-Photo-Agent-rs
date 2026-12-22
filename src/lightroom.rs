@@ -1572,6 +1572,7 @@ pub fn build_structured_keyword_list(catalog: &LightroomCatalog) -> Option<Struc
                 name: node.name.clone(),
                 non_exportable: !node.include_on_export,
                 synonyms: node.synonyms.clone(),
+                related_keywords: Vec::new(),
                 children,
             });
         }

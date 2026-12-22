@@ -154,6 +154,7 @@ impl PhotoApp {
                                     .tooltip(make_tooltip(format!("Show {d}-day timeline")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.planning_visible_days = d;
+                                        app.save_workspace_settings();
                                         cx.notify();
                                     }))
                                     .child(format!("{d}d"))
@@ -348,11 +349,22 @@ impl PhotoApp {
                     })),
             );
 
-        // NLE Day Tracks
+        // NLE Day Tracks — fits visible days tightly without empty vertical slack
+        let base_track_h = 48.0_f32;
+        let natural_tracks_h =
+            total_tracks_height(&self.mission_store, start_day, visible_days, base_track_h)
+                .max(base_track_h);
+        let viewport_h = self
+            .planning_max_tracks_height
+            .map(|cap| natural_tracks_h.min(cap.max(base_track_h)))
+            .unwrap_or(natural_tracks_h)
+            .min(360.0);
+
         let day_tracks = div()
             .id("plan-timeline-tracks")
-            .flex_1()
-            .min_h_0()
+            .w_full()
+            .h(px(viewport_h))
+            .flex_shrink_0()
             .overflow_y_scroll()
             .bg(rgb(0x141417))
             .flex()
@@ -362,8 +374,9 @@ impl PhotoApp {
                 let is_today = d == today;
                 let day_missions = self.mission_store.missions_on_day(d);
                 let (placed, lanes) = place_day_clips(&day_missions);
-                let lane_h = 34.0_f32;
-                let row_h = (lanes as f32 * lane_h + 10.0).max(46.0);
+                let day_seams: Vec<MissionClipSeam> = find_day_clip_seams(&placed);
+                let lane_h = 44.0_f32;
+                let row_h = (lanes as f32 * base_track_h).max(base_track_h);
 
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
@@ -449,13 +462,22 @@ impl PhotoApp {
                                     .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_MUTED)),
                             ),
                     )
-                    // Timeline clip track (double-click to create mission, drag clips to move/resize)
+                    // Timeline clip track (drag empty space or double-click to create mission, drag clips to move/resize)
                     .child({
                         let track_bounds_cell = self.planning_track_bounds.clone();
                         let day_clip_edges: Vec<(String, i32, i32)> = day_missions
                             .iter()
                             .map(|m| (m.id.clone(), m.start_minute, m.end_minute))
                             .collect();
+                        let day_all_edges: Vec<i32> = day_clip_edges
+                            .iter()
+                            .flat_map(|(_, s, e)| [*s, *e])
+                            .collect();
+                        let create_preview = self
+                            .planning_create_drag
+                            .as_ref()
+                            .filter(|draft| draft.active && draft.day == d)
+                            .map(|draft| (draft.start_minute, draft.end_minute));
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "plan-track-lane-{day_off}"
@@ -467,32 +489,61 @@ impl PhotoApp {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                    let b = app.planning_track_bounds.get();
+                                    let bw: f32 = b.size.width.into();
+                                    let ox: f32 = b.origin.x.into();
+                                    if bw <= 20.0 {
+                                        return;
+                                    }
+                                    app.active_input = None;
+                                    let mx: f32 = ev.position.x.into();
                                     if ev.click_count >= 2 {
-                                        let b = app.planning_track_bounds.get();
-                                        let bw: f32 = b.size.width.into();
-                                        let ox: f32 = b.origin.x.into();
-                                        if bw > 20.0 {
-                                            let mx: f32 = ev.position.x.into();
-                                            let frac = ((mx - ox) / bw).clamp(0.0, 0.96);
-                                            let step = app.planning_snap_interval.minutes();
-                                            let raw_min = start_min + (frac * total_min).round() as i32;
-                                            let snapped_start =
-                                                ((raw_min as f32 / step as f32).round() as i32 * step)
-                                                    .clamp(0, 23 * 60);
-                                            let snapped_end = (snapped_start + 120).min(24 * 60);
-                                            let color = MissionColorPreset::ALL
-                                                [app.mission_store.missions.len()
-                                                    % MissionColorPreset::ALL.len()];
-                                            app.create_mission_on_day(
-                                                d,
-                                                snapped_start,
-                                                snapped_end,
-                                                "New Mission",
-                                                color,
-                                                &[],
-                                                cx,
-                                            );
-                                        }
+                                        app.planning_create_drag = None;
+                                        let frac = ((mx - ox) / bw).clamp(0.0, 0.96);
+                                        let step = app.planning_snap_interval.minutes().max(15);
+                                        let min_m = app.planning_hours_mode.start_minute();
+                                        let max_m = app.planning_hours_mode.end_minute();
+                                        let raw_min = start_min + (frac * total_min).round() as i32;
+                                        let snapped_start =
+                                            ((raw_min as f32 / step as f32).round() as i32 * step)
+                                                .clamp(min_m, max_m - step);
+                                        let snapped_end = (snapped_start + 120).min(max_m);
+                                        let color = MissionColorPreset::ALL
+                                            [app.mission_store.missions.len()
+                                                % MissionColorPreset::ALL.len()];
+                                        app.create_mission_on_day(
+                                            d,
+                                            snapped_start,
+                                            snapped_end,
+                                            "New Mission",
+                                            color,
+                                            &[],
+                                            cx,
+                                        );
+                                    } else {
+                                        let frac = ((mx - ox) / bw).clamp(0.0, 1.0);
+                                        let step = app.planning_snap_interval.minutes().max(15);
+                                        let min_m = app.planning_hours_mode.start_minute();
+                                        let max_m = app.planning_hours_mode.end_minute();
+                                        let raw_min = start_min + (frac * total_min).round() as i32;
+                                        let anchor = snap_minute_magnetic(
+                                            raw_min,
+                                            step,
+                                            &day_all_edges,
+                                            min_m,
+                                            max_m,
+                                        );
+                                        app.planning_create_drag = Some(PlanningCreateDrag {
+                                            day: d,
+                                            origin_x: ox,
+                                            start_x: mx,
+                                            track_width: bw,
+                                            neighbor_edges: day_all_edges.clone(),
+                                            start_minute: anchor,
+                                            end_minute: (anchor + step).min(max_m),
+                                            active: false,
+                                        });
+                                        cx.notify();
                                     }
                                 }),
                             )
@@ -518,6 +569,60 @@ impl PhotoApp {
                                     .w(px(1.0))
                                     .bg(rgb(0x212128))
                             }))
+                            // Live ghost preview while drag-creating a new mission range
+                            .when_some(create_preview, |track, (ps, pe)| {
+                                let vis_start = (ps - start_min).max(0) as f32;
+                                let vis_end =
+                                    (pe - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
+                                let left_f = (vis_start / total_min).clamp(0.0, 0.96);
+                                let width_f = ((vis_end - vis_start) / total_min).clamp(0.03, 1.0 - left_f);
+                                let range_lbl = format!(
+                                    "{}–{}",
+                                    format_minutes_hhmm(ps),
+                                    format_minutes_hhmm(pe)
+                                );
+                                track.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(4.0))
+                                        .left(relative(left_f))
+                                        .w(relative(width_f))
+                                        .h(px(38.0))
+                                        .rounded_sm()
+                                        .bg(rgba(0x2563eb66))
+                                        .border_2()
+                                        .border_color(rgb(0x60a5fa))
+                                        .px_1p5()
+                                        .flex()
+                                        .flex_col()
+                                        .justify_center()
+                                        .gap(px(1.0))
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_size(px(11.0))
+                                                .line_height(px(13.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .child("New Mission"),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_size(px(9.5))
+                                                .line_height(px(11.5))
+                                                .text_color(rgb(0xdbeafe))
+                                                .child(range_lbl),
+                                        ),
+                                )
+                            })
                             // Mission Clips (drag body to move magnetically, drag left/right handles to resize)
                             .children(placed.into_iter().filter_map(|clip| {
                                 let m = self.mission_store.mission(&clip.mission_id)?;
@@ -526,7 +631,7 @@ impl PhotoApp {
                                     (clip.end_minute - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
                                 let left_f = (vis_start / total_min).clamp(0.0, 0.96);
                                 let width_f = ((vis_end - vis_start) / total_min).clamp(0.04, 1.0 - left_f);
-                                let top_px = 5.0 + clip.sub_lane as f32 * lane_h;
+                                let top_px = 4.0 + clip.sub_lane as f32 * lane_h;
                                 let is_sel = self.planning_selected_mission_id.as_deref()
                                     == Some(&m.id);
                                 let col_hex = parse_mission_hex(&m.color_hex);
@@ -544,7 +649,7 @@ impl PhotoApp {
                                 let neighbors_r = neighbors.clone();
 
                                 let clip_tip = format!(
-                                    "{} · {} (drag to move, edges to resize)",
+                                    "{} · {} (drag to move, edges to resize, Backspace to delete)",
                                     m.display_title(),
                                     m.sidebar_subtitle()
                                 );
@@ -558,7 +663,7 @@ impl PhotoApp {
                                         .top(px(top_px))
                                         .left(relative(left_f))
                                         .w(relative(width_f))
-                                        .h(px(29.0))
+                                        .h(px(38.0))
                                         .rounded_sm()
                                         .bg(rgb(col_hex))
                                         .border_2()
@@ -577,6 +682,8 @@ impl PhotoApp {
                                             MouseButton::Left,
                                             cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
                                                 cx.stop_propagation();
+                                                app.active_input = None;
+                                                app.planning_confirm_delete_id = None;
                                                 app.select_mission(Some(id_move.clone()), cx);
                                                 let mx: f32 = ev.position.x.into();
                                                 let tw: f32 =
@@ -635,24 +742,29 @@ impl PhotoApp {
                                                 .min_w_0()
                                                 .px_1()
                                                 .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1()
+                                                .flex_col()
+                                                .justify_center()
+                                                .gap(px(1.0))
                                                 .child(
                                                     div()
-                                                        .min_w_0()
+                                                        .w_full()
                                                         .overflow_hidden()
                                                         .whitespace_nowrap()
                                                         .text_ellipsis()
-                                                        .text_xs()
+                                                        .text_size(px(11.0))
+                                                        .line_height(px(13.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xffffff))
                                                         .child(m.display_title()),
                                                 )
                                                 .child(
                                                     div()
-                                                        .flex_shrink_0()
+                                                        .w_full()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
                                                         .text_size(px(9.5))
+                                                        .line_height(px(11.5))
                                                         .text_color(rgb(0xe2e8f0))
                                                         .child(m.time_range_label()),
                                                 ),
@@ -696,6 +808,114 @@ impl PhotoApp {
                                         ),
                                 )
                             }))
+                            // NLE Rolling-Edit Seam Handles between touching or colliding clips
+                            .children(day_seams.into_iter().enumerate().map(|(si, seam)| {
+                                let dragging_this = self.planning_seam_drag.as_ref().and_then(|d| {
+                                    (d.seam.left_clip_id == seam.left_clip_id
+                                        && d.seam.right_clip_id == seam.right_clip_id)
+                                        .then_some(d.current_boundary)
+                                });
+                                let active_min = dragging_this.unwrap_or_else(|| seam.indicator_minute());
+                                let frac = ((active_min - start_min) as f32 / total_min).clamp(0.0, 1.0);
+                                let seam_col = if seam.is_overlapping { 0xf97316 } else { 0x06b6d4 };
+                                let seam_tip = if seam.is_overlapping {
+                                    "Drag to resolve overlap — adjusts left out-point and right in-point together"
+                                } else {
+                                    "Rolling edit — drag to adjust left out-point and right in-point together"
+                                };
+                                let seam_for_drag = seam.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "plan-seam-{day_off}-{si}"
+                                    ))))
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(frac))
+                                    .ml(px(-11.0))
+                                    .w(px(22.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_col_resize()
+                                    .tooltip(make_tooltip(seam_tip))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            app.active_input = None;
+                                            let mx: f32 = ev.position.x.into();
+                                            let tw: f32 =
+                                                app.planning_track_bounds.get().size.width.into();
+                                            let init_boundary = seam_for_drag.indicator_minute();
+                                            if seam_for_drag.is_overlapping {
+                                                // Immediately snap colliding edges to the seam midpoint on grab
+                                                if let Some(left) = app
+                                                    .mission_store
+                                                    .mission_mut(&seam_for_drag.left_clip_id)
+                                                {
+                                                    left.end_minute = init_boundary;
+                                                }
+                                                if let Some(right) = app
+                                                    .mission_store
+                                                    .mission_mut(&seam_for_drag.right_clip_id)
+                                                {
+                                                    right.start_minute = init_boundary;
+                                                }
+                                            }
+                                            app.planning_seam_drag = Some(PlanningSeamDrag {
+                                                seam: seam_for_drag.clone(),
+                                                start_x: mx,
+                                                track_width: tw.max(120.0),
+                                                current_boundary: init_boundary,
+                                            });
+                                            cx.notify();
+                                        }),
+                                    )
+                                    // Vertical seam indicator line
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .w(px(if dragging_this.is_some() { 3.0 } else { 2.0 }))
+                                            .bg(rgb(seam_col)),
+                                    )
+                                    // Center sliding grip pill
+                                    .child(
+                                        div()
+                                            .px_1()
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .bg(rgb(seam_col))
+                                            .border_1()
+                                            .border_color(rgb(0x141417))
+                                            .text_size(px(8.5))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(0xffffff))
+                                            .child("⇄"),
+                                    )
+                                    // Live HH:MM readout badge while dragging
+                                    .when_some(dragging_this, |el, live_min| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(2.0))
+                                                .px_1()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x09090be8))
+                                                .border_1()
+                                                .border_color(rgb(seam_col))
+                                                .text_size(px(9.0))
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .whitespace_nowrap()
+                                                .child(format_minutes_hhmm(live_min)),
+                                        )
+                                    })
+                            }))
                     })
             }));
 
@@ -705,6 +925,7 @@ impl PhotoApp {
             let m_id_link = mission.id.clone();
             let m_id_stamp = mission.id.clone();
             let m_id_dup = mission.id.clone();
+            let m_id_copy_next = mission.id.clone();
             let m_id_del = mission.id.clone();
             let m_id_earlier = mission.id.clone();
             let m_id_later = mission.id.clone();
@@ -716,9 +937,9 @@ impl PhotoApp {
             let active_dir_open = self.current_dir.is_some();
 
             div()
-                .h(px(340.0))
+                .flex_1()
+                .min_h(px(240.0))
                 .w_full()
-                .flex_shrink_0()
                 .bg(rgb(BG_SIDEBAR))
                 .border_t_1()
                 .border_color(rgb(0x2d2d33))
@@ -1007,8 +1228,11 @@ impl PhotoApp {
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(tip))
                                             .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.load_directory(folder.clone(), window, cx);
-                                                app.return_to_organize_workspace(cx);
+                                                app.open_folder_in_new_tab_or_focus(
+                                                    folder.clone(),
+                                                    window,
+                                                    cx,
+                                                );
                                             }))
                                             .child(icons::icon(icons::FOLDER, 13.0, 0x86efac)),
                                     )
@@ -1084,6 +1308,27 @@ impl PhotoApp {
                                             }
                                         }))
                                         .child(icons::icon(icons::MERGE_TABS, 13.0, TEXT_SECONDARY)),
+                                )
+                                .child(
+                                    div()
+                                        .id("m-copy-next-day")
+                                        .h(px(26.0))
+                                        .px_1p5()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Copy mission to next day (preserving time & metadata)"))
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.copy_mission_by_days(&m_id_copy_next, 1, cx);
+                                        }))
+                                        .child("+1d"),
                                 )
                                 // Apply Template ▾ button
                                 .child({
@@ -1456,10 +1701,99 @@ impl PhotoApp {
                                 .child(self.render_text_box(
                                     InputFieldId::MissionAddKeyword,
                                     &self.mission_add_kw_buf,
-                                    "Add keyword…",
+                                    "Add keyword (comma or Return)…",
                                     false,
                                     cx,
                                 ))
+                                // Live structured keyword suggestions matching Organize's MetadataPanel
+                                .when(!self.mission_add_kw_buf.value.trim().is_empty(), |col| {
+                                    let hits: Vec<FlattenedKeywordEntry> =
+                                        search_structured_keywords(
+                                            &self.structured_keyword_lists,
+                                            self.mission_add_kw_buf.value.trim(),
+                                            6,
+                                        )
+                                        .into_iter()
+                                        .filter(|e| {
+                                            !mission
+                                                .metadata
+                                                .keywords
+                                                .iter()
+                                                .any(|ek| ek.eq_ignore_ascii_case(&e.name))
+                                        })
+                                        .collect();
+                                    let mid_kw = m_id.clone();
+                                    col.when(!hits.is_empty(), |c| {
+                                        c.child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .children(hits.into_iter().enumerate().map(
+                                                    |(i, entry)| {
+                                                        let lbl = entry.display_path();
+                                                        let mid_k = mid_kw.clone();
+                                                        let entry_apply = entry.clone();
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("m-kw-sug-{i}"),
+                                                            )))
+                                                            .px_1p5()
+                                                            .py(px(1.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(0x1b2940))
+                                                            .border_1()
+                                                            .border_color(rgb(0x36507a))
+                                                            .hover(|s| s.bg(rgb(0x253959)))
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(0xbfdbfe))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    let inc_p =
+                                                                        app.include_parent_keyword;
+                                                                    let inc_s =
+                                                                        app.include_keyword_synonyms;
+                                                                    if let Some(m) = app
+                                                                        .mission_store
+                                                                        .mission_mut(&mid_k)
+                                                                    {
+                                                                        for tag in entry_apply
+                                                                            .resolved_tags(
+                                                                                inc_p, inc_s,
+                                                                            )
+                                                                        {
+                                                                            if !m
+                                                                                .metadata
+                                                                                .keywords
+                                                                                .iter()
+                                                                                .any(|k| {
+                                                                                    k.eq_ignore_ascii_case(&tag)
+                                                                                })
+                                                                            {
+                                                                                m.metadata
+                                                                                    .keywords
+                                                                                    .push(tag);
+                                                                            }
+                                                                        }
+                                                                        app.mission_store
+                                                                            .touch_and_sync_mission(
+                                                                                &mid_k,
+                                                                            );
+                                                                        save_mission_store(
+                                                                            &app.mission_store,
+                                                                        );
+                                                                    }
+                                                                    app.mission_add_kw_buf.clear();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(format!("+ {lbl}"))
+                                                    },
+                                                )),
+                                        )
+                                    })
+                                })
                                 // Toggle row: Attach GPS + More IPTC Fields (Event, Job ID, Creator, Credit, Copyright, Instructions)
                                 .child({
                                     let mid_gps = m_id.clone();
@@ -1673,15 +2007,58 @@ impl PhotoApp {
                                     }),
                             )
                         })
-                        // Column 3: Prioritized People + Contact & Notes
-                        .child(
+                        // Column 3: Linked Project Folders + Categorized Prioritized People + Contact & Notes
+                        .child({
+                            let mid_folders = m_id.clone();
+                            let mid_link_cur = m_id.clone();
+                            let mid_clear_people = m_id.clone();
+                            let mid_import_commit = m_id.clone();
+                            let mid_person_sug = m_id.clone();
+                            let people_total = mission.prioritized_people.len();
+                            let buckets = group_mission_people_by_category(&mission.prioritized_people);
+                            let show_cat_headers = buckets.iter().any(|b| !b.is_uncategorized);
+                            let query_p = self.mission_add_person_buf.value.trim().to_string();
+                            let person_typeahead: Vec<(String, bool)> = if !query_p.is_empty() {
+                                let q_low = query_p.to_lowercase();
+                                let mut out: Vec<(String, bool)> = Vec::new();
+                                for cat_lbl in self.structured_person_shown.all_searchable_category_labels() {
+                                    if cat_lbl.to_lowercase().contains(&q_low) {
+                                        out.push((cat_lbl, true));
+                                        if out.len() >= 4 {
+                                            break;
+                                        }
+                                    }
+                                }
+                                for name in self.structured_person_shown.all_searchable_names() {
+                                    if name.to_lowercase().contains(&q_low)
+                                        && !out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&name))
+                                    {
+                                        out.push((name, false));
+                                        if out.len() >= 8 {
+                                            break;
+                                        }
+                                    }
+                                }
+                                for kp in self.known_people.search(&query_p, 6) {
+                                    if !out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&kp.name)) {
+                                        out.push((kp.name.clone(), false));
+                                        if out.len() >= 10 {
+                                            break;
+                                        }
+                                    }
+                                }
+                                out
+                            } else {
+                                Vec::new()
+                            };
+
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                // Prioritized People Card
+                                // Linked Project Folders Card (Auto-Synced with .photo_metadata/mission_context.json)
                                 .child(
                                     div()
                                         .p_2p5()
@@ -1694,104 +2071,768 @@ impl PhotoApp {
                                         .gap_1p5()
                                         .child(
                                             div()
-                                                .id("plan-people-hdr")
                                                 .flex()
                                                 .items_center()
-                                                .gap_1()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .tooltip(make_tooltip(
-                                                    "Prioritized Person Shown — surfaced first during face tagging",
-                                                ))
-                                                .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
-                                                .child("PEOPLE"),
-                                        )
-                                        .when(!mission.prioritized_people.is_empty(), |col| {
-                                            col.child(
-                                                div()
-                                                    .w_full()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_wrap()
-                                                    .gap_1()
-                                                    .children(
-                                                        mission
-                                                            .prioritized_people
-                                                            .iter()
-                                                            .enumerate()
-                                                            .map(|(pi, person)| {
-                                                                let p_rm = person.clone();
-                                                                let mid = m_id.clone();
+                                                .justify_between()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(icons::icon(icons::FOLDER, 11.5, TEXT_MUTED))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(rgb(TEXT_SECONDARY))
+                                                                .child("LINKED PROJECT FOLDERS"),
+                                                        )
+                                                        .when(!mission.linked_folder_paths.is_empty(), |r| {
+                                                            r.child(
                                                                 div()
-                                                                    .max_w_full()
-                                                                    .min_w_0()
-                                                                    .px_2()
-                                                                    .py(px(1.5))
+                                                                    .px_1p5()
+                                                                    .py(px(0.5))
                                                                     .rounded_full()
-                                                                    .bg(rgb(0x28233a))
-                                                                    .border_1()
-                                                                    .border_color(rgb(0x5b4699))
+                                                                    .bg(rgb(0x173524))
+                                                                    .text_size(px(9.0))
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(rgb(0x86efac))
+                                                                    .child("Auto-Synced"),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("m-browse-link-folder")
+                                                        .px_2()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.browse_and_link_folder_to_mission(
+                                                                mid_folders.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child("+ Link Folder…"),
+                                                ),
+                                        )
+                                        .child(if mission.linked_folder_paths.is_empty() {
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child("Select this mission during Ingest or link a folder here."),
+                                                )
+                                                .when(active_dir_open, |r| {
+                                                    r.child(
+                                                        div()
+                                                            .id("m-link-open-cur")
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .border_1()
+                                                            .border_color(rgb(BORDER_SUBTLE))
+                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(0x93c5fd))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                app.apply_mission_to_current_folder(
+                                                                    &mid_link_cur,
+                                                                    cx,
+                                                                );
+                                                            }))
+                                                            .child("Link Open Folder"),
+                                                    )
+                                                })
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .children(mission.linked_folder_paths.iter().enumerate().map(
+                                                    |(fi, raw_path)| {
+                                                        let path_buf = PathBuf::from(raw_path);
+                                                        let exists = path_buf.is_dir();
+                                                        let folder_name = path_buf
+                                                            .file_name()
+                                                            .and_then(|s| s.to_str())
+                                                            .unwrap_or(raw_path.as_str())
+                                                            .to_string();
+                                                        let p_open = path_buf.clone();
+                                                        let p_reloc = raw_path.clone();
+                                                        let p_unlink = raw_path.clone();
+                                                        let mid_reloc = m_id.clone();
+                                                        let mid_unlink = m_id.clone();
+                                                        div()
+                                                            .px_2()
+                                                            .py(px(4.0))
+                                                            .rounded_sm()
+                                                            .bg(if exists {
+                                                                rgb(0x16291e)
+                                                            } else {
+                                                                rgb(0x312314)
+                                                            })
+                                                            .border_1()
+                                                            .border_color(if exists {
+                                                                rgb(0x285a3a)
+                                                            } else {
+                                                                rgb(ACCENT_ORANGE)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                div()
+                                                                    .min_w_0()
+                                                                    .flex_1()
+                                                                    .flex()
+                                                                    .flex_col()
+                                                                    .child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                            .text_color(if exists {
+                                                                                rgb(0x86efac)
+                                                                            } else {
+                                                                                rgb(0xfdba74)
+                                                                            })
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .child(folder_name),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .text_size(px(9.5))
+                                                                            .text_color(rgb(TEXT_MUTED))
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .child(if exists {
+                                                                                raw_path.clone()
+                                                                            } else {
+                                                                                format!("Moved or missing: {raw_path}")
+                                                                            }),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
                                                                     .flex()
                                                                     .items_center()
                                                                     .gap_1()
-                                                                    .text_xs()
-                                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                                    .child(
+                                                                    .child(if exists {
                                                                         div()
-                                                                            .min_w_0()
-                                                                            .overflow_hidden()
-                                                                            .whitespace_nowrap()
-                                                                            .text_ellipsis()
-                                                                            .child(person.clone()),
-                                                                    )
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(format!(
+                                                                                    "m-lf-open-{fi}"
+                                                                                )),
+                                                                            ))
+                                                                            .px_2()
+                                                                            .py(px(2.0))
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(BG_CARD))
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .text_size(px(10.0))
+                                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                                            .cursor_pointer()
+                                                                            .on_click(cx.listener(
+                                                                                move |app, _, window, cx| {
+                                                                                    app.open_folder_in_new_tab_or_focus(
+                                                                                        p_open.clone(),
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ))
+                                                                            .child("Open")
+                                                                            .into_any_element()
+                                                                    } else {
+                                                                        div()
+                                                                            .id(ElementId::Name(
+                                                                                SharedString::from(format!(
+                                                                                    "m-lf-reloc-{fi}"
+                                                                                )),
+                                                                            ))
+                                                                            .px_2()
+                                                                            .py(px(2.0))
+                                                                            .rounded_sm()
+                                                                            .bg(rgb(BG_CARD))
+                                                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                            .text_size(px(10.0))
+                                                                            .text_color(rgb(0xfdba74))
+                                                                            .cursor_pointer()
+                                                                            .on_click(cx.listener(
+                                                                                move |app, _, window, cx| {
+                                                                                    app.relocate_mission_linked_folder(
+                                                                                        mid_reloc.clone(),
+                                                                                        p_reloc.clone(),
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            ))
+                                                                            .child("Relocate…")
+                                                                            .into_any_element()
+                                                                    })
                                                                     .child(
                                                                         div()
                                                                             .id(ElementId::Name(
-                                                                                SharedString::from(
-                                                                                    format!(
-                                                                                        "m-rm-p-{pi}"
-                                                                                    ),
-                                                                                ),
+                                                                                SharedString::from(format!(
+                                                                                    "m-lf-rm-{fi}"
+                                                                                )),
                                                                             ))
-                                                                            .flex_shrink_0()
+                                                                            .px_1()
+                                                                            .text_xs()
+                                                                            .text_color(rgb(TEXT_MUTED))
+                                                                            .hover(|s| s.text_color(rgb(0xfca5a5)))
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Remove person"))
+                                                                            .tooltip(make_tooltip("Unlink folder from mission"))
                                                                             .on_click(cx.listener(
-                                                                                move |app,
-                                                                                      _,
-                                                                                      _,
-                                                                                      cx| {
-                                                                                    if let Some(m) =
-                                                                                        app.mission_store
-                                                                                            .mission_mut(
-                                                                                                &mid,
-                                                                                            )
-                                                                                    {
-                                                                                        m.prioritized_people
-                                                                                            .retain(
-                                                                                                |p| {
-                                                                                                    p != &p_rm
-                                                                                                },
-                                                                                            );
-                                                                                        save_mission_store(&app.mission_store);
-                                                                                        cx.notify();
+                                                                                move |app, _, _, cx| {
+                                                                                    app.mission_store.unlink_folder(
+                                                                                        &mid_unlink,
+                                                                                        &p_unlink,
+                                                                                        true,
+                                                                                    );
+                                                                                    save_mission_store(&app.mission_store);
+                                                                                    if let Some(cur) = app.current_dir.clone() {
+                                                                                        app.refresh_active_folder_mission_context(&cur);
                                                                                     }
+                                                                                    cx.notify();
                                                                                 },
                                                                             ))
-                                                                            .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED)),
-                                                                    )
-                                                            }),
+                                                                            .child("×"),
+                                                                    ),
+                                                            )
+                                                    },
+                                                ))
+                                                .into_any_element()
+                                        }),
+                                )
+                                // Categorized Prioritized People Card (with Show More past 20, Clear All, Undo, Import List…)
+                                .child(
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x1f1f24))
+                                        .border_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("plan-people-hdr")
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                        .tooltip(make_tooltip(
+                                                            "Prioritized People — boosted in Person Shown & Face Groups",
+                                                        ))
+                                                        .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
+                                                        .child(if people_total > 0 {
+                                                            format!("PEOPLE ({people_total})")
+                                                        } else {
+                                                            "PEOPLE".to_string()
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .when(self.planning_people_undo.is_some(), |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .id("m-people-undo")
+                                                                    .px_1p5()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(BG_CARD))
+                                                                    .border_1()
+                                                                    .border_color(rgb(ACCENT_BLUE))
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(0x93c5fd))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                                        app.undo_mission_people_change(cx);
+                                                                    }))
+                                                                    .child("Undo"),
+                                                            )
+                                                        })
+                                                        .when(people_total > 0, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .id("m-people-clear-all")
+                                                                    .px_1p5()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x361d22))
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(rgb(0xfca5a5))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.mutate_mission_people_with_undo(
+                                                                            &mid_clear_people,
+                                                                            "Clear Prioritized People",
+                                                                            |m| m.prioritized_people.clear(),
+                                                                        );
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("Clear All"),
+                                                            )
+                                                        })
+                                                        .child(
+                                                            div()
+                                                                .id("m-people-import-toggle")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(rgb(BG_CARD))
+                                                                .border_1()
+                                                                .border_color(rgb(BORDER_SUBTLE))
+                                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    app.planning_show_import_people =
+                                                                        !app.planning_show_import_people;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("Import List…"),
+                                                        ),
+                                                ),
+                                        )
+                                        // Inline Bulk People Import Panel (with optional category)
+                                        .when(self.planning_show_import_people, |col| {
+                                            col.child(
+                                                div()
+                                                    .p_2()
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x18181d))
+                                                    .border_1()
+                                                    .border_color(rgb(0x32323d))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_1p5()
+                                                    .child(self.render_text_box(
+                                                        InputFieldId::MissionImportPeople,
+                                                        &self.planning_import_people_buf,
+                                                        "One person per line (e.g. Henrik Bjørdal — Vålerenga)…",
+                                                        true,
+                                                        cx,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(div().flex_1().child(
+                                                                self.render_text_box(
+                                                                    InputFieldId::MissionImportPeopleCat,
+                                                                    &self.planning_import_people_cat_buf,
+                                                                    "Optional category (e.g. Press Panel)",
+                                                                    false,
+                                                                    cx,
+                                                                ),
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .id("m-import-people-apply")
+                                                                    .px_2()
+                                                                    .py(px(4.0))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(ACCENT_BLUE))
+                                                                    .text_xs()
+                                                                    .text_color(rgb(0xffffff))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, _, cx| {
+                                                                            let draft = app
+                                                                                .planning_import_people_buf
+                                                                                .value
+                                                                                .clone();
+                                                                            let cat = app
+                                                                                .planning_import_people_cat_buf
+                                                                                .value
+                                                                                .trim()
+                                                                                .to_string();
+                                                                            let cat_opt = if cat.is_empty() {
+                                                                                None
+                                                                            } else {
+                                                                                Some(cat.as_str())
+                                                                            };
+                                                                            app.mutate_mission_people_with_undo(
+                                                                                &mid_import_commit,
+                                                                                "Import Prioritized People",
+                                                                                |m| {
+                                                                                    m.prioritized_people =
+                                                                                        parse_mission_people_list(
+                                                                                            &draft,
+                                                                                            &m.prioritized_people,
+                                                                                            cat_opt,
+                                                                                        );
+                                                                                },
+                                                                            );
+                                                                            app.planning_import_people_buf.clear();
+                                                                            app.planning_import_people_cat_buf.clear();
+                                                                            app.planning_show_import_people = false;
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                    .child("Add People"),
+                                                            ),
                                                     ),
+                                            )
+                                        })
+                                        // Categorized People Buckets with per-category collapse & 20-chip Show More
+                                        .when(!buckets.is_empty(), |col| {
+                                            const COLLAPSED_LIMIT: usize = 20;
+                                            col.child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_1p5()
+                                                    .children(buckets.into_iter().enumerate().map(|(bi, bucket)| {
+                                                        let bkey = bucket.key.clone();
+                                                        let bkey_toggle = bucket.key.clone();
+                                                        let bkey_more = bucket.key.clone();
+                                                        let btitle = bucket.title.clone();
+                                                        let bcount = bucket.people.len();
+                                                        let is_collapsed = self
+                                                            .planning_collapsed_categories
+                                                            .contains(&bkey);
+                                                        let show_all = self
+                                                            .planning_expanded_categories
+                                                            .contains(&bkey);
+                                                        let visible_cnt = if show_all {
+                                                            bcount
+                                                        } else {
+                                                            bcount.min(COLLAPSED_LIMIT)
+                                                        };
+                                                        let hidden_cnt = bcount.saturating_sub(visible_cnt);
+                                                        let ids_in_bucket: HashSet<String> = bucket
+                                                            .people
+                                                            .iter()
+                                                            .map(|p| p.id.clone())
+                                                            .collect();
+                                                        let mid_rm_cat = m_id.clone();
+
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap_1()
+                                                            .when(show_cat_headers, |c| {
+                                                                c.child(
+                                                                    div()
+                                                                        .px_1p5()
+                                                                        .py(px(2.5))
+                                                                        .rounded_sm()
+                                                                        .bg(rgb(0x25252c))
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_between()
+                                                                        .child(
+                                                                            div()
+                                                                                .id(ElementId::Name(
+                                                                                    SharedString::from(format!(
+                                                                                        "m-cat-hdr-{bi}"
+                                                                                    )),
+                                                                                ))
+                                                                                .flex()
+                                                                                .items_center()
+                                                                                .gap_1()
+                                                                                .cursor_pointer()
+                                                                                .on_click(cx.listener(
+                                                                                    move |app, _, _, cx| {
+                                                                                        if !app
+                                                                                            .planning_collapsed_categories
+                                                                                            .remove(&bkey_toggle)
+                                                                                        {
+                                                                                            app.planning_collapsed_categories
+                                                                                                .insert(bkey_toggle.clone());
+                                                                                        }
+                                                                                        cx.notify();
+                                                                                    },
+                                                                                ))
+                                                                                .child(icons::icon(
+                                                                                    if is_collapsed {
+                                                                                        icons::CHEVRON_RIGHT
+                                                                                    } else {
+                                                                                        icons::CHEVRON_DOWN
+                                                                                    },
+                                                                                    8.5,
+                                                                                    TEXT_MUTED,
+                                                                                ))
+                                                                                .child(
+                                                                                    div()
+                                                                                        .text_size(px(10.0))
+                                                                                        .font_weight(
+                                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                                        )
+                                                                                        .text_color(if bucket.is_uncategorized {
+                                                                                            rgb(TEXT_SECONDARY)
+                                                                                        } else {
+                                                                                            rgb(TEXT_PRIMARY)
+                                                                                        })
+                                                                                        .child(format!(
+                                                                                            "{btitle} ({bcount})"
+                                                                                        )),
+                                                                                ),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .id(ElementId::Name(
+                                                                                    SharedString::from(format!(
+                                                                                        "m-cat-rm-{bi}"
+                                                                                    )),
+                                                                                ))
+                                                                                .px_1()
+                                                                                .text_size(px(10.0))
+                                                                                .text_color(rgb(TEXT_MUTED))
+                                                                                .hover(|s| s.text_color(rgb(0xfca5a5)))
+                                                                                .cursor_pointer()
+                                                                                .tooltip(make_tooltip(format!(
+                                                                                    "Remove all {bcount} people in {btitle}"
+                                                                                )))
+                                                                                .on_click(cx.listener(
+                                                                                    move |app, _, _, cx| {
+                                                                                        let ids = ids_in_bucket.clone();
+                                                                                        app.mutate_mission_people_with_undo(
+                                                                                            &mid_rm_cat,
+                                                                                            &format!("Remove {btitle}"),
+                                                                                            |m| {
+                                                                                                m.prioritized_people
+                                                                                                    .retain(|p| !ids.contains(&p.id));
+                                                                                            },
+                                                                                        );
+                                                                                        cx.notify();
+                                                                                    },
+                                                                                ))
+                                                                                .child("×"),
+                                                                        ),
+                                                                )
+                                                            })
+                                                            .when(!is_collapsed, |c| {
+                                                                c.child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .min_w_0()
+                                                                        .flex()
+                                                                        .flex_wrap()
+                                                                        .gap_1()
+                                                                        .children(
+                                                                            bucket
+                                                                                .people
+                                                                                .into_iter()
+                                                                                .take(visible_cnt)
+                                                                                .enumerate()
+                                                                                .map(|(pi, person)| {
+                                                                                    let pid = person.id.clone();
+                                                                                    let pname = person.name.clone();
+                                                                                    let prole = person
+                                                                                        .role
+                                                                                        .clone()
+                                                                                        .filter(|r| {
+                                                                                            person.category.as_deref()
+                                                                                                != Some(r.as_str())
+                                                                                        });
+                                                                                    let mid = m_id.clone();
+                                                                                    div()
+                                                                                        .max_w_full()
+                                                                                        .min_w_0()
+                                                                                        .px_2()
+                                                                                        .py(px(1.5))
+                                                                                        .rounded_full()
+                                                                                        .bg(rgb(0x28233a))
+                                                                                        .border_1()
+                                                                                        .border_color(rgb(0x5b4699))
+                                                                                        .flex()
+                                                                                        .items_center()
+                                                                                        .gap_1()
+                                                                                        .text_xs()
+                                                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                                                        .child(
+                                                                                            div()
+                                                                                                .min_w_0()
+                                                                                                .overflow_hidden()
+                                                                                                .whitespace_nowrap()
+                                                                                                .text_ellipsis()
+                                                                                                .child(pname.clone()),
+                                                                                        )
+                                                                                        .when_some(prole, |r, role| {
+                                                                                            r.child(
+                                                                                                div()
+                                                                                                    .text_size(px(9.5))
+                                                                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                                                                    .child(role),
+                                                                                            )
+                                                                                        })
+                                                                                        .child(
+                                                                                            div()
+                                                                                                .id(ElementId::Name(
+                                                                                                    SharedString::from(format!(
+                                                                                                        "m-rm-p-{bi}-{pi}"
+                                                                                                    )),
+                                                                                                ))
+                                                                                                .flex_shrink_0()
+                                                                                                .cursor_pointer()
+                                                                                                .tooltip(make_tooltip("Remove person"))
+                                                                                                .on_click(cx.listener(
+                                                                                                    move |app, _, _, cx| {
+                                                                                                        let pid_c = pid.clone();
+                                                                                                        app.mutate_mission_people_with_undo(
+                                                                                                            &mid,
+                                                                                                            &format!("Remove {pname}"),
+                                                                                                            |m| {
+                                                                                                                m.prioritized_people
+                                                                                                                    .retain(|p| p.id != pid_c);
+                                                                                                            },
+                                                                                                        );
+                                                                                                        cx.notify();
+                                                                                                    },
+                                                                                                ))
+                                                                                                .child(icons::icon(
+                                                                                                    icons::CLOSE_X,
+                                                                                                    9.0,
+                                                                                                    TEXT_MUTED,
+                                                                                                )),
+                                                                                        )
+                                                                                }),
+                                                                        )
+                                                                        .when(
+                                                                            hidden_cnt > 0
+                                                                                || (show_all
+                                                                                    && bcount > COLLAPSED_LIMIT),
+                                                                            |wrap| {
+                                                                                wrap.child(
+                                                                                    div()
+                                                                                        .id(ElementId::Name(
+                                                                                            SharedString::from(format!(
+                                                                                                "m-p-showmore-{bi}"
+                                                                                            )),
+                                                                                        ))
+                                                                                        .px_2()
+                                                                                        .py(px(1.5))
+                                                                                        .rounded_full()
+                                                                                        .bg(rgb(BG_CARD))
+                                                                                        .border_1()
+                                                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                                                        .text_size(px(10.0))
+                                                                                        .text_color(rgb(TEXT_SECONDARY))
+                                                                                        .cursor_pointer()
+                                                                                        .on_click(cx.listener(
+                                                                                            move |app, _, _, cx| {
+                                                                                                if !app
+                                                                                                    .planning_expanded_categories
+                                                                                                    .remove(&bkey_more)
+                                                                                                {
+                                                                                                    app.planning_expanded_categories
+                                                                                                        .insert(bkey_more.clone());
+                                                                                                }
+                                                                                                cx.notify();
+                                                                                            },
+                                                                                        ))
+                                                                                        .child(if show_all {
+                                                                                            "Show less".to_string()
+                                                                                        } else {
+                                                                                            format!("Show {hidden_cnt} more")
+                                                                                        }),
+                                                                                )
+                                                                            },
+                                                                        ),
+                                                                )
+                                                            })
+                                                    })),
                                             )
                                         })
                                         .child(self.render_text_box(
                                             InputFieldId::MissionAddPerson,
                                             &self.mission_add_person_buf,
-                                            "Add person…",
+                                            "Add person or category (e.g. Party, or Name — Role)…",
                                             false,
                                             cx,
                                         ))
+                                        // Live typeahead suggestions (Structured Person Shown Categories + People + Known People)
+                                        .when(!person_typeahead.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap_1()
+                                                    .children(person_typeahead.into_iter().enumerate().map(
+                                                        |(i, (cand, is_cat))| {
+                                                            let cand_click = cand.clone();
+                                                            let mid_s = mid_person_sug.clone();
+                                                            div()
+                                                                .id(ElementId::Name(SharedString::from(
+                                                                    format!("m-psug-{i}"),
+                                                                )))
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_full()
+                                                                .bg(if is_cat {
+                                                                    rgb(0x1f3629)
+                                                                } else {
+                                                                    rgb(0x1b2940)
+                                                                })
+                                                                .border_1()
+                                                                .border_color(if is_cat {
+                                                                    rgb(ACCENT_GREEN)
+                                                                } else {
+                                                                    rgb(0x36507a)
+                                                                })
+                                                                .hover(|s| s.bg(rgb(0x253959)))
+                                                                .text_size(px(10.0))
+                                                                .text_color(if is_cat {
+                                                                    rgb(0x86efac)
+                                                                } else {
+                                                                    rgb(0xbfdbfe)
+                                                                })
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, _, cx| {
+                                                                        app.add_person_or_category_to_mission(
+                                                                            &mid_s,
+                                                                            &cand_click,
+                                                                            cx,
+                                                                        );
+                                                                        app.mission_add_person_buf.clear();
+                                                                        cx.notify();
+                                                                    },
+                                                                ))
+                                                                .child(format!("+ {cand}"))
+                                                        },
+                                                    )),
+                                            )
+                                        })
                                         // Match / Event Team Rosters (auto-activated when folder is linked)
                                         .when(!self.team_store.teams.is_empty(), |col| {
                                             col.child(
@@ -2009,15 +3050,15 @@ impl PhotoApp {
                                             true,
                                             cx,
                                         )),
-                                ),
-                        )
+                                )
+                        })
                 })
                 .into_any_element()
         } else {
             div()
-                .h(px(340.0))
+                .flex_1()
+                .min_h(px(240.0))
                 .w_full()
-                .flex_shrink_0()
                 .bg(rgb(BG_SIDEBAR))
                 .border_t_1()
                 .border_color(rgb(0x2d2d33))
@@ -2064,9 +3105,16 @@ impl PhotoApp {
                 .into_any_element()
         };
 
+        let confirm_delete_mission = self
+            .planning_confirm_delete_id
+            .as_deref()
+            .and_then(|id| self.mission_store.mission(id))
+            .cloned();
+
         div()
             .flex_1()
             .h_full()
+            .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -2075,6 +3123,114 @@ impl PhotoApp {
             .child(ruler)
             .child(day_tracks)
             .child(editor_pane)
+            .when_some(confirm_delete_mission, |root, m| {
+                let mid = m.id.clone();
+                let mtitle = m.display_title();
+                let mwhen = format!("{} · {}", m.date, m.time_range_label());
+                root.child(
+                    div()
+                        .id("plan-del-confirm-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x09090bc0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|app, _, _, cx| {
+                                app.planning_confirm_delete_id = None;
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("plan-del-confirm-card")
+                                .w(px(360.0))
+                                .p_4()
+                                .rounded_lg()
+                                .bg(rgb(BG_SIDEBAR))
+                                .border_1()
+                                .border_color(rgb(0x7f1d1d))
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Delete Metadata Clip?"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(mtitle),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(format!("{mwhen} · You can undo with ⌘Z.")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-plan-del-cancel")
+                                                .px_3()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.planning_confirm_delete_id = None;
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel (Esc)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-plan-del-confirm")
+                                                .px_3()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0xdc2626))
+                                                .hover(|s| s.bg(rgb(0xef4444)))
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.planning_confirm_delete_id = None;
+                                                    app.delete_mission_with_undo(&mid, cx);
+                                                }))
+                                                .child("Delete (Enter)"),
+                                        ),
+                                ),
+                        ),
+                )
+            })
     }
 
 

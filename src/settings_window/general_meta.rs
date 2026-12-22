@@ -356,13 +356,463 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
 
     pub(super) fn render_metadata_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_subtab = self.metadata_subtab;
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            // Segmented subtab bar: General | Metadata Fields
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .p(px(2.0))
+                            .rounded_md()
+                            .bg(rgb(BG_GROUP))
+                            .border_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .gap(px(2.0))
+                            .children(MetadataSettingsSubtab::ALL.into_iter().map(|st| {
+                                let active = active_subtab == st;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "meta-subtab-{st:?}"
+                                    ))))
+                                    .px_4()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_GROUP) })
+                                    .hover(|s| {
+                                        s.bg(if active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(BG_CARD_HOVER)
+                                        })
+                                    })
+                                    .text_xs()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.metadata_subtab = st;
+                                        cx.notify();
+                                    }))
+                                    .child(st.title())
+                            })),
+                    ),
+            )
+            .child(match active_subtab {
+                MetadataSettingsSubtab::General => {
+                    self.render_metadata_general_subtab(cx).into_any_element()
+                }
+                MetadataSettingsSubtab::Fields => {
+                    self.render_metadata_fields_subtab(cx).into_any_element()
+                }
+            })
+    }
+
+    fn render_metadata_fields_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (
+            show_ed_extra,
+            show_contact,
+            show_loc_created,
+            show_loc_shown,
+            ordered_fields,
+            requirements,
+            headline_min,
+            desc_min,
+        ) = {
+            let a = self.app.read(cx);
+            (
+                a.show_inspector_editorial_extra,
+                a.show_inspector_contact,
+                a.show_inspector_loc_created,
+                a.show_inspector_loc_shown,
+                a.metadata_field_order.clone(),
+                a.metadata_field_requirements.clone(),
+                a.headline_min_len,
+                a.description_min_len,
+            )
+        };
+        let field_count = ordered_fields.len();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                self.render_group_card("Visible Metadata Inspector Groups")
+                    .child(
+                        Self::card_body().child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .py_1()
+                                .children(
+                                    [
+                                        ("vis-ed-extra", "Editorial & Wire Details", show_ed_extra, 0u8),
+                                        ("vis-contact", "Creator Contact Info", show_contact, 1u8),
+                                        ("vis-loc-created", "Location Created", show_loc_created, 2u8),
+                                        ("vis-loc-shown", "Location Shown", show_loc_shown, 3u8),
+                                    ]
+                                    .into_iter()
+                                    .map(|(id, label, on, which)| {
+                                        div()
+                                            .id(id)
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(if on { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_CARD) })
+                                            .border_1()
+                                            .border_color(if on {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_HAIRLINE)
+                                            })
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.app.update(cx, |a, cx| {
+                                                    match which {
+                                                        0 => a.show_inspector_editorial_extra = !a.show_inspector_editorial_extra,
+                                                        1 => a.show_inspector_contact = !a.show_inspector_contact,
+                                                        2 => a.show_inspector_loc_created = !a.show_inspector_loc_created,
+                                                        _ => a.show_inspector_loc_shown = !a.show_inspector_loc_shown,
+                                                    }
+                                                    a.save_workspace_settings();
+                                                    cx.notify();
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child(if on {
+                                                format!("✓ {label}")
+                                            } else {
+                                                label.to_string()
+                                            })
+                                    }),
+                                ),
+                        ),
+                    ),
+            )
+            .child(
+                self.render_group_card("Metadata Fields — Order, Visibility & Requirements")
+                    .child(
+                        Self::card_body()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Reorder IPTC fields and set Optional / Recommended / Required severity."),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("meta-fields-reset")
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_HAIRLINE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.metadata_field_order =
+                                                        MetadataFieldId::DEFAULT_ORDER.to_vec();
+                                                    a.metadata_field_requirements.clear();
+                                                    a.headline_min_len = 0;
+                                                    a.description_min_len = 0;
+                                                    a.save_workspace_settings();
+                                                    cx.notify();
+                                                });
+                                                win.set_banner(true, "Reset Metadata Fields layout to defaults");
+                                                cx.notify();
+                                            }))
+                                            .child("Reset Layout to Defaults"),
+                                    ),
+                            )
+                            .children(ordered_fields.iter().copied().enumerate().map(|(idx, field)| {
+                                let key = format!("{field:?}");
+                                let level = requirements
+                                    .get(&key)
+                                    .copied()
+                                    .unwrap_or(MetadataRequirementLevel::Optional);
+                                let prev_target = if idx > 0 { Some(ordered_fields[idx - 1]) } else { None };
+                                let next_target = ordered_fields.get(idx + 1).copied();
+                                let lvl_bg = match level {
+                                    MetadataRequirementLevel::Optional => BG_CARD,
+                                    MetadataRequirementLevel::Recommended => 0x3b2c12,
+                                    MetadataRequirementLevel::Required => 0x3d1c22,
+                                };
+                                let lvl_fg = match level {
+                                    MetadataRequirementLevel::Optional => TEXT_SECONDARY,
+                                    MetadataRequirementLevel::Recommended => 0xfcd34d,
+                                    MetadataRequirementLevel::Required => 0xfca5a5,
+                                };
+                                div()
+                                    .px_2()
+                                    .py(px(4.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(field.display_name()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "mf-req-{field:?}"
+                                                    ))))
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(lvl_bg))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_HAIRLINE))
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(lvl_fg))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        let next = level.next();
+                                                        let k = format!("{field:?}");
+                                                        win.app.update(cx, |a, cx| {
+                                                            if next == MetadataRequirementLevel::Optional {
+                                                                a.metadata_field_requirements.remove(&k);
+                                                            } else {
+                                                                a.metadata_field_requirements.insert(k, next);
+                                                            }
+                                                            a.save_workspace_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child(level.label()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "mf-up-{field:?}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_GROUP))
+                                                    .text_size(px(10.0))
+                                                    .text_color(if idx > 0 {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        if let Some(target) = prev_target {
+                                                            win.app.update(cx, |a, cx| {
+                                                                a.metadata_field_order =
+                                                                    MetadataFieldId::move_before(
+                                                                        &a.metadata_field_order,
+                                                                        field,
+                                                                        target,
+                                                                    );
+                                                                a.save_workspace_settings();
+                                                                cx.notify();
+                                                            });
+                                                        }
+                                                    }))
+                                                    .child("↑"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "mf-dn-{field:?}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_GROUP))
+                                                    .text_size(px(10.0))
+                                                    .text_color(if idx + 1 < field_count {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        if let Some(target) = next_target {
+                                                            win.app.update(cx, |a, cx| {
+                                                                a.metadata_field_order =
+                                                                    MetadataFieldId::move_after(
+                                                                        &a.metadata_field_order,
+                                                                        field,
+                                                                        target,
+                                                                    );
+                                                                a.save_workspace_settings();
+                                                                cx.notify();
+                                                            });
+                                                        }
+                                                    }))
+                                                    .child("↓"),
+                                            ),
+                                    )
+                            }))
+                            .child(Self::hairline())
+                            .child(
+                                div()
+                                    .py_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child("Minimum Character Lengths (0 = disabled)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!("Headline: {headline_min}")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("hl-min-dec")
+                                                            .px_1p5()
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_xs()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                                win.app.update(cx, |a, cx| {
+                                                                    a.headline_min_len =
+                                                                        a.headline_min_len.saturating_sub(5);
+                                                                    a.save_workspace_settings();
+                                                                    cx.notify();
+                                                                });
+                                                            }))
+                                                            .child("−"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("hl-min-inc")
+                                                            .px_1p5()
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_xs()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                                win.app.update(cx, |a, cx| {
+                                                                    a.headline_min_len =
+                                                                        (a.headline_min_len + 5).min(200);
+                                                                    a.save_workspace_settings();
+                                                                    cx.notify();
+                                                                });
+                                                            }))
+                                                            .child("+"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!("Description: {desc_min}")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("desc-min-dec")
+                                                            .px_1p5()
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_xs()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                                win.app.update(cx, |a, cx| {
+                                                                    a.description_min_len =
+                                                                        a.description_min_len.saturating_sub(10);
+                                                                    a.save_workspace_settings();
+                                                                    cx.notify();
+                                                                });
+                                                            }))
+                                                            .child("−"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("desc-min-inc")
+                                                            .px_1p5()
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_xs()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                                win.app.update(cx, |a, cx| {
+                                                                    a.description_min_len =
+                                                                        (a.description_min_len + 10).min(500);
+                                                                    a.save_workspace_settings();
+                                                                    cx.notify();
+                                                                });
+                                                            }))
+                                                            .child("+"),
+                                                    ),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_metadata_general_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let app_ref = self.app.read(cx);
         let default_dst = app_ref.default_digital_source_type;
         let sel_count = app_ref.selected_indices.len();
-        let show_ed_extra = app_ref.show_inspector_editorial_extra;
-        let show_contact = app_ref.show_inspector_contact;
-        let show_loc_created = app_ref.show_inspector_loc_created;
-        let show_loc_shown = app_ref.show_inspector_loc_shown;
         let custom_vars: Vec<(String, String)> = app_ref
             .custom_vars
             .iter()
@@ -390,58 +840,6 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                self.render_group_card("Visible Metadata Inspector Groups")
-                    .child(
-                        Self::card_body().child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .py_1()
-                                .children([
-                                    ("vis-ed-extra", "Editorial & Wire Details", show_ed_extra, 0u8),
-                                    ("vis-contact", "Creator Contact Info", show_contact, 1u8),
-                                    ("vis-loc-created", "Location Created", show_loc_created, 2u8),
-                                    ("vis-loc-shown", "Location Shown", show_loc_shown, 3u8),
-                                ].into_iter().map(|(id, label, on, which)| {
-                                    div()
-                                        .id(id)
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(if on { rgb(ACCENT_BLUE_DIM) } else { rgb(BG_CARD) })
-                                        .border_1()
-                                        .border_color(if on {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(BORDER_HAIRLINE)
-                                        })
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.app.update(cx, |a, cx| {
-                                                match which {
-                                                    0 => a.show_inspector_editorial_extra = !a.show_inspector_editorial_extra,
-                                                    1 => a.show_inspector_contact = !a.show_inspector_contact,
-                                                    2 => a.show_inspector_loc_created = !a.show_inspector_loc_created,
-                                                    _ => a.show_inspector_loc_shown = !a.show_inspector_loc_shown,
-                                                }
-                                                a.save_workspace_settings();
-                                                cx.notify();
-                                            });
-                                            cx.notify();
-                                        }))
-                                        .child(if on {
-                                            format!("✓ {label}")
-                                        } else {
-                                            label.to_string()
-                                        })
-                                })),
-                        ),
-                    ),
-            )
             .child(
                 self.render_group_card("Default Editorial Stamp").child(
                     Self::card_body()

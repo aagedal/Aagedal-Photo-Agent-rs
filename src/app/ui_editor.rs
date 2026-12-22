@@ -761,33 +761,43 @@ impl PhotoApp {
                 .absolute()
                 .inset_4(),
             )
-            .child(match &self.rendered_preview {
-                Some(img_arc) => {
-                    if zoomed {
-                        div()
-                            .w(relative(self.zoom_level))
-                            .h(relative(self.zoom_level))
-                            .flex_shrink_0()
-                            .ml(px(self.pan_x))
-                            .mt(px(self.pan_y))
-                            .child(
-                                img(img_arc.clone())
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
-                            )
-                            .into_any_element()
-                    } else {
-                        img(img_arc.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element()
+            .child({
+                let preview_arc = self.rendered_preview.as_ref().or_else(|| {
+                    self.editing_path.as_ref().and_then(|p| {
+                        self.preview_cache
+                            .get(p)
+                            .map(|(_, _, arc)| arc)
+                            .or_else(|| self.thumbnails.get(p).map(|t| &t.image))
+                    })
+                });
+                match preview_arc {
+                    Some(img_arc) => {
+                        if zoomed {
+                            div()
+                                .w(relative(self.zoom_level))
+                                .h(relative(self.zoom_level))
+                                .flex_shrink_0()
+                                .ml(px(self.pan_x))
+                                .mt(px(self.pan_y))
+                                .child(
+                                    img(img_arc.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                                .into_any_element()
+                        } else {
+                            img(img_arc.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element()
+                        }
                     }
+                    None => div()
+                        .text_sm()
+                        .text_color(rgb(TEXT_MUTED))
+                        .child("Developing photo...")
+                        .into_any_element(),
                 }
-                None => div()
-                    .text_sm()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("Developing photo...")
-                    .into_any_element(),
             })
             // Interactive on-canvas Crop overlay (Rule-of-Thirds + 4 corner handles)
             .when_some(

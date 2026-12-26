@@ -446,14 +446,35 @@ impl SettingsWindow {
                         )),
                 )
             })
-            // Local MCP Automation Server & Staged IPTC Patch Plans Review
+            // Local MCP Automation Server, Staged Plans Review & Operation History
             .child({
                 let store = crate::mcp::load_patch_plan_store();
+                let wf_store = crate::mcp::load_workflow_plans();
+                let op_reg = crate::mcp::load_operation_registry();
                 let pending_count = store
                     .plans
                     .iter()
                     .filter(|p| p.status == crate::mcp::PatchPlanStatus::PendingReview)
                     .count();
+                let mut wf_rows: Vec<(String, &'static str, String, crate::mcp::PatchPlanStatus)> =
+                    Vec::new();
+                for p in &wf_store.auto_draft_plans {
+                    wf_rows.push((p.id.clone(), "Auto Draft", p.title.clone(), p.status));
+                }
+                for p in &wf_store.ingest_plans {
+                    wf_rows.push((p.id.clone(), "Ingest", p.title.clone(), p.status));
+                }
+                for p in &wf_store.export_plans {
+                    wf_rows.push((p.id.clone(), "Export", p.title.clone(), p.status));
+                }
+                for p in &wf_store.voice_transcription_plans {
+                    wf_rows.push((p.id.clone(), "Voice", p.title.clone(), p.status));
+                }
+                let pending_wf = wf_rows
+                    .iter()
+                    .filter(|(_, _, _, st)| *st == crate::mcp::PatchPlanStatus::PendingReview)
+                    .count();
+
                 self.render_group_card("Local MCP Automation (photo-agent-mcp)").child(
                     Self::card_body()
                         .child(
@@ -467,15 +488,17 @@ impl SettingsWindow {
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
                                         .child(format!(
-                                            "Stdio MCP server binary `photo-agent-mcp` · {} staged IPTC patch plan(s) pending human review",
-                                            pending_count
+                                            "Stdio MCP server `photo-agent-mcp` · {pending_count} IPTC plan(s) & {pending_wf} workflow plan(s) pending review"
                                         )),
                                 )
                                 .children(store.plans.into_iter().take(5).map(|plan| {
                                     let pid_ok = plan.id.clone();
                                     let pid_rej = plan.id.clone();
+                                    let pid_exec = plan.id.clone();
                                     let is_pending =
                                         plan.status == crate::mcp::PatchPlanStatus::PendingReview;
+                                    let is_approved =
+                                        plan.status == crate::mcp::PatchPlanStatus::Approved;
                                     div()
                                         .p_2()
                                         .rounded_sm()
@@ -496,7 +519,7 @@ impl SettingsWindow {
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(rgb(TEXT_PRIMARY))
                                                         .child(format!(
-                                                            "{} ({} item(s))",
+                                                            "IPTC: {} ({} item(s))",
                                                             plan.title,
                                                             plan.items.len()
                                                         )),
@@ -505,7 +528,14 @@ impl SettingsWindow {
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(rgb(TEXT_MUTED))
-                                                        .child(format!("Status: {:?}", plan.status)),
+                                                        .child(format!(
+                                                            "Status: {:?}{}",
+                                                            plan.status,
+                                                            plan.execution_summary
+                                                                .as_deref()
+                                                                .map(|s| format!(" · {s}"))
+                                                                .unwrap_or_default()
+                                                        )),
                                                 ),
                                         )
                                         .when(is_pending, |r| {
@@ -561,7 +591,197 @@ impl SettingsWindow {
                                                     ),
                                             )
                                         })
-                                })),
+                                        .when(is_approved, |r| {
+                                            r.child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("mcp-exec-{}", pid_exec),
+                                                    )))
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(ACCENT_BLUE))
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        match crate::mcp::execute_iptc_patch_plan_in(
+                                                            &crate::mcp::automation_dir(),
+                                                            &pid_exec,
+                                                        ) {
+                                                            Ok(done) => win.set_banner(
+                                                                true,
+                                                                done.execution_summary.unwrap_or_else(|| {
+                                                                    "Executed approved IPTC patch plan"
+                                                                        .to_string()
+                                                                }),
+                                                            ),
+                                                            Err(e) => win.set_banner(
+                                                                false,
+                                                                format!("Execute failed: {e}"),
+                                                            ),
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Execute"),
+                                            )
+                                        })
+                                }))
+                                // Workflow Plans Review (Auto Draft, Ingest, Export, Voice)
+                                .children(wf_rows.into_iter().take(6).map(|(wid, kind, title, status)| {
+                                    let wid_ok = wid.clone();
+                                    let wid_rej = wid.clone();
+                                    let is_pending =
+                                        status == crate::mcp::PatchPlanStatus::PendingReview;
+                                    div()
+                                        .p_2()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_HAIRLINE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(format!("{kind}: {title}")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(format!("Status: {:?}", status)),
+                                                ),
+                                        )
+                                        .when(is_pending, |r| {
+                                            r.child(
+                                                div()
+                                                    .flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("mcp-wf-ok-{}", wid_ok),
+                                                            )))
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_GREEN))
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                                let _ = crate::mcp::review_workflow_plan_in(
+                                                                    &crate::mcp::automation_dir(),
+                                                                    &wid_ok,
+                                                                    true,
+                                                                );
+                                                                win.set_banner(true, "Approved MCP workflow plan");
+                                                                cx.notify();
+                                                            }))
+                                                            .child("Approve"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("mcp-wf-rej-{}", wid_rej),
+                                                            )))
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_RED))
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                                let _ = crate::mcp::review_workflow_plan_in(
+                                                                    &crate::mcp::automation_dir(),
+                                                                    &wid_rej,
+                                                                    false,
+                                                                );
+                                                                win.set_banner(true, "Rejected MCP workflow plan");
+                                                                cx.notify();
+                                                            }))
+                                                            .child("Reject"),
+                                                    ),
+                                            )
+                                        })
+                                }))
+                                // Recent Automation Operations History with cooperative Cancel
+                                .when(!op_reg.operations.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .mt_1()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Recent Automation Operations"),
+                                    )
+                                    .children(op_reg.operations.into_iter().take(5).map(|op| {
+                                        let oid = op.id.clone();
+                                        let cancellable = !op.cancellation_requested
+                                            && matches!(
+                                                op.outcome.as_str(),
+                                                "pending_review" | "running"
+                                            );
+                                        div()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!(
+                                                        "{} · {} ({})",
+                                                        op.tool_name, op.summary, op.outcome
+                                                    )),
+                                            )
+                                            .when(cancellable, |row| {
+                                                row.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("mcp-op-cancel-{}", oid),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x3b1d20))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0xfca5a5))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |win, _, _, cx| {
+                                                                let _ =
+                                                                    crate::mcp::cancel_operation_in(
+                                                                        &crate::mcp::automation_dir(),
+                                                                        &oid,
+                                                                    );
+                                                                win.set_banner(
+                                                                    true,
+                                                                    "Requested operation cancellation",
+                                                                );
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child("Cancel"),
+                                                )
+                                            })
+                                    }))
+                                }),
                         ),
                 )
             })

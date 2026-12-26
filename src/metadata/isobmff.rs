@@ -197,21 +197,26 @@ fn iter_boxes(buf: &[u8]) -> Vec<([u8; 4], &[u8])> {
         let size32 = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) as usize;
         let btype: [u8; 4] = buf[pos + 4..pos + 8].try_into().unwrap();
         let (hdr, size) = if size32 == 1 {
-            if pos + 16 > buf.len() {
+            if pos.checked_add(16).is_none_or(|end| end > buf.len()) {
                 break;
             }
-            let s64 = u64::from_be_bytes(buf[pos + 8..pos + 16].try_into().unwrap()) as usize;
+            let Ok(s64) = usize::try_from(u64::from_be_bytes(buf[pos + 8..pos + 16].try_into().unwrap())) else {
+                break;
+            };
             (16usize, s64)
         } else if size32 == 0 {
             (8usize, buf.len() - pos)
         } else {
             (8usize, size32)
         };
-        if size < hdr || pos + size > buf.len() {
+        let Some(box_end) = pos.checked_add(size) else {
+            break;
+        };
+        if size < hdr || box_end > buf.len() {
             break;
         }
-        out.push((btype, &buf[pos + hdr..pos + size]));
-        pos += size;
+        out.push((btype, &buf[pos + hdr..box_end]));
+        pos = box_end;
     }
     out
 }
@@ -347,19 +352,28 @@ fn parse_iloc(payload: &[u8]) -> HashMap<u32, IlocItem> {
         pos += 2;
 
         let mut extents = Vec::with_capacity(extent_count.min(64));
-        for _ in 0..extent_count.min(64) {
+        let mut parse_failed = false;
+        for _ in 0..extent_count {
             if (version == 1 || version == 2) && index_size > 0 {
                 if read_sized_uint(payload, &mut pos, index_size).is_none() {
+                    parse_failed = true;
                     break;
                 }
             }
             let Some(ext_off) = read_sized_uint(payload, &mut pos, offset_size) else {
+                parse_failed = true;
                 break;
             };
             let Some(ext_len) = read_sized_uint(payload, &mut pos, length_size) else {
+                parse_failed = true;
                 break;
             };
-            extents.push((ext_off, ext_len));
+            if extents.len() < 64 {
+                extents.push((ext_off, ext_len));
+            }
+        }
+        if parse_failed {
+            break;
         }
 
         map.insert(

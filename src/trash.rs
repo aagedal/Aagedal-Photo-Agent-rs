@@ -47,12 +47,23 @@ pub fn move_photo_to_trash(
     std::fs::rename(&entry.path, &dest)
         .with_context(|| format!("move {} to trash {}", entry.path.display(), dest.display()))?;
 
+    // Only trash the shared `<stem>.xmp` sidecar if no remaining sibling photo in the folder
+    // shares the same stem (e.g. trashing only the JPEG of a RAW+JPEG pair keeps `<stem>.xmp`).
+    let shared_xmp = sidecar_xmp_path(&entry.path);
+    let has_remaining_stem_sibling = has_other_photo_with_same_stem(parent, &entry.path);
     let mut sidecars = Vec::new();
     for candidate in [
-        sidecar_xmp_path(&entry.path),
-        alt_sidecar_xmp_path(&entry.path),
-        EditSettings::sidecar_path(&entry.path),
-    ] {
+        if has_remaining_stem_sibling {
+            None
+        } else {
+            Some(shared_xmp)
+        },
+        Some(alt_sidecar_xmp_path(&entry.path)),
+        Some(EditSettings::sidecar_path(&entry.path)),
+    ]
+    .into_iter()
+    .flatten()
+    {
         if candidate.exists() {
             let s_dest = unique_trash_dest(&trash_dir, &candidate, stamp);
             if std::fs::rename(&candidate, &s_dest).is_ok() {
@@ -74,28 +85,64 @@ pub fn move_photo_to_trash(
 /// Restore a previously trashed photo and its sidecars back to their original paths.
 /// Avoids silently overwriting an existing file at the destination.
 pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
-    if item.trash_path.exists() {
-        if item.entry.path.exists() {
-            return Err(anyhow::anyhow!(
-                "Cannot restore {}: a file already exists at {}",
-                item.entry.file_name,
-                item.entry.path.display()
-            ));
-        }
-        std::fs::rename(&item.trash_path, &item.entry.path).with_context(|| {
-            format!(
-                "restore {} -> {}",
-                item.trash_path.display(),
-                item.entry.path.display()
-            )
-        })?;
+    if !item.trash_path.exists() {
+        return Err(anyhow::anyhow!(
+            "Cannot restore {}: trashed file no longer exists at {}",
+            item.entry.file_name,
+            item.trash_path.display()
+        ));
     }
+    if item.entry.path.exists() {
+        return Err(anyhow::anyhow!(
+            "Cannot restore {}: a file already exists at {}",
+            item.entry.file_name,
+            item.entry.path.display()
+        ));
+    }
+    std::fs::rename(&item.trash_path, &item.entry.path).with_context(|| {
+        format!(
+            "restore {} -> {}",
+            item.trash_path.display(),
+            item.entry.path.display()
+        )
+    })?;
     for (orig, trashed) in &item.sidecars {
         if trashed.exists() && !orig.exists() {
             let _ = std::fs::rename(trashed, orig);
         }
     }
     Ok(())
+}
+
+fn has_other_photo_with_same_stem(parent: &Path, trashed_photo: &Path) -> bool {
+    let Some(stem) = trashed_photo
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+    else {
+        return false;
+    };
+    let Ok(rd) = std::fs::read_dir(parent) else {
+        return false;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p == trashed_photo || !p.is_file() {
+            continue;
+        }
+        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || is_trash_sidecar_name(name) {
+            continue;
+        }
+        if let Some(other_stem) = p.file_stem().and_then(|s| s.to_str())
+            && other_stem.eq_ignore_ascii_case(&stem)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn unique_trash_dest(trash_dir: &Path, original: &Path, stamp: u128) -> PathBuf {
@@ -106,7 +153,7 @@ fn unique_trash_dest(trash_dir: &Path, original: &Path, stamp: u128) -> PathBuf 
     let mut candidate = trash_dir.join(format!("{stamp}_{name}"));
     let mut n = 1u32;
     while candidate.exists() {
-        candidate = trash_dir.join(format!("{stamp}_{n}_{name}"));
+        candidate = trash_dir.join(format!("{stamp}_dup{n}_{name}"));
         n += 1;
     }
     candidate
@@ -130,11 +177,12 @@ fn split_trash_prefix(file_name: &str) -> (u128, String) {
         && let Ok(stamp) = head.parse::<u128>()
         && !rest.is_empty()
     {
-        // Handle optional collision counter `<stamp>_<n>_<name>` where `<n>` is 1..=999
-        if let Some((mid, tail)) = rest.split_once('_')
-            && !mid.is_empty()
-            && mid.len() <= 3
-            && mid.chars().all(|c| c.is_ascii_digit())
+        // Handle unambiguous collision counter `<stamp>_dup<n>_<name>` without mangling
+        // legitimate numeric filenames like `001_Oslo.JPG`.
+        if let Some(after_dup) = rest.strip_prefix("dup")
+            && let Some((digits, tail)) = after_dup.split_once('_')
+            && !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit())
             && !tail.is_empty()
         {
             return (stamp, tail.to_string());
@@ -219,6 +267,13 @@ pub fn list_folder_trash(folder: &Path) -> Vec<DiskTrashedItem> {
 
 /// Restore a persistent disk-trashed photo and its sidecars back into `folder`.
 pub fn restore_disk_trashed_item(folder: &Path, item: &DiskTrashedItem) -> Result<PathBuf> {
+    if !item.trash_path.exists() {
+        return Err(anyhow::anyhow!(
+            "Cannot restore {}: trashed file no longer exists at {}",
+            item.original_name,
+            item.trash_path.display()
+        ));
+    }
     let dest = folder.join(&item.original_name);
     if dest.exists() {
         return Err(anyhow::anyhow!(
@@ -227,11 +282,9 @@ pub fn restore_disk_trashed_item(folder: &Path, item: &DiskTrashedItem) -> Resul
             dest.display()
         ));
     }
-    if item.trash_path.exists() {
-        std::fs::rename(&item.trash_path, &dest).with_context(|| {
-            format!("restore {} -> {}", item.trash_path.display(), dest.display())
-        })?;
-    }
+    std::fs::rename(&item.trash_path, &dest).with_context(|| {
+        format!("restore {} -> {}", item.trash_path.display(), dest.display())
+    })?;
     for (sc_orig, sc_trash) in &item.sidecars {
         let sc_dest = folder.join(sc_orig);
         if sc_trash.exists() && !sc_dest.exists() {
@@ -334,6 +387,47 @@ mod tests {
         assert_eq!(emptied, 1);
         assert!(!tmp.join(".apa_trash").exists());
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn trash_preserves_numeric_prefix_names_and_shared_pair_xmp() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_trash_num_pair_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let raw = tmp.join("001_Oslo.CR3");
+        let jpg = tmp.join("001_Oslo.JPG");
+        let xmp = tmp.join("001_Oslo.xmp");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(&jpg, b"jpg").unwrap();
+        std::fs::write(&xmp, b"<xmp/>").unwrap();
+
+        let jpg_entry = PhotoEntry {
+            path: jpg.clone(),
+            file_name: "001_Oslo.JPG".to_string(),
+            extension: "JPG".to_string(),
+            is_raw: false,
+            file_size_bytes: 3,
+            date_added_secs: 0,
+        };
+        let trashed = move_photo_to_trash(&jpg_entry, None, None, None).unwrap();
+        assert!(!jpg.exists());
+        // Shared XMP must stay behind for the remaining CR3 sibling!
+        assert!(xmp.exists());
+        assert!(trashed.sidecars.is_empty());
+
+        let listed = list_folder_trash(&tmp);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].original_name, "001_Oslo.JPG");
+
+        restore_disk_trashed_item(&tmp, &listed[0]).unwrap();
+        assert!(jpg.exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

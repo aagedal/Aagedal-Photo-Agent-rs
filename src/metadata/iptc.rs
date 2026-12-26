@@ -243,12 +243,14 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
             }
             60 => {
                 let t = decode_str(payload);
-                if t.len() >= 6 && t.as_bytes()[..6].iter().all(|b| b.is_ascii_digit()) {
-                    let tz = if t.len() >= 11
-                        && (t.as_bytes()[6] == b'+' || t.as_bytes()[6] == b'-')
+                let tb = t.as_bytes();
+                if tb.len() >= 6 && tb[..6].iter().all(|b| b.is_ascii_digit()) {
+                    let tz = if tb.len() >= 11
+                        && (tb[6] == b'+' || tb[6] == b'-')
+                        && tb[7..11].iter().all(|b| b.is_ascii_digit())
                     {
                         format!("{}:{}", &t[6..9], &t[9..11])
-                    } else if t.len() >= 7 && (t.as_bytes()[6] == b'Z' || t.as_bytes()[6] == b'z') {
+                    } else if tb.len() >= 7 && (tb[6] == b'Z' || tb[6] == b'z') {
                         "Z".to_string()
                     } else {
                         String::new()
@@ -382,9 +384,14 @@ pub fn encode_iptc_iim(meta: &PhotoMetadata) -> Vec<u8> {
     if let Some(dt) = &meta.date_created {
         // Preserve explicit timezone offset if present (e.g. "+02:00" or "+0200"), otherwise omit fake UTC
         let trimmed = dt.trim();
+        let search_from = trimmed
+            .char_indices()
+            .find(|&(i, _)| i >= 10)
+            .map(|(i, _)| i)
+            .unwrap_or(trimmed.len());
         let (date_time_part, tz_suffix) =
-            if let Some(pos) = trimmed[10.min(trimmed.len())..].find(['+', '-']) {
-                let split_at = 10.min(trimmed.len()) + pos;
+            if let Some(pos) = trimmed[search_from..].find(['+', '-']) {
+                let split_at = search_from + pos;
                 let tz_raw = &trimmed[split_at..];
                 let tz_digits: String = tz_raw.chars().filter(|c| c.is_ascii_digit()).collect();
                 let sign = &tz_raw[..1];

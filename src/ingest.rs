@@ -587,27 +587,37 @@ fn ingest_single_file(
         target_path = uniquify_path(&target_path);
     }
 
-    // Copy or move primary file via sibling staging + atomic rename, with optional SHA-256 verification
+    // Compute source fingerprint & optional SHA-256 BEFORE moving/deleting `src`
+    let src_fingerprint = compute_source_fingerprint(src);
     let src_hash = if config.verify_checksum {
         Some(sha256_file(src).with_context(|| format!("checksum source {}", src.display()))?)
     } else {
         None
     };
 
+    let backup_roots = config.all_backup_roots();
+    let has_post_steps =
+        !backup_roots.is_empty() || mission_meta.is_some() || template.is_some();
+
+    // In Move mode with backups or metadata stamping, keep `src` intact until all backup legs
+    // and metadata writes have succeeded, then remove `src` at the end.
+    let mut deferred_remove_src = false;
     match config.mode {
         IngestMode::Copy => {
             staged_copy_and_verify(src, &target_path, src_hash)?;
         }
         IngestMode::Move => {
-            if std::fs::rename(src, &target_path).is_err() {
+            if has_post_steps {
                 staged_copy_and_verify(src, &target_path, src_hash)?;
-                let _ = std::fs::remove_file(src);
+                deferred_remove_src = true;
+            } else if std::fs::rename(src, &target_path).is_err() {
+                staged_copy_and_verify(src, &target_path, src_hash)?;
+                deferred_remove_src = true;
             }
         }
     }
 
     // Optional multi-backup verified copies (each leg staged + SHA-256 verified + atomically promoted, PR #147/#148)
-    let backup_roots = config.all_backup_roots();
     let mut backup_file_paths: Vec<PathBuf> = Vec::with_capacity(backup_roots.len());
     for backup_root in &backup_roots {
         let rel_sub = dest_dir
@@ -647,6 +657,7 @@ fn ingest_single_file(
             2u8,
         ),
     ];
+    let mut deferred_remove_sidecars: Vec<PathBuf> = Vec::new();
     for (src_sc, dst_sc, kind) in sidecar_pairs {
         if src_sc.is_file() {
             for bpath in &backup_file_paths {
@@ -662,7 +673,11 @@ fn ingest_single_file(
                     let _ = std::fs::copy(&src_sc, &dst_sc);
                 }
                 IngestMode::Move => {
-                    if std::fs::rename(&src_sc, &dst_sc).is_err()
+                    if deferred_remove_src {
+                        if std::fs::copy(&src_sc, &dst_sc).is_ok() {
+                            deferred_remove_sidecars.push(src_sc);
+                        }
+                    } else if std::fs::rename(&src_sc, &dst_sc).is_err()
                         && std::fs::copy(&src_sc, &dst_sc).is_ok()
                     {
                         let _ = std::fs::remove_file(&src_sc);
@@ -709,7 +724,14 @@ fn ingest_single_file(
         // Record pre-template source fingerprint so re-ingesting the same card skips duplicates
         // even though the embedded XMP changed the destination file's byte length.
         if let Some(final_name) = target_path.file_name().and_then(|s| s.to_str()) {
-            record_ingested_source_fingerprint(&dest_dir, final_name, src);
+            record_ingested_source_fingerprint(&dest_dir, final_name, src_fingerprint);
+        }
+    }
+
+    if deferred_remove_src {
+        let _ = std::fs::remove_file(src);
+        for sc in deferred_remove_sidecars {
+            let _ = std::fs::remove_file(sc);
         }
     }
 
@@ -837,15 +859,26 @@ fn matches_ingested_source_fingerprint(dest_dir: &Path, target_name: &str, src: 
     compute_source_fingerprint(src).as_ref() == Some(expected)
 }
 
-fn record_ingested_source_fingerprint(dest_dir: &Path, target_name: &str, src: &Path) {
-    let Some(fp) = compute_source_fingerprint(src) else {
+fn record_ingested_source_fingerprint(
+    dest_dir: &Path,
+    target_name: &str,
+    fp: Option<SourceFingerprint>,
+) {
+    let Some(fp) = fp else {
         return;
     };
     let manifest_path = dest_dir.join(INGEST_FINGERPRINTS_FILE);
-    let mut map: BTreeMap<String, SourceFingerprint> = std::fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let mut map: BTreeMap<String, SourceFingerprint> = match std::fs::read_to_string(&manifest_path) {
+        Ok(raw) => match serde_json::from_str(&raw) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                // Do not clobber a potentially recoverable corrupt manifest
+                return;
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(_) => return,
+    };
     map.insert(target_name.to_string(), fp);
     if let Ok(json) = serde_json::to_string_pretty(&map) {
         let _ = crate::metadata::jpeg::atomic_write(&manifest_path, json.as_bytes());
@@ -869,7 +902,15 @@ fn uniquify_path(path: &Path) -> PathBuf {
             return candidate;
         }
     }
-    path.to_path_buf()
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    if ext.is_empty() {
+        parent.join(format!("{stem}_{nanos}"))
+    } else {
+        parent.join(format!("{stem}_{nanos}.{ext}"))
+    }
 }
 
 /// Streaming pure-Rust FIPS 180-4 SHA-256 file checksum (zero external dependencies).

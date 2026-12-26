@@ -1644,6 +1644,8 @@ fn is_managed_attr_uri(
                 | "Vibrance"
                 | "Saturation"
                 | "Sharpness"
+                | "LuminanceSmoothing"
+                | "ColorNoiseReduction"
                 | "IncrementalTemperature"
                 | "IncrementalTint"
                 | "HasCrop"
@@ -1690,6 +1692,12 @@ fn is_managed_attr_uri(
         (uri, loc),
         (NS_XMP, "Rating")
             | (NS_XMP, "Label")
+            | (NS_DC, "title")
+            | (NS_DC, "description")
+            | (NS_DC, "rights")
+            | (NS_XMP_RIGHTS, "UsageTerms")
+            | (NS_IPTC_CORE, "AltTextAccessibility")
+            | (NS_IPTC_CORE, "ExtDescrAccessibility")
             | (NS_PHOTOSHOP, "Headline")
             | (NS_PHOTOSHOP, "Credit")
             | (NS_PHOTOSHOP, "Source")
@@ -1928,7 +1936,11 @@ fn collect_desc_attrs(
         } else if key != "rdf:about" {
             let (uri, loc) = ns.resolve_uri(&key);
             if !is_managed_attr_uri(uri, loc, manage_edits, export_opts) {
-                out.extra_attrs.push((key, val));
+                if let Some(existing) = out.extra_attrs.iter_mut().find(|(k, _)| k == &key) {
+                    existing.1 = val;
+                } else {
+                    out.extra_attrs.push((key, val));
+                }
             }
         }
     }
@@ -2720,6 +2732,8 @@ fn escape_xml(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            // Strip illegal XML 1.0 control characters so output is always well-formed
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
             _ => out.push(ch),
         }
     }
@@ -2729,8 +2743,13 @@ fn escape_xml(s: &str) -> String {
 fn format_xmp_gps(coord: f64, pos_hemi: char, neg_hemi: char) -> String {
     let hemi = if coord < 0.0 { neg_hemi } else { pos_hemi };
     let abs = coord.abs();
-    let deg = abs.floor() as u32;
-    let mins = (abs - deg as f64) * 60.0;
+    let mut deg = abs.floor() as u32;
+    let mut mins_scaled = ((abs - deg as f64) * 60.0 * 1_000_000.0).round() as u64;
+    if mins_scaled >= 60_000_000 {
+        deg += 1;
+        mins_scaled = 0;
+    }
+    let mins = mins_scaled as f64 / 1_000_000.0;
     format!("{deg},{mins:.6}{hemi}")
 }
 

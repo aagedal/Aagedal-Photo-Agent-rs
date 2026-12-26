@@ -1790,22 +1790,13 @@ impl PhotoApp {
                     .spawn(async move {
                         use rayon::prelude::*;
                         let start = Instant::now();
-                        let results: Vec<anyhow::Result<()>> = jobs
+                        let results: Vec<anyhow::Result<usize>> = jobs
                             .into_par_iter()
                             .map(|(seq, src_path, settings, meta, tech)| {
-                                let fname = resolve_export_filename(
-                                    &preset,
-                                    &src_path,
-                                    &meta,
-                                    &tech,
-                                    &custom_vars,
-                                    seq,
-                                );
-                                let out_path = out_dir.join(fname);
-                                export_single_photo(
+                                let files = export_photo_with_versions_mode(
                                     decoder.as_ref(),
                                     &src_path,
-                                    &out_path,
+                                    &out_dir,
                                     &settings,
                                     &meta,
                                     &tech,
@@ -1813,11 +1804,11 @@ impl PhotoApp {
                                     seq,
                                     &preset,
                                 )?;
-                                Ok(())
+                                Ok(files.len())
                             })
                             .collect();
-                        let ok = results.iter().filter(|r| r.is_ok()).count();
-                        let err = results.len() - ok;
+                        let ok: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
+                        let err = results.iter().filter(|r| r.is_err()).count();
                         (out_dir, ok, err, start.elapsed().as_secs_f32() * 1000.0)
                     })
                     .await;
@@ -1864,7 +1855,12 @@ impl PhotoApp {
             .parent()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let settings = self.edits.get(&photo_path).cloned().unwrap_or_default();
+        let settings = self
+            .edits
+            .get(&photo_path)
+            .cloned()
+            .unwrap_or_default()
+            .resolve_export_settings();
         let export_meta = self
             .metadata_map
             .get(&photo_path)
@@ -2371,11 +2367,16 @@ impl PhotoApp {
             return;
         }
 
-        let jobs: Vec<(PathBuf, String, EditSettings, PhotoMetadata, TechnicalMeta)> = indices
+        let jobs: Vec<(PathBuf, String, bool, EditSettings, PhotoMetadata, TechnicalMeta)> = indices
             .into_iter()
             .filter_map(|idx| self.photos.get(idx))
             .map(|entry| {
-                let edits = self.edits.get(&entry.path).cloned().unwrap_or_default();
+                let edits = self
+                    .edits
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default()
+                    .resolve_export_settings();
                 let meta = self
                     .metadata_map
                     .get(&entry.path)
@@ -2386,7 +2387,14 @@ impl PhotoApp {
                     .get(&entry.path)
                     .cloned()
                     .unwrap_or_default();
-                (entry.path.clone(), entry.file_name.clone(), edits, meta, tech)
+                (
+                    entry.path.clone(),
+                    entry.file_name.clone(),
+                    entry.is_raw,
+                    edits,
+                    meta,
+                    tech,
+                )
             })
             .collect();
 
@@ -2394,6 +2402,7 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
         let export_preset = self.export_preset.clone();
         let custom_vars = self.custom_vars.clone();
+        let process_vars = self.process_variables_before_upload;
         let current_dir = self.current_dir.clone();
 
         self.is_uploading = true;
@@ -2414,23 +2423,36 @@ impl PhotoApp {
                             .map(|d| d.as_nanos())
                             .unwrap_or(0)
                     ));
-                    if dest.export_before_upload {
-                        let _ = std::fs::create_dir_all(&staging_dir);
-                    }
+                    let mut created_staging = false;
 
                     let mut uploaded_records: Vec<(String, String)> = Vec::new();
                     let mut failed = 0usize;
                     let mut cancelled = false;
                     let mut first_err: Option<String> = None;
 
-                    for (idx, (src_path, orig_name, edits, meta, tech)) in
+                    for (idx, (src_path, orig_name, is_raw, edits, mut meta, tech)) in
                         jobs.into_iter().enumerate()
                     {
                         if cancel.load(Ordering::Relaxed) {
                             cancelled = true;
                             break;
                         }
-                        let file_to_send = if dest.export_before_upload {
+                        if process_vars {
+                            crate::templates::resolve_metadata_in_place(
+                                &mut meta,
+                                &src_path,
+                                &tech,
+                                &custom_vars,
+                                idx + 1,
+                            );
+                        }
+                        let decision =
+                            evaluate_upload_render_decision(is_raw, &edits, dest.render_mode);
+                        let file_to_send = if decision.should_render {
+                            if !created_staging {
+                                let _ = std::fs::create_dir_all(&staging_dir);
+                                created_staging = true;
+                            }
                             let out_name = resolve_export_filename(
                                 &export_preset,
                                 &src_path,
@@ -2491,7 +2513,7 @@ impl PhotoApp {
                         }
                     }
 
-                    if dest.export_before_upload {
+                    if created_staging {
                         let _ = std::fs::remove_dir_all(&staging_dir);
                     }
 

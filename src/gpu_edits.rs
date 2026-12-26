@@ -219,9 +219,9 @@ fn eval_vignette(dist: f32, amount: f32, midpoint: f32, feather: f32) -> f32 {
     let t = clamp((dist - start) / (end - start), 0.0, 1.0);
     let sm = t * t * (3.0 - 2.0 * t);
     if (amount < 0.0) {
-        return max(1.0 + amount * 0.92 * sm, 0.04);
+        return max(exp2(amount * 2.4 * sm), 0.02);
     }
-    return 1.0 + amount * 1.35 * sm;
+    return exp2(amount * 1.4 * sm);
 }
 
 @compute @workgroup_size(16, 16, 1)
@@ -280,14 +280,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     if ((flags & 2u) != 0u) {
         if ((flags & 16u) != 0u) {
-            let hsv = rgb_to_hsv(c);
+            let hdr_peak = max(max(c.x, c.y), max(c.z, 1.0));
+            let c_norm = c / hdr_peak;
+            let hsv = rgb_to_hsv(c_norm);
             if (hsv.y > 0.015) {
                 let adj = sample_hsl(hsv.x);
                 let chroma_w = clamp(hsv.y * 2.5, 0.0, 1.0);
                 let nh = hsv.x + (adj.x / 100.0) * 35.0;
                 let ns = clamp(hsv.y * (1.0 + adj.y / 100.0), 0.0, 1.0);
                 let lum_m = pow(2.0, (adj.z / 100.0) * 0.95 * chroma_w);
-                c = hsv_to_rgb(vec3<f32>(nh, ns, hsv.z * lum_m));
+                c = hsv_to_rgb(vec3<f32>(nh, ns, hsv.z * lum_m)) * hdr_peak;
             }
         }
         let luma = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;

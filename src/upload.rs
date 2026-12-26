@@ -43,7 +43,140 @@ impl UploadProtocol {
     }
 }
 
+/// Per-destination upload render mode matching SwiftUI PR #150 (`FTPUploadRenderMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UploadRenderMode {
+    /// Render RAW files and photos with edits, crops, rotations, or Anonymizer redactions.
+    #[default]
+    RawAndEdited,
+    /// Render every queued photo to JPEG before upload.
+    All,
+    /// Upload non-RAW originals without baking edits (still renders RAW and redacted photos).
+    SkipEdited,
+}
+
+impl UploadRenderMode {
+    pub const ALL: [Self; 3] = [Self::RawAndEdited, Self::All, Self::SkipEdited];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RawAndEdited => "RAW & Edited",
+            Self::All => "All",
+            Self::SkipEdited => "Skip Edited",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::RawAndEdited => {
+                "Renders RAW, edited, cropped, rotated, or redacted photos to JPEG; sends untouched JPEGs as original."
+            }
+            Self::All => "Renders every queued photo through the active Export Preset before upload.",
+            Self::SkipEdited => {
+                "Uploads original non-RAW files without Develop edits; RAW & Anonymizer-redacted photos always render."
+            }
+        }
+    }
+}
+
+/// Resolved per-file render decision for the Upload queue UI & executor (PR #150).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadFileDecision {
+    pub should_render: bool,
+    pub is_raw: bool,
+    pub is_edited: bool,
+    pub is_cropped: bool,
+    pub is_rotated: bool,
+    pub is_redacted: bool,
+    pub skipped_edits: bool,
+    pub reasons: Vec<&'static str>,
+}
+
+impl UploadFileDecision {
+    pub fn badge_label(&self) -> &'static str {
+        if self.should_render {
+            "Render JPEG"
+        } else {
+            "Original"
+        }
+    }
+
+    pub fn tooltip(&self) -> String {
+        if self.should_render {
+            if self.reasons.is_empty() {
+                "Will render to JPEG before upload".to_string()
+            } else {
+                format!("Will render to JPEG: {}", self.reasons.join(", "))
+            }
+        } else if self.skipped_edits {
+            "Uploading original file (Develop edits skipped by Skip Edited mode)".to_string()
+        } else {
+            "Uploading original file unchanged".to_string()
+        }
+    }
+}
+
+/// Evaluate whether a queued upload photo should render to JPEG (fail-closed on active redactions).
+pub fn evaluate_upload_render_decision(
+    is_raw: bool,
+    edits: &crate::edits::EditSettings,
+    mode: UploadRenderMode,
+) -> UploadFileDecision {
+    let is_redacted = edits.has_active_redactions();
+    let is_cropped = !edits.crop.is_full() || edits.straighten_degrees.abs() >= 0.01;
+    let is_rotated = edits.rotation_quarter_turns != 0 || edits.flip_horizontal || edits.flip_vertical;
+    let is_edited = !edits.is_identity();
+
+    let mut reasons = Vec::new();
+    if is_raw {
+        reasons.push("RAW");
+    }
+    if is_redacted {
+        reasons.push("Anonymizer active");
+    }
+    if is_cropped {
+        reasons.push("crop");
+    }
+    if is_rotated {
+        reasons.push("rotation");
+    }
+    if is_edited && !is_redacted {
+        reasons.push("develop edits");
+    }
+
+    let (should_render, skipped_edits) = match mode {
+        UploadRenderMode::All => {
+            if reasons.is_empty() {
+                reasons.push("Render All selected");
+            }
+            (true, false)
+        }
+        UploadRenderMode::RawAndEdited => {
+            (is_raw || is_redacted || is_edited, false)
+        }
+        UploadRenderMode::SkipEdited => {
+            if is_raw || is_redacted {
+                (true, false)
+            } else {
+                (false, is_edited)
+            }
+        }
+    };
+
+    UploadFileDecision {
+        should_render,
+        is_raw,
+        is_edited,
+        is_cropped,
+        is_rotated,
+        is_redacted,
+        skipped_edits,
+        reasons,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UploadDestination {
     pub name: String,
     pub protocol: UploadProtocol,
@@ -52,8 +185,10 @@ pub struct UploadDestination {
     pub username: String,
     /// Optional password or `$ENV_VAR` reference for FTP/FTPS/SFTP (ignored for LocalFolder).
     pub password: String,
-    /// If true, render through the active Export Preset before uploading; otherwise upload original file.
+    /// Legacy boolean kept for backwards compatibility with older configs.
     pub export_before_upload: bool,
+    /// Per-destination render strategy (`RAW & Edited`, `All`, `Skip Edited`, PR #150).
+    pub render_mode: UploadRenderMode,
 }
 
 impl Default for UploadDestination {
@@ -69,6 +204,7 @@ impl Default for UploadDestination {
             username: String::new(),
             password: String::new(),
             export_before_upload: true,
+            render_mode: UploadRenderMode::RawAndEdited,
         }
     }
 }
@@ -86,6 +222,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
             username: String::new(),
             password: String::new(),
             export_before_upload: true,
+            render_mode: UploadRenderMode::RawAndEdited,
         },
         UploadDestination {
             name: "Wire Desk FTPS".to_string(),
@@ -94,6 +231,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
             username: "photographer".to_string(),
             password: String::new(),
             export_before_upload: true,
+            render_mode: UploadRenderMode::RawAndEdited,
         },
         UploadDestination {
             name: "Newsroom SFTP".to_string(),
@@ -102,6 +240,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
             username: "desk".to_string(),
             password: String::new(),
             export_before_upload: true,
+            render_mode: UploadRenderMode::RawAndEdited,
         },
     ]
 }
@@ -575,6 +714,7 @@ mod tests {
             username: String::new(),
             password: String::new(),
             export_before_upload: false,
+            render_mode: UploadRenderMode::SkipEdited,
         };
 
         let delivered = upload_file_to_destination(&src_file, &dest).unwrap();
@@ -612,6 +752,7 @@ mod tests {
             username: "photog".to_string(),
             password: "secret".to_string(),
             export_before_upload: true,
+            render_mode: UploadRenderMode::RawAndEdited,
         };
         let plan = build_remote_upload_plan("TRA001.jpg", &ftps, 4242).unwrap();
         assert_eq!(
@@ -637,6 +778,7 @@ mod tests {
             username: "photog".to_string(),
             password: String::new(),
             export_before_upload: false,
+            render_mode: UploadRenderMode::SkipEdited,
         };
         let splan = build_remote_upload_plan("TRA001.jpg", &sftp, 99).unwrap();
         assert_eq!(
@@ -668,11 +810,41 @@ mod tests {
             username: String::new(),
             password: String::new(),
             export_before_upload: false,
+            render_mode: UploadRenderMode::SkipEdited,
         };
         let cancel = AtomicBool::new(true);
         let res = upload_file_to_destination_cancellable(&src, &dest, &cancel);
         assert!(res.is_err());
         assert!(!base.join("out").join("a.jpg").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn upload_render_mode_decisions_respect_raw_edits_all_and_fail_closed_redactions() {
+        let clean = crate::edits::EditSettings::default();
+        let mut edited = crate::edits::EditSettings::default();
+        edited.exposure = 0.75;
+        let mut redacted = crate::edits::EditSettings::default();
+        redacted.redactions.push(crate::edits::RedactRegion::default());
+
+        // Untouched JPEG: renders only in All mode
+        assert!(!evaluate_upload_render_decision(false, &clean, UploadRenderMode::RawAndEdited).should_render);
+        assert!(evaluate_upload_render_decision(false, &clean, UploadRenderMode::All).should_render);
+        assert!(!evaluate_upload_render_decision(false, &clean, UploadRenderMode::SkipEdited).should_render);
+
+        // Edited JPEG: renders in RawAndEdited & All; skipped in SkipEdited
+        assert!(evaluate_upload_render_decision(false, &edited, UploadRenderMode::RawAndEdited).should_render);
+        let skip_dec = evaluate_upload_render_decision(false, &edited, UploadRenderMode::SkipEdited);
+        assert!(!skip_dec.should_render);
+        assert!(skip_dec.skipped_edits);
+
+        // Redacted JPEG: ALWAYS renders even in SkipEdited mode (fail-closed privacy!)
+        let red_dec = evaluate_upload_render_decision(false, &redacted, UploadRenderMode::SkipEdited);
+        assert!(red_dec.should_render);
+        assert!(red_dec.is_redacted);
+        assert_eq!(red_dec.badge_label(), "Render JPEG");
+
+        // RAW file always renders
+        assert!(evaluate_upload_render_decision(true, &clean, UploadRenderMode::SkipEdited).should_render);
     }
 }

@@ -688,6 +688,57 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "headline" => Some(ctx.metadata.headline.clone()),
         "description" | "caption" => Some(ctx.metadata.description.clone()),
         "creator" => Some(ctx.metadata.creators_semicolon()),
+        "initials" => {
+            let creator = ctx.metadata.creators_semicolon();
+            let init: String = creator
+                .split(|c: char| c.is_whitespace() || c == ';' || c == ',')
+                .filter(|w| !w.is_empty())
+                .filter_map(|w| w.chars().next())
+                .map(|c| c.to_ascii_uppercase())
+                .collect();
+            Some(init)
+        }
+        "gps" => match fmt.map(|f| f.trim().to_ascii_lowercase()).as_deref() {
+            Some("lat" | "latitude") => Some(
+                ctx.metadata
+                    .gps_latitude
+                    .map(|v| format!("{v:.6}"))
+                    .unwrap_or_default(),
+            ),
+            Some("lon" | "lng" | "longitude") => Some(
+                ctx.metadata
+                    .gps_longitude
+                    .map(|v| format!("{v:.6}"))
+                    .unwrap_or_default(),
+            ),
+            Some("city") => Some(ctx.metadata.location_created.city.clone()),
+            Some("country") => Some(ctx.metadata.location_created.country.clone()),
+            Some("countrycode") => Some(ctx.metadata.location_created.country_code.clone()),
+            Some("state" | "provincestate") => Some(ctx.metadata.location_created.state.clone()),
+            Some("sublocation" | "venue") => {
+                Some(ctx.metadata.location_created.sublocation.clone())
+            }
+            _ => match (ctx.metadata.gps_latitude, ctx.metadata.gps_longitude) {
+                (Some(lat), Some(lon)) => Some(format!("{lat:.6}, {lon:.6}")),
+                _ => Some(String::new()),
+            },
+        },
+        "field" => match fmt.map(|f| f.trim().to_ascii_lowercase()).as_deref() {
+            Some("headline") => Some(ctx.metadata.headline.clone()),
+            Some("title") => Some(ctx.metadata.title.clone()),
+            Some("description" | "caption") => Some(ctx.metadata.description.clone()),
+            Some("city") => Some(ctx.metadata.location_created.city.clone()),
+            Some("country") => Some(ctx.metadata.location_created.country.clone()),
+            Some("sublocation") => Some(ctx.metadata.location_created.sublocation.clone()),
+            Some("state" | "provincestate") => Some(ctx.metadata.location_created.state.clone()),
+            Some("event") => Some(ctx.metadata.event.clone()),
+            Some("credit") => Some(ctx.metadata.credit.clone()),
+            Some("source") => Some(ctx.metadata.source.clone()),
+            Some("creator") => Some(ctx.metadata.creators_semicolon()),
+            Some("copyright") => Some(ctx.metadata.copyright.clone()),
+            Some("jobid") => Some(ctx.metadata.job_id.clone()),
+            _ => None,
+        },
         "copyright" => Some(ctx.metadata.copyright.clone()),
         "credit" => Some(ctx.metadata.credit.clone()),
         "source" => Some(ctx.metadata.source.clone()),
@@ -730,14 +781,36 @@ fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
     if s.is_empty() {
         return None;
     }
-    // Strip timezone offset suffix if present (e.g. "+0200" or "Z")
-    let clean = s.split('+').next().unwrap_or(s).trim_end_matches('Z').trim();
+    // 1) Try full RFC 3339 / ISO 8601 (handles trailing 'Z' UTC, fractional seconds, +/- offsets)
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(dt.naive_utc());
+    }
+    // 2) Strip trailing 'Z', '+HH:MM'/' +HHMM', or '-HH:MM'/'-HHMM' (only after date portion index >= 10)
+    let mut clean = s.trim_end_matches(['Z', 'z']).trim();
+    if let Some(pos) = clean.rfind('+')
+        && pos >= 10
+    {
+        clean = &clean[..pos];
+    } else if clean.len() > 13
+        && let Some(rel) = clean[11..].rfind('-')
+    {
+        clean = &clean[..11 + rel];
+    }
+    // Strip fractional seconds (e.g. ".123456") if present in the time portion
+    if let Some(dot) = clean.rfind('.')
+        && dot >= 10
+    {
+        clean = &clean[..dot];
+    }
+    let clean = clean.trim();
     for fmt in [
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
         "%Y:%m:%d %H:%M:%S",
+        "%Y:%m:%dT%H:%M:%S",
         "%Y-%m-%d %H:%M",
         "%Y-%m-%dT%H:%M",
+        "%Y:%m:%d %H:%M",
     ] {
         if let Ok(dt) = NaiveDateTime::parse_from_str(clean, fmt) {
             return Some(dt);
@@ -751,19 +824,48 @@ fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
     None
 }
 
+/// Single-pass cursor-advancing date formatter (prevents self-reproducing literal replacement loops).
 fn format_datetime(dt: NaiveDateTime, pattern: &str) -> String {
-    // Support human-friendly Photo Mechanic / Aagedal Photo Agent date tokens
-    let mut out = pattern.to_string();
-    out = out.replace("YYYY", "%Y");
-    out = out.replace("yyyy", "%Y");
-    out = out.replace("YY", "%y");
-    out = out.replace("MM", "%m");
-    out = out.replace("DD", "%d");
-    out = out.replace("dd", "%d");
-    out = out.replace("HH", "%H");
-    out = out.replace("mm", "%M");
-    out = out.replace("ss", "%S");
-    dt.format(&out).to_string()
+    let mut out = String::with_capacity(pattern.len() + 8);
+    let bytes = pattern.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let rest = &pattern[i..];
+        if rest.starts_with("YYYY") || rest.starts_with("yyyy") {
+            out.push_str(&dt.format("%Y").to_string());
+            i += 4;
+        } else if rest.starts_with("YY") || rest.starts_with("yy") {
+            out.push_str(&dt.format("%y").to_string());
+            i += 2;
+        } else if rest.starts_with("MMMM") {
+            out.push_str(&dt.format("%B").to_string());
+            i += 4;
+        } else if rest.starts_with("MMM") {
+            out.push_str(&dt.format("%b").to_string());
+            i += 3;
+        } else if rest.starts_with("MM") {
+            out.push_str(&dt.format("%m").to_string());
+            i += 2;
+        } else if rest.starts_with("DD") || rest.starts_with("dd") {
+            out.push_str(&dt.format("%d").to_string());
+            i += 2;
+        } else if rest.starts_with("HH") {
+            out.push_str(&dt.format("%H").to_string());
+            i += 2;
+        } else if rest.starts_with("mm") {
+            out.push_str(&dt.format("%M").to_string());
+            i += 2;
+        } else if rest.starts_with("ss") {
+            out.push_str(&dt.format("%S").to_string());
+            i += 2;
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 /// How a template field merges with existing photo metadata.
@@ -1767,6 +1869,22 @@ pub struct WorkspaceSettings {
     pub show_filename: bool,
     pub show_format_badge: bool,
     pub browser_always_show_subfolders: bool,
+    /// Tint thumbnail card borders with each photo's color label (PR #151).
+    pub thumb_color_border: bool,
+    /// Show compact `★N` badge instead of 5-star strip on thumbnails (PR #151).
+    pub thumb_compact_stars: bool,
+    /// Optional aspect-preserving proportional-rows grid layout in Organize (PR #151).
+    pub browser_proportional_rows: bool,
+    /// Collapsible Technical Metadata sidebar disclosure state (PR #147).
+    pub technical_metadata_expanded: bool,
+    /// Collapsible Luminance Range disclosure state in Develop mask inspector (PR #156).
+    pub luminance_range_expanded: bool,
+    /// Last edited/reviewed photo path safely pre-selected in Organize on startup (PR #155).
+    pub last_selected_photo_path: Option<PathBuf>,
+    /// Expand metadata template variables automatically on ingest/import (PR #147).
+    pub process_variables_on_import: bool,
+    /// Expand metadata variables before upload by default (PR #150).
+    pub process_variables_before_upload: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
     pub show_face_bar: bool,
@@ -1830,6 +1948,14 @@ impl Default for WorkspaceSettings {
             show_filename: true,
             show_format_badge: false,
             browser_always_show_subfolders: false,
+            thumb_color_border: false,
+            thumb_compact_stars: false,
+            browser_proportional_rows: false,
+            technical_metadata_expanded: true,
+            luminance_range_expanded: false,
+            last_selected_photo_path: None,
+            process_variables_on_import: true,
+            process_variables_before_upload: true,
             show_sidebar: true,
             show_inspector: true,
             show_face_bar: true,
@@ -2373,5 +2499,33 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn variable_expansion_handles_utc_fractional_dates_gps_and_initials() {
+        let mut meta = PhotoMetadata::default();
+        meta.date_created = Some("2026-12-25T14:25:09.123456Z".to_string());
+        meta.creators = vec!["Truls Aagedal".to_string()];
+        meta.gps_latitude = Some(59.9139);
+        meta.gps_longitude = Some(10.7522);
+        meta.location_created.city = "Oslo".to_string();
+        meta.location_created.country = "Norway".to_string();
+        let tech = TechnicalMeta::default();
+        let custom = BTreeMap::new();
+        let ctx = VariableContext {
+            metadata: &meta,
+            technical: &tech,
+            photo_path: Path::new("/tmp/DSC_0001.NEF"),
+            custom_vars: &custom,
+            sequence_index: 1,
+        };
+        assert_eq!(
+            resolve_variables("{dateCaptured:YYYY-MM-DD HH:mm:ss}", &ctx),
+            "2026-12-25 14:25:09"
+        );
+        assert_eq!(resolve_variables("{initials}", &ctx), "TA");
+        assert_eq!(resolve_variables("{gps:city}, {gps:country}", &ctx), "Oslo, Norway");
+        assert_eq!(resolve_variables("{field:city}", &ctx), "Oslo");
+        assert!(resolve_variables("{gps:lat}", &ctx).starts_with("59.9139"));
     }
 }

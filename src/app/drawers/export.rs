@@ -491,6 +491,50 @@ impl PhotoApp {
                                     .child(pol.label())
                             })),
                     )
+                    // Edit Versions export mode (PR #156: All Edit Versions vs Main Version Only)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("Edit Versions"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .children(ExportEditVersionsMode::ALL.into_iter().map(|vm| {
+                                let active = self.export_preset.edit_versions_mode == vm;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "evmode-{vm:?}"
+                                    ))))
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.export_preset.edit_versions_mode = vm;
+                                        cx.notify();
+                                    }))
+                                    .child(vm.label())
+                            })),
+                    )
                     // Pre-export required fields check toggle
                     .child(
                         div()

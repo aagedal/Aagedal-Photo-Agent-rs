@@ -22,10 +22,11 @@ use crate::edits::{
     render_hdr_scope_bgra8, render_scope_bgra8, temperature_slider_to_kelvin,
 };
 use crate::export::{
-    ExportBitDepth, ExportColorSpace, ExportFormat, ExportMetadataPolicy, ExportPreset,
-    RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition, check_required_fields,
-    export_all_named_versions, export_html_contact_sheet, export_metadata_csv, export_single_photo,
-    load_export_presets, resize_label, resolve_export_filename, save_export_presets,
+    ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat, ExportMetadataPolicy,
+    ExportPreset, RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition, check_required_fields,
+    export_all_named_versions, export_html_contact_sheet, export_metadata_csv,
+    export_photo_with_versions_mode, export_single_photo, load_export_presets, resize_label,
+    resolve_export_filename, save_export_presets,
 };
 use crate::face_models::{
     AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
@@ -107,8 +108,9 @@ use crate::trash::{
 use crate::ui::icons;
 use crate::ui::text_input::{TextFieldBuffer, TextKeyAction};
 use crate::upload::{
-    UploadDestination, UploadProtocol, UploadedTracker, load_upload_destinations,
-    save_upload_destinations, test_upload_destination, upload_file_to_destination_cancellable,
+    UploadDestination, UploadProtocol, UploadRenderMode, UploadedTracker,
+    evaluate_upload_render_decision, load_upload_destinations, save_upload_destinations,
+    test_upload_destination, upload_file_to_destination_cancellable,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -221,6 +223,24 @@ pub struct PhotoApp {
     pub(crate) show_format_badge: bool,
     pub(crate) browser_always_show_subfolders: bool,
     pub(crate) show_filename: bool,
+    pub(crate) thumb_color_border: bool,
+    pub(crate) thumb_compact_stars: bool,
+    pub(crate) browser_proportional_rows: bool,
+    pub(crate) technical_metadata_expanded: bool,
+    pub(crate) luminance_range_expanded: bool,
+    pub(crate) last_selected_photo_path: Option<PathBuf>,
+    pub(crate) process_variables_before_upload: bool,
+    tab_context_menu: Option<(usize, Point<Pixels>)>,
+    sidebar_highlighted_dir: Option<PathBuf>,
+    /// Transient hold-`D` (mute develop, keep crop/redactions) and hold-`M` (uncropped original)
+    /// preview state shared by Full Screen/Loupe and Develop (PR #147 & #148).
+    hold_mute_edits: bool,
+    hold_show_original_uncropped: bool,
+    /// Coordinate format for the Location section Copy/Format menu (`DD` / `DMS` / `DDM`, PR #149).
+    gps_coord_format: u8,
+    show_gps_format_menu: bool,
+    /// Analysis nearest-neighbor scaling toggle (PR #149, default true).
+    analysis_nearest_neighbor: bool,
     grid_width: Rc<Cell<f32>>,
     loupe_viewport_size: Rc<Cell<(f32, f32)>>,
     favorites: Vec<PathBuf>,
@@ -701,12 +721,13 @@ impl PhotoApp {
         let rename_recipe = rename_recipes.first().cloned().unwrap_or_default();
         let export_presets = load_export_presets();
         let export_preset = export_presets.first().cloned().unwrap_or_default();
-        let ingest_config = IngestConfig::default();
+        let ws = load_workspace_settings();
+        let mut ingest_config = IngestConfig::default();
+        ingest_config.process_variables_on_import = ws.process_variables_on_import;
         let upload_destinations = load_upload_destinations();
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
         let team_store = load_team_store();
         let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
-        let ws = load_workspace_settings();
         let restored_tabs: Vec<PathBuf> = ws
             .open_tabs
             .iter()
@@ -816,6 +837,20 @@ impl PhotoApp {
             show_format_badge: ws.show_format_badge,
             browser_always_show_subfolders: ws.browser_always_show_subfolders,
             show_filename: ws.show_filename,
+            thumb_color_border: ws.thumb_color_border,
+            thumb_compact_stars: ws.thumb_compact_stars,
+            browser_proportional_rows: ws.browser_proportional_rows,
+            technical_metadata_expanded: ws.technical_metadata_expanded,
+            luminance_range_expanded: ws.luminance_range_expanded,
+            last_selected_photo_path: ws.last_selected_photo_path.clone(),
+            process_variables_before_upload: ws.process_variables_before_upload,
+            tab_context_menu: None,
+            sidebar_highlighted_dir: None,
+            hold_mute_edits: false,
+            hold_show_original_uncropped: false,
+            gps_coord_format: 0,
+            show_gps_format_menu: false,
+            analysis_nearest_neighbor: true,
             grid_width: Rc::new(Cell::new(820.0)),
             loupe_viewport_size: Rc::new(Cell::new((960.0, 640.0))),
             favorites: load_favorites(),
@@ -1245,33 +1280,9 @@ impl PhotoApp {
             app.load_directory(dir, window, cx);
         }
 
-        // Restore last opened primary workspace tab (SwiftUI 3.0.0 parity)
-        match saved_primary_tab {
-            PrimaryWorkspaceTab::Organize => {}
-            PrimaryWorkspaceTab::Planning => {
-                app.set_main_view_mode_with_persist(ViewMode::Planning, false);
-            }
-            PrimaryWorkspaceTab::Deliver => {
-                app.set_main_view_mode_with_persist(ViewMode::Deliver, false);
-            }
-            PrimaryWorkspaceTab::Analysis => {
-                app.set_main_view_mode_with_persist(ViewMode::Analysis, false);
-                app.refresh_analysis_render(window);
-            }
-            PrimaryWorkspaceTab::Develop | PrimaryWorkspaceTab::Review => {
-                if !app.photos.is_empty() {
-                    if let Some(idx) = app.primary_index {
-                        if saved_primary_tab == PrimaryWorkspaceTab::Develop {
-                            app.open_in_editor(idx, window, cx);
-                        } else {
-                            app.open_in_caption(idx, window, cx);
-                        }
-                    }
-                } else {
-                    app.pending_startup_workspace_tab = Some(saved_primary_tab);
-                }
-            }
-        }
+        // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
+        // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
+        let _ = saved_primary_tab;
 
         app
     }
@@ -1326,6 +1337,18 @@ impl PhotoApp {
             show_filename: self.show_filename,
             show_format_badge: self.show_format_badge,
             browser_always_show_subfolders: self.browser_always_show_subfolders,
+            thumb_color_border: self.thumb_color_border,
+            thumb_compact_stars: self.thumb_compact_stars,
+            browser_proportional_rows: self.browser_proportional_rows,
+            technical_metadata_expanded: self.technical_metadata_expanded,
+            luminance_range_expanded: self.luminance_range_expanded,
+            last_selected_photo_path: self
+                .primary_index
+                .and_then(|i| self.photos.get(i))
+                .map(|p| p.path.clone())
+                .or_else(|| self.last_selected_photo_path.clone()),
+            process_variables_on_import: self.ingest_config.process_variables_on_import,
+            process_variables_before_upload: self.process_variables_before_upload,
             show_sidebar: self.show_sidebar,
             show_inspector: self.show_inspector,
             show_face_bar: self.show_face_bar,
@@ -3224,6 +3247,7 @@ impl Render for PhotoApp {
             })
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
+            .children(self.render_tab_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_quick_template_modal(cx))
@@ -3358,19 +3382,19 @@ mod toolbar_drag_tests {
         assert_eq!(speed_edit_hold_param("r", alt), Some(SliderParam::HighlightRecovery));
         assert_eq!(speed_edit_pinned_param("t"), Some(SliderParam::Temperature));
 
-        // Dragging 240 px on Exposure (-5..5, span 10) moves +5.0 EV; fine mode (Shift) is 4x finer (+1.25 EV)
+        // Dragging 240 px on Exposure (-6..6, span 12) moves +6.0 EV; fine mode (Shift) is 4x finer (+1.5 EV)
         let normal = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, false);
         let fine = compute_speed_edit_value(SliderParam::Exposure, 0.0, 240.0, true);
-        assert!((normal - 5.0).abs() < 1e-4, "normal={normal}");
-        assert!((fine - 1.25).abs() < 1e-4, "fine={fine}");
+        assert!((normal - 6.0).abs() < 1e-4, "normal={normal}");
+        assert!((fine - 1.5).abs() < 1e-4, "fine={fine}");
 
         // Clamping holds at slider bounds
         let clamped = compute_speed_edit_value(SliderParam::Contrast, 80.0, 400.0, false);
         assert!((clamped - 100.0).abs() < 1e-4);
 
-        // Scroll math moves smoothly in the scroll direction
+        // Scroll math moves smoothly in the scroll direction (12.0 span * 80 / 800 = 1.2 EV)
         let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
-        assert!((scrolled - 1.0).abs() < 1e-4);
+        assert!((scrolled - 1.2).abs() < 1e-4);
     }
 
     #[test]

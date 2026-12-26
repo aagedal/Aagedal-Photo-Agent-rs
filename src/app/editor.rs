@@ -941,15 +941,18 @@ impl PhotoApp {
         let Some(working) = &self.working else {
             return;
         };
-        let settings = if self.show_before {
-            EditSettings::default()
+        let cur_raw = self.current_edits();
+        let transient_original = self.show_before || self.hold_show_original_uncropped;
+        let settings = if transient_original {
+            cur_raw.with_only_redactions_uncropped()
+        } else if self.hold_mute_edits {
+            cur_raw.with_edits_muted_keeping_crop_and_redactions()
         } else {
-            self.current_edits()
-                .with_muted_sections(&self.develop_muted_sections)
+            cur_raw.with_muted_sections(&self.develop_muted_sections)
         };
 
         let start = Instant::now();
-        let overlay_id = if self.show_before {
+        let overlay_id = if transient_original || self.hold_mute_edits {
             None
         } else if let Some(lid) = self.selected_layer_id {
             let needs_auto_highlight = settings
@@ -966,8 +969,8 @@ impl PhotoApp {
             None
         };
 
-        // When interactively adjusting crop, show uncropped frame so the user sees the full canvas!
-        let apply_crop = !self.show_crop_panel;
+        // When interactively adjusting crop or holding M ("Before"), show uncropped frame!
+        let apply_crop = !self.show_crop_panel && !transient_original;
         // During active slider/curve/crop/speed-edit drags: keep full crisp working resolution
         // for fast per-pixel tone/color adjustments, and only step down to a high-res 1800px
         // interactive proxy when expensive multi-pass spatial filters or mask layers are active.
@@ -1158,9 +1161,35 @@ impl PhotoApp {
     }
 
     pub(super) fn duplicate_selected_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.duplicate_selected_layer_impl(false, window, cx);
+    }
+
+    /// Duplicate the active mask layer with inverted mask polarity (PR #153).
+    pub(super) fn duplicate_and_invert_selected_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.duplicate_selected_layer_impl(true, window, cx);
+    }
+
+    fn duplicate_selected_layer_impl(
+        &mut self,
+        invert_copy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(lid) = self.selected_layer_id else {
             return;
         };
+        if self.current_edits().layers.len() >= crate::edits::MAX_MASK_LAYERS {
+            self.status_message = format!(
+                "Maximum of {} Develop layers per photo reached",
+                crate::edits::MAX_MASK_LAYERS
+            );
+            cx.notify();
+            return;
+        }
         let mut new_id = None;
         self.update_current_edits(
             |s| {
@@ -1168,7 +1197,12 @@ impl PhotoApp {
                     let mut dup = s.layers[pos].clone();
                     let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
                     dup.id = next_id;
-                    dup.name = format!("{} Copy", dup.name);
+                    if invert_copy {
+                        dup.inverted = !dup.inverted;
+                        dup.name = format!("{} (Inv)", dup.name);
+                    } else {
+                        dup.name = format!("{} Copy", dup.name);
+                    }
                     new_id = Some(next_id);
                     s.layers.insert(pos + 1, dup);
                 }
@@ -1179,9 +1213,36 @@ impl PhotoApp {
         );
         if let Some(id) = new_id {
             self.selected_layer_id = Some(id);
-            self.status_message = "Duplicated mask layer".to_string();
+            self.status_message = if invert_copy {
+                "Duplicated & inverted mask layer".to_string()
+            } else {
+                "Duplicated mask layer".to_string()
+            };
             cx.notify();
         }
+    }
+
+    /// Reset only tonal/color adjustments on the active mask layer while keeping its geometry (PR #153).
+    pub(super) fn reset_selected_layer_adjustments(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
+                    layer.reset_adjustments();
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+        self.status_message = "Reset mask tonal adjustments".to_string();
+        cx.notify();
     }
 
 

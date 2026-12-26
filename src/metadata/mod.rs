@@ -1658,4 +1658,22 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn xmp_gps_coord_parser_handles_canonical_dms_bounds_and_negative_zero() {
+        use crate::metadata::xmp::parse_xmp_gps_coord;
+        // Canonical XMP DDD,MM.mmk and DDD,MM,SSk
+        let lat = parse_xmp_gps_coord("59,54.834N", true).unwrap();
+        assert!((lat - 59.9139).abs() < 1e-4);
+        let lon = parse_xmp_gps_coord("10,45,7.92W", false).unwrap();
+        assert!((lon - (-10.7522)).abs() < 1e-4);
+        // Preserves negative zero (-0°30' = -0.5°)
+        let neg_zero = parse_xmp_gps_coord("-0,30", true).unwrap();
+        assert!((neg_zero - (-0.5)).abs() < 1e-6);
+        // Rejects out-of-range and mismatched hemispheres
+        assert_eq!(parse_xmp_gps_coord("95.0", true), None);
+        assert_eq!(parse_xmp_gps_coord("185.0", false), None);
+        assert_eq!(parse_xmp_gps_coord("59,61N", true), None);
+        assert_eq!(parse_xmp_gps_coord("10,20E", true), None);
+    }
 }

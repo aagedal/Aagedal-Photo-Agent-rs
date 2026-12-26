@@ -68,7 +68,9 @@ impl PhotoApp {
             .map(str::to_string);
         let pos_in_visible = visible.iter().position(|&v| v == idx).unwrap_or(0) + 1;
 
-        let cached_preview = if self.show_before {
+        let transient_loupe =
+            self.show_before || self.hold_mute_edits || self.hold_show_original_uncropped;
+        let cached_preview = if transient_loupe {
             self.rendered_preview
                 .clone()
                 .map(|arc| (0u32, 0u32, arc))
@@ -226,6 +228,40 @@ impl PhotoApp {
                             .ml(px(self.pan_x))
                             .mt(px(self.pan_y))
                             .child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
+                            .when(
+                                self.hold_mute_edits || self.hold_show_original_uncropped,
+                                |box_el| {
+                                    let is_muted = self.hold_mute_edits;
+                                    box_el.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(14.0))
+                                            .left(px(14.0))
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgba(0x111116dd))
+                                            .border_1()
+                                            .border_color(if is_muted {
+                                                rgb(ACCENT_ORANGE)
+                                            } else {
+                                                rgb(ACCENT_BLUE)
+                                            })
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(if is_muted {
+                                                rgb(0xfdba74)
+                                            } else {
+                                                rgb(0x93c5fd)
+                                            })
+                                            .child(if is_muted {
+                                                "EDITS MUTED (D)"
+                                            } else {
+                                                "BEFORE — ORIGINAL (M)"
+                                            }),
+                                    )
+                                },
+                            )
                             .into_any_element()
                     } else {
                         div()
@@ -255,6 +291,40 @@ impl PhotoApp {
                                 .inset_0(),
                             )
                             .child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
+                            .when(
+                                self.hold_mute_edits || self.hold_show_original_uncropped,
+                                |box_el| {
+                                    let is_muted = self.hold_mute_edits;
+                                    box_el.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(14.0))
+                                            .left(px(14.0))
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgba(0x111116dd))
+                                            .border_1()
+                                            .border_color(if is_muted {
+                                                rgb(ACCENT_ORANGE)
+                                            } else {
+                                                rgb(ACCENT_BLUE)
+                                            })
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(if is_muted {
+                                                rgb(0xfdba74)
+                                            } else {
+                                                rgb(0x93c5fd)
+                                            })
+                                            .child(if is_muted {
+                                                "EDITS MUTED (D)"
+                                            } else {
+                                                "BEFORE — ORIGINAL (M)"
+                                            }),
+                                    )
+                                },
+                            )
                             .when_some(manual_preview_rect, |box_el, (rx, ry, rw, rh)| {
                                 box_el.child(
                                     div()

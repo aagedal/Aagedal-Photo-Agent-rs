@@ -1010,7 +1010,7 @@ impl SliderParam {
 
     pub(super) fn range(self) -> (f32, f32) {
         match self {
-            Self::Exposure => (-5.0, 5.0),
+            Self::Exposure => (-6.0, 6.0),
             Self::HdrHeadroom => (0.5, 4.0),
             Self::Straighten => (-45.0, 45.0),
             Self::SplitShadowHue | Self::SplitHighlightHue => (0.0, 360.0),

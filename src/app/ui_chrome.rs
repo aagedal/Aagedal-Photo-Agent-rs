@@ -1588,6 +1588,59 @@ impl PhotoApp {
                     ))
                     .child(pop_sep())
                     .child(pop_item(
+                        "pop-layer-ai-subject",
+                        "AI Subject Mask (SAM2)".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_ai_mask_layer(
+                                crate::ai_masking::AiMaskTarget::Subject,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-ai-sky",
+                        "AI Sky Mask (SAM2)".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_ai_mask_layer(
+                                crate::ai_masking::AiMaskTarget::Sky,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-ai-person",
+                        "AI Person Mask (SAM2)".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_ai_mask_layer(
+                                crate::ai_masking::AiMaskTarget::Person,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(pop_item(
+                        "pop-layer-ai-points",
+                        "AI Point-Prompt Mask (SAM2)".to_string(),
+                        "",
+                        false,
+                        Box::new(|app, window, cx| {
+                            app.add_ai_mask_layer(
+                                crate::ai_masking::AiMaskTarget::PointPrompt,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(pop_sep())
+                    .child(pop_item(
                         "pop-layer-global",
                         "Extra Global Layer".to_string(),
                         "",

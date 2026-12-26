@@ -555,6 +555,22 @@ impl PhotoDecoder for RawlerDecoder {
             match rawler_attempt {
                 Ok(working) => return Ok(working),
                 Err(err) => {
+                    // Adobe DNG Converter fallback for newly released cameras not yet supported by rawler
+                    let is_already_dng = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("dng"));
+                    if !is_already_dng {
+                        let dng_cfg = crate::dng_converter::load_dng_converter_settings();
+                        if crate::dng_converter::is_dng_converter_available(&dng_cfg)
+                            && let Ok(cached_dng) =
+                                crate::dng_converter::convert_raw_to_cached_dng(&dng_cfg, path)
+                            && let Ok(mut working) = self.load_linear_working(&cached_dng, max_edge)
+                        {
+                            working.backend = "Adobe DNG Converter -> rawler";
+                            return Ok(working);
+                        }
+                    }
                     if crate::metadata::cr3::is_cr3_path(path)
                         && let Some(fallback) =
                             load_cr3_working_fallback(path, max_edge, true, total_start)
@@ -695,6 +711,20 @@ impl PhotoDecoder for RawlerDecoder {
             match rawler_attempt {
                 Ok(lin) => return Ok(lin),
                 Err(err) => {
+                    let is_already_dng = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("dng"));
+                    if !is_already_dng {
+                        let dng_cfg = crate::dng_converter::load_dng_converter_settings();
+                        if crate::dng_converter::is_dng_converter_available(&dng_cfg)
+                            && let Ok(cached_dng) =
+                                crate::dng_converter::convert_raw_to_cached_dng(&dng_cfg, path)
+                            && let Ok(lin) = self.load_linear_full(&cached_dng)
+                        {
+                            return Ok(lin);
+                        }
+                    }
                     if crate::metadata::cr3::is_cr3_path(path)
                         && let Some((oriented, _)) = decode_cr3_embedded(path, true)
                     {

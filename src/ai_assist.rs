@@ -1,0 +1,519 @@
+//! Local / remote Vision-Language Model (VLM) helpers matching SwiftUI
+//! `AutoDevelopVLMAdvisor` and `DescriptionAssistantView`.
+//!
+//! Talks to any user-configured Ollama (`/api/chat`) or OpenAI-compatible
+//! (`/v1/chat/completions`) multimodal endpoint using `curl` with strict timeouts
+//! and deterministic JSON extraction + bounds clamping.
+
+use crate::decoder::{PhotoDecoder, RawlerDecoder};
+use crate::edits::EditSettings;
+use crate::templates::app_config_dir;
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VlmProviderKind {
+    #[default]
+    OpenAiCompatible,
+    OllamaNative,
+}
+
+impl VlmProviderKind {
+    pub const ALL: [Self; 2] = [Self::OpenAiCompatible, Self::OllamaNative];
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenAiCompatible => "OpenAI-Compatible (Ollama /v1, LM Studio, llama.cpp)",
+            Self::OllamaNative => "Ollama Native (/api/chat)",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::OpenAiCompatible => "OpenAI /v1",
+            Self::OllamaNative => "Ollama Native",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DescriptionStyle {
+    #[default]
+    WireCaption,
+    EditorialNews,
+    SportsAction,
+    DetailedAltText,
+}
+
+impl DescriptionStyle {
+    pub const ALL: [Self; 4] = [
+        Self::WireCaption,
+        Self::EditorialNews,
+        Self::SportsAction,
+        Self::DetailedAltText,
+    ];
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WireCaption => "Wire / AP Style",
+            Self::EditorialNews => "Editorial News",
+            Self::SportsAction => "Sports Action",
+            Self::DetailedAltText => "Accessible Alt Text",
+        }
+    }
+
+    pub fn guidance(self) -> &'static str {
+        match self {
+            Self::WireCaption => {
+                "Concise AP/Reuters wire photojournalism caption: present tense for action, factual, neutral, incorporating supplied names/location/event without inventing unverified facts."
+            }
+            Self::EditorialNews => {
+                "Clear journalistic editorial caption describing subject, expression, setting, and context strictly grounded in the image and supplied facts."
+            }
+            Self::SportsAction => {
+                "Crisp sports wire caption highlighting athlete action, uniform/jersey cues if visible, and verified roster/person names from context."
+            }
+            Self::DetailedAltText => {
+                "Objective, screen-reader-friendly visual description covering foreground subject, composition, lighting, and setting."
+            }
+        }
+    }
+}
+
+/// Persisted settings for VLM Auto Draft Advisor & AI Description Assistant (`vlm_settings.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VlmSettings {
+    pub enabled: bool,
+    pub provider: VlmProviderKind,
+    pub endpoint_url: String,
+    pub model_name: String,
+    pub api_key: String,
+    pub timeout_secs: u64,
+    pub auto_draft_advisor_enabled: bool,
+    pub description_style: DescriptionStyle,
+}
+
+impl Default for VlmSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            provider: VlmProviderKind::OpenAiCompatible,
+            endpoint_url: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+            model_name: "qwen2.5vl:7b".to_string(),
+            api_key: String::new(),
+            timeout_secs: 45,
+            auto_draft_advisor_enabled: true,
+            description_style: DescriptionStyle::WireCaption,
+        }
+    }
+}
+
+pub fn vlm_settings_path() -> PathBuf {
+    app_config_dir().join("vlm_settings.json")
+}
+
+pub fn load_vlm_settings() -> VlmSettings {
+    std::fs::read_to_string(vlm_settings_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_vlm_settings(settings: &VlmSettings) -> Result<()> {
+    let path = vlm_settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(settings)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Structured exposure/color/tone recommendation returned by `AutoDevelopVLMAdvisor`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoDevelopVlmAdvice {
+    pub exposure_delta: f32,
+    pub temperature_delta: f32,
+    pub tint_delta: f32,
+    pub contrast: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub vibrance: f32,
+    pub confidence: f32,
+    pub rationale: String,
+}
+
+impl Default for AutoDevelopVlmAdvice {
+    fn default() -> Self {
+        Self {
+            exposure_delta: 0.0,
+            temperature_delta: 0.0,
+            tint_delta: 0.0,
+            contrast: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            vibrance: 0.0,
+            confidence: 0.5,
+            rationale: String::new(),
+        }
+    }
+}
+
+impl AutoDevelopVlmAdvice {
+    pub fn clamp_safe(mut self) -> Self {
+        self.exposure_delta = self.exposure_delta.clamp(-2.5, 2.5);
+        self.temperature_delta = self.temperature_delta.clamp(-0.6, 0.6);
+        self.tint_delta = self.tint_delta.clamp(-0.5, 0.5);
+        self.contrast = self.contrast.clamp(-0.6, 0.6);
+        self.highlights = self.highlights.clamp(-1.0, 1.0);
+        self.shadows = self.shadows.clamp(-1.0, 1.0);
+        self.vibrance = self.vibrance.clamp(-0.5, 0.6);
+        self.confidence = self.confidence.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn apply_to_edit_settings(&self, edits: &mut EditSettings) {
+        let c = self.clone().clamp_safe();
+        edits.exposure = (edits.exposure + c.exposure_delta).clamp(-5.0, 5.0);
+        edits.temperature = (edits.temperature + c.temperature_delta).clamp(-1.0, 1.0);
+        edits.tint = (edits.tint + c.tint_delta).clamp(-1.0, 1.0);
+        edits.contrast = (edits.contrast + c.contrast).clamp(-1.0, 1.0);
+        edits.highlights = (edits.highlights + c.highlights).clamp(-1.0, 1.0);
+        edits.shadows = (edits.shadows + c.shadows).clamp(-1.0, 1.0);
+        edits.vibrance = (edits.vibrance + c.vibrance).clamp(-1.0, 1.0);
+    }
+}
+
+/// Grounded metadata context sent to the local VLM Description Assistant.
+#[derive(Debug, Clone, Default)]
+pub struct DescriptionPromptContext {
+    pub file_name: String,
+    pub city: String,
+    pub country: String,
+    pub sublocation: String,
+    pub event: String,
+    pub persons_shown: Vec<String>,
+    pub existing_headline: String,
+    pub existing_description: String,
+    pub voice_memo_transcript: Option<String>,
+    pub custom_instruction: String,
+    pub style: DescriptionStyle,
+}
+
+/// Structured caption/headline/keywords draft returned by `DescriptionAssistantView`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DescriptionDraftResult {
+    pub headline: String,
+    pub description: String,
+    pub keywords: Vec<String>,
+    pub alt_text: String,
+    pub rationale: String,
+}
+
+/// Pure-Rust standard Base64 encoder (RFC 4648) so we add zero extra dependencies.
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Downscale a photo (RAW or raster) to a compact JPEG payload suitable for VLM vision inference.
+pub fn encode_photo_for_vlm_jpeg(path: &Path, max_edge: u32) -> Result<Vec<u8>> {
+    let decoder = RawlerDecoder;
+    let dyn_img = decoder
+        .load_preview_dynamic(path, max_edge.clamp(256, 1280))
+        .with_context(|| format!("decode preview for VLM from {}", path.display()))?;
+    let rgb = dyn_img.to_rgb8();
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+    enc.encode_image(&rgb)?;
+    Ok(out)
+}
+
+/// Extract the first JSON object `{ ... }` from a raw model reply (handling markdown ```json fences).
+pub fn extract_json_object(raw: &str) -> Result<&str> {
+    let trimmed = raw.trim();
+    let start = trimmed
+        .find('{')
+        .ok_or_else(|| anyhow!("Model reply did not contain a JSON object"))?;
+    let end = trimmed
+        .rfind('}')
+        .ok_or_else(|| anyhow!("Model reply did not contain a closing JSON brace"))?;
+    if end < start {
+        return Err(anyhow!("Malformed JSON braces in model reply"));
+    }
+    Ok(&trimmed[start..=end])
+}
+
+pub fn parse_vlm_auto_draft_json(raw: &str) -> Result<AutoDevelopVlmAdvice> {
+    let slice = extract_json_object(raw)?;
+    let parsed: AutoDevelopVlmAdvice =
+        serde_json::from_str(slice).with_context(|| format!("parse VLM advice JSON: {slice}"))?;
+    Ok(parsed.clamp_safe())
+}
+
+pub fn parse_vlm_description_json(raw: &str) -> Result<DescriptionDraftResult> {
+    let slice = extract_json_object(raw)?;
+    let mut parsed: DescriptionDraftResult =
+        serde_json::from_str(slice).with_context(|| format!("parse VLM description JSON: {slice}"))?;
+    parsed.headline = parsed.headline.trim().to_string();
+    parsed.description = parsed.description.trim().to_string();
+    parsed.alt_text = parsed.alt_text.trim().to_string();
+    parsed.rationale = parsed.rationale.trim().to_string();
+    parsed.keywords = parsed
+        .keywords
+        .into_iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    Ok(parsed)
+}
+
+/// Extract assistant text content from either OpenAI `/v1/chat/completions` or Ollama `/api/chat` JSON.
+pub fn extract_vlm_reply_text(resp_json: &Value) -> Result<String> {
+    if let Some(err) = resp_json
+        .get("error")
+        .and_then(|e| e.get("message").or(Some(e)))
+    {
+        return Err(anyhow!("VLM endpoint error: {err}"));
+    }
+    // OpenAI /v1/chat/completions shape
+    if let Some(content) = resp_json
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+    {
+        return Ok(content.to_string());
+    }
+    // Ollama native /api/chat shape
+    if let Some(content) = resp_json.pointer("/message/content").and_then(Value::as_str) {
+        return Ok(content.to_string());
+    }
+    Err(anyhow!(
+        "Unrecognized VLM response shape (expected choices[0].message.content or message.content)"
+    ))
+}
+
+fn post_vlm_vision_prompt(
+    settings: &VlmSettings,
+    jpeg_bytes: &[u8],
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String> {
+    let url = settings.endpoint_url.trim();
+    if url.is_empty() {
+        return Err(anyhow!(
+            "VLM endpoint URL is empty. Configure it in Settings → Transcription & AI."
+        ));
+    }
+    let model = settings.model_name.trim();
+    if model.is_empty() {
+        return Err(anyhow!(
+            "VLM model name is empty. Configure it in Settings → Transcription & AI."
+        ));
+    }
+
+    let b64 = base64_encode(jpeg_bytes);
+    let body = match settings.provider {
+        VlmProviderKind::OpenAiCompatible => json!({
+            "model": model,
+            "temperature": 0.2,
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                {
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": user_prompt },
+                        {
+                            "type": "image_url",
+                            "image_url": { "url": format!("data:image/jpeg;base64,{b64}") }
+                        }
+                    ]
+                }
+            ]
+        }),
+        VlmProviderKind::OllamaNative => json!({
+            "model": model,
+            "stream": false,
+            "options": { "temperature": 0.2 },
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                {
+                    "role": "user",
+                    "content": user_prompt,
+                    "images": [b64]
+                }
+            ]
+        }),
+    };
+
+    let payload = serde_json::to_vec(&body)?;
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--fail-with-body",
+        "--max-time",
+        &settings.timeout_secs.clamp(5, 180).to_string(),
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if !settings.api_key.trim().is_empty() {
+        cmd.arg("-H")
+            .arg(format!("Authorization: Bearer {}", settings.api_key.trim()));
+    }
+    cmd.args(["--data-binary", "@-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .context("Failed to launch curl for local/remote VLM HTTP request")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(&payload)?;
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(anyhow!(
+            "VLM request failed ({url}): {} {}",
+            stderr.trim(),
+            stdout.trim()
+        ));
+    }
+    let resp_json: Value =
+        serde_json::from_slice(&output.stdout).context("VLM endpoint returned non-JSON body")?;
+    extract_vlm_reply_text(&resp_json)
+}
+
+/// Run `AutoDevelopVLMAdvisor`: ask the configured VLM for conservative photojournalism tonal
+/// and white-balance adjustments for a photo.
+pub fn request_vlm_auto_draft_advice(
+    settings: &VlmSettings,
+    jpeg_bytes: &[u8],
+    scene_hint: &str,
+) -> Result<AutoDevelopVlmAdvice> {
+    let sys = "You are a photojournalism color & exposure advisor. Respond ONLY with a compact JSON object with keys: exposure_delta (-2.0..2.0 EV), temperature_delta (-0.4..0.4), tint_delta (-0.3..0.3), contrast (-0.4..0.4), highlights (-0.8..0.8), shadows (-0.8..0.8), vibrance (-0.3..0.4), confidence (0.0..1.0), rationale (short string). Keep editorial realism.";
+    let user = format!(
+        "Analyze exposure, highlight clipping, shadow detail, and white balance cast for this photo ({scene_hint}). Return strict JSON only."
+    );
+    let reply = post_vlm_vision_prompt(settings, jpeg_bytes, sys, &user)?;
+    parse_vlm_auto_draft_json(&reply)
+}
+
+/// Run `DescriptionAssistantView`: ask the configured VLM to draft an IPTC Headline, Description,
+/// Keywords, and Alt Text grounded strictly in the visual frame + supplied editorial metadata.
+pub fn request_vlm_description_draft(
+    settings: &VlmSettings,
+    jpeg_bytes: &[u8],
+    ctx: &DescriptionPromptContext,
+) -> Result<DescriptionDraftResult> {
+    let sys = "You are a photojournalism IPTC caption assistant. Never invent names, dates, or locations not provided in the context. Respond ONLY with a strict JSON object containing keys: headline (string), description (string), keywords (array of lowercase strings), alt_text (string), rationale (short string).";
+    let mut facts = Vec::new();
+    if !ctx.event.trim().is_empty() {
+        facts.push(format!("Event: {}", ctx.event.trim()));
+    }
+    if !ctx.sublocation.trim().is_empty() || !ctx.city.trim().is_empty() || !ctx.country.trim().is_empty() {
+        facts.push(format!(
+            "Location: {}, {}, {}",
+            ctx.sublocation.trim(),
+            ctx.city.trim(),
+            ctx.country.trim()
+        ));
+    }
+    if !ctx.persons_shown.is_empty() {
+        facts.push(format!("Verified persons shown: {}", ctx.persons_shown.join(", ")));
+    }
+    if let Some(ref tr) = ctx.voice_memo_transcript
+        && !tr.trim().is_empty()
+    {
+        facts.push(format!("Photographer voice memo transcript: {}", tr.trim()));
+    }
+    if !ctx.existing_headline.trim().is_empty() {
+        facts.push(format!("Existing headline: {}", ctx.existing_headline.trim()));
+    }
+    if !ctx.existing_description.trim().is_empty() {
+        facts.push(format!("Existing description: {}", ctx.existing_description.trim()));
+    }
+    if !ctx.custom_instruction.trim().is_empty() {
+        facts.push(format!("Photographer instruction: {}", ctx.custom_instruction.trim()));
+    }
+    let user = format!(
+        "Style: {} — {}\nFile: {}\nVerified facts:\n{}\nDraft strict JSON now.",
+        ctx.style.label(),
+        ctx.style.guidance(),
+        ctx.file_name,
+        if facts.is_empty() {
+            "(none supplied — describe only what is visually observable)".to_string()
+        } else {
+            facts.join("\n")
+        }
+    );
+    let reply = post_vlm_vision_prompt(settings, jpeg_bytes, sys, &user)?;
+    parse_vlm_description_json(&reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_and_vlm_json_parsers_handle_fenced_replies_and_clamping() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+
+        let raw_advice = "```json\n{\"exposure_delta\": 9.5, \"temperature_delta\": -0.15, \"highlights\": -0.4, \"shadows\": 0.35, \"confidence\": 0.91, \"rationale\": \"Slightly underexposed backlight\"}\n```";
+        let advice = parse_vlm_auto_draft_json(raw_advice).unwrap();
+        assert!((advice.exposure_delta - 2.5).abs() < 1e-4, "must clamp extreme EV");
+        assert!((advice.temperature_delta + 0.15).abs() < 1e-4);
+
+        let mut edits = EditSettings::default();
+        advice.apply_to_edit_settings(&mut edits);
+        assert!((edits.exposure - 2.5).abs() < 1e-4);
+        assert!((edits.shadows - 0.35).abs() < 1e-4);
+
+        let raw_desc = "Here is the draft:\n{\"headline\":\"Press Conference in Oslo\",\"description\":\"Officials answer questions during the briefing.\",\"keywords\":[\"oslo\",\"politics\",\"\"],\"alt_text\":\"Two speakers at podiums\"}";
+        let desc = parse_vlm_description_json(raw_desc).unwrap();
+        assert_eq!(desc.headline, "Press Conference in Oslo");
+        assert_eq!(desc.keywords, vec!["oslo", "politics"]);
+
+        let openai_resp = json!({ "choices": [{ "message": { "content": "ok-openai" } }] });
+        assert_eq!(extract_vlm_reply_text(&openai_resp).unwrap(), "ok-openai");
+        let ollama_resp = json!({ "message": { "content": "ok-ollama" } });
+        assert_eq!(extract_vlm_reply_text(&ollama_resp).unwrap(), "ok-ollama");
+    }
+}

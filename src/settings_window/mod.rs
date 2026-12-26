@@ -54,6 +54,7 @@ mod import;
 mod keywords_faces;
 mod shortcuts;
 mod templates;
+mod transcription;
 
 use self::templates::TemplateEditorBuffers;
 
@@ -101,18 +102,22 @@ pub enum SettingsTab {
     Keywords,
     StructuredPersonShown,
     Faces,
+    Transcription,
+    ToolsSync,
     StructuredImport,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::General,
         Self::Metadata,
         Self::Templates,
         Self::Keywords,
         Self::StructuredPersonShown,
         Self::Faces,
+        Self::Transcription,
+        Self::ToolsSync,
         Self::StructuredImport,
         Self::Shortcuts,
     ];
@@ -125,6 +130,8 @@ impl SettingsTab {
             Self::Keywords => "Keywords",
             Self::StructuredPersonShown => "Structured Person Shown",
             Self::Faces => "Faces & People",
+            Self::Transcription => "Transcription & AI",
+            Self::ToolsSync => "Codecs, C2PA & Sync",
             Self::StructuredImport => "Import & Backup",
             Self::Shortcuts => "Shortcuts",
         }
@@ -138,6 +145,8 @@ impl SettingsTab {
             Self::Keywords => "Structured Keyword trees, Approved Keywords vocabulary, and list backups",
             Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms}, and #keywords",
             Self::Faces => "Face clustering sensitivity and global Known People identity library",
+            Self::Transcription => "FFmpeg Whisper + Silero VAD voice memos, VLM Auto Draft & Description Assistant, and ONNX models",
+            Self::ToolsSync => "AVIF/JXL HDR codecs, C2PA PKCS#12 signing, Adobe DNG Converter fallback, and cross-device sync",
             Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
             Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
         }
@@ -151,6 +160,8 @@ impl SettingsTab {
             Self::Keywords => icons::TAG_LIST,
             Self::StructuredPersonShown => icons::TEAM_USERS,
             Self::Faces => icons::FACE_SCAN,
+            Self::Transcription => icons::EDIT_SPARK,
+            Self::ToolsSync => icons::SHIELD_CHECK,
             Self::StructuredImport => icons::STRUCTURED_DOC,
             Self::Shortcuts => icons::KEYBOARD,
         }
@@ -266,6 +277,33 @@ impl SettingsTab {
                 "Similarity Threshold",
                 "Tiled Detection",
                 "Auto-Match",
+            ],
+            Self::Transcription => vec![
+                "Transcription",
+                "Whisper",
+                "Silero VAD",
+                "FFmpeg",
+                "Voice Memo",
+                "VLM",
+                "Ollama",
+                "AI",
+                "Description Assistant",
+                "SAM2",
+                "OCR",
+            ],
+            Self::ToolsSync => vec![
+                "C2PA",
+                "Signing",
+                "PKCS12",
+                "p12",
+                "pfx",
+                "AVIF",
+                "JPEG XL",
+                "JXL",
+                "HDR",
+                "DNG Converter",
+                "Sync",
+                "iCloud",
             ],
             Self::StructuredImport => vec![
                 "Import",
@@ -427,6 +465,20 @@ enum SettingsInputId {
     RenameKnownPerson(u64),
     // Shortcuts search
     ShortcutSearch,
+    // Transcription & AI
+    TxFfmpegPath,
+    TxWhisperModel,
+    TxVadModel,
+    VlmEndpointUrl,
+    VlmModelName,
+    VlmApiKey,
+    // Codecs, C2PA & Sync
+    C2paToolPath,
+    C2paAuthor,
+    C2paTsaUrl,
+    C2paP12Passphrase,
+    DngConverterPath,
+    SyncFolderPath,
 }
 
 
@@ -499,6 +551,26 @@ pub struct SettingsWindow {
     kb_mods: ShortcutModifiers,
     kb_selected_key: Option<String>,
     kb_recording_cmd: Option<String>,
+
+    // Transcription, VLM AI, C2PA Signing, DNG Converter & Cross-Device Sync
+    tx_settings: crate::voice_memo::TranscriptionSettings,
+    tx_ffmpeg_buf: TextFieldBuffer,
+    tx_whisper_model_buf: TextFieldBuffer,
+    tx_vad_model_buf: TextFieldBuffer,
+    tx_language_buf: TextFieldBuffer,
+    vlm_settings: crate::ai_assist::VlmSettings,
+    vlm_endpoint_buf: TextFieldBuffer,
+    vlm_model_buf: TextFieldBuffer,
+    vlm_apikey_buf: TextFieldBuffer,
+    c2pa_settings: crate::c2pa_signing::C2paSigningSettings,
+    c2pa_tool_buf: TextFieldBuffer,
+    c2pa_author_buf: TextFieldBuffer,
+    c2pa_tsa_buf: TextFieldBuffer,
+    c2pa_p12_pass_buf: TextFieldBuffer,
+    dng_settings: crate::dng_converter::DngConverterSettings,
+    dng_path_buf: TextFieldBuffer,
+    sync_settings: crate::device_sync::DeviceSyncSettings,
+    sync_folder_buf: TextFieldBuffer,
 }
 
 impl SettingsWindow {
@@ -533,6 +605,12 @@ impl SettingsWindow {
         if let Some(ref t) = active_tpl {
             tpl_buf.load_from(t);
         }
+
+        let tx_settings = crate::voice_memo::load_transcription_settings();
+        let vlm_settings = crate::ai_assist::load_vlm_settings();
+        let c2pa_settings = crate::c2pa_signing::load_c2pa_settings();
+        let dng_settings = crate::dng_converter::load_dng_converter_settings();
+        let sync_settings = crate::device_sync::load_device_sync_settings();
 
         Self {
             app,
@@ -589,6 +667,28 @@ impl SettingsWindow {
             kb_mods: ShortcutModifiers::default(),
             kb_selected_key: Some("e".to_string()),
             kb_recording_cmd: None,
+            tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
+            tx_whisper_model_buf: TextFieldBuffer::single_line(
+                tx_settings.whisper_model_path.clone(),
+            ),
+            tx_vad_model_buf: TextFieldBuffer::single_line(
+                tx_settings.silero_vad_model_path.clone(),
+            ),
+            tx_language_buf: TextFieldBuffer::single_line(tx_settings.language.clone()),
+            tx_settings,
+            vlm_endpoint_buf: TextFieldBuffer::single_line(vlm_settings.endpoint_url.clone()),
+            vlm_model_buf: TextFieldBuffer::single_line(vlm_settings.model_name.clone()),
+            vlm_apikey_buf: TextFieldBuffer::single_line(vlm_settings.api_key.clone()),
+            vlm_settings,
+            c2pa_tool_buf: TextFieldBuffer::single_line(c2pa_settings.c2patool_path.clone()),
+            c2pa_author_buf: TextFieldBuffer::single_line(c2pa_settings.author_name.clone()),
+            c2pa_tsa_buf: TextFieldBuffer::single_line(c2pa_settings.tsa_url.clone()),
+            c2pa_p12_pass_buf: TextFieldBuffer::single_line(""),
+            c2pa_settings,
+            dng_path_buf: TextFieldBuffer::single_line(dng_settings.converter_path.clone()),
+            dng_settings,
+            sync_folder_buf: TextFieldBuffer::single_line(sync_settings.sync_folder.clone()),
+            sync_settings,
         }
     }
 
@@ -852,6 +952,18 @@ impl SettingsWindow {
             SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
             SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
+            SettingsInputId::TxFfmpegPath => Some(&mut self.tx_ffmpeg_buf),
+            SettingsInputId::TxWhisperModel => Some(&mut self.tx_whisper_model_buf),
+            SettingsInputId::TxVadModel => Some(&mut self.tx_vad_model_buf),
+            SettingsInputId::VlmEndpointUrl => Some(&mut self.vlm_endpoint_buf),
+            SettingsInputId::VlmModelName => Some(&mut self.vlm_model_buf),
+            SettingsInputId::VlmApiKey => Some(&mut self.vlm_apikey_buf),
+            SettingsInputId::C2paToolPath => Some(&mut self.c2pa_tool_buf),
+            SettingsInputId::C2paAuthor => Some(&mut self.c2pa_author_buf),
+            SettingsInputId::C2paTsaUrl => Some(&mut self.c2pa_tsa_buf),
+            SettingsInputId::C2paP12Passphrase => Some(&mut self.c2pa_p12_pass_buf),
+            SettingsInputId::DngConverterPath => Some(&mut self.dng_path_buf),
+            SettingsInputId::SyncFolderPath => Some(&mut self.sync_folder_buf),
         }
     }
 
@@ -2215,6 +2327,12 @@ impl Render for SettingsWindow {
                                     self.render_structured_person_shown_tab(cx).into_any_element()
                                 }
                                 SettingsTab::Faces => self.render_faces_tab(cx).into_any_element(),
+                                SettingsTab::Transcription => {
+                                    self.render_transcription_tab(cx).into_any_element()
+                                }
+                                SettingsTab::ToolsSync => {
+                                    self.render_tools_sync_tab(cx).into_any_element()
+                                }
                                 SettingsTab::StructuredImport => {
                                     self.render_structured_import_tab(cx).into_any_element()
                                 }

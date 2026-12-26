@@ -213,6 +213,7 @@ impl PhotoApp {
                     MaskKind::Radial => icons::RADIAL_DASHED,
                     MaskKind::Linear => icons::LINEAR_GRAD,
                     MaskKind::Box => icons::BOX_DASHED,
+                    MaskKind::AiMask => icons::EDIT_SPARK,
                     MaskKind::Global => icons::EDIT_SPARK,
                     MaskKind::Lut => icons::TEMPLATES,
                 };
@@ -1700,6 +1701,33 @@ impl PhotoApp {
                                     )
                                     .child(
                                         div()
+                                            .id("btn-vlm-advise")
+                                            .h(px(19.0))
+                                            .px_1p5()
+                                            .rounded_sm()
+                                            .bg(if self.vlm_advisor_busy {
+                                                rgb(0x253858)
+                                            } else {
+                                                rgb(0x25252c)
+                                            })
+                                            .hover(|s| s.bg(rgb(0x253858)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(9.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "AutoDevelopVLMAdvisor: ask local VLM for exposure/WB/tone advice",
+                                            ))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.run_vlm_auto_draft_advisor(window, cx);
+                                            }))
+                                            .child(if self.vlm_advisor_busy { "…" } else { "VLM" }),
+                                    )
+                                    .child(
+                                        div()
                                             .id("rst-sec-exp")
                                             .size(px(16.0))
                                             .rounded_sm()
@@ -2934,6 +2962,81 @@ impl PhotoApp {
                                             _ => format!("{} Mask", layer.kind.default_prefix()),
                                         }),
                                 )
+                                .when(layer.kind == MaskKind::AiMask, |card| {
+                                    let pt_count = layer.ai_points.len();
+                                    let refine_on = self.brush_painting;
+                                    card.child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id("btn-ai-brush-refine")
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(if refine_on {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(0x25252c)
+                                                    })
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Toggle AI + Brush refinement (paint/erase dabs on top of SAM2 mask)",
+                                                    ))
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.brush_painting = !app.brush_painting;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if refine_on {
+                                                        "✓ AI + Brush"
+                                                    } else {
+                                                        "AI + Brush Refine"
+                                                    }),
+                                            )
+                                            .when(pt_count > 0, |row| {
+                                                row.child(
+                                                    div()
+                                                        .id("btn-ai-clear-pts")
+                                                        .px_2()
+                                                        .py(px(2.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2c2428))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0xfca5a5))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |app, _, window, cx| {
+                                                                app.update_current_edits(
+                                                                    |s| {
+                                                                        if let Some(l) = s
+                                                                            .layers
+                                                                            .iter_mut()
+                                                                            .find(|l| l.id == lid)
+                                                                        {
+                                                                            l.ai_points.clear();
+                                                                        }
+                                                                    },
+                                                                    true,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(format!("Clear {pt_count} pt(s)")),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Canvas: Left-click (+) include · Right-click (−) remove"),
+                                    )
+                                })
                                 .when(layer.kind == MaskKind::Lut, |card| {
                                     let lut_file = layer
                                         .lut_path

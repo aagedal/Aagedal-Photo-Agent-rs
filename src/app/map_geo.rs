@@ -672,6 +672,124 @@ impl PhotoApp {
             }
         }
 
+        // Graphical Solar & Shadow Azimuth Ray Overlay on OSINT Map Canvas
+        if panel == MapPanelId::Analysis
+            && self.analysis_map_show_solar_rays
+            && let Some((anchor_lat, anchor_lon)) = probed_pin.or(pin)
+            && let Some(solar) = self.compute_active_analysis_solar_day()
+        {
+            let (ox, oy) =
+                lat_lon_to_viewport_px(center_lat, center_lon, zoom, bw, bh, anchor_lat, anchor_lon);
+            let ox_f = ox as f32;
+            let oy_f = oy as f32;
+            if ox_f >= -140.0
+                && ox_f <= bw as f32 + 140.0
+                && oy_f >= -140.0
+                && oy_f <= bh as f32 + 140.0
+            {
+                let sun_az = solar.position.azimuth_deg;
+                let shadow_az = solar.position.expected_shadow_azimuth_deg();
+                let elev = solar.position.apparent_elevation_deg;
+                let ray_radius = 96.0_f32;
+                let sun_pts =
+                    crate::analysis::compute_azimuth_ray_points((ox_f, oy_f), sun_az, ray_radius, 22);
+                let shadow_pts = crate::analysis::compute_azimuth_ray_points(
+                    (ox_f, oy_f),
+                    shadow_az,
+                    ray_radius,
+                    22,
+                );
+                let sun_tip = sun_pts.last().copied().unwrap_or((ox_f, oy_f - ray_radius));
+                let shadow_tip = shadow_pts
+                    .last()
+                    .copied()
+                    .unwrap_or((ox_f, oy_f + ray_radius));
+
+                // Compass ring + N/E/S/W cardinal ticks around anchor pin
+                container = container
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(ox_f - ray_radius))
+                            .top(px(oy_f - ray_radius))
+                            .w(px(ray_radius * 2.0))
+                            .h(px(ray_radius * 2.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba(0xfbbf2438)),
+                    )
+                    // Sun azimuth ray (golden amber)
+                    .children(sun_pts.into_iter().skip(1).enumerate().map(|(i, (rx, ry))| {
+                        let sz = if i == 21 { 9.0 } else { 4.0 };
+                        div()
+                            .absolute()
+                            .left(px(rx - sz * 0.5))
+                            .top(px(ry - sz * 0.5))
+                            .size(px(sz))
+                            .rounded_full()
+                            .bg(rgb(if elev >= 0.0 { 0xfbbf24 } else { 0xf97316 }))
+                            .border_1()
+                            .border_color(rgb(0x18181b))
+                    }))
+                    // Shadow azimuth ray (cool cyan dashed/dotted)
+                    .children(
+                        shadow_pts
+                            .into_iter()
+                            .skip(1)
+                            .enumerate()
+                            .filter(|(i, _)| i % 2 == 0 || *i == 21)
+                            .map(|(i, (rx, ry))| {
+                                let sz = if i == 21 { 8.0 } else { 3.5 };
+                                div()
+                                    .absolute()
+                                    .left(px(rx - sz * 0.5))
+                                    .top(px(ry - sz * 0.5))
+                                    .size(px(sz))
+                                    .rounded_full()
+                                    .bg(rgb(0x38bdf8))
+                                    .border_1()
+                                    .border_color(rgb(0x0b1016))
+                            }),
+                    )
+                    // Sun direction badge
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(sun_tip.0 + 6.0))
+                            .top(px(sun_tip.1 - 10.0))
+                            .px_1p5()
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .bg(rgba(0x18181be8))
+                            .border_1()
+                            .border_color(rgb(0xfbbf24))
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xfde68a))
+                            .whitespace_nowrap()
+                            .child(format!("Sun {sun_az:.0}° ({elev:.0}°)"))
+                    )
+                    // Shadow direction badge
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(shadow_tip.0 + 6.0))
+                            .top(px(shadow_tip.1 - 10.0))
+                            .px_1p5()
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .bg(rgba(0x18181be8))
+                            .border_1()
+                            .border_color(rgb(0x38bdf8))
+                            .text_size(px(9.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xbae6fd))
+                            .whitespace_nowrap()
+                            .child(format!("Shadow {shadow_az:.0}°")),
+                    );
+            }
+        }
+
         // Primary pin
         if let Some((plat, plon)) = pin {
             let (px_x, px_y) = lat_lon_to_viewport_px(center_lat, center_lon, zoom, bw, bh, plat, plon);

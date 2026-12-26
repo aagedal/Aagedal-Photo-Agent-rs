@@ -647,16 +647,18 @@ pub enum AnalysisAnnotationTool {
     Select,
     Box,
     Ellipse,
+    Polygon,
     Arrow,
     Pin,
     Measure,
 }
 
 impl AnalysisAnnotationTool {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Select,
         Self::Box,
         Self::Ellipse,
+        Self::Polygon,
         Self::Arrow,
         Self::Pin,
         Self::Measure,
@@ -667,6 +669,7 @@ impl AnalysisAnnotationTool {
             Self::Select => "Select",
             Self::Box => "Box",
             Self::Ellipse => "Ellipse",
+            Self::Polygon => "Polygon",
             Self::Arrow => "Arrow",
             Self::Pin => "Pin #",
             Self::Measure => "Measure",
@@ -674,7 +677,7 @@ impl AnalysisAnnotationTool {
     }
 
     pub fn is_region(self) -> bool {
-        matches!(self, Self::Box | Self::Ellipse)
+        matches!(self, Self::Box | Self::Ellipse | Self::Polygon)
     }
 }
 
@@ -693,6 +696,8 @@ pub struct AnalysisAnnotation {
     /// When `None`, the arrow is straight; when `Some(m)`, renders as a smooth quadratic Bézier
     /// passing directly through `m` at `t = 0.5` (matching SwiftUI `AnalysisAnnotation.curveMidpoint`).
     pub curve_midpoint: Option<[f32; 2]>,
+    /// Closed polygon vertices in normalized `[0..1]` top-left coordinates (for `AnalysisAnnotationTool::Polygon`).
+    pub polygon_points: Vec<[f32; 2]>,
     pub label: String,
     pub note: String,
     pub color_hex: u32,
@@ -709,6 +714,7 @@ impl Default for AnalysisAnnotation {
             x1: 0.5,
             y1: 0.5,
             curve_midpoint: None,
+            polygon_points: Vec::new(),
             label: String::new(),
             note: String::new(),
             color_hex: 0xf59e0b,
@@ -718,6 +724,42 @@ impl Default for AnalysisAnnotation {
 }
 
 impl AnalysisAnnotation {
+    /// Compute the axis-aligned normalized `[x0, y0, x1, y1]` bounding box of a polygon vertex list.
+    pub fn polygon_bounds(pts: &[[f32; 2]]) -> Option<(f32, f32, f32, f32)> {
+        if pts.is_empty() {
+            return None;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for &[x, y] in pts {
+            min_x = min_x.min(x.clamp(0.0, 1.0));
+            min_y = min_y.min(y.clamp(0.0, 1.0));
+            max_x = max_x.max(x.clamp(0.0, 1.0));
+            max_y = max_y.max(y.clamp(0.0, 1.0));
+        }
+        Some((min_x, min_y, max_x, max_y))
+    }
+
+    /// Sample dense points along every closed edge of a Polygon annotation in normalized `[0..1]` coordinates.
+    pub fn sample_polygon_edges(&self, segs_per_edge: usize) -> Vec<[f32; 2]> {
+        if self.polygon_points.len() < 2 {
+            return self.polygon_points.clone();
+        }
+        let n = segs_per_edge.max(2);
+        let mut out = Vec::with_capacity(self.polygon_points.len() * n);
+        for i in 0..self.polygon_points.len() {
+            let a = self.polygon_points[i];
+            let b = self.polygon_points[(i + 1) % self.polygon_points.len()];
+            for s in 0..n {
+                let t = s as f32 / n as f32;
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        out
+    }
+
     /// On-curve midpoint used for the draggable bend handle on Arrow annotations.
     pub fn effective_arrow_midpoint(&self) -> [f32; 2] {
         self.curve_midpoint
@@ -761,12 +803,21 @@ impl AnalysisAnnotationsStore {
     pub fn add(&mut self, path_key: &str, mut ann: AnalysisAnnotation) -> u64 {
         self.next_id = self.next_id.saturating_add(1).max(1);
         ann.id = self.next_id;
+        if ann.tool == AnalysisAnnotationTool::Polygon
+            && let Some((bx0, by0, bx1, by1)) = AnalysisAnnotation::polygon_bounds(&ann.polygon_points)
+        {
+            ann.x0 = bx0;
+            ann.y0 = by0;
+            ann.x1 = bx1;
+            ann.y1 = by1;
+        }
         let list = self.by_path.entry(path_key.to_string()).or_default();
         if ann.label.trim().is_empty() {
             ann.label = match ann.tool {
                 AnalysisAnnotationTool::Pin => format!("#{}", list.len() + 1),
                 AnalysisAnnotationTool::Box => format!("Region {}", list.len() + 1),
                 AnalysisAnnotationTool::Ellipse => format!("Ellipse {}", list.len() + 1),
+                AnalysisAnnotationTool::Polygon => format!("Polygon {}", list.len() + 1),
                 AnalysisAnnotationTool::Arrow => format!("Arrow {}", list.len() + 1),
                 AnalysisAnnotationTool::Measure => format!("Span {}", list.len() + 1),
                 AnalysisAnnotationTool::Select => format!("Item {}", list.len() + 1),
@@ -841,6 +892,12 @@ impl AnalysisAnnotationsStore {
                 min_y = min_y.min(m[1]);
                 max_y = max_y.max(m[1]);
             }
+            for pt in &a.polygon_points {
+                min_x = min_x.min(pt[0]);
+                max_x = max_x.max(pt[0]);
+                min_y = min_y.min(pt[1]);
+                max_y = max_y.max(pt[1]);
+            }
         }
         if !any {
             return;
@@ -855,6 +912,10 @@ impl AnalysisAnnotationsStore {
             if let Some(ref mut m) = a.curve_midpoint {
                 m[0] += clamped_dx;
                 m[1] += clamped_dy;
+            }
+            for pt in &mut a.polygon_points {
+                pt[0] += clamped_dx;
+                pt[1] += clamped_dy;
             }
         }
     }
@@ -1560,6 +1621,30 @@ pub fn burn_annotations_onto_bgra8(
                     prev = cur;
                 }
             }
+            AnalysisAnnotationTool::Polygon => {
+                if a.polygon_points.len() >= 2 {
+                    for i in 0..a.polygon_points.len() {
+                        let p0 = a.polygon_points[i];
+                        let p1 = a.polygon_points[(i + 1) % a.polygon_points.len()];
+                        draw_segment(
+                            &mut out,
+                            p0[0] * w as f32,
+                            p0[1] * h as f32,
+                            p1[0] * w as f32,
+                            p1[1] * h as f32,
+                            stroke_r,
+                            a.color_hex,
+                        );
+                        put_thick(
+                            &mut out,
+                            (p0[0] * w as f32).round() as i32,
+                            (p0[1] * h as f32).round() as i32,
+                            stroke_r + 1,
+                            a.color_hex,
+                        );
+                    }
+                }
+            }
             AnalysisAnnotationTool::Arrow => {
                 let pts = a.sample_arrow_points(24);
                 for win in pts.windows(2) {
@@ -1859,6 +1944,26 @@ pub fn render_analysis_pdf_report(
     Ok(doc.to_bytes())
 }
 
+/// Sample screen-space points along a compass azimuth ray (`0°` = North/up, `90°` = East/right,
+/// `180°` = South/down, `270°` = West/left) from `origin` out to `radius_px`.
+pub fn compute_azimuth_ray_points(
+    origin: (f32, f32),
+    azimuth_deg: f64,
+    radius_px: f32,
+    steps: usize,
+) -> Vec<(f32, f32)> {
+    let n = steps.max(1);
+    let rad = azimuth_deg.to_radians();
+    let dx = rad.sin() as f32;
+    let dy = -rad.cos() as f32;
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            (origin.0 + dx * radius_px * t, origin.1 + dy * radius_px * t)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2099,5 +2204,44 @@ mod tests {
         .unwrap();
         assert!(pdf.starts_with(b"%PDF-1.4\n"));
         assert!(String::from_utf8_lossy(&pdf).contains("Annotated Region Close-Ups"));
+    }
+
+    #[test]
+    fn polygon_annotation_and_map_azimuth_rays_work() {
+        let mut store = AnalysisAnnotationsStore::default();
+        let key = "/tmp/osint.jpg";
+        let pid = store.add(
+            key,
+            AnalysisAnnotation {
+                tool: AnalysisAnnotationTool::Polygon,
+                polygon_points: vec![[0.2, 0.2], [0.6, 0.2], [0.5, 0.7], [0.15, 0.5]],
+                color_hex: 0x10b981,
+                ..Default::default()
+            },
+        );
+        let ann = &store.by_path[key][0];
+        assert_eq!(ann.label, "Polygon 1");
+        assert!((ann.x0 - 0.15).abs() < 1e-4);
+        assert!((ann.x1 - 0.6).abs() < 1e-4);
+        assert!((ann.y0 - 0.2).abs() < 1e-4);
+        assert!((ann.y1 - 0.7).abs() < 1e-4);
+
+        let sel: BTreeSet<u64> = [pid].into_iter().collect();
+        store.translate_selected(key, &sel, 0.1, 0.05);
+        assert!((store.by_path[key][0].polygon_points[0][0] - 0.3).abs() < 1e-4);
+        assert!((store.by_path[key][0].polygon_points[0][1] - 0.25).abs() < 1e-4);
+
+        // Burn polygon onto BGRA8 image
+        let bgra = vec![20u8; 64 * 64 * 4];
+        let burned = burn_annotations_onto_bgra8(&bgra, 64, 64, &store.by_path[key]);
+        assert_ne!(burned, bgra);
+
+        // Azimuth ray compass convention: 0° = North (0, -R), 90° = East (+R, 0), 180° = South (0, +R)
+        let north = compute_azimuth_ray_points((100.0, 100.0), 0.0, 50.0, 4);
+        assert!((north[4].0 - 100.0).abs() < 1e-3 && (north[4].1 - 50.0).abs() < 1e-3);
+        let east = compute_azimuth_ray_points((100.0, 100.0), 90.0, 50.0, 4);
+        assert!((east[4].0 - 150.0).abs() < 1e-3 && (east[4].1 - 100.0).abs() < 1e-3);
+        let south = compute_azimuth_ray_points((100.0, 100.0), 180.0, 50.0, 4);
+        assert!((south[4].0 - 100.0).abs() < 1e-3 && (south[4].1 - 150.0).abs() < 1e-3);
     }
 }

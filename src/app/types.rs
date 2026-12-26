@@ -725,6 +725,9 @@ pub enum InputFieldId {
     // Known People full-workspace inputs
     KnownPeopleSearch,
     KnownPeopleRename,
+    // AI Description Assistant & Web Import inputs
+    DescAssistPrompt,
+    WebImportUrl,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

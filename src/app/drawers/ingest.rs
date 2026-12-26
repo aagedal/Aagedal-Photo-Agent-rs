@@ -160,23 +160,114 @@ impl PhotoApp {
                                     )
                                     .child(
                                         div()
-                                            .id("btn-ingest-pick-src")
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.pick_ingest_source(window, cx);
-                                            }))
-                                            .child("Browse..."),
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id("btn-ingest-pick-src")
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        app.pick_ingest_source(window, cx);
+                                                    }))
+                                                    .child("Browse..."),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-ingest-add-extra-src")
+                                                    .px_1p5()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x1f3254))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .text_xs()
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Add another memory card or folder for multi-source ingest",
+                                                    ))
+                                                    .on_click(cx.listener(|_app, _, window, cx| {
+                                                        let rx = cx.prompt_for_paths(PathPromptOptions {
+                                                            files: false,
+                                                            directories: true,
+                                                            multiple: false,
+                                                            prompt: Some("Add Extra Ingest Source Folder".into()),
+                                                        });
+                                                        cx.spawn_in(window, async move |this, cx| {
+                                                            if let Ok(Ok(Some(paths))) = rx.await
+                                                                && let Some(dir) = paths.into_iter().next()
+                                                            {
+                                                                let _ = this.update(cx, |app, cx| {
+                                                                    if !app.ingest_config.extra_source_dirs.contains(&dir)
+                                                                        && app.ingest_config.source_dir != dir
+                                                                    {
+                                                                        app.ingest_config.extra_source_dirs.push(dir);
+                                                                        app.ingest_sources =
+                                                                            crate::ingest::scan_all_ingest_sources(&app.ingest_config);
+                                                                        cx.notify();
+                                                                    }
+                                                                });
+                                                            }
+                                                        })
+                                                        .detach();
+                                                    }))
+                                                    .child("+"),
+                                            ),
                                     ),
                             )
+                            .when(!self.ingest_config.extra_source_dirs.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .children(
+                                            self.ingest_config
+                                                .extra_source_dirs
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(ei, dir)| {
+                                                    let label = dir
+                                                        .file_name()
+                                                        .and_then(|s| s.to_str())
+                                                        .unwrap_or("folder")
+                                                        .to_string();
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("ing-extra-src-{ei}"),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x1f2a38))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            if ei < app.ingest_config.extra_source_dirs.len() {
+                                                                app.ingest_config.extra_source_dirs.remove(ei);
+                                                                app.ingest_sources =
+                                                                    crate::ingest::scan_all_ingest_sources(&app.ingest_config);
+                                                                cx.notify();
+                                                            }
+                                                        }))
+                                                        .child(format!("+ {label} ×"))
+                                                }),
+                                        ),
+                                )
+                            })
                             .child(
                                 div()
                                     .text_xs()
@@ -555,23 +646,112 @@ impl PhotoApp {
                                     )
                                     .child(
                                         div()
-                                            .id("btn-ingest-pick-backup")
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.pick_ingest_backup_root(window, cx);
-                                            }))
-                                            .child("Browse..."),
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id("btn-ingest-pick-backup")
+                                                    .px_2()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .border_1()
+                                                    .border_color(rgb(BORDER_SUBTLE))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        app.pick_ingest_backup_root(window, cx);
+                                                    }))
+                                                    .child("Browse..."),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-ingest-add-extra-backup")
+                                                    .px_1p5()
+                                                    .py(px(2.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x1d3528))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_GREEN))
+                                                    .text_xs()
+                                                    .text_color(rgb(0x86efac))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Add an additional SHA-256 verified backup drive",
+                                                    ))
+                                                    .on_click(cx.listener(|_app, _, window, cx| {
+                                                        let rx = cx.prompt_for_paths(PathPromptOptions {
+                                                            files: false,
+                                                            directories: true,
+                                                            multiple: false,
+                                                            prompt: Some("Add Extra Backup Destination Folder".into()),
+                                                        });
+                                                        cx.spawn_in(window, async move |this, cx| {
+                                                            if let Ok(Ok(Some(paths))) = rx.await
+                                                                && let Some(dir) = paths.into_iter().next()
+                                                            {
+                                                                let _ = this.update(cx, |app, cx| {
+                                                                    if app.ingest_config.backup_root.is_none() {
+                                                                        app.ingest_config.backup_root = Some(dir);
+                                                                    } else if !app.ingest_config.extra_backup_roots.contains(&dir)
+                                                                        && app.ingest_config.backup_root.as_ref() != Some(&dir)
+                                                                    {
+                                                                        app.ingest_config.extra_backup_roots.push(dir);
+                                                                    }
+                                                                    cx.notify();
+                                                                });
+                                                            }
+                                                        })
+                                                        .detach();
+                                                    }))
+                                                    .child("+"),
+                                            ),
                                     ),
                             )
+                            .when(!self.ingest_config.extra_backup_roots.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .children(
+                                            self.ingest_config
+                                                .extra_backup_roots
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(bi, dir)| {
+                                                    let label = dir
+                                                        .file_name()
+                                                        .and_then(|s| s.to_str())
+                                                        .unwrap_or("backup")
+                                                        .to_string();
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("ing-extra-bak-{bi}"),
+                                                        )))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x162b21))
+                                                        .border_1()
+                                                        .border_color(rgb(ACCENT_GREEN))
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(0x86efac))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            if bi < app.ingest_config.extra_backup_roots.len() {
+                                                                app.ingest_config.extra_backup_roots.remove(bi);
+                                                                cx.notify();
+                                                            }
+                                                        }))
+                                                        .child(format!("+ {label} ×"))
+                                                }),
+                                        ),
+                                )
+                            })
                             // Process variables on import toggle (PR #147, persisted)
                             .child(
                                 div()
@@ -604,6 +784,38 @@ impl PhotoApp {
                                         "✓ Process {variables} on import"
                                     } else {
                                         "☐ Process {variables} on import"
+                                    }),
+                            )
+                            // Separate RAW/ & JPEG/ subfolders toggle
+                            .child(
+                                div()
+                                    .id("btn-ingest-split-raw-jpeg")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.separate_raw_jpeg_subfolders {
+                                        rgb(0x1b2d42)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.separate_raw_jpeg_subfolders {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.separate_raw_jpeg_subfolders =
+                                            !app.ingest_config.separate_raw_jpeg_subfolders;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.ingest_config.separate_raw_jpeg_subfolders {
+                                        "✓ Separate RAW/ & JPEG/ subfolders"
+                                    } else {
+                                        "☐ Separate RAW/ & JPEG/ subfolders"
                                     }),
                             ),
                     )

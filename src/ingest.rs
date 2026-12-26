@@ -1,4 +1,4 @@
-use crate::decoder::is_supported_photo;
+use crate::decoder::{is_raw_path, is_supported_photo};
 use crate::metadata::{PhotoMetadata, TechnicalMeta, read_metadata, write_metadata};
 use crate::rename::sanitize_filename_stem;
 use crate::templates::{MetadataTemplate, VariableContext, resolve_variables};
@@ -53,6 +53,9 @@ pub struct IngestConfig {
     pub scan_faces_after_import: bool,
     /// Automatically queue newly ingested photos into background Auto Draft after import.
     pub auto_draft_after_import: bool,
+    /// Separate RAW and JPEG/non-RAW files into `RAW/` and `JPEG/` subfolders inside each shoot folder.
+    #[serde(default)]
+    pub separate_raw_jpeg_subfolders: bool,
 }
 
 impl Default for IngestConfig {
@@ -77,6 +80,7 @@ impl Default for IngestConfig {
             process_variables_on_import: true,
             scan_faces_after_import: false,
             auto_draft_after_import: false,
+            separate_raw_jpeg_subfolders: false,
         }
     }
 }
@@ -546,10 +550,15 @@ fn ingest_single_file(
         None
     };
 
-    let dest_dir = if let Some(ref b) = bundle {
+    let base_dest_dir = if let Some(ref b) = bundle {
         resolve_ingest_dest_dir_for_photo(config, src, &b.metadata, &b.technical, custom_vars, seq)
     } else {
         resolve_ingest_dest_dir(config, custom_vars)
+    };
+    let dest_dir = if config.separate_raw_jpeg_subfolders {
+        base_dest_dir.join(if is_raw_path(src) { "RAW" } else { "JPEG" })
+    } else {
+        base_dest_dir
     };
     std::fs::create_dir_all(&dest_dir)
         .with_context(|| format!("create destination folder {}", dest_dir.display()))?;
@@ -1357,6 +1366,38 @@ mod tests {
         assert_eq!(cfg.all_backup_roots().len(), 2);
         let scanned = scan_all_ingest_sources(&cfg);
         assert_eq!(scanned.len(), 2);
+
+        // Verify separate RAW/ and JPEG/ subfolder routing (including backup root mirroring)
+        let split_src = base.join("SPLIT_CARD");
+        let split_dst = base.join("SPLIT_DST");
+        let split_bak = base.join("SPLIT_BAK");
+        std::fs::create_dir_all(&split_src).unwrap();
+        std::fs::write(split_src.join("DSC001.ARW"), b"rawbytes").unwrap();
+        std::fs::write(split_src.join("DSC001.JPG"), b"jpgbytes").unwrap();
+        let split_cfg = IngestConfig {
+            source_dir: split_src,
+            dest_root: split_dst.clone(),
+            backup_root: Some(split_bak.clone()),
+            subfolder_pattern: "ShootA".to_string(),
+            separate_raw_jpeg_subfolders: true,
+            ..IngestConfig::default()
+        };
+        let split_sources = scan_all_ingest_sources(&split_cfg);
+        let cancel = AtomicBool::new(false);
+        let summary = run_ingest_batch_with_mission(
+            &split_cfg,
+            &split_sources,
+            None,
+            None,
+            &BTreeMap::new(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(summary.ingested, 2);
+        assert!(split_dst.join("ShootA/RAW/DSC001.ARW").is_file());
+        assert!(split_dst.join("ShootA/JPEG/DSC001.JPG").is_file());
+        assert!(split_bak.join("ShootA/RAW/DSC001.ARW").is_file());
+        assert!(split_bak.join("ShootA/JPEG/DSC001.JPG").is_file());
 
         let _ = std::fs::remove_dir_all(&base);
     }

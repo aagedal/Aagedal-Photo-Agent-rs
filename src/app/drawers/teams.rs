@@ -87,7 +87,30 @@ impl PhotoApp {
                                                         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
                                                         .collect();
                                                     let out_path = out_dir.join(format!("{safe_name}_roster.pdf"));
-                                                    match crate::teams::export_team_roster_pdf(&team, &today, |_| None) {
+                                                    let avatar_lookup = |member: &crate::teams::TeamMember| -> Option<image::RgbImage> {
+                                                        let target_name = member.name.trim();
+                                                        let cluster = app.face_db.clusters.iter().find(|c| {
+                                                            c.name
+                                                                .as_deref()
+                                                                .is_some_and(|n| n.eq_ignore_ascii_case(target_name))
+                                                        })?;
+                                                        let rimg = app.face_avatars.get(&cluster.id)?;
+                                                        let sz = rimg.size(0);
+                                                        let w = sz.width.0 as u32;
+                                                        let h = sz.height.0 as u32;
+                                                        let bytes = rimg.as_bytes(0)?;
+                                                        if w == 0 || h == 0 || bytes.len() < (w * h * 4) as usize {
+                                                            return None;
+                                                        }
+                                                        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+                                                        for px in bytes.chunks_exact(4) {
+                                                            rgb.push(px[2]);
+                                                            rgb.push(px[1]);
+                                                            rgb.push(px[0]);
+                                                        }
+                                                        image::RgbImage::from_raw(w, h, rgb)
+                                                    };
+                                                    match crate::teams::export_team_roster_pdf(&team, &today, avatar_lookup) {
                                                         Ok(pdf_bytes) => match std::fs::write(&out_path, pdf_bytes) {
                                                             Ok(()) => {
                                                                 app.status_message = format!(
@@ -123,16 +146,47 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Copy all teams as shareable JSON bundle"))
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Ok(json) = app.team_store.export_bundle_json(None) {
+                                            .tooltip(make_tooltip("Export all teams as shareable JSON file (Shift+click copies to clipboard)"))
+                                            .on_click(cx.listener(|app, ev: &gpui::ClickEvent, _, cx| {
+                                                let Ok(json) = app.team_store.export_bundle_json(None) else {
+                                                    return;
+                                                };
+                                                if ev.modifiers().shift {
                                                     cx.write_to_clipboard(ClipboardItem::new_string(json));
                                                     app.status_message = format!(
                                                         "Copied {} team(s) JSON bundle to clipboard",
                                                         app.team_store.teams.len()
                                                     );
                                                     cx.notify();
+                                                    return;
                                                 }
+                                                let start_dir = app
+                                                    .current_dir
+                                                    .clone()
+                                                    .or_else(dirs::desktop_dir)
+                                                    .unwrap_or_else(|| PathBuf::from("."));
+                                                let count = app.team_store.teams.len();
+                                                let rx = cx.prompt_for_new_path(&start_dir, Some("teams_bundle.json"));
+                                                cx.spawn(async move |this, cx| {
+                                                    if let Ok(Ok(Some(path))) = rx.await {
+                                                        let res = std::fs::write(&path, json);
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            match res {
+                                                                Ok(()) => {
+                                                                    app.status_message = format!(
+                                                                        "Exported {count} team(s) JSON bundle → {}",
+                                                                        path.display()
+                                                                    );
+                                                                }
+                                                                Err(e) => {
+                                                                    app.status_message = format!("Export failed: {e}");
+                                                                }
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                })
+                                                .detach();
                                             }))
                                             .child("Export JSON"),
                                     )
@@ -149,26 +203,67 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Import teams JSON bundle from clipboard"))
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Some(text) =
-                                                    cx.read_from_clipboard().and_then(|c| c.text())
-                                                {
-                                                    match app.team_store.import_bundle_json(&text, false) {
-                                                        Ok((imp, skip)) => {
-                                                            save_team_store(&app.team_store);
-                                                            app.status_message = format!(
-                                                                "Imported {imp} team(s) from JSON ({skip} skipped)"
-                                                            );
+                                            .tooltip(make_tooltip("Import teams JSON bundle from file (Shift+click pastes from clipboard)"))
+                                            .on_click(cx.listener(|app, ev: &gpui::ClickEvent, _, cx| {
+                                                if ev.modifiers().shift {
+                                                    if let Some(text) =
+                                                        cx.read_from_clipboard().and_then(|c| c.text())
+                                                    {
+                                                        match app.team_store.import_bundle_json(&text, false) {
+                                                            Ok((imp, skip)) => {
+                                                                save_team_store(&app.team_store);
+                                                                app.status_message = format!(
+                                                                    "Imported {imp} team(s) from clipboard ({skip} skipped)"
+                                                                );
+                                                            }
+                                                            Err(e) => {
+                                                                app.status_message = format!(
+                                                                    "Clipboard is not a valid Team Bundle JSON: {e}"
+                                                                );
+                                                            }
                                                         }
-                                                        Err(e) => {
-                                                            app.status_message = format!(
-                                                                "Clipboard is not a valid Team Bundle JSON: {e}"
-                                                            );
-                                                        }
+                                                        cx.notify();
                                                     }
-                                                    cx.notify();
+                                                    return;
                                                 }
+                                                let rx = cx.prompt_for_paths(PathPromptOptions {
+                                                    files: true,
+                                                    directories: false,
+                                                    multiple: false,
+                                                    prompt: Some("Choose Teams JSON Bundle to Import".into()),
+                                                });
+                                                cx.spawn(async move |this, cx| {
+                                                    if let Ok(Ok(Some(paths))) = rx.await
+                                                        && let Some(path) = paths.into_iter().next()
+                                                    {
+                                                        let text = std::fs::read_to_string(&path);
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            match text {
+                                                                Ok(t) => match app.team_store.import_bundle_json(&t, false) {
+                                                                    Ok((imp, skip)) => {
+                                                                        save_team_store(&app.team_store);
+                                                                        app.status_message = format!(
+                                                                            "Imported {imp} team(s) from {} ({skip} skipped)",
+                                                                            path.file_name()
+                                                                                .and_then(|s| s.to_str())
+                                                                                .unwrap_or("bundle.json")
+                                                                        );
+                                                                    }
+                                                                    Err(e) => {
+                                                                        app.status_message = format!(
+                                                                            "Invalid Team Bundle JSON: {e}"
+                                                                        );
+                                                                    }
+                                                                },
+                                                                Err(e) => {
+                                                                    app.status_message = format!("Could not read file: {e}");
+                                                                }
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                })
+                                                .detach();
                                             }))
                                             .child("Import JSON"),
                                     )

@@ -211,11 +211,25 @@ pub struct DeadlineCandidateItem {
 }
 
 fn contains_unresolved_variable(s: &str) -> bool {
-    if let Some(open) = s.find('{')
-        && let Some(close_rel) = s[open + 1..].find('}')
-    {
-        let inner = s[open + 1..open + 1 + close_rel].trim();
-        return !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+    let mut rest = s;
+    while let Some(open) = rest.find('{') {
+        let after_open = &rest[open + 1..];
+        let Some(close_rel) = after_open.find('}') else {
+            break;
+        };
+        let inner = after_open[..close_rel].trim();
+        let valid_var = !inner.is_empty()
+            && inner
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '.' | '/' | '|'));
+        if valid_var {
+            return true;
+        }
+        rest = &after_open[close_rel + 1..];
     }
     false
 }

@@ -477,10 +477,12 @@ impl PhotoApp {
             self.refresh_scope_from_selection(window);
             let rem = self.compare_burst_indices.len();
             self.status_message = if rem == 1 {
-                format!(
-                    "Winner selected: {} (Cmd/Ctrl+Z to undo elimination)",
-                    self.photos[next_idx].file_name
-                )
+                let name = self
+                    .photos
+                    .get(next_idx)
+                    .map(|p| p.file_name.as_str())
+                    .unwrap_or("photo");
+                format!("Winner selected: {name} (Cmd/Ctrl+Z to undo elimination)")
             } else {
                 format!("Eliminated frame — {rem} remaining in burst (Cmd/Ctrl+Z to undo)")
             };
@@ -492,7 +494,8 @@ impl PhotoApp {
         if let Some(restored) = undo_eliminate_compare_frame(
             &mut self.compare_burst_indices,
             &mut self.compare_eliminated_stack,
-        ) {
+        ) && restored < self.photos.len()
+        {
             self.ensure_preview_loaded(restored, false, window, cx);
             self.primary_index = Some(restored);
             self.selected_indices.clear();
@@ -560,7 +563,9 @@ impl PhotoApp {
         self.selected_indices.clear();
         self.selected_indices.insert(idx);
         self.compare_version_photo = Some(path.clone());
-        self.compare_version_previews.clear();
+        for (_, old_img) in self.compare_version_previews.drain() {
+            let _ = window.drop_image(old_img);
+        }
         self.compare_version_gen += 1;
         let version_gen = self.compare_version_gen;
         self.reset_zoom_pan();

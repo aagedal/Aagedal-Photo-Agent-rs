@@ -351,6 +351,12 @@ impl PhotoApp {
                 .await;
 
             let _ = this.update_in(cx, |app, window, cx| {
+                if app.current_dir.as_ref() != Some(&dir) {
+                    for (_, av) in avatars {
+                        let _ = window.drop_image(av);
+                    }
+                    return;
+                }
                 for (cid, av) in avatars {
                     if let Some(old) = app.face_avatars.insert(cid, av) {
                         let _ = window.drop_image(old);
@@ -472,6 +478,12 @@ impl PhotoApp {
                 })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
+                if app.current_dir.as_ref() != Some(&dir) {
+                    for (_, av) in avatars {
+                        let _ = window.drop_image(av);
+                    }
+                    return;
+                }
                 for (cid, av) in avatars {
                     if let Some(old) = app.face_avatars.insert(cid, av) {
                         let _ = window.drop_image(old);

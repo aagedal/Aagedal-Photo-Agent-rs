@@ -83,7 +83,7 @@ impl ExpandedKnownPeopleWindow {
                 cx.write_to_clipboard(item);
             }
             match act {
-                TextKeyAction::Changed => cx.notify(),
+                TextKeyAction::Changed | TextKeyAction::CursorMoved => cx.notify(),
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
                     if let KpInput::Rename(pid) = active {
                         let next_name = self.rename_buf.value.trim().to_string();

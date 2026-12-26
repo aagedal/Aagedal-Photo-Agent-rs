@@ -923,7 +923,18 @@ pub fn resolve_shortcut_with_profile(
     if let Some(act) = profile.match_action(key, mods) {
         return Some(act);
     }
-    resolve_shortcut(key, key_char, mods, ctx)
+    let fallback = resolve_shortcut(key, key_char, mods, ctx)?;
+    // If this action is explicitly managed by `profile.bindings`, do not fire its old
+    // built-in default chord after the user rebound or cleared it.
+    let managed_by_profile = profile
+        .bindings
+        .keys()
+        .any(|id| command_id_to_action(id) == Some(fallback));
+    if managed_by_profile {
+        None
+    } else {
+        Some(fallback)
+    }
 }
 
 /// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.

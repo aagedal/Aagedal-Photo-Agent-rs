@@ -1101,6 +1101,8 @@ impl PhotoApp {
 
     fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
         self.video_playing = !self.video_playing;
+        self.video_play_gen = self.video_play_gen.wrapping_add(1);
+        let play_gen = self.video_play_gen;
         if self.video_playing {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -1109,7 +1111,10 @@ impl PhotoApp {
                         .await;
                     let keep_going = this
                         .update(cx, |app, cx| {
-                            if !app.show_video_player_modal || !app.video_playing {
+                            if !app.show_video_player_modal
+                                || !app.video_playing
+                                || app.video_play_gen != play_gen
+                            {
                                 return false;
                             }
                             let dur = app

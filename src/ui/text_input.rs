@@ -3,8 +3,10 @@ use gpui::{ClipboardItem, KeyDownEvent};
 /// Outcome of handling a key event on a text field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKeyAction {
-    /// Text, selection, or cursor changed.
+    /// Text content was modified.
     Changed,
+    /// Cursor position, selection, or clipboard copy occurred without modifying text content.
+    CursorMoved,
     /// User pressed Enter on a single-line field (or Cmd/Ctrl+Enter on any field).
     Submit,
     /// User pressed Cmd/Ctrl+Enter (Save & Next in Caption Workspace).
@@ -319,7 +321,7 @@ impl TextFieldBuffer {
                         .unwrap_or(&self.value)
                         .to_string();
                     write_clipboard(ClipboardItem::new_string(text));
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "x" => {
                     if let Some(sel) = self.selected_text().map(|s| s.to_string()) {
@@ -346,7 +348,7 @@ impl TextFieldBuffer {
                 }
                 "a" => {
                     self.select_all();
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "z" if !shift => {
                     self.undo();
@@ -367,7 +369,7 @@ impl TextFieldBuffer {
                         self.prev_word_boundary(self.cursor)
                     };
                     self.move_cursor(target, shift);
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "right" => {
                     let target = if ks.modifiers.platform {
@@ -376,7 +378,7 @@ impl TextFieldBuffer {
                         self.next_word_boundary(self.cursor)
                     };
                     self.move_cursor(target, shift);
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "backspace" => {
                     if self.selected_range().is_some() {
@@ -422,12 +424,12 @@ impl TextFieldBuffer {
                 "left" => {
                     let target = self.prev_word_boundary(self.cursor);
                     self.move_cursor(target, shift);
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "right" => {
                     let target = self.next_word_boundary(self.cursor);
                     self.move_cursor(target, shift);
-                    return TextKeyAction::Changed;
+                    return TextKeyAction::CursorMoved;
                 }
                 "backspace" => {
                     if self.selected_range().is_some() {
@@ -505,7 +507,7 @@ impl TextFieldBuffer {
                 } else {
                     self.move_cursor(self.cursor.saturating_sub(1), shift);
                 }
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             "right" => {
                 if !shift && let Some((_, e)) = self.selected_range() {
@@ -513,23 +515,23 @@ impl TextFieldBuffer {
                 } else {
                     self.move_cursor((self.cursor + 1).min(self.char_len()), shift);
                 }
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             "up" if self.multiline => {
                 self.move_vertical(-1, shift);
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             "down" if self.multiline => {
                 self.move_vertical(1, shift);
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             "home" => {
                 self.move_cursor(0, shift);
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             "end" => {
                 self.move_cursor(self.char_len(), shift);
-                return TextKeyAction::Changed;
+                return TextKeyAction::CursorMoved;
             }
             _ => {}
         }

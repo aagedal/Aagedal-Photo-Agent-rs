@@ -791,10 +791,15 @@ fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
         && pos >= 10
     {
         clean = &clean[..pos];
-    } else if clean.len() > 13
-        && let Some(rel) = clean[11..].rfind('-')
-    {
-        clean = &clean[..11 + rel];
+    } else if clean.len() > 13 {
+        let search_from = clean
+            .char_indices()
+            .find(|&(i, _)| i >= 11)
+            .map(|(i, _)| i)
+            .unwrap_or(clean.len());
+        if let Some(rel) = clean[search_from..].rfind('-') {
+            clean = &clean[..search_from + rel];
+        }
     }
     // Strip fractional seconds (e.g. ".123456") if present in the time portion
     if let Some(dot) = clean.rfind('.')
@@ -816,8 +821,9 @@ fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
             return Some(dt);
         }
     }
+    let date_prefix: String = clean.chars().take(10).collect();
     for fmt in ["%Y-%m-%d", "%Y:%m:%d", "%Y%m%d"] {
-        if let Ok(d) = NaiveDate::parse_from_str(&clean[..clean.len().min(10)], fmt) {
+        if let Ok(d) = NaiveDate::parse_from_str(&date_prefix, fmt) {
             return d.and_hms_opt(0, 0, 0);
         }
     }

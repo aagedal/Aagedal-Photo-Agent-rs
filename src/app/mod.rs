@@ -219,6 +219,7 @@ pub struct PhotoApp {
     video_metadata: Option<crate::video_tools::VideoMetadata>,
     video_position_secs: f64,
     video_playing: bool,
+    video_play_gen: u64,
     video_frame_gen: u64,
     video_current_frame: Option<Arc<RenderImage>>,
     video_still_format: crate::video_tools::VideoStillFormat,
@@ -900,6 +901,7 @@ impl PhotoApp {
             video_metadata: None,
             video_position_secs: 0.0,
             video_playing: false,
+            video_play_gen: 0,
             video_frame_gen: 0,
             video_current_frame: None,
             video_still_format: crate::video_tools::VideoStillFormat::Jpeg,
@@ -2292,6 +2294,18 @@ impl PhotoApp {
         if self.is_analyzing_similarity {
             active.push("Similarity Analysis");
         }
+        if self.backup_running {
+            active.push("Folder Backup");
+        }
+        if self.voice_batch_running {
+            active.push("Voice Transcription");
+        }
+        if self.web_import_busy {
+            active.push("Web Import");
+        }
+        if self.desc_assist_busy || self.vlm_advisor_busy {
+            active.push("AI Assistant");
+        }
         if active.is_empty() {
             None
         } else {
@@ -2330,6 +2344,26 @@ impl PhotoApp {
         {
             self.push_edit_undo(&path, prev);
             self.invalidate_preview_cache(&path, window);
+            // Persist multi-select live global edits for secondary selected photos too
+            if self.mode == ViewMode::Edit
+                && self.selected_indices.len() > 1
+                && self.selected_layer_id.is_none()
+            {
+                let secondary_paths: Vec<PathBuf> = self
+                    .selected_indices
+                    .iter()
+                    .filter_map(|&idx| self.photos.get(idx))
+                    .map(|p| p.path.clone())
+                    .filter(|p| p != &path)
+                    .collect();
+                for sp in secondary_paths {
+                    if let Some(ed) = self.edits.get(&sp).cloned() {
+                        let meta_clone = self.metadata_map.entry(sp.clone()).or_default().clone();
+                        self.enqueue_metadata_write(sp.clone(), meta_clone, Some(ed));
+                        self.invalidate_preview_cache(&sp, window);
+                    }
+                }
+            }
         }
         self.persist_current_edits_to_xmp();
         self.reprocess_preview(window, cx);

@@ -109,8 +109,24 @@ impl PhotoApp {
         self.thumb_load_gen += 1;
         let generation = self.thumb_load_gen;
         self.loupe_load_gen += 1;
+        self.edit_load_gen += 1;
+        self.compare_version_gen += 1;
+        self.is_developing_raw = false;
         self.thumb_loaded_count = 0;
         self.failed_thumbnails.clear();
+        self.auto_draft_unsure.clear();
+        if let Ok(mut baselines) = self.xmp_baselines.lock() {
+            baselines.clear();
+        }
+        for (_, old_img) in self.compare_version_previews.drain() {
+            let _ = window.drop_image(old_img);
+        }
+        if let Some(old) = self.export_preview_ref_img.take() {
+            let _ = window.drop_image(old);
+        }
+        if let Some(old) = self.export_preview_enc_img.take() {
+            let _ = window.drop_image(old);
+        }
         self.metadata_map.clear();
         self.technical_map.clear();
         self.edits.clear();
@@ -669,8 +685,39 @@ impl PhotoApp {
             self.browser_tabs.clear();
             self.active_tab_index = 0;
             self.current_dir = None;
+            self.thumb_load_gen += 1;
+            self.loupe_load_gen += 1;
+            self.edit_load_gen += 1;
+            self.similarity_gen += 1;
+            self.compare_version_gen += 1;
+            self.is_developing_raw = false;
             self.photos.clear();
-            self.thumbnails.clear();
+            for (_, th) in self.thumbnails.drain() {
+                let _ = window.drop_image(th.image);
+            }
+            for (_, (_, _, img)) in self.preview_cache.drain() {
+                let _ = window.drop_image(img);
+            }
+            self.preview_order.clear();
+            for (_, av) in self.face_avatars.drain() {
+                let _ = window.drop_image(av);
+            }
+            for (_, old_img) in self.compare_version_previews.drain() {
+                let _ = window.drop_image(old_img);
+            }
+            if let Some(old) = self.export_preview_ref_img.take() {
+                let _ = window.drop_image(old);
+            }
+            if let Some(old) = self.export_preview_enc_img.take() {
+                let _ = window.drop_image(old);
+            }
+            self.metadata_map.clear();
+            self.technical_map.clear();
+            self.edits.clear();
+            self.working = None;
+            self.working_proxy_interactive = None;
+            self.edit_base_cache = None;
+            self.editing_path = None;
             self.selected_indices.clear();
             self.primary_index = None;
             self.subfolders.clear();

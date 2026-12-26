@@ -1,6 +1,24 @@
 use super::*;
 
 impl PhotoApp {
+    /// Compute Meeus/NOAA solar & shadow azimuth telemetry for the active photo's GPS + timestamp.
+    pub(super) fn compute_active_analysis_solar_day(&self) -> Option<SolarDay> {
+        let (lat, lon, _) = self.primary_photo_gps()?;
+        let entry = self.primary_index.and_then(|i| self.photos.get(i))?;
+        let ts_str = self
+            .technical_map
+            .get(&entry.path)
+            .and_then(|t| t.captured.as_deref())
+            .or_else(|| {
+                self.metadata_map
+                    .get(&entry.path)
+                    .and_then(|m| m.date_created.as_deref())
+            })?;
+        let ts = parse_exif_or_iso_timestamp_utc(ts_str)?;
+        let approx_offset_mins = ((lon / 15.0).round() as i32 * 60).clamp(-12 * 60, 14 * 60);
+        calculate_solar_day(ts, lat, lon, approx_offset_mins).ok()
+    }
+
     // -------------------------------------------------------------------------
     // Primary Workspace 6: Image Analysis & OSINT Geolocation
     //   Minimal Icon Header + Left Rail (GPS/C2PA badges) + Pixel / OSINT Map Canvas + Right Inspector
@@ -638,6 +656,9 @@ impl PhotoApp {
                             .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
                     })
                     .when_some(active_entry.map(|e| e.path.clone()), |r, active_path| {
+                        let active_path_md = active_path.clone();
+                        let active_path_pdf = active_path.clone();
+                        let active_path_arch = active_path;
                         r.child(
                             div()
                                 .id("an-export-report")
@@ -658,6 +679,7 @@ impl PhotoApp {
                                     "Export Forensic Analysis Report (.md) next to this photo",
                                 ))
                                 .on_click(cx.listener(move |app, _, _, cx| {
+                                    let active_path = active_path_md.clone();
                                     let meta = app
                                         .metadata_map
                                         .get(&active_path)
@@ -739,7 +761,272 @@ impl PhotoApp {
                                     cx.notify();
                                 }))
                                 .child(icons::icon(icons::STRUCTURED_DOC, 11.5, TEXT_SECONDARY))
-                                .child("Report"),
+                                .child("MD"),
+                        )
+                        .child({
+                            let active_path_pdf = active_path_pdf.clone();
+                            div()
+                                .id("an-export-pdf")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(0x20324a))
+                                .border_1()
+                                .border_color(rgb(ACCENT_BLUE))
+                                .hover(|s| s.bg(rgb(0x284162)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(0x93c5fd))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Export multi-page annotated Forensic PDF Report with Region Close-Ups",
+                                ))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    let meta = app
+                                        .metadata_map
+                                        .get(&active_path_pdf)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let tech = app
+                                        .technical_map
+                                        .get(&active_path_pdf)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let sha = app
+                                        .analysis_sha256_cache
+                                        .get(&active_path_pdf)
+                                        .map(String::as_str);
+                                    let geo = app
+                                        .primary_photo_gps()
+                                        .map(|(lat, lon, _)| geocode_cache_key(lat, lon))
+                                        .and_then(|k| app.geocode_cache.get(&k));
+                                    let findings = build_evidence_findings(
+                                        &active_path_pdf,
+                                        &meta,
+                                        &tech,
+                                        sha,
+                                        geo,
+                                    );
+                                    let pk = active_path_pdf.to_string_lossy().to_string();
+                                    let notes = app
+                                        .analysis_notes
+                                        .notes_by_path
+                                        .get(&pk)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let anns = app
+                                        .analysis_annotations
+                                        .by_path
+                                        .get(&pk)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let solar_day = app.compute_active_analysis_solar_day();
+                                    let fname = active_path_pdf
+                                        .file_name()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("photo");
+                                    let src_ref = app
+                                        .analysis_scope_full_bgra
+                                        .as_ref()
+                                        .map(|(b, w, h)| (b.as_slice(), *w, *h));
+                                    let opts = AnalysisPdfReportOptions {
+                                        closeup_columns: app.analysis_closeup_cols.clamp(1, 2),
+                                        ..Default::default()
+                                    };
+                                    match render_analysis_pdf_report(
+                                        fname,
+                                        &active_path_pdf,
+                                        src_ref,
+                                        &findings,
+                                        &anns,
+                                        &notes,
+                                        solar_day.as_ref(),
+                                        opts,
+                                    ) {
+                                        Ok(pdf_bytes) => {
+                                            let stem = active_path_pdf
+                                                .file_stem()
+                                                .and_then(|s| s.to_str())
+                                                .unwrap_or("photo");
+                                            let out_path = active_path_pdf
+                                                .parent()
+                                                .unwrap_or_else(|| Path::new("."))
+                                                .join(format!("{stem}_analysis_report.pdf"));
+                                            match std::fs::write(&out_path, pdf_bytes) {
+                                                Ok(()) => {
+                                                    app.status_message = format!(
+                                                        "Exported PDF forensic report → {}",
+                                                        out_path
+                                                            .file_name()
+                                                            .and_then(|s| s.to_str())
+                                                            .unwrap_or("report.pdf")
+                                                    );
+                                                }
+                                                Err(e) => {
+                                                    app.status_message =
+                                                        format!("Failed to write PDF: {e}");
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            app.status_message =
+                                                format!("PDF generation error: {e}");
+                                        }
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("PDF")
+                        })
+                        .child({
+                            let active_path_arch = active_path_arch.clone();
+                            div()
+                                .id("an-export-archive")
+                                .h(px(26.0))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Save / Load portable .analysis project archive (click exports, Shift+click imports adjacent .analysis)",
+                                ))
+                                .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
+                                    let stem = active_path_arch
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("case");
+                                    let arch_path = active_path_arch
+                                        .parent()
+                                        .unwrap_or_else(|| Path::new("."))
+                                        .join(format!("{stem}.analysis"));
+                                    let pk = active_path_arch.to_string_lossy().to_string();
+                                    if ev.modifiers().shift {
+                                        match import_analysis_archive(&arch_path) {
+                                            Ok(loaded) => {
+                                                app.analysis_view_mode = loaded.pixel_view_mode;
+                                                app.analysis_channel = loaded.pixel_channel;
+                                                app.analysis_sweep_center = loaded.sweep_center;
+                                                app.analysis_annotations
+                                                    .by_path
+                                                    .insert(pk.clone(), loaded.annotations);
+                                                app.analysis_notes
+                                                    .notes_by_path
+                                                    .insert(pk, loaded.notes);
+                                                save_analysis_annotations(&app.analysis_annotations);
+                                                save_analysis_notes(&app.analysis_notes);
+                                                app.status_message = format!(
+                                                    "Imported .analysis archive ← {}.analysis",
+                                                    stem
+                                                );
+                                            }
+                                            Err(e) => {
+                                                app.status_message =
+                                                    format!("Import .analysis failed: {e}");
+                                            }
+                                        }
+                                    } else {
+                                        let archive = AnalysisProjectArchive {
+                                            source_file_name: active_path_arch
+                                                .file_name()
+                                                .and_then(|s| s.to_str())
+                                                .unwrap_or("photo")
+                                                .to_string(),
+                                            source_path: pk.clone(),
+                                            source_sha256: app
+                                                .analysis_sha256_cache
+                                                .get(&active_path_arch)
+                                                .cloned(),
+                                            pixel_view_mode: app.analysis_view_mode,
+                                            pixel_channel: app.analysis_channel,
+                                            sweep_center: app.analysis_sweep_center,
+                                            compare_source_path: app
+                                                .analysis_compare_index
+                                                .and_then(|i| app.photos.get(i))
+                                                .map(|p| p.path.to_string_lossy().to_string()),
+                                            annotations: app
+                                                .analysis_annotations
+                                                .by_path
+                                                .get(&pk)
+                                                .cloned()
+                                                .unwrap_or_default(),
+                                            notes: app
+                                                .analysis_notes
+                                                .notes_by_path
+                                                .get(&pk)
+                                                .cloned()
+                                                .unwrap_or_default(),
+                                            solar_day: app.compute_active_analysis_solar_day(),
+                                            ..Default::default()
+                                        };
+                                        match export_analysis_archive(&archive, &arch_path) {
+                                            Ok(()) => {
+                                                app.status_message = format!(
+                                                    "Saved .analysis archive → {}.analysis (Shift+click to re-import)",
+                                                    stem
+                                                );
+                                            }
+                                            Err(e) => {
+                                                app.status_message =
+                                                    format!("Export .analysis failed: {e}");
+                                            }
+                                        }
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(".analysis")
+                        })
+                        .child(
+                            div()
+                                .id("an-toggle-compare")
+                                .h(px(26.0))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(if self.analysis_compare_enabled {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_compare_enabled {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(if self.analysis_compare_enabled {
+                                    rgb(0x93c5fd)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Toggle Two-Image Forensic Compare & Dual Loupe (100% + 400%)",
+                                ))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_compare_enabled = !app.analysis_compare_enabled;
+                                    if app.analysis_compare_enabled
+                                        && app.analysis_compare_index.is_none()
+                                        && app.photos.len() > 1
+                                    {
+                                        let cur = app.primary_index.unwrap_or(0);
+                                        app.analysis_compare_index =
+                                            Some((cur + 1) % app.photos.len());
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("Compare"),
                         )
                     })
                     .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
@@ -1314,12 +1601,14 @@ impl PhotoApp {
                                         .border_color(rgb(0x22d3ee)),
                                 )
                             })
-                            // Saved photo markup annotations (Boxes, Numbered Pins, Measurements)
+                            // Saved photo markup annotations (Boxes, Ellipses, Bendable Bézier Arrows, Pins, Measurements)
                             .children(anns_list.iter().filter(|a| a.visible).map(|ann| {
                                 let x0 = ann.x0.min(ann.x1).clamp(0.0, 0.99);
                                 let y0 = ann.y0.min(ann.y1).clamp(0.0, 0.99);
                                 let w = (ann.x1 - ann.x0).abs().clamp(0.01, 1.0 - x0);
                                 let h = (ann.y1 - ann.y0).abs().clamp(0.01, 1.0 - y0);
+                                let is_sel = self.analysis_selected_ann_ids.contains(&ann.id);
+                                let border_col = if is_sel { 0xffffff } else { ann.color_hex };
                                 match ann.tool {
                                     AnalysisAnnotationTool::Pin => div()
                                         .absolute()
@@ -1331,7 +1620,7 @@ impl PhotoApp {
                                         .rounded_full()
                                         .bg(rgb(ann.color_hex))
                                         .border_2()
-                                        .border_color(rgb(0xffffff))
+                                        .border_color(rgb(border_col))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -1340,6 +1629,98 @@ impl PhotoApp {
                                         .text_color(rgb(0xffffff))
                                         .child(ann.label.clone())
                                         .into_any_element(),
+                                    AnalysisAnnotationTool::Ellipse => div()
+                                        .absolute()
+                                        .left(relative(x0))
+                                        .top(relative(y0))
+                                        .w(relative(w))
+                                        .h(relative(h))
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(rgb(border_col))
+                                        .bg(rgba(0xa855f718))
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(px(-18.0))
+                                                .left_0()
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x141418e8))
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xffffff))
+                                                .whitespace_nowrap()
+                                                .child(ann.label.clone()),
+                                        )
+                                        .into_any_element(),
+                                    AnalysisAnnotationTool::Arrow => {
+                                        let aid = ann.id;
+                                        let pts = ann.sample_arrow_points(20);
+                                        let mid = ann.effective_arrow_midpoint();
+                                        let col = ann.color_hex;
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .children(pts.into_iter().enumerate().map(|(pi, pt)| {
+                                                let sz = if pi == 20 { 9.0 } else { 4.5 };
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(pt[0].clamp(0.0, 0.99)))
+                                                    .top(relative(pt[1].clamp(0.0, 0.99)))
+                                                    .ml(px(-sz * 0.5))
+                                                    .mt(px(-sz * 0.5))
+                                                    .size(px(sz))
+                                                    .rounded_full()
+                                                    .bg(rgb(if pi == 20 { 0xffffff } else { col }))
+                                                    .border_1()
+                                                    .border_color(rgb(col))
+                                            }))
+                                            // Draggable midpoint bend handle (quadratic Bézier anchor)
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("an-arrow-mid-{aid}"),
+                                                    )))
+                                                    .absolute()
+                                                    .left(relative(mid[0].clamp(0.0, 0.99)))
+                                                    .top(relative(mid[1].clamp(0.0, 0.99)))
+                                                    .ml(px(-6.0))
+                                                    .mt(px(-6.0))
+                                                    .size(px(12.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0x0ea5e9))
+                                                    .border_2()
+                                                    .border_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Drag to bend Bézier arrow (double-click to straighten)",
+                                                    ))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            if ev.click_count >= 2
+                                                                && let Some(idx) = app.primary_index
+                                                                && let Some(e) = app.photos.get(idx)
+                                                            {
+                                                                let k = e.path.to_string_lossy().to_string();
+                                                                if let Some(list) = app.analysis_annotations.by_path.get_mut(&k)
+                                                                    && let Some(a) = list.iter_mut().find(|a| a.id == aid)
+                                                                {
+                                                                    a.curve_midpoint = None;
+                                                                    save_analysis_annotations(&app.analysis_annotations);
+                                                                    cx.notify();
+                                                                }
+                                                            } else {
+                                                                app.analysis_dragging_arrow_mid_id = Some(aid);
+                                                                cx.notify();
+                                                            }
+                                                        }),
+                                                    ),
+                                            )
+                                            .into_any_element()
+                                    }
                                     AnalysisAnnotationTool::Measure => {
                                         let dist = ((ann.x1 - ann.x0).powi(2)
                                             + (ann.y1 - ann.y0).powi(2))
@@ -1352,7 +1733,7 @@ impl PhotoApp {
                                             .w(relative(w))
                                             .h(relative(h))
                                             .border_2()
-                                            .border_color(rgb(ann.color_hex))
+                                            .border_color(rgb(border_col))
                                             .child(
                                                 div()
                                                     .absolute()
@@ -1381,7 +1762,7 @@ impl PhotoApp {
                                         .w(relative(w))
                                         .h(relative(h))
                                         .border_2()
-                                        .border_color(rgb(ann.color_hex))
+                                        .border_color(rgb(border_col))
                                         .bg(rgba(0xf9731618))
                                         .child(
                                             div()
@@ -1400,6 +1781,191 @@ impl PhotoApp {
                                         .into_any_element(),
                                 }
                             }))
+                            // Two-Image Compare & Dual Loupe (100% + 400%) Dock Overlay
+                            .when(self.analysis_compare_enabled, |vp| {
+                                let cmp_entry = self
+                                    .analysis_compare_index
+                                    .and_then(|i| self.photos.get(i));
+                                let cmp_name = cmp_entry
+                                    .map(|p| p.file_name.clone())
+                                    .unwrap_or_else(|| "Same image".to_string());
+                                let cmp_img = cmp_entry
+                                    .and_then(|p| {
+                                        self.preview_cache
+                                            .get(&p.path)
+                                            .map(|(_, _, a)| a.clone())
+                                            .or_else(|| self.thumbnails.get(&p.path).map(|t| t.image.clone()))
+                                    })
+                                    .or_else(|| self.analysis_rendered_image.clone());
+                                vp.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(10.0))
+                                        .right(px(10.0))
+                                        .w(px(320.0))
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(rgba(0x141418ec))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(format!("Compare: {cmp_name}")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            div()
+                                                                .id("an-cmp-cycle")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(rgb(0x25252c))
+                                                                .hover(|s| s.bg(rgb(0x32323c)))
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    if app.photos.is_empty() {
+                                                                        app.analysis_compare_index = None;
+                                                                    } else {
+                                                                        app.analysis_compare_index = match app.analysis_compare_index {
+                                                                            None => Some(0),
+                                                                            Some(i) if i + 1 < app.photos.len() => Some(i + 1),
+                                                                            Some(_) => None,
+                                                                        };
+                                                                    }
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("Source ▸"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id("an-cmp-loupe")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(if self.analysis_dual_loupe_enabled {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x25252c)
+                                                                })
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(0xffffff))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    app.analysis_dual_loupe_enabled =
+                                                                        !app.analysis_dual_loupe_enabled;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("100%/400%"),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .h(px(170.0))
+                                                .w_full()
+                                                .rounded_sm()
+                                                .overflow_hidden()
+                                                .bg(rgb(0x0b0b0e))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when_some(cmp_img.clone(), |d, im| {
+                                                    d.child(
+                                                        img(im)
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Contain),
+                                                    )
+                                                }),
+                                        )
+                                        .when(self.analysis_dual_loupe_enabled, |d| {
+                                            let primary_src = self.analysis_scope_full_bgra.as_ref();
+                                            let cmp_src = cmp_entry
+                                                .and_then(|p| self.thumbnails.get(&p.path))
+                                                .map(|t| (t.bgra.as_slice(), t.width, t.height));
+                                            let [cx_n, cy_n] = self.analysis_dual_loupe_norm;
+                                            let make_loupe = |src: Option<(&[u8], u32, u32)>, half: f32| {
+                                                let (buf, w, h) = src?;
+                                                let (crop, cw, ch) = crop_bgra8_region(
+                                                    buf,
+                                                    w,
+                                                    h,
+                                                    [
+                                                        (cx_n - half).clamp(0.0, 1.0),
+                                                        (cy_n - half).clamp(0.0, 1.0),
+                                                        (cx_n + half).clamp(0.0, 1.0),
+                                                        (cy_n + half).clamp(0.0, 1.0),
+                                                    ],
+                                                );
+                                                bgra8_to_render_image(cw, ch, crop).map(Arc::new)
+                                            };
+                                            let p100 = make_loupe(
+                                                primary_src.map(|(b, w, h)| (b.as_slice(), *w, *h)),
+                                                0.16,
+                                            );
+                                            let p400 = make_loupe(
+                                                primary_src.map(|(b, w, h)| (b.as_slice(), *w, *h)),
+                                                0.04,
+                                            );
+                                            let c100 = make_loupe(cmp_src, 0.16);
+                                            let c400 = make_loupe(cmp_src, 0.04);
+                                            let cell = |lbl: &'static str, im: Option<Arc<RenderImage>>| {
+                                                div()
+                                                    .flex_1()
+                                                    .h(px(64.0))
+                                                    .rounded_sm()
+                                                    .overflow_hidden()
+                                                    .bg(rgb(0x0b0b0e))
+                                                    .border_1()
+                                                    .border_color(rgb(0x2e2e36))
+                                                    .relative()
+                                                    .when_some(im, |b, i| {
+                                                        b.child(img(i).size_full().object_fit(ObjectFit::Cover))
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .bottom(px(2.0))
+                                                            .left(px(3.0))
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(rgba(0x000000b8))
+                                                            .text_size(px(9.0))
+                                                            .text_color(rgb(0xe4e4e7))
+                                                            .child(lbl),
+                                                    )
+                                            };
+                                            d.child(
+                                                div()
+                                                    .flex()
+                                                    .gap_1()
+                                                    .child(cell("A 100%", p100))
+                                                    .child(cell("A 400%", p400))
+                                                    .child(cell("B 100%", c100))
+                                                    .child(cell("B 400%", c400)),
+                                            )
+                                        }),
+                                )
+                            })
                             // Live draft annotation preview while dragging
                             .when_some(
                                 self.analysis_ann_drag_start.zip(self.analysis_ann_drag_curr),
@@ -1501,6 +2067,10 @@ impl PhotoApp {
                                 AnalysisInspectorTab::Scopes => {
                                     (icons::WAVEFORM, "Video Scopes".to_string())
                                 }
+                                AnalysisInspectorTab::CloseUps => (
+                                    icons::SEARCH,
+                                    "Annotated Region Close-Ups (1 or 2 columns)".to_string(),
+                                ),
                                 AnalysisInspectorTab::Metadata => (
                                     icons::STRUCTURED_DOC,
                                     "Structured Geolocation & Provenance Metadata".to_string(),
@@ -1596,6 +2166,7 @@ impl PhotoApp {
                                             }
                                             EvidenceSeverity::Info => (0x212127, BORDER_SUBTLE, TEXT_PRIMARY),
                                         };
+                                        let is_c2pa = f.title == "C2PA";
                                         let is_gps = f.title == "GPS";
                                         let is_geo = f.title == "Geolocation";
                                         let tip = f.tooltip.unwrap_or_else(|| f.detail.clone());
@@ -1624,7 +2195,26 @@ impl PhotoApp {
                                                             .text_color(rgb(title_col))
                                                             .child(f.title),
                                                     )
-                                                    // Inline icon actions on GPS / Geolocation cards
+                                                    // Inline icon actions on C2PA / GPS / Geolocation cards
+                                                    .when(is_c2pa, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .id("an-ev-c2pa-detail")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(rgb(0x20324a))
+                                                                .hover(|s| s.bg(rgb(0x284162)))
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(0x93c5fd))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    app.show_c2pa_detail_modal = true;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("Inspect"),
+                                                        )
+                                                    })
                                                     .when(is_gps, |r| {
                                                         r.when_some(active_coord, |row, (lat, lon)| {
                                                             row.child(
@@ -1722,6 +2312,194 @@ impl PhotoApp {
                                                     .text_color(rgb(TEXT_SECONDARY))
                                                     .child(f.detail),
                                             )
+                                    }))
+                                    // Solar Position & Shadow Azimuth Telemetry Card (Meeus/NOAA v1)
+                                    .when_some(self.compute_active_analysis_solar_day(), |col, solar| {
+                                        let shadow_az = solar.position.expected_shadow_azimuth_deg();
+                                        let shadow_len = solar
+                                            .position
+                                            .expected_shadow_length_meters(1.0)
+                                            .map(|m| format!("{m:.2} m / 1m height"))
+                                            .unwrap_or_else(|| "Below horizon".to_string());
+                                        let polar_note = match solar.polar_condition {
+                                            Some(SolarPolarCondition::PolarDay) => "Polar Day (Midnight Sun)".to_string(),
+                                            Some(SolarPolarCondition::PolarNight) => "Polar Night".to_string(),
+                                            None => {
+                                                let sr = solar
+                                                    .sunrise
+                                                    .and_then(|e| chrono::DateTime::from_timestamp(e.timestamp_utc, 0))
+                                                    .map(|d| d.format("%H:%M").to_string())
+                                                    .unwrap_or_else(|| "—".to_string());
+                                                let ss = solar
+                                                    .sunset
+                                                    .and_then(|e| chrono::DateTime::from_timestamp(e.timestamp_utc, 0))
+                                                    .map(|d| d.format("%H:%M").to_string())
+                                                    .unwrap_or_else(|| "—".to_string());
+                                                format!("Sunrise {sr} · Sunset {ss} UTC")
+                                            }
+                                        };
+                                        col.child(
+                                            div()
+                                                .mt_2()
+                                                .p_2()
+                                                .rounded_md()
+                                                .bg(rgb(0x1f242c))
+                                                .border_1()
+                                                .border_color(rgb(0x334155))
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0xfbbf24))
+                                                        .child("Solar & Shadow Azimuth (NOAA)"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(format!(
+                                                            "Sun {:.1}° Az · {:.1}° Elev",
+                                                            solar.position.azimuth_deg,
+                                                            solar.position.apparent_elevation_deg
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(0x93c5fd))
+                                                        .child(format!(
+                                                            "Shadow → {:.1}° ({shadow_len})",
+                                                            shadow_az
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(polar_note),
+                                                ),
+                                        )
+                                    })
+                                    .into_any_element()
+                            }
+                            AnalysisInspectorTab::CloseUps => {
+                                let cols = self.analysis_closeup_cols.clamp(1, 2);
+                                let closeups = self
+                                    .analysis_scope_full_bgra
+                                    .as_ref()
+                                    .map(|(b, w, h)| {
+                                        extract_annotation_closeups(b, *w, *h, &anns_list)
+                                    })
+                                    .unwrap_or_default();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(format!(
+                                                        "Region Close-Ups ({})",
+                                                        closeups.len()
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .gap_1()
+                                                    .children([1usize, 2usize].into_iter().map(|c| {
+                                                        let active = cols == c;
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("an-cu-col-{c}"),
+                                                            )))
+                                                            .px_1p5()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .bg(if active {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x25252c)
+                                                            })
+                                                            .text_size(px(10.0))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                                app.analysis_closeup_cols = c;
+                                                                cx.notify();
+                                                            }))
+                                                            .child(format!("{c}-Col"))
+                                                    })),
+                                            ),
+                                    )
+                                    .when(closeups.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .p_3()
+                                                .rounded_md()
+                                                .bg(rgb(0x1f1f24))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Draw Box or Ellipse markup regions on the photo to inspect zoomed Close-Ups here and in exported PDF reports."),
+                                        )
+                                    })
+                                    .children(closeups.chunks(cols).map(|row| {
+                                        div()
+                                            .flex()
+                                            .gap_1p5()
+                                            .children(row.iter().map(|cu| {
+                                                let im = bgra8_to_render_image(
+                                                    cu.width,
+                                                    cu.height,
+                                                    cu.bgra.clone(),
+                                                )
+                                                .map(Arc::new);
+                                                div()
+                                                    .flex_1()
+                                                    .p_1p5()
+                                                    .rounded_md()
+                                                    .bg(rgb(0x1e1e24))
+                                                    .border_1()
+                                                    .border_color(rgb(cu.color_hex))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .h(px(if cols == 1 { 160.0 } else { 96.0 }))
+                                                            .w_full()
+                                                            .rounded_sm()
+                                                            .overflow_hidden()
+                                                            .bg(rgb(0x0b0b0e))
+                                                            .when_some(im, |b, i| {
+                                                                b.child(
+                                                                    img(i)
+                                                                        .size_full()
+                                                                        .object_fit(ObjectFit::Contain),
+                                                                )
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(format!(
+                                                                "{} ({}×{})",
+                                                                cu.label, cu.width, cu.height
+                                                            )),
+                                                    )
+                                            }))
                                     }))
                                     .into_any_element()
                             }
@@ -2261,6 +3039,12 @@ impl PhotoApp {
                                     .flex_col()
                                     .gap_2()
                                     .when(!anns_list.is_empty(), |col| {
+                                        let sel_count = self.analysis_selected_ann_ids.len();
+                                        let pk_batch1 = pk_ann.clone();
+                                        let pk_batch2 = pk_ann.clone();
+                                        let pk_batch3 = pk_ann.clone();
+                                        let pk_batch4 = pk_ann.clone();
+                                        let pk_batch5 = pk_ann.clone();
                                         col.child(
                                             div()
                                                 .p_2()
@@ -2273,28 +3057,174 @@ impl PhotoApp {
                                                 .gap_1()
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.0))
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child(format!(
-                                                            "MARKUP LAYERS ({})",
-                                                            anns_list.len()
-                                                        )),
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(10.0))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(rgb(TEXT_MUTED))
+                                                                .child(format!(
+                                                                    "MARKUP LAYERS ({}{})",
+                                                                    anns_list.len(),
+                                                                    if sel_count > 1 {
+                                                                        format!(" · {sel_count} sel")
+                                                                    } else {
+                                                                        String::new()
+                                                                    }
+                                                                )),
+                                                        ),
                                                 )
+                                                .when(sel_count > 0, |box_d| {
+                                                    box_d.child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_wrap()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id("an-batch-show")
+                                                                    .px_1p5()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x282832))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(0x93c5fd))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.analysis_annotations.batch_set_visible(
+                                                                            &pk_batch1,
+                                                                            &app.analysis_selected_ann_ids,
+                                                                            true,
+                                                                        );
+                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("Show"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("an-batch-hide")
+                                                                    .px_1p5()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x282832))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.analysis_annotations.batch_set_visible(
+                                                                            &pk_batch2,
+                                                                            &app.analysis_selected_ann_ids,
+                                                                            false,
+                                                                        );
+                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("Hide"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("an-batch-nudge-l")
+                                                                    .px_1()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x282832))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.analysis_annotations.translate_selected(
+                                                                            &pk_batch3,
+                                                                            &app.analysis_selected_ann_ids,
+                                                                            -0.015,
+                                                                            0.0,
+                                                                        );
+                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("←"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("an-batch-nudge-r")
+                                                                    .px_1()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x282832))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.analysis_annotations.translate_selected(
+                                                                            &pk_batch4,
+                                                                            &app.analysis_selected_ann_ids,
+                                                                            0.015,
+                                                                            0.0,
+                                                                        );
+                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("→"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("an-batch-del")
+                                                                    .px_1p5()
+                                                                    .py(px(1.5))
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x451a1a))
+                                                                    .text_size(px(9.5))
+                                                                    .text_color(rgb(0xfca5a5))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        app.analysis_annotations.batch_remove(
+                                                                            &pk_batch5,
+                                                                            &app.analysis_selected_ann_ids,
+                                                                        );
+                                                                        app.analysis_selected_ann_ids.clear();
+                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("Del Sel"),
+                                                            ),
+                                                    )
+                                                })
                                                 .children(anns_list.into_iter().map(|ann| {
                                                     let aid = ann.id;
                                                     let vis = ann.visible;
+                                                    let is_sel = self.analysis_selected_ann_ids.contains(&aid);
                                                     let k1 = pk_ann.clone();
                                                     let k2 = pk_ann.clone();
                                                     div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("an-ann-row-{aid}"),
+                                                        )))
                                                         .px_1p5()
                                                         .py(px(3.0))
                                                         .rounded_sm()
-                                                        .bg(rgb(0x1a1a20))
+                                                        .bg(if is_sel {
+                                                            rgb(0x253858)
+                                                        } else {
+                                                            rgb(0x1a1a20)
+                                                        })
                                                         .flex()
                                                         .items_center()
                                                         .justify_between()
                                                         .gap_1p5()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
+                                                            if ev.modifiers().shift || ev.modifiers().platform || ev.modifiers().control {
+                                                                if !app.analysis_selected_ann_ids.remove(&aid) {
+                                                                    app.analysis_selected_ann_ids.insert(aid);
+                                                                }
+                                                            } else {
+                                                                app.analysis_selected_ann_ids.clear();
+                                                                app.analysis_selected_ann_ids.insert(aid);
+                                                            }
+                                                            cx.notify();
+                                                        }))
                                                         .child(
                                                             div()
                                                                 .flex()

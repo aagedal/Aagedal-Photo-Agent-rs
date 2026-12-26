@@ -55,6 +55,63 @@ impl PhotoApp {
                                     .gap_1p5()
                                     .child(
                                         div()
+                                            .id("btn-team-export-pdf")
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x20324a))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .hover(|s| s.bg(rgb(0x284162)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Export selected team roster as printable A4 2-column PDF"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                let team_opt = app
+                                                    .selected_team_id
+                                                    .as_deref()
+                                                    .and_then(|id| app.team_store.teams.iter().find(|t| t.id == id))
+                                                    .or_else(|| app.team_store.teams.first())
+                                                    .cloned();
+                                                if let Some(team) = team_opt {
+                                                    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                                                    let out_dir = app
+                                                        .current_dir
+                                                        .clone()
+                                                        .or_else(dirs::desktop_dir)
+                                                        .unwrap_or_else(|| PathBuf::from("."));
+                                                    let safe_name: String = team
+                                                        .name
+                                                        .chars()
+                                                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                                        .collect();
+                                                    let out_path = out_dir.join(format!("{safe_name}_roster.pdf"));
+                                                    match crate::teams::export_team_roster_pdf(&team, &today, |_| None) {
+                                                        Ok(pdf_bytes) => match std::fs::write(&out_path, pdf_bytes) {
+                                                            Ok(()) => {
+                                                                app.status_message = format!(
+                                                                    "Exported Roster PDF → {}",
+                                                                    out_path.file_name().and_then(|s| s.to_str()).unwrap_or("roster.pdf")
+                                                                );
+                                                            }
+                                                            Err(e) => {
+                                                                app.status_message = format!("Failed to write Roster PDF: {e}");
+                                                            }
+                                                        },
+                                                        Err(e) => {
+                                                            app.status_message = format!("Roster PDF error: {e}");
+                                                        }
+                                                    }
+                                                } else {
+                                                    app.status_message = "Create or select a team first to export Roster PDF".to_string();
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("PDF"),
+                                    )
+                                    .child(
+                                        div()
                                             .id("btn-team-export-bundle")
                                             .px_1p5()
                                             .py(px(2.0))
@@ -155,6 +212,211 @@ impl PhotoApp {
                             ),
                     )
                     // Usage hint + Active assignment teams summary
+                    .child({
+                        let teams_list = self.team_store.teams.clone();
+                        let mode = self.match_setup.mode;
+                        let name_for = |id: &Option<String>| {
+                            id.as_deref()
+                                .and_then(|tid| teams_list.iter().find(|t| t.id == tid))
+                                .map(|t| t.name.clone())
+                                .unwrap_or_else(|| "None".to_string())
+                        };
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x1f222a))
+                            .border_1()
+                            .border_color(rgb(0x2f3442))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x93c5fd))
+                                            .child("Match Setup (Per Folder)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ms-toggle-mode")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x282c38))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.match_setup.mode = match app.match_setup.mode {
+                                                    crate::teams::MatchSetupMode::TeamMatch => {
+                                                        crate::teams::MatchSetupMode::IndividualEvent
+                                                    }
+                                                    crate::teams::MatchSetupMode::IndividualEvent => {
+                                                        crate::teams::MatchSetupMode::TeamMatch
+                                                    }
+                                                };
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{} ⇄", mode.label())),
+                                    ),
+                            )
+                            .child(if mode == crate::teams::MatchSetupMode::TeamMatch {
+                                div()
+                                    .flex()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .id("ms-cycle-home")
+                                            .flex_1()
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                let ids: Vec<String> = app
+                                                    .team_store
+                                                    .teams
+                                                    .iter()
+                                                    .map(|t| t.id.clone())
+                                                    .collect();
+                                                if ids.is_empty() {
+                                                    app.match_setup.home_team_id = None;
+                                                } else {
+                                                    let next = match app.match_setup.home_team_id.as_deref() {
+                                                        None => Some(ids[0].clone()),
+                                                        Some(cur) => ids
+                                                            .iter()
+                                                            .position(|x| x == cur)
+                                                            .and_then(|p| ids.get(p + 1).cloned()),
+                                                    };
+                                                    app.match_setup.home_team_id = next;
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(format!("Home: {}", name_for(&self.match_setup.home_team_id))),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ms-cycle-away")
+                                            .flex_1()
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                let ids: Vec<String> = app
+                                                    .team_store
+                                                    .teams
+                                                    .iter()
+                                                    .map(|t| t.id.clone())
+                                                    .collect();
+                                                if ids.is_empty() {
+                                                    app.match_setup.away_team_id = None;
+                                                } else {
+                                                    let next = match app.match_setup.away_team_id.as_deref() {
+                                                        None => Some(ids[0].clone()),
+                                                        Some(cur) => ids
+                                                            .iter()
+                                                            .position(|x| x == cur)
+                                                            .and_then(|p| ids.get(p + 1).cloned()),
+                                                    };
+                                                    app.match_setup.away_team_id = next;
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(format!("Away: {}", name_for(&self.match_setup.away_team_id))),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .id("ms-cycle-event")
+                                    .px_2()
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let ids: Vec<String> = app
+                                            .team_store
+                                            .teams
+                                            .iter()
+                                            .map(|t| t.id.clone())
+                                            .collect();
+                                        if ids.is_empty() {
+                                            app.match_setup.event_team_id = None;
+                                        } else {
+                                            let next = match app.match_setup.event_team_id.as_deref() {
+                                                None => Some(ids[0].clone()),
+                                                Some(cur) => ids
+                                                    .iter()
+                                                    .position(|x| x == cur)
+                                                    .and_then(|p| ids.get(p + 1).cloned()),
+                                            };
+                                            app.match_setup.event_team_id = next;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(format!("Startlist: {}", name_for(&self.match_setup.event_team_id)))
+                                    .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .id("ms-apply-save")
+                                    .py(px(3.0))
+                                    .rounded_sm()
+                                    .bg(rgb(0x253858))
+                                    .hover(|s| s.bg(rgb(0x2f4870)))
+                                    .text_xs()
+                                    .text_color(rgb(0x93c5fd))
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        match app.match_setup.validate(&app.team_store) {
+                                            Ok(()) => {
+                                                app.match_setup.apply_active_teams(&mut app.team_store);
+                                                save_team_store(&app.team_store);
+                                                if let Some(ref dir) = app.current_dir {
+                                                    let _ = crate::teams::save_folder_match_setup(
+                                                        dir,
+                                                        &app.match_setup,
+                                                    );
+                                                }
+                                                app.status_message = format!(
+                                                    "Applied {} ({} active team(s))",
+                                                    app.match_setup.mode.label(),
+                                                    app.team_store.active_team_ids.len()
+                                                );
+                                            }
+                                            Err(e) => {
+                                                app.status_message = format!("Match Setup: {e}");
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Apply Match Setup & Save to Folder"),
+                            )
+                    })
                     .child({
                         let active_names: Vec<String> = self
                             .team_store

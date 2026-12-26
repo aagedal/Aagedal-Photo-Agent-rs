@@ -1,6 +1,7 @@
 mod analysis;
 mod app;
 mod conflict_recovery;
+mod deadline;
 mod decoder;
 mod edits;
 mod export;
@@ -11,8 +12,10 @@ mod gpu_edits;
 mod ingest;
 mod lightroom;
 mod macos_edr;
+mod mcp;
 mod metadata;
 mod metadata_tools;
+mod pdf;
 mod planning;
 mod rename;
 mod settings_window;
@@ -24,6 +27,7 @@ mod templates;
 mod trash;
 mod ui;
 mod upload;
+mod voice_memo;
 
 use app::PhotoApp;
 use gpui::{

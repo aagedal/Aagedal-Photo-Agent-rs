@@ -1,6 +1,125 @@
 use super::super::*;
 
 impl PhotoApp {
+    pub(super) fn refresh_advanced_export_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(idx) = self
+            .primary_index
+            .or_else(|| self.selected_indices.iter().next().copied())
+        else {
+            self.status_message = "Select a photo to preview export size & quality".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(entry) = self.photos.get(idx).cloned() else {
+            return;
+        };
+        let decoder = self.decoder.clone();
+        let path = entry.path.clone();
+        let settings = self
+            .edits
+            .get(&path)
+            .cloned()
+            .unwrap_or_default()
+            .resolve_export_settings();
+        let raw_profile = self.effective_raw_decode_profile(&path);
+        let preset = self.export_preset.clone();
+        self.export_preview_busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let working = decoder.load_linear_working_with_profile(&path, 1280, raw_profile)?;
+                    generate_advanced_export_preview(&working.linear, &settings, &preset)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.export_preview_busy = false;
+                match res {
+                    Ok(prev) => {
+                        app.export_preview_ref_img =
+                            bgra8_to_render_image(prev.width, prev.height, prev.ref_bgra)
+                                .map(Arc::new);
+                        app.export_preview_enc_img =
+                            bgra8_to_render_image(prev.width, prev.height, prev.encoded_bgra)
+                                .map(Arc::new);
+                        app.export_preview_bytes = Some(prev.estimated_bytes);
+                        app.export_preview_dims = Some((prev.full_width, prev.full_height));
+                    }
+                    Err(e) => {
+                        app.status_message = format!("Export preview error: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn run_backup_edited_files_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(src_dir) = self.current_dir.clone() else {
+            self.status_message = "Open a folder before backing up edited files".to_string();
+            cx.notify();
+            return;
+        };
+        let discovery = discover_edited_folder_backup(&src_dir, None);
+        self.backup_discovery = Some(discovery.clone());
+        if discovery.total_files == 0 {
+            self.status_message = "No edited folders, sidecars, or XMP files found to back up".to_string();
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose Destination Folder for Edited Files Backup".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest_dir) = paths.into_iter().next() else {
+                return;
+            };
+            let jobs = build_backup_copy_jobs(&discovery, &src_dir, &dest_dir);
+            let total = jobs.len();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_bg = Arc::clone(&cancel);
+            let _ = this.update(cx, |app, cx| {
+                app.backup_running = true;
+                app.backup_cancel = cancel;
+                app.backup_progress = (0, total);
+                app.status_message = format!("Backing up {total} edited/sidecar file(s) with SHA-256 verification…");
+                cx.notify();
+            });
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    run_edited_folder_backup(&jobs, true, &cancel_bg, |_, _| {})
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.backup_running = false;
+                app.backup_progress = (res.copied_files, total);
+                app.status_message = if res.cancelled {
+                    format!("Backup cancelled ({}/{total} copied)", res.copied_files)
+                } else {
+                    format!(
+                        "Backed up {} file(s) ({} SHA-256 verified, {:.1} MB) → {}",
+                        res.copied_files,
+                        res.verified_files,
+                        res.total_bytes as f64 / (1024.0 * 1024.0),
+                        dest_dir.display()
+                    )
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn render_drawer_export(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
                 let indices = self.selected_indices_in_display_order();
                 let sel_count = indices.len();
@@ -909,6 +1028,226 @@ impl PhotoApp {
                                 app.export_all_versions_for_selection(window, cx);
                             }))
                             .child("Export All Named Versions..."),
+                    )
+                    // Live Advanced Export Split-Loupe Preview & Real-Time Size Estimation
+                    .child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x1f1f25))
+                            .border_1()
+                            .border_color(rgb(0x2e2e36))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Live Split-Loupe & Size Estimate"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-refresh-exp-preview")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x253858))
+                                            .hover(|s| s.bg(rgb(0x2f4870)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.refresh_advanced_export_preview(cx);
+                                            }))
+                                            .child(if self.export_preview_busy {
+                                                "Encoding…"
+                                            } else {
+                                                "Preview"
+                                            }),
+                                    ),
+                            )
+                            .when_some(self.export_preview_bytes, |d, bytes| {
+                                let size_str = if bytes >= 1024 * 1024 {
+                                    format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+                                } else {
+                                    format!("{:.0} KB", bytes as f64 / 1024.0)
+                                };
+                                let dim_str = self
+                                    .export_preview_dims
+                                    .map(|(w, h)| format!("{w}×{h} px"))
+                                    .unwrap_or_default();
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .text_color(rgb(0x86efac))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child(format!("Est: {size_str}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(dim_str),
+                                        ),
+                                )
+                            })
+                            .when_some(
+                                self.export_preview_ref_img
+                                    .clone()
+                                    .zip(self.export_preview_enc_img.clone()),
+                                |d, (ref_img, enc_img)| {
+                                    d.child(
+                                        div()
+                                            .h(px(120.0))
+                                            .w_full()
+                                            .flex()
+                                            .gap(px(2.0))
+                                            .rounded_sm()
+                                            .overflow_hidden()
+                                            .bg(rgb(0x0b0b0e))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .relative()
+                                                    .child(
+                                                        img(ref_img)
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Cover),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .bottom(px(2.0))
+                                                            .left(px(4.0))
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(rgba(0x000000b8))
+                                                            .text_size(px(9.0))
+                                                            .text_color(rgb(0xe4e4e7))
+                                                            .child("Ref"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .relative()
+                                                    .child(
+                                                        img(enc_img)
+                                                            .size_full()
+                                                            .object_fit(ObjectFit::Cover),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .bottom(px(2.0))
+                                                            .right(px(4.0))
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(rgba(0x000000b8))
+                                                            .text_size(px(9.0))
+                                                            .text_color(rgb(0x93c5fd))
+                                                            .child(self.export_preset.format.label()),
+                                                    ),
+                                            ),
+                                    )
+                                },
+                            ),
+                    )
+                    // Backup Edited Files Sheet (Edited_*, Signed_*, Uploaded/, .photo_metadata, .face_data, *.xmp)
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x1f1f25))
+                            .border_1()
+                            .border_color(rgb(0x2e2e36))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Backup Edited Files"),
+                                    )
+                                    .when(self.backup_running, |r| {
+                                        r.child(
+                                            div()
+                                                .id("btn-cancel-backup")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x451a1a))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xfca5a5))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.backup_cancel.store(true, Ordering::Relaxed);
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                    }),
+                            )
+                            .when_some(self.backup_discovery.as_ref(), |d, disc| {
+                                d.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!(
+                                            "{} group(s) · {} file(s) · {:.1} MB (SHA-256 verified)",
+                                            disc.groups.len(),
+                                            disc.total_files,
+                                            disc.total_bytes as f64 / (1024.0 * 1024.0)
+                                        )),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("btn-run-backup-edited")
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.run_backup_edited_files_dialog(cx);
+                                    }))
+                                    .child(if self.backup_running {
+                                        format!(
+                                            "Backing up ({}/{})…",
+                                            self.backup_progress.0, self.backup_progress.1
+                                        )
+                                    } else {
+                                        "Backup Edited & Sidecars…".to_string()
+                                    }),
+                            ),
                     )
                     // Metadata CSV & HTML Contact Sheet reports
                     .child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))

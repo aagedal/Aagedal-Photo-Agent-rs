@@ -1427,6 +1427,78 @@ impl Default for SelectiveEditMask {
     }
 }
 
+/// Per-image or default RAW decode profile (matching SwiftUI `RAWDecodeProfile`).
+/// Persisted in XMP as `aaphoto:RAWDecodeProfile` / `apa:RawDecodeProfile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RawDecodeProfile {
+    /// Camera-matched RAW decode with gentle tone/color boost (closer to Finder/Preview). Default.
+    #[default]
+    Camera,
+    /// Neutral linear RAW decode without camera tone boost.
+    Linear,
+}
+
+impl RawDecodeProfile {
+    pub const ALL: [Self; 2] = [Self::Camera, Self::Linear];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Linear => "linear",
+        }
+    }
+
+    pub fn from_stored_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "linear" | "flat" => Some(Self::Linear),
+            "camera" | "native" => Some(Self::Camera),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "Camera RAW",
+            Self::Linear => "Linear RAW",
+        }
+    }
+
+    /// Applies a smooth camera-matched tone & color response curve in scene-linear light
+    /// for `RawDecodeProfile::Camera` (subtle shadow depth, midtone micro-contrast, and
+    /// gentle color richness while preserving HDR highlight headroom).
+    pub fn apply_camera_profile_to_linear(lin: &mut LinearImage) {
+        lin.pixels.par_chunks_exact_mut(3).for_each(|px| {
+            let r = px[0].max(0.0);
+            let g = px[1].max(0.0);
+            let b = px[2].max(0.0);
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if luma <= 1e-6 {
+                return;
+            }
+            // Camera-like gentle midtone boost + smooth highlight preservation
+            let sdr_l = luma.min(1.0);
+            let curve = sdr_l.powf(0.93) * (1.0 + 0.08 * (1.0 - sdr_l));
+            let target_l = if luma > 1.0 {
+                curve + (luma - 1.0)
+            } else {
+                curve
+            };
+            let gain = (target_l / luma).clamp(0.5, 2.0);
+            let mut nr = r * gain;
+            let mut ng = g * gain;
+            let mut nb = b * gain;
+            // Subtle camera-matched chroma richness (+6%)
+            let nl = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
+            nr = (nl + (nr - nl) * 1.06).max(0.0);
+            ng = (nl + (ng - nl) * 1.06).max(0.0);
+            nb = (nl + (nb - nl) * 1.06).max(0.0);
+            px[0] = nr;
+            px[1] = ng;
+            px[2] = nb;
+        });
+    }
+}
+
 /// Display tone-mapping curve used when rendering SDR linear light into `[0, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ToneMappingMode {
@@ -1477,6 +1549,9 @@ pub struct EditSettings {
     pub highlight_recovery: f32,
     /// SDR display tone-mapping operator (`Standard` or `AgX`).
     pub tone_mapping: ToneMappingMode,
+    /// Optional per-image RAW decode profile override (`None` = inherit app default).
+    /// Persisted in XMP as `aaphoto:RAWDecodeProfile` / `apa:RawDecodeProfile`.
+    pub raw_decode_profile: Option<RawDecodeProfile>,
 
     // Color
     pub temperature: f32,
@@ -1649,6 +1724,7 @@ impl Default for EditSettings {
             blacks: 0.0,
             highlight_recovery: 0.0,
             tone_mapping: ToneMappingMode::Standard,
+            raw_decode_profile: None,
             temperature: 0.0,
             tint: 0.0,
             saturation: 0.0,
@@ -6845,6 +6921,269 @@ fn linear_to_srgb_u8(linear: f32) -> u8 {
     }
 }
 
+/// Explicit per-field patch state for selective multi-image Develop editing:
+/// `Unchanged` preserves each target photo's existing value; `Set(v)` overwrites it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum GlobalFieldPatch<T> {
+    #[default]
+    Unchanged,
+    Set(T),
+}
+
+impl<T: Copy> GlobalFieldPatch<T> {
+    pub fn is_changed(&self) -> bool {
+        matches!(self, Self::Set(_))
+    }
+
+    pub fn apply(&self, target: &mut T) {
+        if let Self::Set(v) = *self {
+            *target = v;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HslChannelPatch {
+    pub hue: GlobalFieldPatch<f32>,
+    pub saturation: GlobalFieldPatch<f32>,
+    pub luminance: GlobalFieldPatch<f32>,
+}
+
+impl HslChannelPatch {
+    pub fn is_empty(&self) -> bool {
+        !self.hue.is_changed() && !self.saturation.is_changed() && !self.luminance.is_changed()
+    }
+
+    pub fn diff(before: &HslAdjustment, after: &HslAdjustment) -> Self {
+        let mut p = Self::default();
+        if (before.hue - after.hue).abs() > 1e-4 {
+            p.hue = GlobalFieldPatch::Set(after.hue);
+        }
+        if (before.saturation - after.saturation).abs() > 1e-4 {
+            p.saturation = GlobalFieldPatch::Set(after.saturation);
+        }
+        if (before.luminance - after.luminance).abs() > 1e-4 {
+            p.luminance = GlobalFieldPatch::Set(after.luminance);
+        }
+        p
+    }
+
+    pub fn apply(&self, target: &mut HslAdjustment) {
+        self.hue.apply(&mut target.hue);
+        self.saturation.apply(&mut target.saturation);
+        self.luminance.apply(&mut target.luminance);
+    }
+}
+
+/// Captures only the Global-layer fields modified during a Develop gesture so applying it
+/// across all multi-selected photos updates only touched sliders while preserving each photo's
+/// untouched global settings, local mask layers, watermarks, crops, redactions, and versions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DevelopMultiSelectGlobalPatch {
+    pub exposure: GlobalFieldPatch<f32>,
+    pub contrast: GlobalFieldPatch<f32>,
+    pub highlights: GlobalFieldPatch<f32>,
+    pub shadows: GlobalFieldPatch<f32>,
+    pub whites: GlobalFieldPatch<f32>,
+    pub blacks: GlobalFieldPatch<f32>,
+    pub highlight_recovery: GlobalFieldPatch<f32>,
+    pub tone_mapping: GlobalFieldPatch<ToneMappingMode>,
+    pub raw_decode_profile: GlobalFieldPatch<Option<RawDecodeProfile>>,
+    pub temperature: GlobalFieldPatch<f32>,
+    pub tint: GlobalFieldPatch<f32>,
+    pub saturation: GlobalFieldPatch<f32>,
+    pub vibrance: GlobalFieldPatch<f32>,
+    pub density: GlobalFieldPatch<f32>,
+    pub black_and_white: GlobalFieldPatch<bool>,
+    pub hsl: [HslChannelPatch; 8],
+    pub split_shadow_hue: GlobalFieldPatch<f32>,
+    pub split_shadow_sat: GlobalFieldPatch<f32>,
+    pub split_highlight_hue: GlobalFieldPatch<f32>,
+    pub split_highlight_sat: GlobalFieldPatch<f32>,
+    pub split_balance: GlobalFieldPatch<f32>,
+    pub sharpness: GlobalFieldPatch<f32>,
+    pub clarity: GlobalFieldPatch<f32>,
+    pub dehaze: GlobalFieldPatch<f32>,
+    pub luma_noise_reduction: GlobalFieldPatch<f32>,
+    pub chroma_noise_reduction: GlobalFieldPatch<f32>,
+    pub vignette_amount: GlobalFieldPatch<f32>,
+    pub vignette_midpoint: GlobalFieldPatch<f32>,
+    pub vignette_feather: GlobalFieldPatch<f32>,
+    pub grain_amount: GlobalFieldPatch<f32>,
+    pub grain_size: GlobalFieldPatch<f32>,
+    pub halation: GlobalFieldPatch<f32>,
+    pub bloom: GlobalFieldPatch<f32>,
+    pub edge_blur: GlobalFieldPatch<f32>,
+    pub tone_curve: GlobalFieldPatch<[f32; 5]>,
+    pub tone_curve_r: GlobalFieldPatch<[f32; 5]>,
+    pub tone_curve_g: GlobalFieldPatch<[f32; 5]>,
+    pub tone_curve_b: GlobalFieldPatch<[f32; 5]>,
+    pub hdr_enabled: GlobalFieldPatch<bool>,
+    pub hdr_headroom_stops: GlobalFieldPatch<f32>,
+}
+
+impl DevelopMultiSelectGlobalPatch {
+    pub fn diff(before: &EditSettings, after: &EditSettings) -> Self {
+        let mut p = Self::default();
+        let diff_f32 = |a: f32, b: f32| {
+            if (a - b).abs() > 1e-4 {
+                GlobalFieldPatch::Set(b)
+            } else {
+                GlobalFieldPatch::Unchanged
+            }
+        };
+        let diff_curve = |a: [f32; 5], b: [f32; 5]| {
+            if a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-4) {
+                GlobalFieldPatch::Set(b)
+            } else {
+                GlobalFieldPatch::Unchanged
+            }
+        };
+        p.exposure = diff_f32(before.exposure, after.exposure);
+        p.contrast = diff_f32(before.contrast, after.contrast);
+        p.highlights = diff_f32(before.highlights, after.highlights);
+        p.shadows = diff_f32(before.shadows, after.shadows);
+        p.whites = diff_f32(before.whites, after.whites);
+        p.blacks = diff_f32(before.blacks, after.blacks);
+        p.highlight_recovery = diff_f32(before.highlight_recovery, after.highlight_recovery);
+        if before.tone_mapping != after.tone_mapping {
+            p.tone_mapping = GlobalFieldPatch::Set(after.tone_mapping);
+        }
+        if before.raw_decode_profile != after.raw_decode_profile {
+            p.raw_decode_profile = GlobalFieldPatch::Set(after.raw_decode_profile);
+        }
+        p.temperature = diff_f32(before.temperature, after.temperature);
+        p.tint = diff_f32(before.tint, after.tint);
+        p.saturation = diff_f32(before.saturation, after.saturation);
+        p.vibrance = diff_f32(before.vibrance, after.vibrance);
+        p.density = diff_f32(before.density, after.density);
+        if before.black_and_white != after.black_and_white {
+            p.black_and_white = GlobalFieldPatch::Set(after.black_and_white);
+        }
+        for i in 0..8 {
+            p.hsl[i] = HslChannelPatch::diff(&before.hsl[i], &after.hsl[i]);
+        }
+        p.split_shadow_hue = diff_f32(before.split_shadow_hue, after.split_shadow_hue);
+        p.split_shadow_sat = diff_f32(before.split_shadow_sat, after.split_shadow_sat);
+        p.split_highlight_hue = diff_f32(before.split_highlight_hue, after.split_highlight_hue);
+        p.split_highlight_sat = diff_f32(before.split_highlight_sat, after.split_highlight_sat);
+        p.split_balance = diff_f32(before.split_balance, after.split_balance);
+        p.sharpness = diff_f32(before.sharpness, after.sharpness);
+        p.clarity = diff_f32(before.clarity, after.clarity);
+        p.dehaze = diff_f32(before.dehaze, after.dehaze);
+        p.luma_noise_reduction = diff_f32(before.luma_noise_reduction, after.luma_noise_reduction);
+        p.chroma_noise_reduction =
+            diff_f32(before.chroma_noise_reduction, after.chroma_noise_reduction);
+        p.vignette_amount = diff_f32(before.vignette_amount, after.vignette_amount);
+        p.vignette_midpoint = diff_f32(before.vignette_midpoint, after.vignette_midpoint);
+        p.vignette_feather = diff_f32(before.vignette_feather, after.vignette_feather);
+        p.grain_amount = diff_f32(before.grain_amount, after.grain_amount);
+        p.grain_size = diff_f32(before.grain_size, after.grain_size);
+        p.halation = diff_f32(before.halation, after.halation);
+        p.bloom = diff_f32(before.bloom, after.bloom);
+        p.edge_blur = diff_f32(before.edge_blur, after.edge_blur);
+        p.tone_curve = diff_curve(before.tone_curve, after.tone_curve);
+        p.tone_curve_r = diff_curve(before.tone_curve_r, after.tone_curve_r);
+        p.tone_curve_g = diff_curve(before.tone_curve_g, after.tone_curve_g);
+        p.tone_curve_b = diff_curve(before.tone_curve_b, after.tone_curve_b);
+        if before.hdr_enabled != after.hdr_enabled {
+            p.hdr_enabled = GlobalFieldPatch::Set(after.hdr_enabled);
+        }
+        p.hdr_headroom_stops = diff_f32(before.hdr_headroom_stops, after.hdr_headroom_stops);
+        p
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.exposure.is_changed()
+            && !self.contrast.is_changed()
+            && !self.highlights.is_changed()
+            && !self.shadows.is_changed()
+            && !self.whites.is_changed()
+            && !self.blacks.is_changed()
+            && !self.highlight_recovery.is_changed()
+            && !self.tone_mapping.is_changed()
+            && !self.raw_decode_profile.is_changed()
+            && !self.temperature.is_changed()
+            && !self.tint.is_changed()
+            && !self.saturation.is_changed()
+            && !self.vibrance.is_changed()
+            && !self.density.is_changed()
+            && !self.black_and_white.is_changed()
+            && self.hsl.iter().all(|h| h.is_empty())
+            && !self.split_shadow_hue.is_changed()
+            && !self.split_shadow_sat.is_changed()
+            && !self.split_highlight_hue.is_changed()
+            && !self.split_highlight_sat.is_changed()
+            && !self.split_balance.is_changed()
+            && !self.sharpness.is_changed()
+            && !self.clarity.is_changed()
+            && !self.dehaze.is_changed()
+            && !self.luma_noise_reduction.is_changed()
+            && !self.chroma_noise_reduction.is_changed()
+            && !self.vignette_amount.is_changed()
+            && !self.vignette_midpoint.is_changed()
+            && !self.vignette_feather.is_changed()
+            && !self.grain_amount.is_changed()
+            && !self.grain_size.is_changed()
+            && !self.halation.is_changed()
+            && !self.bloom.is_changed()
+            && !self.edge_blur.is_changed()
+            && !self.tone_curve.is_changed()
+            && !self.tone_curve_r.is_changed()
+            && !self.tone_curve_g.is_changed()
+            && !self.tone_curve_b.is_changed()
+            && !self.hdr_enabled.is_changed()
+            && !self.hdr_headroom_stops.is_changed()
+    }
+
+    pub fn apply_to(&self, target: &mut EditSettings) {
+        self.exposure.apply(&mut target.exposure);
+        self.contrast.apply(&mut target.contrast);
+        self.highlights.apply(&mut target.highlights);
+        self.shadows.apply(&mut target.shadows);
+        self.whites.apply(&mut target.whites);
+        self.blacks.apply(&mut target.blacks);
+        self.highlight_recovery.apply(&mut target.highlight_recovery);
+        self.tone_mapping.apply(&mut target.tone_mapping);
+        self.raw_decode_profile.apply(&mut target.raw_decode_profile);
+        self.temperature.apply(&mut target.temperature);
+        self.tint.apply(&mut target.tint);
+        self.saturation.apply(&mut target.saturation);
+        self.vibrance.apply(&mut target.vibrance);
+        self.density.apply(&mut target.density);
+        self.black_and_white.apply(&mut target.black_and_white);
+        for i in 0..8 {
+            self.hsl[i].apply(&mut target.hsl[i]);
+        }
+        self.split_shadow_hue.apply(&mut target.split_shadow_hue);
+        self.split_shadow_sat.apply(&mut target.split_shadow_sat);
+        self.split_highlight_hue.apply(&mut target.split_highlight_hue);
+        self.split_highlight_sat.apply(&mut target.split_highlight_sat);
+        self.split_balance.apply(&mut target.split_balance);
+        self.sharpness.apply(&mut target.sharpness);
+        self.clarity.apply(&mut target.clarity);
+        self.dehaze.apply(&mut target.dehaze);
+        self.luma_noise_reduction
+            .apply(&mut target.luma_noise_reduction);
+        self.chroma_noise_reduction
+            .apply(&mut target.chroma_noise_reduction);
+        self.vignette_amount.apply(&mut target.vignette_amount);
+        self.vignette_midpoint.apply(&mut target.vignette_midpoint);
+        self.vignette_feather.apply(&mut target.vignette_feather);
+        self.grain_amount.apply(&mut target.grain_amount);
+        self.grain_size.apply(&mut target.grain_size);
+        self.halation.apply(&mut target.halation);
+        self.bloom.apply(&mut target.bloom);
+        self.edge_blur.apply(&mut target.edge_blur);
+        self.tone_curve.apply(&mut target.tone_curve);
+        self.tone_curve_r.apply(&mut target.tone_curve_r);
+        self.tone_curve_g.apply(&mut target.tone_curve_g);
+        self.tone_curve_b.apply(&mut target.tone_curve_b);
+        self.hdr_enabled.apply(&mut target.hdr_enabled);
+        self.hdr_headroom_stops.apply(&mut target.hdr_headroom_stops);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7775,5 +8114,78 @@ mod tests {
         assert!(vedit.promote_version_to_main(vid));
         assert!(vedit.black_and_white);
         assert_eq!(vedit.default_version_id, None);
+    }
+
+    #[test]
+    fn raw_decode_profile_and_multi_select_global_patch_work() {
+        assert_eq!(
+            RawDecodeProfile::from_stored_str("flat"),
+            Some(RawDecodeProfile::Linear)
+        );
+        assert_eq!(
+            RawDecodeProfile::from_stored_str("native"),
+            Some(RawDecodeProfile::Camera)
+        );
+        assert_eq!(
+            RawDecodeProfile::from_stored_str("linear"),
+            Some(RawDecodeProfile::Linear)
+        );
+        assert_eq!(
+            RawDecodeProfile::from_stored_str("camera"),
+            Some(RawDecodeProfile::Camera)
+        );
+
+        // Camera profile boosts midtone response relative to neutral Linear
+        let mut lin = LinearImage {
+            width: 2,
+            height: 2,
+            pixels: vec![0.25, 0.20, 0.15, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 1.5, 1.5, 1.5],
+        };
+        let orig = lin.pixels.clone();
+        RawDecodeProfile::apply_camera_profile_to_linear(&mut lin);
+        assert!(lin.pixels[3] > orig[3], "camera profile lifts midtone brightness");
+        assert_eq!(lin.pixels[6], 0.0, "pure black remains zero");
+        assert!(lin.pixels[9] >= 1.5, "HDR headroom above 1.0 preserved");
+
+        // Selective multi-select patch updates only touched global fields and preserves target crop/layers/untouched sliders
+        let before = EditSettings {
+            exposure: 0.25,
+            temperature: 10.0,
+            ..Default::default()
+        };
+        let mut after = before.clone();
+        after.exposure = 1.1;
+        after.hsl[0].saturation = 25.0;
+        after.raw_decode_profile = Some(RawDecodeProfile::Linear);
+
+        let patch = DevelopMultiSelectGlobalPatch::diff(&before, &after);
+        assert!(!patch.is_empty());
+
+        let mut target = EditSettings {
+            exposure: -0.5,
+            temperature: -30.0,
+            contrast: 18.0,
+            crop: CropRect {
+                x: 0.1,
+                y: 0.1,
+                w: 0.8,
+                h: 0.8,
+            },
+            layers: vec![MaskLayer::new(1, MaskKind::Radial, "Subject".to_string())],
+            ..Default::default()
+        };
+        target.hsl[0].hue = -12.0;
+        target.hsl[3].saturation = 40.0;
+
+        patch.apply_to(&mut target);
+        assert!((target.exposure - 1.1).abs() < 1e-4);
+        assert!((target.temperature - (-30.0)).abs() < 1e-4, "untouched temperature preserved");
+        assert!((target.contrast - 18.0).abs() < 1e-4, "untouched contrast preserved");
+        assert!((target.hsl[0].saturation - 25.0).abs() < 1e-4);
+        assert!((target.hsl[0].hue - (-12.0)).abs() < 1e-4, "untouched HSL hue preserved");
+        assert!((target.hsl[3].saturation - 40.0).abs() < 1e-4, "other HSL channel preserved");
+        assert_eq!(target.raw_decode_profile, Some(RawDecodeProfile::Linear));
+        assert!((target.crop.x - 0.1).abs() < 1e-4, "target crop preserved");
+        assert_eq!(target.layers.len(), 1, "target mask layers preserved");
     }
 }

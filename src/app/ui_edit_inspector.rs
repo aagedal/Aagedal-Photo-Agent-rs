@@ -429,6 +429,38 @@ impl PhotoApp {
                                 }),
                             ))
                             .child(hdr_icon(
+                                "btn-color-match-compare",
+                                icons::VIEW_COMPARE,
+                                "Live Color-Match Side-by-Side Comparison",
+                                self.develop_color_match_compare,
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.develop_color_match_compare =
+                                        !app.develop_color_match_compare;
+                                    if app.develop_color_match_compare
+                                        && let Some(partner_idx) =
+                                            app.develop_color_match_partner_index()
+                                    {
+                                        app.ensure_loupe_and_neighbors_loaded(
+                                            partner_idx,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(hdr_icon(
+                                "btn-clean-feed",
+                                icons::POPOUT_WINDOW,
+                                "Toggle Clean Feed Output Window",
+                                self.is_clean_feed_open(),
+                                cx,
+                                Box::new(|app, _, cx| {
+                                    app.toggle_clean_feed_window(cx);
+                                }),
+                            ))
+                            .child(hdr_icon(
                                 "btn-edit-export",
                                 icons::UPLOAD,
                                 "Export Studio (E)",
@@ -1709,6 +1741,84 @@ impl PhotoApp {
                     .child(self.render_slider(SliderParam::Whites, cx))
                     .child(self.render_slider(SliderParam::Blacks, cx))
                     .child(self.render_slider(SliderParam::HighlightRecovery, cx))
+                    // Per-image RAW Decode Profile override (Default / Camera RAW / Linear RAW)
+                    .when(
+                        self.editing_path
+                            .as_ref()
+                            .is_some_and(|p| crate::decoder::is_raw_path(p)),
+                        |sec| {
+                            let cur_prof = cur_edits.raw_decode_profile;
+                            let def_label = format!(
+                                "Default ({})",
+                                match self.default_raw_decode_profile {
+                                    RawDecodeProfile::Camera => "Cam",
+                                    RawDecodeProfile::Linear => "Lin",
+                                }
+                            );
+                            let prof_pill = |id: &'static str,
+                                             label: String,
+                                             val: Option<RawDecodeProfile>,
+                                             cx: &mut Context<Self>| {
+                                let active = cur_prof == val;
+                                div()
+                                    .id(id)
+                                    .flex_1()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .bg(if active {
+                                        rgb(0x253858)
+                                    } else {
+                                        rgb(0x202026)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x2d3f60)))
+                                    .text_size(px(10.0))
+                                    .text_color(if active {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_MUTED)
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.set_per_image_raw_decode_profile(val, window, cx);
+                                    }))
+                                    .child(label)
+                            };
+                            sec.child(
+                                div()
+                                    .mt(px(3.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("RAW Decode Profile"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(prof_pill("raw-prof-def", def_label, None, cx))
+                                            .child(prof_pill(
+                                                "raw-prof-cam",
+                                                "Camera".to_string(),
+                                                Some(RawDecodeProfile::Camera),
+                                                cx,
+                                            ))
+                                            .child(prof_pill(
+                                                "raw-prof-lin",
+                                                "Linear".to_string(),
+                                                Some(RawDecodeProfile::Linear),
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                        },
+                    )
                     // Detail & Noise Reduction section
                     .child(section_hdr(
                         "Detail & Noise Reduction",

@@ -1749,6 +1749,7 @@ impl PhotoApp {
                                 AnalysisPixelViewMode::NoiseResidual => "pop-anvm-noise",
                                 AnalysisPixelViewMode::LevelSweep => "pop-anvm-sweep",
                                 AnalysisPixelViewMode::FalseColor => "pop-anvm-ire",
+                                AnalysisPixelViewMode::CloneDetection => "pop-anvm-clone",
                             },
                             vm.label().to_string(),
                             "",
@@ -2673,20 +2674,44 @@ impl PhotoApp {
                                 )
                                 .child(
                                     div()
-                                        .id("btn-close-shortcuts")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.show_shortcuts_help = false;
-                                            cx.notify();
-                                        }))
-                                        .child("Close (Esc)"),
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("btn-open-whats-new")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0x253858))
+                                                .hover(|s| s.bg(rgb(0x2e456e)))
+                                                .text_xs()
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_shortcuts_help = false;
+                                                    app.show_whats_new_modal = true;
+                                                    cx.notify();
+                                                }))
+                                                .child("What's New…"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-close-shortcuts")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_shortcuts_help = false;
+                                                    cx.notify();
+                                                }))
+                                                .child("Close (Esc)"),
+                                        ),
                                 ),
                         )
                         .child(
@@ -4110,10 +4135,285 @@ impl PhotoApp {
         )
     }
 
+    pub(super) fn render_c2pa_detail_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_c2pa_detail_modal {
+            return None;
+        }
+        let entry = self.primary_index.and_then(|i| self.photos.get(i))?;
+        let tech = self.technical_map.get(&entry.path).cloned().unwrap_or_default();
+        let sha = self.analysis_sha256_cache.get(&entry.path).cloned();
+        let sidecar_exists = crate::metadata::sidecar_xmp_path(&entry.path).is_file();
+        let status_label = if !tech.has_c2pa {
+            "No Content Credentials detected in this file."
+        } else if tech.c2pa_edited {
+            "C2PA Content Credentials present — edited assertion recorded. Original file is preserved untouched via XMP sidecar routing."
+        } else {
+            "C2PA Content Credentials verified present — camera-original manifest preserved via XMP sidecar routing."
+        };
+        let claim_gen = tech
+            .c2pa_claim_generator
+            .unwrap_or_else(|| "None".to_string());
+
+        Some(
+            div()
+                .id("c2pa-detail-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000b8))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.show_c2pa_detail_modal = false;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("c2pa-detail-card")
+                        .w(px(560.0))
+                        .p_5()
+                        .rounded_lg()
+                        .bg(rgb(BG_SURFACE))
+                        .border_1()
+                        .border_color(rgb(ACCENT_BLUE))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(icons::icon(icons::SHIELD_CHECK, 16.0, 0x60a5fa))
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(format!(
+                                                    "Content Credentials (C2PA) — {}",
+                                                    entry.file_name
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-close-c2pa-modal")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.show_c2pa_detail_modal = false;
+                                            cx.notify();
+                                        }))
+                                        .child("Done"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0x1f242c))
+                                .border_1()
+                                .border_color(if tech.has_c2pa {
+                                    rgb(0x2563eb)
+                                } else {
+                                    rgb(0x3a3a44)
+                                })
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(status_label),
+                        )
+                        .child(
+                            div()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(BG_SURFACE))
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .text_xs()
+                                .child(format!("Claim Generator: {claim_gen}"))
+                                .child(format!(
+                                    "Edited Assertion: {}",
+                                    if tech.c2pa_edited { "Yes" } else { "No" }
+                                ))
+                                .child(format!(
+                                    "XMP Sidecar Preservation: {}",
+                                    if sidecar_exists {
+                                        "Active (.xmp sidecar present)"
+                                    } else {
+                                        "Ready (original file never overwritten)"
+                                    }
+                                ))
+                                .child(format!(
+                                    "Source SHA-256: {}",
+                                    sha.unwrap_or_else(|| "Compute in Analysis to verify".to_string())
+                                )),
+                        ),
+                ),
+        )
+    }
+
+    pub(super) fn render_whats_new_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_whats_new_modal {
+            return None;
+        }
+        let highlights: [(&str, &str); 7] = [
+            (
+                "Develop Multi-Select, RAW Decode Profiles & Clean Feed",
+                "Live selective Global editing across multi-selected photos, per-image Camera/Linear RAW decode override (XMP-persisted), live color-match comparison, and secondary-display Clean Feed window.",
+            ),
+            (
+                "Analysis Forensics Suite",
+                "Clone Detection, Meeus/NOAA Solar & Shadow Azimuth telemetry, bendable Bézier arrows, multi-layer batch selection, Dual-Loupe 100%/400% Compare, Close-Ups inspector, multi-page Forensic PDF reports, and portable .analysis archives.",
+            ),
+            (
+                "Advanced Export Preview & Backup Edited Files",
+                "Live Reference vs Encoded split-loupe preview with real-time file-size estimation, plus SHA-256 verified Backup Edited Files with cancellation.",
+            ),
+            (
+                "Deadline Workspace, Delivery Plans & Receipts",
+                "Newsroom Deadline Profiles, live preflight blockers/warnings, immutable fingerprinted Delivery Plans, and privacy-preserving Delivery Receipts.",
+            ),
+            (
+                "Match Setup & A4 Roster PDF Exporter",
+                "Per-folder Home/Away Team Match or Individual Event setup persisted in .photo_metadata, plus 2-column A4 Roster PDF export.",
+            ),
+            (
+                "Voice Memos & Content Credentials",
+                "SHA-256 verified WAV voice memo association with local playback & FFmpeg Whisper arguments, plus C2PA Content Credentials detail inspection.",
+            ),
+            (
+                "Local MCP Automation Server (photo-agent-mcp)",
+                "Cross-platform stdio JSON-RPC 2.0 MCP server for agentic inspection, team/template/mission discovery, and reviewed IPTC patch plans.",
+            ),
+        ];
+
+        Some(
+            div()
+                .id("whats-new-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000b8))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.show_whats_new_modal = false;
+                        app.whats_new_seen_version = env!("CARGO_PKG_VERSION").to_string();
+                        app.save_workspace_settings();
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("whats-new-card")
+                        .w(px(600.0))
+                        .max_h(px(640.0))
+                        .p_5()
+                        .rounded_lg()
+                        .bg(rgb(BG_SURFACE))
+                        .border_1()
+                        .border_color(rgb(ACCENT_BLUE))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(format!(
+                                            "What's New in Aagedal Photo Agent {}",
+                                            env!("CARGO_PKG_VERSION")
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-close-whats-new")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_xs()
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.show_whats_new_modal = false;
+                                            app.whats_new_seen_version =
+                                                env!("CARGO_PKG_VERSION").to_string();
+                                            app.save_workspace_settings();
+                                            cx.notify();
+                                        }))
+                                        .child("Continue"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("whats-new-scroll")
+                                .flex_1()
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(highlights.into_iter().map(|(title, desc)| {
+                                    div()
+                                        .p_2p5()
+                                        .rounded_md()
+                                        .bg(rgb(BG_SURFACE))
+                                        .border_1()
+                                        .border_color(rgb(0x2a2a32))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0x93c5fd))
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(desc),
+                                        )
+                                })),
+                        ),
+                ),
+        )
+    }
+
     pub(super) fn edr_overlay_blocked(&self) -> bool {
         self.show_shortcuts_help
             || self.show_raw_metadata_modal
             || self.show_quick_template_modal
+            || self.show_whats_new_modal
+            || self.show_c2pa_detail_modal
             || self.conflict_review_snapshot.is_some()
             || self.toolbar_popover != ToolbarPopover::None
             || self.context_menu.is_some()

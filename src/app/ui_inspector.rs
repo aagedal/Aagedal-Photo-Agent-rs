@@ -284,7 +284,114 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap_2()
-            // Top bar: Star rating + Reject + Color label dots + compact C2PA/Delivered badges (hidden in Review mode where Status Bar owns rating/label)
+        // Top bar: Star rating + Reject + Color label dots + compact C2PA/Delivered badges (hidden in Review mode where Status Bar owns rating/label)
+            .when_some(
+                self.primary_index
+                    .and_then(|i| self.photos.get(i))
+                    .and_then(|e| {
+                        crate::voice_memo::discover_same_stem_wav(&e.path)
+                            .map(|wav| (e.path.clone(), wav))
+                    }),
+                |col, (photo_path, wav_path)| {
+                    let wav_name = wav_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("memo.wav")
+                        .to_string();
+                    let linked = crate::voice_memo::voice_memo_record_path(&photo_path)
+                        .is_some_and(|p| p.is_file());
+                    let p_play = wav_path.clone();
+                    let p_link_photo = photo_path.clone();
+                    let p_link_wav = wav_path;
+                    col.child(
+                        div()
+                            .p_1p5()
+                            .rounded_sm()
+                            .bg(rgb(0x1d2530))
+                            .border_1()
+                            .border_color(rgb(0x2f435e))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0x93c5fd))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(format!(
+                                        "Voice Memo: {wav_name}{}",
+                                        if linked { " ✓" } else { "" }
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("btn-vm-play")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x253858))
+                                            .hover(|s| s.bg(rgb(0x2e456e)))
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                match crate::voice_memo::spawn_voice_memo_playback(&p_play) {
+                                                    Ok(_) => {
+                                                        app.status_message = format!("Playing {wav_name}…");
+                                                    }
+                                                    Err(e) => {
+                                                        app.status_message = format!("Voice playback: {e}");
+                                                    }
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("Play"),
+                                    )
+                                    .when(!linked, |r| {
+                                        r.child(
+                                            div()
+                                                .id("btn-vm-link")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x14532d))
+                                                .hover(|s| s.bg(rgb(0x166534)))
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    match crate::voice_memo::associate_voice_memo(
+                                                        &p_link_photo,
+                                                        &p_link_wav,
+                                                    ) {
+                                                        Ok(rec) => {
+                                                            app.status_message = format!(
+                                                                "Linked {} (SHA-256 verified)",
+                                                                rec.audio_file_name
+                                                            );
+                                                        }
+                                                        Err(e) => {
+                                                            app.status_message =
+                                                                format!("Link voice memo failed: {e}");
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child("Link"),
+                                        )
+                                    }),
+                            ),
+                    )
+                },
+            )
             .when(!review_mode, |col| {
                 col.child(
                     div()
@@ -355,7 +462,12 @@ impl PhotoApp {
                                             .text_size(px(9.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x99f6e4))
-                                            .tooltip(make_tooltip(format!("{title} — {detail}")))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(format!("{title} — {detail} (click to inspect)")))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.show_c2pa_detail_modal = true;
+                                                cx.notify();
+                                            }))
                                             .child("CR"),
                                     )
                                 }),
@@ -502,7 +614,12 @@ impl PhotoApp {
                                             .text_size(px(9.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x99f6e4))
-                                            .tooltip(make_tooltip(format!("{title} — {detail}")))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(format!("{title} — {detail} (click to inspect)")))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.show_c2pa_detail_modal = true;
+                                                cx.notify();
+                                            }))
                                             .child("CR"),
                                     )
                                 }),

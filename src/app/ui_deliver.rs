@@ -40,6 +40,54 @@ impl PhotoApp {
         }
     }
 
+    pub(super) fn active_deadline_profile(&self) -> DeadlineProfile {
+        self.deadline_profiles
+            .get(self.active_deadline_profile_idx)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn build_deadline_candidates(&self, indices: &[usize]) -> Vec<DeadlineCandidateItem> {
+        indices
+            .iter()
+            .enumerate()
+            .filter_map(|(seq, &idx)| {
+                let entry = self.photos.get(idx)?;
+                let meta = self
+                    .metadata_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default();
+                let tech = self
+                    .technical_map
+                    .get(&entry.path)
+                    .cloned()
+                    .unwrap_or_default();
+                let output_filename = resolve_export_filename(
+                    &self.export_preset,
+                    &entry.path,
+                    &meta,
+                    &tech,
+                    &self.custom_vars,
+                    seq + 1,
+                );
+                let has_voice_memo = entry.path.with_extension("WAV").is_file()
+                    || entry.path.with_extension("wav").is_file();
+                let is_edited = self
+                    .edits
+                    .get(&entry.path)
+                    .is_some_and(|e| !e.is_identity());
+                Some(DeadlineCandidateItem {
+                    source_path: entry.path.clone(),
+                    output_filename,
+                    metadata: meta,
+                    has_voice_memo,
+                    is_edited,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn render_deliver_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (target_indices, sel_count, rated_count, all_count) = self.deliver_queue_indices();
         let target_count = target_indices.len();
@@ -1037,6 +1085,296 @@ impl PhotoApp {
                             )
                         }),
                 )
+            })
+            // 5. Deadline Profile, Preflight, Immutable Delivery Plan & Receipts
+            .child({
+                let profile = self.active_deadline_profile();
+                let candidates = self.build_deadline_candidates(&target_indices);
+                let preflight = evaluate_deadline_preflight(&profile, &candidates);
+                let blockers = preflight.blocker_count();
+                let warnings = preflight.warning_count();
+                let all_warn_ids = preflight.warning_ids();
+                let warnings_accepted = all_warn_ids
+                    .iter()
+                    .all(|id| self.deadline_accepted_warnings.contains(id));
+                let dest_id = active_upload_dest.name.clone();
+                let dest_path = active_upload_dest.protocol.label().to_string();
+                let target_clone = target_indices.clone();
+
+                div()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(0x2c2c34))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("Deadline & Delivery Plan"),
+                            )
+                            .child(
+                                div()
+                                    .id("del-cycle-profile")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(0x253858))
+                                    .hover(|s| s.bg(rgb(0x2e456e)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip("Cycle newsroom Deadline Profile"))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        if !app.deadline_profiles.is_empty() {
+                                            app.active_deadline_profile_idx =
+                                                (app.active_deadline_profile_idx + 1)
+                                                    % app.deadline_profiles.len();
+                                            app.frozen_delivery_plan = None;
+                                            app.deadline_accepted_warnings.clear();
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(format!("{} ▸", profile.name)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(rgb(0x1f1f25))
+                            .border_1()
+                            .border_color(if blockers > 0 {
+                                rgb(0x7f1d1d)
+                            } else if warnings > 0 && !warnings_accepted {
+                                rgb(0x78350f)
+                            } else {
+                                rgb(0x14532d)
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(if blockers > 0 {
+                                                rgb(0xfca5a5)
+                                            } else if warnings > 0 {
+                                                rgb(0xfdba74)
+                                            } else {
+                                                rgb(0x86efac)
+                                            })
+                                            .child(format!(
+                                                "{blockers} Blocker · {warnings} Warn"
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!(
+                                                "{} · {}",
+                                                profile.gps_policy.label(),
+                                                profile.voice_memo_policy.label()
+                                            )),
+                                    ),
+                            )
+                            .children(preflight.issues.iter().take(4).map(|iss| {
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(if iss.severity == crate::deadline::PreflightSeverity::Blocker {
+                                        rgb(0xfca5a5)
+                                    } else {
+                                        rgb(0xfdba74)
+                                    })
+                                    .child(iss.message.clone())
+                            }))
+                            .when(warnings > 0 && blockers == 0, |card| {
+                                let warn_ids_btn = all_warn_ids.clone();
+                                card.child(
+                                    div()
+                                        .id("del-accept-warnings")
+                                        .mt_1()
+                                        .px_2()
+                                        .py(px(2.5))
+                                        .rounded_sm()
+                                        .bg(if warnings_accepted {
+                                            rgb(0x14532d)
+                                        } else {
+                                            rgb(0x3a2614)
+                                        })
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            if warnings_accepted {
+                                                app.deadline_accepted_warnings.clear();
+                                            } else {
+                                                app.deadline_accepted_warnings =
+                                                    warn_ids_btn.iter().cloned().collect();
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if warnings_accepted {
+                                            "✓ Warnings Accepted"
+                                        } else {
+                                            "Accept Warnings to Freeze Plan"
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("del-freeze-plan")
+                                    .flex_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if blockers == 0 && warnings_accepted {
+                                        rgb(0x253858)
+                                    } else {
+                                        rgb(0x25252c)
+                                    })
+                                    .border_1()
+                                    .border_color(if blockers == 0 && warnings_accepted {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        let prof = app.active_deadline_profile();
+                                        let cands = app.build_deadline_candidates(&target_clone);
+                                        let pf = evaluate_deadline_preflight(&prof, &cands);
+                                        match freeze_delivery_plan(
+                                            &prof,
+                                            &pf,
+                                            dest_id.clone(),
+                                            dest_path.clone(),
+                                            &app.deadline_accepted_warnings,
+                                            &cands,
+                                        ) {
+                                            Ok(plan) => {
+                                                app.status_message = format!(
+                                                    "Frozen Delivery Plan #{} ({} items)",
+                                                    plan.fingerprint,
+                                                    plan.items.len()
+                                                );
+                                                app.frozen_delivery_plan = Some(plan);
+                                            }
+                                            Err(e) => {
+                                                app.status_message = format!("Preflight blocked: {e}");
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Freeze Plan"),
+                            )
+                            .when_some(self.frozen_delivery_plan.clone(), |row, plan| {
+                                row.child(
+                                    div()
+                                        .id("del-record-receipt")
+                                        .flex_1()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(0x166534))
+                                        .hover(|s| s.bg(rgb(0x15803d)))
+                                        .text_xs()
+                                        .text_color(rgb(0xffffff))
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            let now = chrono::Utc::now().to_rfc3339();
+                                            let receipt = DeliveryReceipt::from_plan(
+                                                &plan,
+                                                now.clone(),
+                                                now,
+                                                true,
+                                            );
+                                            match append_delivery_receipt(receipt) {
+                                                Ok(list) => {
+                                                    app.delivery_receipts = list;
+                                                    app.frozen_delivery_plan = None;
+                                                    app.status_message =
+                                                        "Saved privacy-preserving Delivery Receipt".to_string();
+                                                }
+                                                Err(e) => {
+                                                    app.status_message =
+                                                        format!("Receipt error: {e}");
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child("Save Receipt"),
+                                )
+                            }),
+                    )
+                    .when_some(self.frozen_delivery_plan.as_ref(), |d, plan| {
+                        d.child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(rgb(0x93c5fd))
+                                .child(format!(
+                                    "Plan #{} · {} item(s) ready",
+                                    plan.fingerprint,
+                                    plan.items.len()
+                                )),
+                        )
+                    })
+                    .when(!self.delivery_receipts.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!(
+                                            "RECENT RECEIPTS ({})",
+                                            self.delivery_receipts.len()
+                                        )),
+                                )
+                                .children(self.delivery_receipts.iter().take(3).map(|r| {
+                                    div()
+                                        .px_1p5()
+                                        .py(px(2.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x1b1b21))
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(format!(
+                                            "{} · {} file(s) · #{}",
+                                            r.profile_name,
+                                            r.items.len(),
+                                            r.plan_fingerprint
+                                        ))
+                                })),
+                        )
+                    })
             });
 
         div()

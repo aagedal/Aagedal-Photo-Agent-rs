@@ -3,6 +3,15 @@ name = "aagedal-photo-agent"
 version = "0.2.0"
 edition = "2024"
 description = "Cross-platform pure-Rust photojournalism browser, IPTC/XMP metadata manager, face tagger, and RAW editor"
+default-run = "aagedal-photo-agent"
+
+[[bin]]
+name = "aagedal-photo-agent"
+path = "src/main.rs"
+
+[[bin]]
+name = "photo-agent-mcp"
+path = "src/bin/photo_agent_mcp.rs"
 
 [dependencies]
 anyhow = "1.0"

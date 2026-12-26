@@ -1,4 +1,4 @@
-use crate::edits::LinearImage;
+use crate::edits::{LinearImage, RawDecodeProfile};
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, ImageBuffer, RgbImage, Rgba};
 use jxl_oxide::{EnumColourEncoding, JxlImage, RenderingIntent};
@@ -94,7 +94,30 @@ pub trait PhotoDecoder: Send + Sync {
     fn load_preview_dynamic(&self, path: &Path, max_edge: u32) -> Result<DynamicImage>;
     fn load_fast_preview(&self, path: &Path, max_edge: u32) -> Result<DecodedWorking>;
     fn load_linear_working(&self, path: &Path, max_edge: u32) -> Result<DecodedWorking>;
+    fn load_linear_working_with_profile(
+        &self,
+        path: &Path,
+        max_edge: u32,
+        profile: RawDecodeProfile,
+    ) -> Result<DecodedWorking> {
+        let mut working = self.load_linear_working(path, max_edge)?;
+        if working.meta.is_raw && profile == RawDecodeProfile::Camera {
+            RawDecodeProfile::apply_camera_profile_to_linear(&mut working.linear);
+        }
+        Ok(working)
+    }
     fn load_linear_full(&self, path: &Path) -> Result<LinearImage>;
+    fn load_linear_full_with_profile(
+        &self,
+        path: &Path,
+        profile: RawDecodeProfile,
+    ) -> Result<LinearImage> {
+        let mut lin = self.load_linear_full(path)?;
+        if is_raw_path(path) && profile == RawDecodeProfile::Camera {
+            RawDecodeProfile::apply_camera_profile_to_linear(&mut lin);
+        }
+        Ok(lin)
+    }
 }
 
 /// Pure-Rust decoder backed by `rawler` (RAW), `jxl-oxide` (JPEG XL), and `image` (JPEG/PNG/TIFF/WebP).

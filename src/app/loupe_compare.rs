@@ -589,6 +589,7 @@ impl PhotoApp {
         );
         cx.notify();
 
+        let raw_profile = self.effective_raw_decode_profile(&path);
         let _ = window;
         cx.spawn(async move |this, cx| {
             let rendered = cx
@@ -596,7 +597,7 @@ impl PhotoApp {
                 .spawn(async move {
                     let linear = match cached_linear {
                         Some(l) => l,
-                        None => match decoder.load_linear_working(&path, 1400) {
+                        None => match decoder.load_linear_working_with_profile(&path, 1400, raw_profile) {
                             Ok(w) => w.linear,
                             Err(_) => return Vec::new(),
                         },

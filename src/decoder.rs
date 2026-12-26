@@ -747,7 +747,10 @@ impl PhotoDecoder for RawlerDecoder {
 
         #[cfg(target_os = "macos")]
         if let Some((linear, _)) = macos_imageio::decode_imageio_hdr_linear(path, 0) {
-            return Ok(linear);
+            // `CGImageSourceCreateImageAtIndex` (max_edge == 0) does not apply EXIF orientation,
+            // so apply it explicitly to avoid sideways/upside-down portrait exports.
+            let orient_u16 = crate::metadata::read_metadata(path).technical.orientation;
+            return Ok(apply_orientation_linear(linear, Orientation::from_u16(orient_u16)));
         }
 
         let img = open_oriented_raster(path)?;
@@ -889,9 +892,17 @@ fn decode_jxl_linear(path: &Path) -> Result<(LinearImage, bool)> {
     for i in 0..pixel_count {
         let base = i * ch;
         let r = (buf.get(base).copied().unwrap_or(0.0) * nits_scale).max(0.0);
-        let g = (buf.get(base + 1).copied().unwrap_or(r) * nits_scale).max(0.0);
-        let b = (buf.get(base + 2).copied().unwrap_or(r) * nits_scale).max(0.0);
-        if r > 1.05 || g > 1.05 || b > 1.05 {
+        let (g, b) = if ch >= 3 {
+            (
+                (buf.get(base + 1).copied().unwrap_or(r) * nits_scale).max(0.0),
+                (buf.get(base + 2).copied().unwrap_or(r) * nits_scale).max(0.0),
+            )
+        } else {
+            // 1-channel Grayscale or 2-channel Grayscale+Alpha
+            (r, r)
+        };
+        // Display P3 SDR red reaches ~1.225 in extended linear sRGB; require > 1.28 to flag HDR
+        if r > 1.28 || g > 1.28 || b > 1.28 {
             observed_hdr = true;
         }
         flat.push(r);
@@ -983,7 +994,7 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
     let depth = u16::from_be_bytes([data[22], data[23]]);
     let color_mode = u16::from_be_bytes([data[24], data[25]]);
 
-    if width == 0 || height == 0 || width > 30_000 || height > 30_000 || channels == 0 {
+    if width == 0 || height == 0 || width > 30_000 || height > 30_000 || channels == 0 || channels > 56 {
         return Err(anyhow!("Unsupported PSD dimensions {width}x{height} ch={channels}"));
     }
     if depth != 8 && depth != 16 {
@@ -992,18 +1003,20 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
 
     let mut pos = 26usize;
     let read_u32 = |buf: &[u8], p: &mut usize| -> Result<usize> {
-        if *p + 4 > buf.len() {
-            return Err(anyhow!("Truncated PSD section length"));
-        }
+        let end = p
+            .checked_add(4)
+            .filter(|&e| e <= buf.len())
+            .ok_or_else(|| anyhow!("Truncated PSD section length"))?;
         let v = u32::from_be_bytes([buf[*p], buf[*p + 1], buf[*p + 2], buf[*p + 3]]) as usize;
-        *p += 4;
+        *p = end;
         Ok(v)
     };
     let read_u64 = |buf: &[u8], p: &mut usize| -> Result<usize> {
-        if *p + 8 > buf.len() {
-            return Err(anyhow!("Truncated PSB section length"));
-        }
-        let v = u64::from_be_bytes([
+        let end = p
+            .checked_add(8)
+            .filter(|&e| e <= buf.len())
+            .ok_or_else(|| anyhow!("Truncated PSB section length"))?;
+        let raw = u64::from_be_bytes([
             buf[*p],
             buf[*p + 1],
             buf[*p + 2],
@@ -1012,8 +1025,9 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
             buf[*p + 5],
             buf[*p + 6],
             buf[*p + 7],
-        ]) as usize;
-        *p += 8;
+        ]);
+        let v = usize::try_from(raw).map_err(|_| anyhow!("PSB section length overflow"))?;
+        *p = end;
         Ok(v)
     };
 
@@ -1021,11 +1035,13 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
     let color_len = read_u32(data, &mut pos)?;
     pos = pos
         .checked_add(color_len)
+        .filter(|&p| p <= data.len())
         .ok_or_else(|| anyhow!("PSD color mode overflow"))?;
     // 2. Image Resources
     let res_len = read_u32(data, &mut pos)?;
     pos = pos
         .checked_add(res_len)
+        .filter(|&p| p <= data.len())
         .ok_or_else(|| anyhow!("PSD resource overflow"))?;
     // 3. Layer and Mask Information (u32 for PSD, u64 for PSB)
     let layer_len = if version == 2 {
@@ -1035,17 +1051,22 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
     };
     pos = pos
         .checked_add(layer_len)
+        .filter(|&p| p <= data.len())
         .ok_or_else(|| anyhow!("PSD layer section overflow"))?;
 
-    if pos + 2 > data.len() {
+    if pos.checked_add(2).is_none_or(|e| e > data.len()) {
         return Err(anyhow!("Missing PSD Image Data section"));
     }
     let compression = u16::from_be_bytes([data[pos], data[pos + 1]]);
     pos += 2;
 
     let bytes_per_sample = (depth / 8) as usize;
-    let row_bytes = width * bytes_per_sample;
-    let plane_bytes = row_bytes * height;
+    let row_bytes = width
+        .checked_mul(bytes_per_sample)
+        .ok_or_else(|| anyhow!("PSD row size overflow"))?;
+    let plane_bytes = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| anyhow!("PSD plane size overflow"))?;
     let needed_channels = match color_mode {
         1 => 1usize,        // Grayscale
         3 => 3usize,        // RGB
@@ -1061,18 +1082,24 @@ pub fn decode_psd_composite_bytes(data: &[u8]) -> Result<DynamicImage> {
         0 => {
             // Raw planar channel data
             for _ in 0..needed_channels {
-                if pos + plane_bytes > data.len() {
-                    return Err(anyhow!("Truncated raw PSD image data"));
-                }
-                planes.push(data[pos..pos + plane_bytes].to_vec());
-                pos += plane_bytes;
+                let end = pos
+                    .checked_add(plane_bytes)
+                    .filter(|&e| e <= data.len())
+                    .ok_or_else(|| anyhow!("Truncated raw PSD image data"))?;
+                planes.push(data[pos..end].to_vec());
+                pos = end;
             }
         }
         1 => {
             // PackBits RLE: row byte-count table first (u16 per scanline in PSD, u32 in PSB)
-            let total_rows = channels * height;
+            let total_rows = channels
+                .checked_mul(height)
+                .ok_or_else(|| anyhow!("PSD row count overflow"))?;
             let count_size = if version == 2 { 4usize } else { 2usize };
-            if pos + total_rows * count_size > data.len() {
+            let table_bytes = total_rows
+                .checked_mul(count_size)
+                .ok_or_else(|| anyhow!("PSD RLE table overflow"))?;
+            if pos.checked_add(table_bytes).is_none_or(|e| e > data.len()) {
                 return Err(anyhow!("Truncated PSD RLE row count table"));
             }
             let mut row_counts = Vec::with_capacity(total_rows);
@@ -1460,7 +1487,9 @@ mod macos_imageio {
                 flat.push(b);
             }
 
-            let is_hdr = peak > 1.05;
+            // Display P3 SDR red reaches ~1.225 in extended linear sRGB; require > 1.28 to avoid
+            // false HDR classification on standard SDR Display P3 JPEGs/HEICs.
+            let is_hdr = peak > 1.28;
             Some((LinearImage::new(w as u32, h as u32, flat), is_hdr))
         }
     }

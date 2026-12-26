@@ -122,7 +122,11 @@ fn agx_tonemap(c: vec3<f32>) -> vec3<f32> {
     let og_ = clamp(-0.05289685 * cr + 1.15190313 * cg - 0.09896118 * cb, 0.0, 1.0);
     let ob_ = clamp(-0.05297164 * cr - 0.09804345 * cg + 1.15107367 * cb, 0.0, 1.0);
 
-    return vec3<f32>(pow(or_, 2.2), pow(og_, 2.2), pow(ob_, 2.2));
+    return vec3<f32>(
+        select(0.0, pow(or_, 2.2), or_ > 0.0),
+        select(0.0, pow(og_, 2.2), og_ > 0.0),
+        select(0.0, pow(ob_, 2.2), ob_ > 0.0),
+    );
 }
 
 fn soft_clip_ch(x: f32) -> f32 {
@@ -310,7 +314,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((flags & 32u) != 0u) {
             let luma2 = clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.5);
             let pivot = clamp(0.22 + u.color_a.w * 0.16, 0.04, 0.55);
-            let hi_w = pow(clamp(luma2 / (pivot * 2.0), 0.0, 1.0), 1.2);
+            let hi_t = clamp(luma2 / (pivot * 2.0), 0.0, 1.0);
+            let hi_w = select(0.0, pow(hi_t, 1.2), hi_t > 0.0);
             let sh_w = 1.0 - hi_w;
             let sh_amt = u.split_sh.w * sh_w * 0.35;
             let hi_amt = u.split_hi.w * hi_w * 0.35;
@@ -328,6 +333,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         c = agx_tonemap(c);
     } else if ((flags & 4u) != 0u && (c.x > 0.96 || c.y > 0.96 || c.z > 0.96)) {
         c = vec3<f32>(soft_clip_ch(c.x), soft_clip_ch(c.y), soft_clip_ch(c.z));
+    } else {
+        // Match CPU `process_pixel` clamping before vignette when soft_clip is inactive
+        c = min(c, vec3<f32>(1.0));
     }
 
     if (u.vignette.w > 0.5) {
@@ -684,9 +692,13 @@ impl GpuDevelopEngine {
             return None;
         }
 
-        let mapped = slice.get_mapped_range().ok()?;
-        let bgra = mapped.to_vec();
-        drop(mapped);
+        let bgra = match slice.get_mapped_range() {
+            Ok(mapped) => mapped.to_vec(),
+            Err(_) => {
+                staging_buf.unmap();
+                return None;
+            }
+        };
         staging_buf.unmap();
         Some(bgra)
     }

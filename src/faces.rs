@@ -260,15 +260,16 @@ impl FaceDatabase {
         if self.version == 0 {
             self.version = 1;
         }
-        if self.next_id == 0 {
-            self.next_id = self
-                .detections
-                .iter()
-                .map(|d| d.id)
-                .chain(self.clusters.iter().map(|c| c.id))
-                .max()
-                .unwrap_or(0)
-                + 1;
+        let min_next_id = self
+            .detections
+            .iter()
+            .map(|d| d.id)
+            .chain(self.clusters.iter().map(|c| c.id))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        if self.next_id < min_next_id {
+            self.next_id = min_next_id;
         }
         self.failed_photos.remove(photo_name);
         self.scanned_photos.insert(photo_name.to_string());
@@ -465,7 +466,16 @@ impl FaceDatabase {
         bbox: FaceBox,
         person_name: Option<&str>,
     ) -> u64 {
-        let next_face_id = self.detections.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        let next_face_id = self
+            .detections
+            .iter()
+            .map(|d| d.id)
+            .chain(self.clusters.iter().map(|c| c.id))
+            .max()
+            .unwrap_or(0)
+            .max(self.next_id.saturating_sub(1))
+            + 1;
+        self.next_id = next_face_id + 1;
         let trimmed_name = person_name.map(str::trim).filter(|s| !s.is_empty());
 
         let cluster_id = if let Some(name) = trimmed_name
@@ -479,7 +489,8 @@ impl FaceDatabase {
             existing.face_ids.push(next_face_id);
             existing.id
         } else {
-            let cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+            let cid = self.next_id;
+            self.next_id += 1;
             self.clusters.push(FaceCluster {
                 id: cid,
                 name: trimmed_name.map(str::to_string),
@@ -568,7 +579,16 @@ impl FaceDatabase {
             return None;
         }
         let valid_set: HashSet<u64> = valid_ids.iter().copied().collect();
-        let new_cid = self.clusters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let new_cid = self
+            .clusters
+            .iter()
+            .map(|c| c.id)
+            .chain(self.detections.iter().map(|d| d.id))
+            .max()
+            .unwrap_or(0)
+            .max(self.next_id.saturating_sub(1))
+            + 1;
+        self.next_id = new_cid + 1;
 
         for cluster in &mut self.clusters {
             cluster.face_ids.retain(|id| !valid_set.contains(id));
@@ -648,12 +668,23 @@ impl FaceDatabase {
                 changed = true;
             }
         }
+        if self.scanned_photos.remove(old_name) {
+            self.scanned_photos.insert(new_name.to_string());
+            changed = true;
+        }
+        if self.failed_photos.remove(old_name) {
+            self.failed_photos.insert(new_name.to_string());
+            changed = true;
+        }
         changed
     }
 
     /// Merge `source_id` into `target_id`.
     pub fn merge_clusters(&mut self, source_id: u64, target_id: u64) {
         if source_id == target_id {
+            return;
+        }
+        if !self.clusters.iter().any(|c| c.id == target_id) {
             return;
         }
         let Some(src_pos) = self.clusters.iter().position(|c| c.id == source_id) else {
@@ -1364,7 +1395,7 @@ impl KnownPeopleDatabase {
         let dir = crate::templates::app_config_dir();
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(dir.join("known_people.json"), json);
+            let _ = crate::metadata::jpeg::atomic_write(&dir.join("known_people.json"), json.as_bytes());
         }
     }
 
@@ -1387,11 +1418,13 @@ impl KnownPeopleDatabase {
                         *dst = (*dst * old_w + src * new_w) / (old_w + new_w);
                     }
                     normalize_vec(&mut existing.embedding);
-                } else {
+                    existing.sample_count = existing.sample_count.saturating_add(sample_count.max(1));
+                } else if embedding.len() > existing.embedding.len() {
+                    // Upgrade legacy 64-d embedding to 512-d AuraFace (never downgrade 512-d -> 64-d)
                     existing.embedding = embedding;
+                    existing.sample_count = sample_count.max(1);
                 }
             }
-            existing.sample_count = existing.sample_count.saturating_add(sample_count.max(1));
             return existing.id;
         }
 
@@ -1936,8 +1969,13 @@ mod apple_vision {
             for (tx0, ty0, tw, th) in tile_regions_3x2() {
                 let px0 = (tx0 * iw as f32).floor() as u32;
                 let py0 = (ty0 * ih as f32).floor() as u32;
-                let pw = ((tw * iw as f32).ceil() as u32).clamp(32, iw - px0);
-                let ph = ((th * ih as f32).ceil() as u32).clamp(32, ih - py0);
+                let rem_w = iw.saturating_sub(px0);
+                let rem_h = ih.saturating_sub(py0);
+                if rem_w < 32 || rem_h < 32 {
+                    continue;
+                }
+                let pw = ((tw * iw as f32).ceil() as u32).clamp(32, rem_w);
+                let ph = ((th * ih as f32).ceil() as u32).clamp(32, rem_h);
                 let tile_img =
                     DynamicImage::ImageRgb8(image::imageops::crop_imm(&rgb, px0, py0, pw, ph).to_image());
                 if let Some(tile_dets) = detect_faces_vision_single(&tile_img) {
@@ -1991,13 +2029,30 @@ mod apple_vision {
                 if color_space.is_null() {
                     return None;
                 }
+                let owned_bytes: Box<[u8]> = bytes.to_vec().into_boxed_slice();
+                let owned_len = owned_bytes.len();
+                let owned_ptr = Box::into_raw(owned_bytes);
+                extern "C" fn release_boxed_rgba(
+                    info: *mut c_void,
+                    _data: *const c_void,
+                    size: usize,
+                ) {
+                    if !info.is_null() {
+                        unsafe {
+                            let slice_ptr =
+                                std::ptr::slice_from_raw_parts_mut(info as *mut u8, size);
+                            drop(Box::from_raw(slice_ptr));
+                        }
+                    }
+                }
                 let provider = CGDataProviderCreateWithData(
-                    ptr::null_mut(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    ptr::null(),
+                    owned_ptr as *mut u8 as *mut c_void,
+                    owned_ptr as *const u8,
+                    owned_len,
+                    release_boxed_rgba as *const c_void,
                 );
                 if provider.is_null() {
+                    drop(Box::from_raw(owned_ptr));
                     CGColorSpaceRelease(color_space);
                     return None;
                 }
@@ -2057,10 +2112,12 @@ mod apple_vision {
                 let req_array = array_with_obj(array_cls, sel(c"arrayWithObject:"), request);
 
                 // ok = [handler performRequests:req_array error:&err]
+                // Objective-C BOOL is `i8` on x86_64; never transmute directly to Rust `bool`.
                 let mut err: Id = ptr::null_mut();
-                let perform_fn: unsafe extern "C" fn(Id, Sel, Id, *mut Id) -> bool =
+                let perform_fn: unsafe extern "C" fn(Id, Sel, Id, *mut Id) -> i8 =
                     std::mem::transmute(objc_msgSend as *const ());
-                let ok = perform_fn(handler, sel(c"performRequests:error:"), req_array, &mut err);
+                let ok =
+                    perform_fn(handler, sel(c"performRequests:error:"), req_array, &mut err) != 0;
 
                 let mut out = Vec::new();
                 if ok {
@@ -2296,8 +2353,12 @@ pub fn crop_face_avatar(img: &DynamicImage, bbox: FaceBox) -> Option<Arc<RenderI
     }
     let x = (bbox.x * iw as f32).round().clamp(0.0, (iw - 1) as f32) as u32;
     let y = (bbox.y * ih as f32).round().clamp(0.0, (ih - 1) as f32) as u32;
-    let w = (bbox.w * iw as f32).round().clamp(8.0, (iw - x) as f32) as u32;
-    let h = (bbox.h * ih as f32).round().clamp(8.0, (ih - y) as f32) as u32;
+    let max_w = (iw - x).max(1) as f32;
+    let max_h = (ih - y).max(1) as f32;
+    let min_w = 8.0f32.min(max_w);
+    let min_h = 8.0f32.min(max_h);
+    let w = (bbox.w * iw as f32).round().clamp(min_w, max_w) as u32;
+    let h = (bbox.h * ih as f32).round().clamp(min_h, max_h) as u32;
     let cropped = img.crop_imm(x, y, w, h).resize_to_fill(
         88,
         88,

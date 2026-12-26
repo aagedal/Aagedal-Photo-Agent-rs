@@ -381,21 +381,21 @@ pub fn export_all_named_versions(
     let effective_profile = settings.raw_decode_profile.unwrap_or_default();
     let full = decoder.load_linear_full_with_profile(src_path, effective_profile)?;
     let mut exported = Vec::with_capacity(settings.versions.len());
+    let mut used_suffixes = std::collections::HashSet::new();
     for (idx, ver) in settings.versions.iter().enumerate() {
         let mut ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
             .unwrap_or_else(|_| settings.clone());
-        // Preserve active redactions from Main across version exports (PR #156)
-        for r in &settings.redactions {
-            if !ver_settings.redactions.contains(r) {
-                ver_settings.redactions.push(*r);
-            }
-        }
+        inherit_privacy_redactions_from_main(settings, &mut ver_settings);
         let slug = sanitize_filename_stem(ver.name.trim());
-        let suffix = if slug.is_empty() {
+        let mut suffix = if slug.is_empty() {
             format!("v{}", idx + 1)
         } else {
             slug
         };
+        if !used_suffixes.insert(suffix.to_ascii_lowercase()) {
+            suffix = format!("{suffix}_{}", idx + 1);
+            used_suffixes.insert(suffix.to_ascii_lowercase());
+        }
         let out_path = out_dir.join(format!("{base_stem}_{suffix}.{ext}"));
         export_single_photo_from_linear(
             &full,
@@ -411,6 +411,27 @@ pub fn export_all_named_versions(
         exported.push(out_path);
     }
     Ok(exported)
+}
+
+/// Ensure named-version exports never leak subjects redacted in Main (copies both rectangular
+/// redactions and active Anonymizer mask layers, materializing any linked mask geometry).
+fn inherit_privacy_redactions_from_main(main: &EditSettings, target: &mut EditSettings) {
+    for r in &main.redactions {
+        if !target.redactions.contains(r) {
+            target.redactions.push(*r);
+        }
+    }
+    for layer in &main.layers {
+        if !(layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic)) {
+            continue;
+        }
+        if target.layers.iter().any(|l| l.id == layer.id) {
+            continue;
+        }
+        let mut materialized = layer.clone();
+        materialized.materialize_from_source(&main.layers);
+        target.layers.push(materialized);
+    }
 }
 
 /// Export a photo respecting `preset.edit_versions_mode` and `settings.default_version_id` (PR #156):
@@ -480,11 +501,7 @@ pub fn export_photo_with_versions_mode(
     for (idx, ver) in settings.versions.iter().enumerate() {
         let mut ver_settings: EditSettings =
             serde_json::from_str(&ver.settings_json).unwrap_or_else(|_| settings.clone());
-        for r in &settings.redactions {
-            if !ver_settings.redactions.contains(r) {
-                ver_settings.redactions.push(*r);
-            }
-        }
+        inherit_privacy_redactions_from_main(settings, &mut ver_settings);
         let slug = sanitize_filename_stem(ver.name.trim());
         let mut suffix = if slug.is_empty() {
             format!("v{}", idx + 1)
@@ -1507,10 +1524,20 @@ pub struct ReportPhotoItem {
 }
 
 fn csv_escape(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", field.replace('"', "\"\""))
+    // Neutralize Excel/Calc spreadsheet formula injection on untrusted IPTC fields
+    let safe: std::borrow::Cow<'_, str> = if field
+        .bytes()
+        .next()
+        .is_some_and(|b| matches!(b, b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r'))
+    {
+        std::borrow::Cow::Owned(format!("'{field}"))
     } else {
-        field.to_string()
+        std::borrow::Cow::Borrowed(field)
+    };
+    if safe.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe.into_owned()
     }
 }
 

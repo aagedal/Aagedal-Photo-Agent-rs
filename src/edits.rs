@@ -931,6 +931,9 @@ impl MaskLayer {
         self.y0 = src.y0;
         self.x1 = src.x1;
         self.y1 = src.y1;
+        self.ai_mask = src.ai_mask;
+        self.ai_points = src.ai_points;
+        self.ai_target = src.ai_target;
         self.linked_mask_id = None;
     }
 
@@ -993,6 +996,13 @@ impl MaskLayer {
             d.x = (d.x - c.x) / c.w;
             d.y = (d.y - c.y) / c.h;
             d.radius = (d.radius * scale).clamp(0.002, 0.8);
+        }
+        if let Some(ai) = &self.ai_mask {
+            out.ai_mask = Some(ai.crop(c));
+        }
+        for pt in &mut out.ai_points {
+            pt.x = (pt.x - c.x) / c.w;
+            pt.y = (pt.y - c.y) / c.h;
         }
         out
     }
@@ -1272,43 +1282,16 @@ fn eval_lum_range_gate(y: f32, lo: f32, hi: f32, sm: f32) -> f32 {
 
 /// Fast separable 2-pass box blur on a single-channel `f32` alpha matte (full resolution for smooth feathering).
 fn box_blur_alpha_separable(buf: &mut [f32], w: usize, h: usize, radius: usize) {
-    if w < 2 || h < 2 || radius == 0 {
+    if w < 2 || h < 2 || radius == 0 || buf.len() < w * h {
         return;
     }
     let r = radius.min(w.max(h));
     let mut tmp = vec![0.0f32; w * h];
-    let inv_k = 1.0 / (2 * r + 1) as f32;
-
-    // Horizontal pass
-    tmp.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
-        let row = &buf[y * w..(y + 1) * w];
-        let mut sum = 0.0f32;
-        for dx in -(r as isize)..=(r as isize) {
-            let sx = dx.clamp(0, (w - 1) as isize) as usize;
-            sum += row[sx];
-        }
-        out_row[0] = sum * inv_k;
-        for x in 1..w {
-            let add_x = (x + r).min(w - 1);
-            let sub_x = x.saturating_sub(r + 1);
-            sum += row[add_x] - row[sub_x];
-            out_row[x] = (sum * inv_k).clamp(0.0, 1.0);
-        }
-    });
-
-    // Vertical pass
-    buf.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
-        let y0 = y.saturating_sub(r);
-        let y1 = (y + r).min(h - 1);
-        let count = (y1 - y0 + 1) as f32;
-        for x in 0..w {
-            let mut sum = 0.0f32;
-            for sy in y0..=y1 {
-                sum += tmp[sy * w + x];
-            }
-            out_row[x] = (sum / count).clamp(0.0, 1.0);
-        }
-    });
+    box_blur_horizontal_f32(buf, &mut tmp, w, h, r);
+    box_blur_vertical_f32(&tmp, buf, w, h, r);
+    for v in buf.iter_mut() {
+        *v = v.clamp(0.0, 1.0);
+    }
 }
 
 /// Per-color HSL / Color Density adjustment band (`-100.0..=100.0`).
@@ -4056,10 +4039,13 @@ impl LinearImage {
         apply_crop: bool,
         hdr_visualize_headroom: bool,
     ) -> (u32, u32, Vec<u8>, LinearImage) {
-        let (out_w, out_h, params, projected_layers, lin_buf) =
+        let (out_w, out_h, params, projected_layers, mut lin_buf) =
             self.render_linear_pipeline(settings, apply_crop);
         let w = out_w as usize;
         let h = out_h as usize;
+        if w == 0 || h == 0 {
+            return (out_w, out_h, Vec::new(), LinearImage::new(out_w, out_h, Vec::new()));
+        }
         let hdr_peak = settings.hdr_peak_linear();
         let hdr_mode = settings.hdr_enabled;
 
@@ -4081,16 +4067,87 @@ impl LinearImage {
         // 6. Anonymizer & ruby-lith mask overlays
         apply_mask_anon_and_overlay_bgra(&mut bgra, w, h, &projected_layers, overlay_layer_id);
 
-        if !settings.redactions.is_empty() {
+        let projected_redactions: Vec<RedactRegion> = if !settings.redactions.is_empty() {
             if apply_crop && !settings.crop.is_full() {
-                let projected: Vec<RedactRegion> = settings
+                settings
                     .redactions
                     .iter()
                     .filter_map(|r| r.project_into_crop(settings.crop))
-                    .collect();
-                apply_redactions_bgra(&mut bgra, w, h, &projected);
+                    .collect()
             } else {
-                apply_redactions_bgra(&mut bgra, w, h, &settings.redactions);
+                settings.redactions.clone()
+            }
+        } else {
+            Vec::new()
+        };
+
+        if !projected_redactions.is_empty() {
+            apply_redactions_bgra(&mut bgra, w, h, &projected_redactions);
+        }
+
+        // Mirror privacy redactions & active Anonymizer masks into `lin_buf` so macOS EDR/HDR
+        // direct Metal presentation never exposes unredacted subjects over the BGRA canvas.
+        if !projected_redactions.is_empty() {
+            let use_bgra = !(hdr_mode && hdr_visualize_headroom);
+            for raw_region in &projected_redactions {
+                let reg = raw_region.sanitized();
+                let x0 = ((reg.x * w as f32).floor() as usize).min(w - 1);
+                let y0 = ((reg.y * h as f32).floor() as usize).min(h - 1);
+                let x1 = (((reg.x + reg.w) * w as f32).ceil() as usize)
+                    .max(x0 + 1)
+                    .min(w);
+                let y1 = (((reg.y + reg.h) * h as f32).ceil() as usize)
+                    .max(y0 + 1)
+                    .min(h);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let lo = (y * w + x) * 3;
+                        if use_bgra {
+                            let bo = (y * w + x) * 4;
+                            lin_buf[lo] = srgb_to_linear(bgra[bo + 2] as f32 / 255.0);
+                            lin_buf[lo + 1] = srgb_to_linear(bgra[bo + 1] as f32 / 255.0);
+                            lin_buf[lo + 2] = srgb_to_linear(bgra[bo] as f32 / 255.0);
+                        } else {
+                            lin_buf[lo] = 0.0;
+                            lin_buf[lo + 1] = 0.0;
+                            lin_buf[lo + 2] = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+        let has_anon_layer = projected_layers
+            .iter()
+            .any(|l| l.enabled && l.anonymizer_enabled && (l.anon_blur || l.anon_mosaic));
+        if has_anon_layer {
+            let use_bgra = !(hdr_mode && hdr_visualize_headroom);
+            for layer in &projected_layers {
+                if !(layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic)) {
+                    continue;
+                }
+                let alpha =
+                    layer.rasterize_mask_with_context(&projected_layers, w, h, Some(&lin_buf), None);
+                for idx in 0..(w * h) {
+                    let a = alpha[idx];
+                    if a <= 0.004 {
+                        continue;
+                    }
+                    let lo = idx * 3;
+                    let (tr, tg, tb) = if use_bgra {
+                        let bo = idx * 4;
+                        (
+                            srgb_to_linear(bgra[bo + 2] as f32 / 255.0),
+                            srgb_to_linear(bgra[bo + 1] as f32 / 255.0),
+                            srgb_to_linear(bgra[bo] as f32 / 255.0),
+                        )
+                    } else {
+                        (0.0, 0.0, 0.0)
+                    };
+                    let inv = 1.0 - a;
+                    lin_buf[lo] = lin_buf[lo] * inv + tr * a;
+                    lin_buf[lo + 1] = lin_buf[lo + 1] * inv + tg * a;
+                    lin_buf[lo + 2] = lin_buf[lo + 2] * inv + tb * a;
+                }
             }
         }
 
@@ -5017,13 +5074,7 @@ impl LinearCurveLut {
             }
             *slot = v;
         }
-        let mut white_end = 1.0f32;
-        if let Some(c) = rgb_curve {
-            white_end *= srgb_to_linear(eval_tone_curve(c, 1.0)).max(0.05);
-        }
-        if let Some(c) = ch_curve {
-            white_end *= srgb_to_linear(eval_tone_curve(c, 1.0)).max(0.05);
-        }
+        let white_end = table[4096].max(0.05);
         Self { table, white_end }
     }
 

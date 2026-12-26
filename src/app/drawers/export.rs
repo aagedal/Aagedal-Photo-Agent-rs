@@ -63,7 +63,10 @@ impl PhotoApp {
             cx.notify();
             return;
         };
-        let discovery = discover_edited_folder_backup(&src_dir, None);
+        let custom_sub = (self.export_preset.location_mode == ExportLocationMode::CustomSubfolder)
+            .then(|| sanitize_export_subfolder_name(&self.export_preset.custom_subfolder_name))
+            .flatten();
+        let discovery = discover_edited_folder_backup(&src_dir, custom_sub.as_deref());
         self.backup_discovery = Some(discovery.clone());
         if discovery.total_files == 0 {
             self.status_message = "No edited folders, sidecars, or XMP files found to back up".to_string();
@@ -700,6 +703,123 @@ impl PhotoApp {
                                     }))
                                     .child(pol.label())
                             })),
+                    )
+                    // Output Destination Mode (matches SwiftUI ExportLocationMode)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("Output Destination"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(ExportLocationMode::ALL.into_iter().map(|lm| {
+                                let active = self.export_preset.location_mode == lm;
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "eloc-{lm:?}"
+                                    ))))
+                                    .px_1p5()
+                                    .py(px(2.0))
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        rgb(0x23385c)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.export_preset.location_mode = lm;
+                                        cx.notify();
+                                    }))
+                                    .child(lm.label())
+                            })),
+                    )
+                    .when(
+                        self.export_preset.location_mode == ExportLocationMode::CustomSubfolder,
+                        |col| {
+                            col.child(self.render_text_box(
+                                InputFieldId::ExportCustomSubfolder,
+                                &self.export_custom_subfolder_buf,
+                                "Subfolder name (e.g. Edited)",
+                                false,
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        self.export_preset.location_mode == ExportLocationMode::SpecificFolder,
+                        |col| {
+                            let chosen = self
+                                .export_preset
+                                .specific_folder_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "No folder selected".to_string());
+                            col.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .overflow_hidden()
+                                            .child(chosen),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-exp-pick-specific")
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x23385c))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|_app, _, _, cx| {
+                                                let rx = cx.prompt_for_paths(PathPromptOptions {
+                                                    files: false,
+                                                    directories: true,
+                                                    multiple: false,
+                                                    prompt: Some(
+                                                        "Choose Specific Export Destination Folder"
+                                                            .into(),
+                                                    ),
+                                                });
+                                                cx.spawn(async move |this, cx| {
+                                                    if let Ok(Ok(Some(paths))) = rx.await
+                                                        && let Some(dir) = paths.into_iter().next()
+                                                    {
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            app.export_preset.specific_folder_path =
+                                                                Some(dir);
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                })
+                                                .detach();
+                                            }))
+                                            .child("Choose…"),
+                                    ),
+                            )
+                        },
                     )
                     // Edit Versions export mode (PR #156: All Edit Versions vs Main Version Only)
                     .child(

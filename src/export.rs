@@ -177,6 +177,102 @@ impl ExportEditVersionsMode {
     }
 }
 
+/// Where exported files should be written (matches SwiftUI `ExportLocationMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportLocationMode {
+    /// Prompt with a Save / Folder picker on every export (default).
+    #[default]
+    AskEachTime,
+    /// Write directly beside the original source file(s).
+    BesideOriginals,
+    /// Write into a format-named subfolder beside the originals (e.g. `Edited_JPEG`, `Edited_AVIF_10bit`).
+    FormatSubfolder,
+    /// Write into a sanitized custom subfolder beside the originals (e.g. `Edited`).
+    CustomSubfolder,
+    /// Always write into one user-selected directory (`specific_folder_path`).
+    SpecificFolder,
+}
+
+impl ExportLocationMode {
+    pub const ALL: [Self; 5] = [
+        Self::AskEachTime,
+        Self::BesideOriginals,
+        Self::FormatSubfolder,
+        Self::CustomSubfolder,
+        Self::SpecificFolder,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AskEachTime => "Ask",
+            Self::BesideOriginals => "Beside",
+            Self::FormatSubfolder => "Format Dir",
+            Self::CustomSubfolder => "Subfolder",
+            Self::SpecificFolder => "Specific",
+        }
+    }
+}
+
+/// Validate and sanitize a single subfolder component name (matching SwiftUI commit `7b76fd6d`).
+pub fn sanitize_export_subfolder_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.starts_with('.')
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Format-specific subfolder name matching SwiftUI's `MCPExportPlanning.resolveOutputFolder` (`7b76fd6d`).
+pub fn format_export_subfolder_name(preset: &ExportPreset) -> &'static str {
+    let is_hdr = preset.hdr_mode != ExportHdrMode::Sdr && preset.format.supports_hdr();
+    match (preset.format, preset.bit_depth, is_hdr) {
+        (ExportFormat::Jpeg, _, true) => "Edited_JPEG_HDR_Gain_Map",
+        (ExportFormat::Jpeg, _, false) => "Edited_JPEG",
+        (ExportFormat::Png, ExportBitDepth::Bit16, _) => "Edited_PNG_16bit",
+        (ExportFormat::Png, _, _) => "Edited_PNG",
+        (ExportFormat::Tiff, ExportBitDepth::Bit16, _) => "Edited_TIFF_16bit",
+        (ExportFormat::Tiff, _, _) => "Edited_TIFF",
+        (ExportFormat::Avif, _, true) => "Edited_AVIF_10bit",
+        (ExportFormat::Avif, ExportBitDepth::Bit16, false) => "Edited_AVIF_10bit",
+        (ExportFormat::Avif, _, false) => "Edited_AVIF",
+        (ExportFormat::Jxl, _, true) => "Edited_JXL_HDR",
+        (ExportFormat::Jxl, _, false) => "Edited_JXL",
+    }
+}
+
+/// Resolve the automatic output directory for `preset` when not prompting (`AskEachTime` returns `None`).
+pub fn resolve_export_output_dir(src_path: &Path, preset: &ExportPreset) -> Option<PathBuf> {
+    let parent = src_path.parent().unwrap_or_else(|| Path::new("."));
+    match preset.location_mode {
+        ExportLocationMode::AskEachTime => None,
+        ExportLocationMode::BesideOriginals => Some(parent.to_path_buf()),
+        ExportLocationMode::FormatSubfolder => {
+            Some(parent.join(format_export_subfolder_name(preset)))
+        }
+        ExportLocationMode::CustomSubfolder => {
+            let sub = sanitize_export_subfolder_name(&preset.custom_subfolder_name)
+                .unwrap_or_else(|| "Edited".to_string());
+            Some(parent.join(sub))
+        }
+        ExportLocationMode::SpecificFolder => preset
+            .specific_folder_path
+            .clone()
+            .filter(|p| !p.as_os_str().is_empty()),
+    }
+}
+
+fn default_custom_subfolder() -> String {
+    "Edited".to_string()
+}
+
 /// Export configuration preset saved in `export_presets.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,6 +291,13 @@ pub struct ExportPreset {
     pub filename_pattern: String,
     pub metadata_policy: ExportMetadataPolicy,
     pub edit_versions_mode: ExportEditVersionsMode,
+    /// Output destination policy (Ask, Beside Originals, Format Subfolder, Custom Subfolder, Specific Folder).
+    pub location_mode: ExportLocationMode,
+    /// Subfolder name used when `location_mode == ExportLocationMode::CustomSubfolder`.
+    #[serde(default = "default_custom_subfolder")]
+    pub custom_subfolder_name: String,
+    /// Fixed destination folder used when `location_mode == ExportLocationMode::SpecificFolder`.
+    pub specific_folder_path: Option<PathBuf>,
     pub watermark_enabled: bool,
     pub watermark_text: String,
     /// Optional PNG/RGBA logo file path overlaid instead of (or in addition to) text watermark.
@@ -223,6 +326,9 @@ impl Default for ExportPreset {
             filename_pattern: "{dateCaptured:YYYYMMDD}_{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
             edit_versions_mode: ExportEditVersionsMode::AllVersions,
+            location_mode: ExportLocationMode::AskEachTime,
+            custom_subfolder_name: "Edited".to_string(),
+            specific_folder_path: None,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
             watermark_image_path: None,
@@ -635,6 +741,10 @@ fn export_single_photo_from_linear(
         .embed_icc_profile
         .then(|| crate::metadata::icc::build_icc_profile(preset.color_space));
 
+    let is_hdr_transfer =
+        use_16bit && preset.hdr_mode != ExportHdrMode::Sdr && effective_fmt.supports_hdr();
+    let mut hdr_transfer_pre_encoded = false;
+
     let (final_w, final_h, encoded_img_8, encoded_img_16) = if use_16bit {
         let mut img16: ImageBuffer<Rgb<u16>, Vec<u16>> = if !has_redactions && !has_post_srgb_effects
         {
@@ -642,40 +752,54 @@ fn export_single_photo_from_linear(
             // zero wasted BGRA display buffer!)
             let mut lin = full.render_linear_only(settings, true);
             let (w, h) = (lin.width, lin.height);
-            // Apply SDR tone-mapping operator (AgX or soft-clip) in float32 linear space in parallel
-            let apply_agx = settings.tone_mapping == ToneMappingMode::AgX;
-            let apply_soft = settings.has_tonal_or_color_edits();
-            if apply_agx || apply_soft {
-                lin.pixels.par_chunks_mut(4096 * 3).for_each(|chunk| {
-                    for px in chunk.as_chunks_mut::<3>().0 {
-                        let (mut r, mut g, mut b) = (px[0].max(0.0), px[1].max(0.0), px[2].max(0.0));
-                        if apply_agx {
-                            (r, g, b) = agx_tonemap_linear(r, g, b);
-                        } else if r > 0.96 || g > 0.96 || b > 0.96 {
-                            let sc = |x: f32| {
-                                if x <= 0.96 {
-                                    x
-                                } else {
-                                    let d = x - 0.96;
-                                    0.96 + 0.04 * (d / (0.04 + d))
-                                }
-                            };
-                            r = sc(r);
-                            g = sc(g);
-                            b = sc(b);
+            if is_hdr_transfer {
+                // Preserve >1.0 linear HDR highlight headroom up to `hdr_peak` directly into
+                // Rec.2020 + PQ / HLG transfer encoding (never SDR soft-clip to 1.0!).
+                let hdr_peak = settings.hdr_peak_linear().max(1.0);
+                let rgb16 = convert_linear_srgb_to_hdr_transfer_rgb16(
+                    &lin.pixels,
+                    preset.hdr_mode,
+                    hdr_peak,
+                );
+                hdr_transfer_pre_encoded = true;
+                ImageBuffer::from_raw(w, h, rgb16)
+                    .ok_or_else(|| anyhow!("construct 16-bit HDR export RGB buffer"))?
+            } else {
+                // Apply SDR tone-mapping operator (AgX or soft-clip) in float32 linear space in parallel
+                let apply_agx = settings.tone_mapping == ToneMappingMode::AgX;
+                let apply_soft = settings.has_tonal_or_color_edits();
+                if apply_agx || apply_soft {
+                    lin.pixels.par_chunks_mut(4096 * 3).for_each(|chunk| {
+                        for px in chunk.as_chunks_mut::<3>().0 {
+                            let (mut r, mut g, mut b) = (px[0].max(0.0), px[1].max(0.0), px[2].max(0.0));
+                            if apply_agx {
+                                (r, g, b) = agx_tonemap_linear(r, g, b);
+                            } else if r > 0.96 || g > 0.96 || b > 0.96 {
+                                let sc = |x: f32| {
+                                    if x <= 0.96 {
+                                        x
+                                    } else {
+                                        let d = x - 0.96;
+                                        0.96 + 0.04 * (d / (0.04 + d))
+                                    }
+                                };
+                                r = sc(r);
+                                g = sc(g);
+                                b = sc(b);
+                            }
+                            px[0] = r;
+                            px[1] = g;
+                            px[2] = b;
                         }
-                        px[0] = r;
-                        px[1] = g;
-                        px[2] = b;
-                    }
-                });
+                    });
+                }
+                let rgb16 = crate::metadata::icc::convert_linear_srgb_to_export_rgb16(
+                    &lin.pixels,
+                    preset.color_space,
+                );
+                ImageBuffer::from_raw(w, h, rgb16)
+                    .ok_or_else(|| anyhow!("construct 16-bit export RGB buffer"))?
             }
-            let rgb16 = crate::metadata::icc::convert_linear_srgb_to_export_rgb16(
-                &lin.pixels,
-                preset.color_space,
-            );
-            ImageBuffer::from_raw(w, h, rgb16)
-                .ok_or_else(|| anyhow!("construct 16-bit export RGB buffer"))?
         } else {
             // Preserve all post-sRGB detail/film/privacy redactions faithfully, then promote to 16-bit
             let (w, h, mut rgb8) = full.render_rgb8_rotated(settings);
@@ -945,12 +1069,21 @@ fn export_single_photo_from_linear(
                 ExportMetadataPolicy::StripAll => None,
             };
             let avif_buf = if let Some(ref img16) = encoded_img_16 {
-                encode_avif_10bit_from_rgb16(
-                    img16,
-                    preset.jpeg_quality,
-                    preset.hdr_mode,
-                    exif_opt.as_deref(),
-                )?
+                if hdr_transfer_pre_encoded {
+                    encode_avif_10bit_from_transfer_rgb16(
+                        img16,
+                        preset.jpeg_quality,
+                        preset.hdr_mode,
+                        exif_opt.as_deref(),
+                    )?
+                } else {
+                    encode_avif_10bit_from_rgb16(
+                        img16,
+                        preset.jpeg_quality,
+                        preset.hdr_mode,
+                        exif_opt.as_deref(),
+                    )?
+                }
             } else if let Some(ref img8) = encoded_img_8 {
                 encode_avif_8bit_from_rgb8(img8, preset.jpeg_quality, exif_opt.as_deref())?
             } else {
@@ -2899,6 +3032,93 @@ pub fn encode_avif_8bit_from_rgb8(
     Ok(encoded.avif_file)
 }
 
+/// Convert unclamped scene-referred linear sRGB/BT.709 floats directly to BT.2020 PQ or HLG
+/// transfer-encoded 16-bit RGB, preserving >1.0 HDR highlight headroom up to `hdr_peak`.
+pub fn convert_linear_srgb_to_hdr_transfer_rgb16(
+    linear_srgb: &[f32],
+    hdr_mode: ExportHdrMode,
+    hdr_peak: f32,
+) -> Vec<u16> {
+    let peak = hdr_peak.max(1.0);
+    let shoulder = peak * 0.92;
+    let head = (peak - shoulder).max(0.05);
+    let soft_hdr = |v: f32| -> f32 {
+        let x = v.max(0.0);
+        if x <= shoulder {
+            x
+        } else {
+            let d = x - shoulder;
+            shoulder + head * (d / (head + d))
+        }
+    };
+    let mut out = vec![0u16; linear_srgb.len()];
+    out.par_chunks_mut(4096 * 3)
+        .zip(linear_srgb.par_chunks(4096 * 3))
+        .for_each(|(dst, src)| {
+            for (dpx, spx) in dst.chunks_exact_mut(3).zip(src.chunks_exact(3)) {
+                let r = soft_hdr(spx[0]);
+                let g = soft_hdr(spx[1]);
+                let b = soft_hdr(spx[2]);
+                // Linear BT.709 -> Linear BT.2020 matrix (ITU-R BT.2087)
+                let r2020 = (0.6274040 * r + 0.3292820 * g + 0.0433136 * b).max(0.0);
+                let g2020 = (0.0690970 * r + 0.9195400 * g + 0.0113612 * b).max(0.0);
+                let b2020 = (0.0163916 * r + 0.0880132 * g + 0.8955950 * b).max(0.0);
+                let map_v = |v: f32| -> u16 {
+                    let e = match hdr_mode {
+                        ExportHdrMode::Hdr10Pq => linear_to_pq_oetf(v),
+                        ExportHdrMode::Hdr10Hlg => linear_to_hlg_oetf(v / peak),
+                        ExportHdrMode::Sdr => v.clamp(0.0, 1.0),
+                    };
+                    (e.clamp(0.0, 1.0) * 65535.0).round() as u16
+                };
+                dpx[0] = map_v(r2020);
+                dpx[1] = map_v(g2020);
+                dpx[2] = map_v(b2020);
+            }
+        });
+    out
+}
+
+/// Pure-Rust 10-bit AVIF encoder taking already PQ/HLG transfer-encoded 16-bit RGB pixels directly.
+pub fn encode_avif_10bit_from_transfer_rgb16(
+    img16: &ImageBuffer<Rgb<u16>, Vec<u16>>,
+    quality: u8,
+    hdr_mode: ExportHdrMode,
+    exif_bytes: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let w = img16.width() as usize;
+    let h = img16.height() as usize;
+    let mut enc = ravif::Encoder::new()
+        .with_quality(quality.clamp(10, 100) as f32)
+        .with_speed(6)
+        .with_bit_depth(ravif::BitDepth::Ten)
+        .with_internal_color_model(ravif::ColorModel::RGB);
+    if let Some(exif) = exif_bytes {
+        enc = enc.with_exif(exif);
+    }
+
+    let planes: Vec<[u16; 3]> = img16
+        .pixels()
+        .map(|p| {
+            let q = |v16: u16| -> u16 { ((v16 as f32 / 65535.0) * 1023.0).round().clamp(0.0, 1023.0) as u16 };
+            [q(p.0[1]), q(p.0[2]), q(p.0[0])]
+        })
+        .collect();
+
+    let mut encoded = enc
+        .encode_raw_planes_10_bit(
+            w,
+            h,
+            planes,
+            None::<[u16; 0]>,
+            ravif::PixelRange::Full,
+            ravif::MatrixCoefficients::Identity,
+        )
+        .map_err(|e| anyhow!("AVIF 10-bit HDR encode failed: {e}"))?;
+    patch_avif_nclx_cicp(&mut encoded.avif_file, hdr_mode);
+    Ok(encoded.avif_file)
+}
+
 /// Pure-Rust 10-bit AVIF encoder (SDR 10-bit OR HDR 10-bit PQ / HLG) backed by `ravif`.
 pub fn encode_avif_10bit_from_rgb16(
     img16: &ImageBuffer<Rgb<u16>, Vec<u16>>,
@@ -3095,5 +3315,42 @@ mod avif_jxl_tests {
             ExportHdrMode::Hdr10Hlg,
         );
         assert!(args.iter().any(|a| a.contains("RGB_D65_202_Rel_HLG")));
+
+        // Verify HDR 10-bit transfer preserves >1.0 linear headroom above SDR diffuse white
+        let lin_hdr = vec![1.0_f32, 1.0, 1.0, 3.0, 3.0, 3.0];
+        let pq16 = convert_linear_srgb_to_hdr_transfer_rgb16(&lin_hdr, ExportHdrMode::Hdr10Pq, 4.0);
+        assert!(
+            pq16[3] > pq16[0] + 4000,
+            "3.0 linear HDR highlight must encode significantly brighter in PQ than 1.0 SDR white ({} vs {})",
+            pq16[3],
+            pq16[0]
+        );
+        let hlg16 =
+            convert_linear_srgb_to_hdr_transfer_rgb16(&lin_hdr, ExportHdrMode::Hdr10Hlg, 4.0);
+        assert!(
+            hlg16[3] > hlg16[0] + 4000,
+            "3.0 linear HDR highlight must encode significantly brighter in HLG than 1.0 SDR white"
+        );
+
+        // Verify ExportLocationMode resolution & subfolder sanitization (`7b76fd6d`)
+        assert_eq!(sanitize_export_subfolder_name("  Press_Out  ").as_deref(), Some("Press_Out"));
+        assert!(sanitize_export_subfolder_name("..").is_none());
+        assert!(sanitize_export_subfolder_name(".hidden").is_none());
+        assert!(sanitize_export_subfolder_name("a/b").is_none());
+
+        let mut p = ExportPreset::default();
+        p.location_mode = ExportLocationMode::FormatSubfolder;
+        p.format = ExportFormat::Avif;
+        p.hdr_mode = ExportHdrMode::Hdr10Pq;
+        assert_eq!(
+            resolve_export_output_dir(Path::new("/photos/day1/IMG_0001.ARW"), &p),
+            Some(PathBuf::from("/photos/day1/Edited_AVIF_10bit"))
+        );
+        p.location_mode = ExportLocationMode::CustomSubfolder;
+        p.custom_subfolder_name = "../escape".to_string();
+        assert_eq!(
+            resolve_export_output_dir(Path::new("/photos/day1/IMG_0001.ARW"), &p),
+            Some(PathBuf::from("/photos/day1/Edited"))
+        );
     }
 }

@@ -33,11 +33,12 @@ use crate::edits::{
 };
 use crate::export::{
     BackupDiscoveryResult, ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat,
-    ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition,
-    build_backup_copy_jobs, check_required_fields, discover_edited_folder_backup,
-    export_all_named_versions, export_html_contact_sheet, export_metadata_csv,
-    export_photo_with_versions_mode, export_single_photo, generate_advanced_export_preview,
-    load_export_presets, resize_label, resolve_export_filename, run_edited_folder_backup,
+    ExportLocationMode, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
+    WatermarkPosition, build_backup_copy_jobs, check_required_fields,
+    discover_edited_folder_backup, export_all_named_versions, export_html_contact_sheet,
+    export_metadata_csv, export_photo_with_versions_mode, export_single_photo,
+    generate_advanced_export_preview, load_export_presets, resize_label, resolve_export_filename,
+    resolve_export_output_dir, run_edited_folder_backup, sanitize_export_subfolder_name,
     save_export_presets,
 };
 use crate::face_models::{
@@ -445,6 +446,7 @@ pub struct PhotoApp {
     export_presets: Vec<ExportPreset>,
     export_preset: ExportPreset,
     export_filename_buf: TextFieldBuffer,
+    export_custom_subfolder_buf: TextFieldBuffer,
     export_watermark_buf: TextFieldBuffer,
     export_preset_name_buf: TextFieldBuffer,
     // Advanced Export Split-Loupe Preview & Backup Edited Files state
@@ -1110,6 +1112,9 @@ impl PhotoApp {
             rename_recipe,
             export_filename_buf: TextFieldBuffer::single_line(
                 export_preset.filename_pattern.clone(),
+            ),
+            export_custom_subfolder_buf: TextFieldBuffer::single_line(
+                export_preset.custom_subfolder_name.clone(),
             ),
             export_watermark_buf: TextFieldBuffer::single_line(
                 export_preset.watermark_text.clone(),

@@ -729,6 +729,10 @@ impl PhotoApp {
     }
 
     pub(super) fn export_all_versions_for_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_active_develop_drag(window, cx);
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
         self.sync_export_preset_from_inputs();
         let indices: Vec<usize> = if self.selected_indices.is_empty() {
             self.primary_index.into_iter().collect()
@@ -740,18 +744,24 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let default_dir = self
+        let default_raw_profile = self.default_raw_decode_profile;
+        let base_folder = self
             .current_dir
             .clone()
-            .unwrap_or_else(|| dirs::picture_dir().unwrap_or_else(|| PathBuf::from(".")))
-            .join("Exports");
+            .unwrap_or_else(|| dirs::picture_dir().unwrap_or_else(|| PathBuf::from(".")));
+        let default_dir = resolve_export_output_dir(&base_folder.join("placeholder.jpg"), &self.export_preset)
+            .unwrap_or_else(|| base_folder.join("Exports"));
         let jobs: Vec<_> = indices
             .into_iter()
             .filter_map(|i| self.photos.get(i))
             .map(|e| {
+                let mut settings = self.edits.get(&e.path).cloned().unwrap_or_default();
+                if settings.raw_decode_profile.is_none() {
+                    settings.raw_decode_profile = Some(default_raw_profile);
+                }
                 (
                     e.path.clone(),
-                    self.edits.get(&e.path).cloned().unwrap_or_default(),
+                    settings,
                     self.metadata_map.get(&e.path).cloned().unwrap_or_default(),
                     self.technical_map.get(&e.path).cloned().unwrap_or_default(),
                 )

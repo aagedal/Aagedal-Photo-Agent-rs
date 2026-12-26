@@ -68,6 +68,7 @@ impl PhotoApp {
             InputFieldId::RenameStartSeq => &mut self.rename_start_seq_buf,
             InputFieldId::RenameRecipeName => &mut self.rename_recipe_name_buf,
             InputFieldId::ExportFilenamePattern => &mut self.export_filename_buf,
+            InputFieldId::ExportCustomSubfolder => &mut self.export_custom_subfolder_buf,
             InputFieldId::ExportWatermarkText => &mut self.export_watermark_buf,
             InputFieldId::ExportPresetName => &mut self.export_preset_name_buf,
             InputFieldId::KeywordFilter => &mut self.keyword_filter_buf,
@@ -150,6 +151,7 @@ impl PhotoApp {
                 | InputFieldId::RenameStartSeq
                 | InputFieldId::RenameRecipeName
                 | InputFieldId::ExportFilenamePattern
+                | InputFieldId::ExportCustomSubfolder
                 | InputFieldId::ExportWatermarkText
                 | InputFieldId::ExportPresetName
                 | InputFieldId::KeywordFilter
@@ -893,6 +895,7 @@ impl PhotoApp {
             ],
             &[
                 InputFieldId::ExportFilenamePattern,
+                InputFieldId::ExportCustomSubfolder,
                 InputFieldId::ExportWatermarkText,
                 InputFieldId::ExportPresetName,
             ],
@@ -1124,7 +1127,9 @@ impl PhotoApp {
                         self.rename_plan_dirty = true;
                     } else if matches!(
                         field_id,
-                        InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText
+                        InputFieldId::ExportFilenamePattern
+                            | InputFieldId::ExportCustomSubfolder
+                            | InputFieldId::ExportWatermarkText
                     ) {
                         self.sync_export_preset_from_inputs();
                     } else if matches!(
@@ -2351,7 +2356,9 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
-            InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText => {
+            InputFieldId::ExportFilenamePattern
+            | InputFieldId::ExportCustomSubfolder
+            | InputFieldId::ExportWatermarkText => {
                 self.sync_export_preset_from_inputs();
                 self.active_input = None;
                 cx.notify();

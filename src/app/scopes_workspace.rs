@@ -79,6 +79,14 @@ impl PhotoApp {
                         let _ = window.drop_image(old);
                     }
                 }
+            } else {
+                // Sidebar closed in Develop: keep the docked right-inspector scope live!
+                let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 240, 240);
+                if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
+                    && let Some(old) = self.scope_image.replace(Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
+                }
             }
             self.refresh_open_detached_scopes_in(DetachedScopeContext::Develop, window);
             return;
@@ -122,6 +130,21 @@ impl PhotoApp {
                     {
                         let _ = window.drop_image(old);
                     }
+                }
+            } else {
+                // Sidebar closed in Develop: keep the docked right-inspector scope live!
+                let scope_bgra = render_hdr_scope_bgra8(
+                    linear,
+                    self.scope_mode,
+                    self.scope_scale,
+                    hdr_headroom_stops,
+                    240,
+                    240,
+                );
+                if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
+                    && let Some(old) = self.scope_image.replace(Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
                 }
             }
             // Also refresh any open detached Develop scope windows using full linear HDR data
@@ -1216,6 +1239,7 @@ impl PhotoApp {
             self.analysis_view_mode,
             self.analysis_channel,
             self.analysis_sweep_center,
+            self.analysis_nearest_neighbor,
         );
         if self.analysis_rendered_key.as_ref() != Some(&key) || show_dev {
             let analyzed = render_analysis_bgra8(
@@ -1226,7 +1250,12 @@ impl PhotoApp {
                 self.analysis_channel,
                 self.analysis_sweep_center,
             );
-            if let Some(img) = bgra8_to_render_image(src_w, src_h, analyzed)
+            let (disp_w, disp_h, disp_bgra) = if self.analysis_nearest_neighbor {
+                upscale_bgra8_nearest_neighbor(&analyzed, src_w, src_h, 1280)
+            } else {
+                (src_w, src_h, analyzed)
+            };
+            if let Some(img) = bgra8_to_render_image(disp_w, disp_h, disp_bgra)
                 && let Some(old) = self.analysis_rendered_image.replace(Arc::new(img))
             {
                 let _ = window.drop_image(old);

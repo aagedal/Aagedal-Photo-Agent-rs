@@ -630,6 +630,8 @@ pub enum InputFieldId {
     CreatorJobTitle,
     OrganisationInImage,
     DigitalImageGuid,
+    ImageSupplierName,
+    ImageSupplierId,
     ImageSupplierImageId,
     ContactEmail,
     ContactPhone,
@@ -669,6 +671,7 @@ pub enum InputFieldId {
     RenameStartSeq,
     RenameRecipeName,
     ExportFilenamePattern,
+    ExportCustomSubfolder,
     ExportWatermarkText,
     ExportPresetName,
     KeywordFilter,
@@ -803,6 +806,7 @@ impl InputFieldId {
             Self::LocShownCountry => "Shown Country",
             Self::RenamePattern => "Rename Pattern",
             Self::ExportFilenamePattern => "Export Filename",
+            Self::ExportCustomSubfolder => "Export Subfolder",
             Self::ExportWatermarkText => "Watermark Text",
             Self::IngestSubfolder => "Ingest Subfolder",
             Self::IngestRenamePattern => "Ingest Filename",
@@ -831,6 +835,8 @@ impl InputFieldId {
                 | Self::CreatorJobTitle
                 | Self::OrganisationInImage
                 | Self::DigitalImageGuid
+                | Self::ImageSupplierName
+                | Self::ImageSupplierId
                 | Self::ImageSupplierImageId
                 | Self::LocCreatedSublocation
                 | Self::LocCreatedCity
@@ -1476,6 +1482,8 @@ pub(super) struct MetadataForm {
     pub(super) creator_job_title: TextFieldBuffer,
     pub(super) organisation_in_image: TextFieldBuffer,
     pub(super) digital_image_guid: TextFieldBuffer,
+    pub(super) image_supplier_name: TextFieldBuffer,
+    pub(super) image_supplier_id: TextFieldBuffer,
     pub(super) image_supplier_image_id: TextFieldBuffer,
     pub(super) contact_email: TextFieldBuffer,
     pub(super) contact_phone: TextFieldBuffer,
@@ -1536,6 +1544,8 @@ impl Default for MetadataForm {
             creator_job_title: TextFieldBuffer::single_line(""),
             organisation_in_image: TextFieldBuffer::single_line(""),
             digital_image_guid: TextFieldBuffer::single_line(""),
+            image_supplier_name: TextFieldBuffer::single_line(""),
+            image_supplier_id: TextFieldBuffer::single_line(""),
             image_supplier_image_id: TextFieldBuffer::single_line(""),
             contact_email: TextFieldBuffer::single_line(""),
             contact_phone: TextFieldBuffer::single_line(""),
@@ -1723,6 +1733,11 @@ impl MetadataForm {
             .set_value(meta.organisation_in_image.join("; "));
         self.digital_image_guid
             .set_value(meta.digital_image_guid.clone());
+        let first_supplier = meta.image_suppliers.first();
+        self.image_supplier_name
+            .set_value(first_supplier.map(|s| s.name.clone()).unwrap_or_default());
+        self.image_supplier_id
+            .set_value(first_supplier.map(|s| s.id.clone()).unwrap_or_default());
         self.image_supplier_image_id
             .set_value(meta.image_supplier_image_id.clone());
         self.contact_email.set_value(meta.contact.email.clone());
@@ -1833,6 +1848,26 @@ impl MetadataForm {
             InputFieldId::DigitalImageGuid,
             &mut self.digital_image_guid,
             |m| m.digital_image_guid.clone(),
+        );
+        load_field(
+            InputFieldId::ImageSupplierName,
+            &mut self.image_supplier_name,
+            |m| {
+                m.image_suppliers
+                    .first()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default()
+            },
+        );
+        load_field(
+            InputFieldId::ImageSupplierId,
+            &mut self.image_supplier_id,
+            |m| {
+                m.image_suppliers
+                    .first()
+                    .map(|s| s.id.clone())
+                    .unwrap_or_default()
+            },
         );
         load_field(
             InputFieldId::ImageSupplierImageId,
@@ -2085,6 +2120,26 @@ impl MetadataForm {
         }
         if should_write(InputFieldId::DigitalImageGuid) {
             target.digital_image_guid = self.digital_image_guid.value.clone();
+        }
+        if should_write(InputFieldId::ImageSupplierName)
+            || should_write(InputFieldId::ImageSupplierId)
+        {
+            let mut cur = target.image_suppliers.first().cloned().unwrap_or_default();
+            if should_write(InputFieldId::ImageSupplierName) {
+                cur.name = self.image_supplier_name.value.trim().to_string();
+            }
+            if should_write(InputFieldId::ImageSupplierId) {
+                cur.id = self.image_supplier_id.value.trim().to_string();
+            }
+            if cur.is_empty() {
+                if !target.image_suppliers.is_empty() {
+                    target.image_suppliers.remove(0);
+                }
+            } else if target.image_suppliers.is_empty() {
+                target.image_suppliers.push(cur);
+            } else {
+                target.image_suppliers[0] = cur;
+            }
         }
         if should_write(InputFieldId::ImageSupplierImageId) {
             target.image_supplier_image_id = self.image_supplier_image_id.value.clone();

@@ -557,6 +557,26 @@ impl PhotoApp {
                         seq + 1,
                         vm_text,
                     );
+                    meta.headline = crate::templates::expand_code_replacements(
+                        &meta.headline,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.description = crate::templates::expand_code_replacements(
+                        &meta.description,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.extended_description = crate::templates::expand_code_replacements(
+                        &meta.extended_description,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.instructions = crate::templates::expand_code_replacements(
+                        &meta.instructions,
+                        &self.code_replacements,
+                        "\\",
+                    );
                     meta.headline = self.team_store.expand_inline_codes(&meta.headline);
                     meta.description = self.team_store.expand_inline_codes(&meta.description);
                 }
@@ -1354,15 +1374,51 @@ impl PhotoApp {
 
     pub(super) fn sync_export_preset_from_inputs(&mut self) {
         self.export_preset.filename_pattern = self.export_filename_buf.value.clone();
+        self.export_preset.custom_subfolder_name =
+            sanitize_export_subfolder_name(&self.export_custom_subfolder_buf.value)
+                .unwrap_or_else(|| "Edited".to_string());
         self.export_preset.watermark_text = self.export_watermark_buf.value.clone();
     }
 
     pub(super) fn load_export_preset_into_inputs(&mut self, preset: ExportPreset) {
         self.export_filename_buf
             .set_value(preset.filename_pattern.clone());
+        self.export_custom_subfolder_buf
+            .set_value(preset.custom_subfolder_name.clone());
         self.export_watermark_buf
             .set_value(preset.watermark_text.clone());
         self.export_preset = preset;
+    }
+
+    /// Surface exported subfolders in the sidebar tree (and reload current folder when exporting
+    /// beside originals) — matches SwiftUI PR #156 & commit `7b76fd6d`.
+    pub(super) fn notify_exported_output_dirs(
+        &mut self,
+        output_dirs: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cur_dir) = self.current_dir.clone() else {
+            return;
+        };
+        let mut beside_originals = false;
+        let mut created_subfolder: Option<PathBuf> = None;
+        for out in output_dirs {
+            if out == &cur_dir {
+                beside_originals = true;
+            } else if out.parent() == Some(cur_dir.as_path()) || out.starts_with(&cur_dir) {
+                created_subfolder = Some(out.clone());
+            }
+        }
+        if beside_originals {
+            self.load_directory(cur_dir.clone(), window, cx);
+        }
+        if let Some(sub) = created_subfolder {
+            self.subfolders = list_subdirectories(&cur_dir);
+            self.expand_sidebar_to_dir(&sub);
+            self.sidebar_highlighted_dir = Some(Self::normalize_dir_key(&sub));
+            cx.notify();
+        }
     }
 
     #[allow(dead_code)]
@@ -1653,30 +1709,39 @@ impl PhotoApp {
     }
 
     /// Render only photos in the delivery queue that have non-destructive Develop edits
-    /// directly into `<current_folder>/Edited/` (matching SwiftUI Deliver's Render Edited action).
+    /// directly into the configured output folder (default `<current_folder>/Edited/`),
+    /// honoring `edit_versions_mode`, `default_version_id`, and `default_raw_decode_profile`.
     pub(super) fn export_edited_to_subfolder(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.flush_active_develop_drag(window, cx);
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
         self.sync_export_preset_from_inputs();
         let Some(base_dir) = self.current_dir.clone() else {
             self.status_message = "Open a folder first to render edited photos".to_string();
             cx.notify();
             return;
         };
+        let default_raw_profile = self.default_raw_decode_profile;
         let (queue, _, _, _) = self.deliver_queue_indices();
         let jobs: Vec<(usize, PathBuf, EditSettings, PhotoMetadata, TechnicalMeta)> = queue
             .into_iter()
             .filter_map(|idx| {
                 let entry = self.photos.get(idx)?;
-                let settings = self.edits.get(&entry.path)?;
-                if settings.is_identity() {
+                let mut settings = self.edits.get(&entry.path)?.clone();
+                if settings.is_identity() && settings.versions.is_empty() {
                     return None;
+                }
+                if settings.raw_decode_profile.is_none() {
+                    settings.raw_decode_profile = Some(default_raw_profile);
                 }
                 let meta = self.metadata_map.get(&entry.path).cloned().unwrap_or_default();
                 let tech = self.technical_map.get(&entry.path).cloned().unwrap_or_default();
-                Some((entry.path.clone(), settings.clone(), meta, tech))
+                Some((entry.path.clone(), settings, meta, tech))
             })
             .enumerate()
             .map(|(seq, (p, s, m, t))| (seq + 1, p, s, m, t))
@@ -1688,17 +1753,18 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let out_dir = base_dir.join("Edited");
+        let preset = self.export_preset.clone();
+        let out_dir = resolve_export_output_dir(&base_dir.join("placeholder.jpg"), &preset)
+            .unwrap_or_else(|| base_dir.join("Edited"));
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            self.status_message = format!("Could not create Edited folder: {e}");
+            self.status_message = format!("Could not create export folder: {e}");
             cx.notify();
             return;
         }
         let total = jobs.len();
-        let preset = self.export_preset.clone();
         let custom_vars = self.custom_vars.clone();
         let decoder = self.decoder.clone();
-        self.activity_text = format!("Rendering {total} edited photo(s) → Edited/…");
+        self.activity_text = format!("Rendering {total} edited photo(s) → {}…", out_dir.display());
         self.status_message = format!("Rendering {total} edited photo(s) to {}…", out_dir.display());
         cx.notify();
 
@@ -1708,22 +1774,13 @@ impl PhotoApp {
                 .spawn(async move {
                     use rayon::prelude::*;
                     let start = Instant::now();
-                    let results: Vec<anyhow::Result<()>> = jobs
+                    let results: Vec<anyhow::Result<usize>> = jobs
                         .into_par_iter()
                         .map(|(seq, src_path, settings, meta, tech)| {
-                            let fname = resolve_export_filename(
-                                &preset,
-                                &src_path,
-                                &meta,
-                                &tech,
-                                &custom_vars,
-                                seq,
-                            );
-                            let out_path = out_dir.join(fname);
-                            export_single_photo(
+                            let files = export_photo_with_versions_mode(
                                 decoder.as_ref(),
                                 &src_path,
-                                &out_path,
+                                &out_dir,
                                 &settings,
                                 &meta,
                                 &tech,
@@ -1731,26 +1788,28 @@ impl PhotoApp {
                                 seq,
                                 &preset,
                             )?;
-                            Ok(())
+                            Ok(files.len())
                         })
                         .collect();
-                    let ok = results.iter().filter(|r| r.is_ok()).count();
-                    let err = results.len() - ok;
+                    let ok: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
+                    let err = results.iter().filter(|r| r.is_err()).count();
                     (out_dir, ok, err, start.elapsed().as_secs_f32() * 1000.0)
                 })
                 .await;
 
-            let _ = this.update(cx, |app, cx| {
+            let _ = this.update_in(cx, |app, window, cx| {
                 app.activity_text = "Idle".to_string();
                 let (dir, ok, err, ms) = res;
                 app.status_message = if err == 0 {
-                    format!("Rendered {ok} edited photo(s) to {} ({ms:.0} ms)", dir.display())
+                    format!("Rendered {ok} edited file(s) to {} ({ms:.0} ms)", dir.display())
                 } else {
                     format!(
-                        "Rendered {ok} edited photo(s) to {} ({err} failed, {ms:.0} ms)",
+                        "Rendered {ok} edited file(s) to {} ({err} failed, {ms:.0} ms)",
                         dir.display()
                     )
                 };
+                app.log_activity(app.status_message.clone(), err > 0);
+                app.notify_exported_output_dirs(&[dir], window, cx);
                 cx.notify();
             });
         })
@@ -1758,38 +1817,167 @@ impl PhotoApp {
     }
 
     pub(super) fn export_selected_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_active_develop_drag(window, cx);
+        if self.mode == ViewMode::Edit {
+            self.persist_current_edits_to_xmp();
+        }
         self.sync_export_preset_from_inputs();
         let preset = self.export_preset.clone();
         let custom_vars = self.custom_vars.clone();
+        let default_raw_profile = self.default_raw_decode_profile;
 
-        // Batch export whenever 2+ photos are selected in any mode
-        if self.selected_indices.len() > 1 {
-            let jobs: Vec<(usize, PathBuf, EditSettings, PhotoMetadata, TechnicalMeta)> = self
-                .selected_indices_in_display_order()
-                .into_iter()
-                .enumerate()
-                .filter_map(|(seq, idx)| {
-                    let entry = self.photos.get(idx)?;
-                    let path = entry.path.clone();
-                    let settings = self.edits.get(&path).cloned().unwrap_or_default();
-                    let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
-                    let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
-                    Some((seq + 1, path, settings, meta, tech))
-                })
-                .collect();
+        // Gather target jobs (supports multi-select AND single-photo with AllVersions or automatic ExportLocationMode)
+        let mut jobs: Vec<(usize, PathBuf, EditSettings, PhotoMetadata, TechnicalMeta)> =
+            if self.selected_indices.len() > 1 {
+                self.selected_indices_in_display_order()
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(seq, idx)| {
+                        let entry = self.photos.get(idx)?;
+                        let path = entry.path.clone();
+                        let mut settings = self.edits.get(&path).cloned().unwrap_or_default();
+                        if settings.raw_decode_profile.is_none() {
+                            settings.raw_decode_profile = Some(default_raw_profile);
+                        }
+                        let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+                        let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+                        Some((seq + 1, path, settings, meta, tech))
+                    })
+                    .collect()
+            } else {
+                let photo_path = if self.mode == ViewMode::Edit {
+                    self.editing_path.clone()
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    self.primary_index
+                        .and_then(|i| self.photos.get(i))
+                        .map(|e| e.path.clone())
+                });
+                let Some(photo_path) = photo_path else {
+                    return;
+                };
+                let mut settings = self.edits.get(&photo_path).cloned().unwrap_or_default();
+                if settings.raw_decode_profile.is_none() {
+                    settings.raw_decode_profile = Some(default_raw_profile);
+                }
+                let meta = self
+                    .metadata_map
+                    .get(&photo_path)
+                    .cloned()
+                    .unwrap_or_default();
+                let tech = self
+                    .technical_map
+                    .get(&photo_path)
+                    .cloned()
+                    .unwrap_or_default();
+                vec![(1, photo_path, settings, meta, tech)]
+            };
 
-            if jobs.is_empty() {
-                return;
-            }
+        if jobs.is_empty() {
+            return;
+        }
+
+        let fmt_label = preset.format.label();
+        let auto_out_dir = resolve_export_output_dir(&jobs[0].1, &preset);
+        let single_has_multi_versions = jobs.len() == 1
+            && preset.edit_versions_mode == ExportEditVersionsMode::AllVersions
+            && !jobs[0].2.versions.is_empty();
+
+        // Automatic output directory mode (Beside Originals, Format Subfolder, Custom Subfolder, Specific Folder)
+        if let Some(first_auto_dir) = auto_out_dir {
             let total = jobs.len();
-            let fmt_label = preset.format.label();
+            let decoder = self.decoder.clone();
+            self.activity_text = format!("Exporting {total} {fmt_label} → {}…", first_auto_dir.display());
+            self.status_message = format!("Exporting {total} photo(s) to {}…", first_auto_dir.display());
+            cx.notify();
+
+            cx.spawn_in(window, async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use rayon::prelude::*;
+                        let start = Instant::now();
+                        let results: Vec<anyhow::Result<(PathBuf, usize)>> = jobs
+                            .into_par_iter()
+                            .map(|(seq, src_path, settings, meta, tech)| {
+                                let out_dir = resolve_export_output_dir(&src_path, &preset)
+                                    .unwrap_or_else(|| first_auto_dir.clone());
+                                let files = export_photo_with_versions_mode(
+                                    decoder.as_ref(),
+                                    &src_path,
+                                    &out_dir,
+                                    &settings,
+                                    &meta,
+                                    &tech,
+                                    &custom_vars,
+                                    seq,
+                                    &preset,
+                                )?;
+                                Ok((out_dir, files.len()))
+                            })
+                            .collect();
+                        let mut dirs_out = Vec::new();
+                        let mut ok = 0usize;
+                        let mut err = 0usize;
+                        for r in results {
+                            match r {
+                                Ok((d, n)) => {
+                                    ok += n;
+                                    if !dirs_out.contains(&d) {
+                                        dirs_out.push(d);
+                                    }
+                                }
+                                Err(_) => err += 1,
+                            }
+                        }
+                        (dirs_out, ok, err, start.elapsed().as_secs_f32() * 1000.0)
+                    })
+                    .await;
+
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.activity_text = "Idle".to_string();
+                    let (dirs_out, ok, err, ms) = res;
+                    let target_disp = dirs_out
+                        .first()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_default();
+                    app.status_message = if err == 0 {
+                        format!(
+                            "Exported {ok} {fmt_label} file(s) ({}) to {target_disp} ({ms:.0} ms)",
+                            app.export_preset.metadata_policy.label()
+                        )
+                    } else {
+                        format!(
+                            "Exported {ok} file(s), {err} failed in {target_disp} ({ms:.0} ms)"
+                        )
+                    };
+                    app.log_activity(app.status_message.clone(), err > 0);
+                    app.notify_exported_output_dirs(&dirs_out, window, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+
+        // Folder picker when exporting multiple photos OR single photo with AllVersions & named versions
+        if jobs.len() > 1 || single_has_multi_versions {
+            let total = jobs.len();
+            let prompt_title = if single_has_multi_versions {
+                format!(
+                    "Choose Export Folder for Main + {} Named Version(s)",
+                    jobs[0].2.versions.len()
+                )
+            } else {
+                format!("Choose Export Folder for {total} {fmt_label} Photos")
+            };
             let receiver = cx.prompt_for_paths(PathPromptOptions {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some(
-                    format!("Choose Export Folder for {total} {fmt_label} Photos").into(),
-                ),
+                prompt: Some(prompt_title.into()),
             });
             let decoder = self.decoder.clone();
 
@@ -1801,9 +1989,9 @@ impl PhotoApp {
                     return;
                 };
                 let _ = this.update(cx, |app, cx| {
-                    app.activity_text = format!("Batch exporting {total} {fmt_label}...");
+                    app.activity_text = format!("Exporting {total} {fmt_label}...");
                     app.status_message =
-                        format!("Exporting {total} photos to {}...", out_dir.display());
+                        format!("Exporting {total} photo(s) to {}...", out_dir.display());
                     cx.notify();
                 });
 
@@ -1835,24 +2023,25 @@ impl PhotoApp {
                     })
                     .await;
 
-                let _ = this.update(cx, |app, cx| {
+                let _ = this.update_in(cx, |app, window, cx| {
                     app.activity_text = "Idle".to_string();
                     let (dir, ok, err, ms) = res;
                     app.status_message = if err == 0 {
                         format!(
-                            "Batch exported {ok} {fmt_label} photo(s) ({}) to {} ({:.0} ms)",
+                            "Exported {ok} {fmt_label} file(s) ({}) to {} ({:.0} ms)",
                             app.export_preset.metadata_policy.label(),
                             dir.display(),
                             ms
                         )
                     } else {
                         format!(
-                            "Batch exported {ok} photo(s), {err} failed in {} ({:.0} ms)",
+                            "Exported {ok} file(s), {err} failed in {} ({:.0} ms)",
                             dir.display(),
                             ms
                         )
                     };
                     app.log_activity(app.status_message.clone(), err > 0);
+                    app.notify_exported_output_dirs(&[dir], window, cx);
                     cx.notify();
                 });
             })
@@ -1860,45 +2049,18 @@ impl PhotoApp {
             return;
         }
 
-        let photo_path = if self.mode == ViewMode::Edit {
-            self.editing_path.clone()
-        } else {
-            None
-        }
-        .or_else(|| {
-            self.primary_index
-                .and_then(|i| self.photos.get(i))
-                .map(|e| e.path.clone())
-        });
-        let Some(photo_path) = photo_path else {
-            return;
-        };
+        // Single-photo Save-As prompt
+        let (_, photo_path, raw_settings, export_meta, tech) = jobs.remove(0);
         let parent = photo_path
             .parent()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let settings = self
-            .edits
-            .get(&photo_path)
-            .cloned()
-            .unwrap_or_default()
-            .resolve_export_settings();
-        let export_meta = self
-            .metadata_map
-            .get(&photo_path)
-            .cloned()
-            .unwrap_or_default();
-        let tech = self
-            .technical_map
-            .get(&photo_path)
-            .cloned()
-            .unwrap_or_default();
+        let settings = raw_settings.resolve_export_settings();
         let suggested =
             resolve_export_filename(&preset, &photo_path, &export_meta, &tech, &custom_vars, 1);
 
         let receiver = cx.prompt_for_new_path(&parent, Some(&suggested));
         let decoder = self.decoder.clone();
-        let fmt_label = preset.format.label();
 
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(out_path))) = receiver.await else {
@@ -1934,7 +2096,7 @@ impl PhotoApp {
                 })
                 .await;
 
-            let _ = this.update(cx, |app, cx| {
+            let _ = this.update_in(cx, |app, window, cx| {
                 app.activity_text = "Idle".to_string();
                 match res {
                     Ok((p, w, h, ms)) => {
@@ -1944,6 +2106,9 @@ impl PhotoApp {
                             p.display(),
                             ms
                         );
+                        if let Some(out_dir) = p.parent().map(PathBuf::from) {
+                            app.notify_exported_output_dirs(&[out_dir], window, cx);
+                        }
                     }
                     Err(err) => {
                         app.status_message = format!("Export failed: {err}");

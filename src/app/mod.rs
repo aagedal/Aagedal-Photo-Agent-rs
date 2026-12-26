@@ -5,8 +5,9 @@ use crate::analysis::{
     build_analysis_report_markdown, build_evidence_findings, calculate_solar_day,
     crop_bgra8_region, export_analysis_archive, extract_annotation_closeups,
     import_analysis_archive, load_analysis_annotations, load_analysis_notes,
-    parse_exif_or_iso_timestamp_utc, render_analysis_bgra8, render_analysis_pdf_report,
-    save_analysis_annotations, save_analysis_notes,
+    parse_exif_or_iso_timestamp_utc, render_analysis_bgra8, render_analysis_evidence_jpeg,
+    render_analysis_pdf_report, save_analysis_annotations, save_analysis_notes,
+    upscale_bgra8_nearest_neighbor,
 };
 use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
@@ -25,18 +26,20 @@ use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
     DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
     HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer,
-    RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode, WatermarkLayer,
-    WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra, apply_post_layers_bgra,
-    compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached, render_hdr_scope_bgra8,
-    render_scope_bgra8, temperature_slider_to_kelvin,
+    MaskOverlayStyle, MosaicShape, RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask,
+    ToneMappingMode, WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset,
+    apply_gamut_soft_proof_bgra, apply_post_layers_bgra_styled, compute_wb_from_neutral_rgb,
+    eval_tone_curve, load_cube_lut_cached, render_hdr_scope_bgra8, render_scope_bgra8,
+    temperature_slider_to_kelvin,
 };
 use crate::export::{
     BackupDiscoveryResult, ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat,
-    ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition,
-    build_backup_copy_jobs, check_required_fields, discover_edited_folder_backup,
-    export_all_named_versions, export_html_contact_sheet, export_metadata_csv,
-    export_photo_with_versions_mode, export_single_photo, generate_advanced_export_preview,
-    load_export_presets, resize_label, resolve_export_filename, run_edited_folder_backup,
+    ExportLocationMode, ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem,
+    WatermarkPosition, build_backup_copy_jobs, check_required_fields,
+    discover_edited_folder_backup, export_all_named_versions, export_html_contact_sheet,
+    export_metadata_csv, export_photo_with_versions_mode, export_single_photo,
+    generate_advanced_export_preview, load_export_presets, resize_label, resolve_export_filename,
+    resolve_export_output_dir, run_edited_folder_backup, sanitize_export_subfolder_name,
     save_export_presets,
 };
 use crate::face_models::{
@@ -286,6 +289,9 @@ pub struct PhotoApp {
     pub(crate) process_variables_before_upload: bool,
     tab_context_menu: Option<(usize, Point<Pixels>)>,
     sidebar_highlighted_dir: Option<PathBuf>,
+    sidebar_expanded_dirs: HashSet<PathBuf>,
+    sidebar_children_cache: HashMap<PathBuf, Vec<PathBuf>>,
+    pub(crate) code_replacements: BTreeMap<String, String>,
     /// Transient hold-`D` (mute develop, keep crop/redactions) and hold-`M` (uncropped original)
     /// preview state shared by Full Screen/Loupe and Develop (PR #147 & #148).
     hold_mute_edits: bool,
@@ -444,6 +450,7 @@ pub struct PhotoApp {
     export_presets: Vec<ExportPreset>,
     export_preset: ExportPreset,
     export_filename_buf: TextFieldBuffer,
+    export_custom_subfolder_buf: TextFieldBuffer,
     export_watermark_buf: TextFieldBuffer,
     export_preset_name_buf: TextFieldBuffer,
     // Advanced Export Split-Loupe Preview & Backup Edited Files state
@@ -683,7 +690,7 @@ pub struct PhotoApp {
     analysis_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
     analysis_hover_sample: Option<(u32, u32, u8, u8, u8, u8)>,
     analysis_rendered_image: Option<Arc<RenderImage>>,
-    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8)>,
+    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8, bool)>,
     analysis_scope_image: Option<Arc<RenderImage>>,
     analysis_notes: AnalysisNotesStore,
     analysis_note_buf: TextFieldBuffer,
@@ -762,6 +769,7 @@ pub struct PhotoApp {
     selected_layer_id: Option<u64>,
     show_crop_panel: bool,
     show_mask_overlay: bool,
+    mask_overlay_style: MaskOverlayStyle,
     brush_painting: bool,
     brush_erase: bool,
     brush_size: f32,
@@ -968,6 +976,9 @@ impl PhotoApp {
             process_variables_before_upload: ws.process_variables_before_upload,
             tab_context_menu: None,
             sidebar_highlighted_dir: None,
+            sidebar_expanded_dirs: HashSet::new(),
+            sidebar_children_cache: HashMap::new(),
+            code_replacements: crate::templates::load_code_replacements(),
             hold_mute_edits: false,
             hold_show_original_uncropped: false,
             gps_coord_format: 0,
@@ -1108,6 +1119,9 @@ impl PhotoApp {
             rename_recipe,
             export_filename_buf: TextFieldBuffer::single_line(
                 export_preset.filename_pattern.clone(),
+            ),
+            export_custom_subfolder_buf: TextFieldBuffer::single_line(
+                export_preset.custom_subfolder_name.clone(),
             ),
             export_watermark_buf: TextFieldBuffer::single_line(
                 export_preset.watermark_text.clone(),
@@ -1398,6 +1412,7 @@ impl PhotoApp {
             selected_layer_id: None,
             show_crop_panel: false,
             show_mask_overlay: false,
+            mask_overlay_style: MaskOverlayStyle::RubyRed,
             brush_painting: false,
             brush_erase: false,
             brush_size: 20.0,
@@ -2908,6 +2923,9 @@ impl Render for PhotoApp {
                                 Some(MaskKind::Brush) => {
                                     app.paint_brush_stroke_to(pt, window, cx);
                                 }
+                                Some(MaskKind::AiMask) if app.brush_painting => {
+                                    app.paint_brush_stroke_to(pt, window, cx);
+                                }
                                 Some(_) => {
                                     if let Some(start) = app.layer_drag_start {
                                         app.update_shape_layer_drag(start, pt, window, cx);
@@ -3335,12 +3353,15 @@ impl Render for PhotoApp {
                         {
                             let key = entry.path.to_string_lossy().to_string();
                             let tool = app.analysis_ann_tool;
-                            if tool == AnalysisAnnotationTool::Pin
-                                || (x1 - x0).abs() > 0.01
+                            if matches!(
+                                tool,
+                                AnalysisAnnotationTool::Pin | AnalysisAnnotationTool::Text
+                            ) || (x1 - x0).abs() > 0.01
                                 || (y1 - y0).abs() > 0.01
                             {
                                 let color_hex = match tool {
                                     AnalysisAnnotationTool::Pin => 0xf59e0b,
+                                    AnalysisAnnotationTool::Text => 0xfbbf24,
                                     AnalysisAnnotationTool::Box => 0xef4444,
                                     AnalysisAnnotationTool::Ellipse => 0xa855f7,
                                     AnalysisAnnotationTool::Polygon => 0x10b981,

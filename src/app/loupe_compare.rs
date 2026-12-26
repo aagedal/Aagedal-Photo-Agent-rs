@@ -167,21 +167,28 @@ impl PhotoApp {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub(super) fn missing_required_fields_for(meta: &PhotoMetadata) -> Vec<&'static str> {
-        let mut issues = Vec::new();
-        if meta.headline.trim().is_empty() {
-            issues.push("Headline");
-        }
-        if meta.description.trim().is_empty() {
-            issues.push("Description");
-        }
-        if meta.creators.iter().all(|c| c.trim().is_empty()) {
-            issues.push("Creator");
-        }
-        if meta.copyright.trim().is_empty() {
-            issues.push("Copyright");
-        }
-        issues
+        crate::templates::evaluate_configured_required_fields(
+            meta,
+            &BTreeMap::new(),
+            0,
+            0,
+        )
+    }
+
+    /// Evaluate missing/short required metadata fields honoring user Settings
+    /// (`metadata_field_requirements`, `headline_min_len`, `description_min_len`).
+    pub(super) fn missing_required_fields_for_configured(
+        &self,
+        meta: &PhotoMetadata,
+    ) -> Vec<&'static str> {
+        crate::templates::evaluate_configured_required_fields(
+            meta,
+            &self.metadata_field_requirements,
+            self.headline_min_len,
+            self.description_min_len,
+        )
     }
 
     pub(crate) fn resolve_preview_for_primary(&self, input: &str) -> String {
@@ -266,7 +273,7 @@ impl PhotoApp {
                 continue;
             };
             let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
-            let issues = Self::missing_required_fields_for(&meta);
+            let issues = self.missing_required_fields_for_configured(&meta);
             if !issues.is_empty() {
                 self.maybe_auto_save_dirty_form(cx);
                 self.selected_indices.clear();

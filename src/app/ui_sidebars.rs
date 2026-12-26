@@ -1500,17 +1500,39 @@ impl PhotoApp {
                                 })
                             }),
                     )
-                    // Favorites list (active folder expands its subfolders inline)
+                    // Favorites list (click chevron to expand recursive subfolders inline)
                     .children(self.favorites.iter().enumerate().map(|(i, fav)| {
-                        let is_active = self.current_dir.as_ref() == Some(fav);
+                        let is_active = self
+                            .current_dir
+                            .as_ref()
+                            .is_some_and(|cur| Self::sidebar_dir_matches(cur, fav));
+                        let is_highlighted = self
+                            .sidebar_highlighted_dir
+                            .as_ref()
+                            .is_some_and(|h| Self::sidebar_dir_matches(h, fav));
+                        let is_expanded = is_active || self.is_sidebar_dir_expanded(fav);
                         let name = fav
                             .file_name()
                             .and_then(|s| s.to_str())
                             .unwrap_or("/")
                             .to_string();
                         let path_clone = fav.clone();
-                        let inline_subs: Vec<PathBuf> = if is_active {
-                            self.subfolders.iter().take(24).cloned().collect()
+                        let chev_path = fav.clone();
+                        let inline_subs: Vec<PathBuf> = if is_expanded {
+                            let key = Self::normalize_dir_key(fav);
+                            self.sidebar_children_cache
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_else(|| {
+                                    if is_active {
+                                        self.subfolders.clone()
+                                    } else {
+                                        Vec::new()
+                                    }
+                                })
+                                .into_iter()
+                                .take(24)
+                                .collect()
                         } else {
                             Vec::new()
                         };
@@ -1530,39 +1552,60 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .bg(if is_active {
+                                    .bg(if is_highlighted {
+                                        rgb(0x1f3d66)
+                                    } else if is_active {
                                         rgb(0x283a56)
                                     } else {
                                         rgb(0x1b1b1e)
                                     })
+                                    .when(is_highlighted, |d| {
+                                        d.border_1().border_color(rgb(ACCENT_BLUE))
+                                    })
                                     .hover(|s| {
-                                        s.bg(if is_active {
+                                        s.bg(if is_active || is_highlighted {
                                             rgb(0x2d4364)
                                         } else {
                                             rgb(0x25252a)
                                         })
                                     })
-                                    .text_color(if is_active {
+                                    .text_color(if is_active || is_highlighted {
                                         rgb(0xffffff)
                                     } else {
                                         rgb(TEXT_PRIMARY)
                                     })
                                     .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.sidebar_highlighted_dir = None;
                                         app.load_directory(path_clone.clone(), window, cx);
                                     }))
-                                    .child(icons::icon(
-                                        if is_active && !inline_subs.is_empty() {
-                                            icons::CHEVRON_DOWN
-                                        } else {
-                                            icons::CHEVRON_RIGHT
-                                        },
-                                        10.0,
-                                        if is_active {
-                                            0xdbeafe
-                                        } else {
-                                            TEXT_MUTED
-                                        },
-                                    ))
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "fav-chev-{i}"
+                                            ))))
+                                            .p(px(2.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(0x3a3a44)))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.toggle_sidebar_dir_expanded(&chev_path, cx);
+                                            }))
+                                            .child(icons::icon(
+                                                if is_expanded && !inline_subs.is_empty() {
+                                                    icons::CHEVRON_DOWN
+                                                } else {
+                                                    icons::CHEVRON_RIGHT
+                                                },
+                                                10.0,
+                                                if is_active {
+                                                    0xdbeafe
+                                                } else {
+                                                    TEXT_MUTED
+                                                },
+                                            )),
+                                    )
                                     .child(icons::icon(
                                         icons::FOLDER,
                                         13.0,
@@ -1611,6 +1654,14 @@ impl PhotoApp {
                                 let sub_fav = sub.clone();
                                 let sub_fav_rclick = sub.clone();
                                 let already_fav = self.favorites.contains(&sub);
+                                let sub_highlighted = self
+                                    .sidebar_highlighted_dir
+                                    .as_ref()
+                                    .is_some_and(|h| Self::sidebar_dir_matches(h, &sub));
+                                let sub_active = self
+                                    .current_dir
+                                    .as_ref()
+                                    .is_some_and(|cur| Self::sidebar_dir_matches(cur, &sub));
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "fav-sub-{i}-{si}"
@@ -1624,9 +1675,20 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .when(sub_highlighted, |d| {
+                                        d.bg(rgb(0x1f3d66))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                    })
+                                    .when(!sub_highlighted && sub_active, |d| d.bg(rgb(0x283a56)))
                                     .hover(|s| s.bg(rgb(0x25252a)))
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(if sub_highlighted || sub_active {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
                                     .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.sidebar_highlighted_dir = None;
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
                                     .on_mouse_down(
@@ -1707,6 +1769,10 @@ impl PhotoApp {
                                     .unwrap_or("")
                                     .to_string();
                                 let sub_clone = sub.clone();
+                                let sub_highlighted = self
+                                    .sidebar_highlighted_dir
+                                    .as_ref()
+                                    .is_some_and(|h| Self::sidebar_dir_matches(h, sub));
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("sub-{i}"))))
                                     .pl_4()
@@ -1718,9 +1784,19 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .when(sub_highlighted, |d| {
+                                        d.bg(rgb(0x1f3d66))
+                                            .border_1()
+                                            .border_color(rgb(ACCENT_BLUE))
+                                    })
                                     .hover(|s| s.bg(rgb(0x25252a)))
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(if sub_highlighted {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
                                     .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.sidebar_highlighted_dir = None;
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
                                     .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
@@ -1734,89 +1810,333 @@ impl PhotoApp {
                             },
                         ))
                     })
-                    // Locations section (Home + Mounted Volumes / SD Cards)
+                    // Locations section (Home + Mounted Volumes / SD Cards with expandable folder tree)
                     .child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
                     .child(
                         div()
-                            .px_1p5()
-                            .mb_1()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("Locations"),
-                    )
-                    .children(self.locations.iter().enumerate().map(|(i, loc)| {
-                        let is_active = self.current_dir.as_ref() == Some(&loc.path);
-                        let loc_path = loc.path.clone();
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
-                            .px_1p5()
-                            .py(px(4.0))
-                            .rounded_md()
-                            .text_xs()
-                            .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .bg(if is_active {
-                                rgb(0x283a56)
-                            } else {
-                                rgb(0x1b1b1e)
-                            })
-                            .hover(|s| s.bg(rgb(0x25252a)))
-                            .text_color(if is_active {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.load_directory(loc_path.clone(), window, cx);
-                            }))
-                            .child(icons::icon(icons::CHEVRON_RIGHT, 10.0, TEXT_MUTED))
-                            .child(icons::icon(
-                                if loc.is_home {
-                                    icons::HOME
-                                } else {
-                                    icons::DRIVE
-                                },
-                                13.0,
-                                TEXT_SECONDARY,
-                            ))
+                            .justify_between()
+                            .px_1p5()
+                            .mb_1()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(loc.label.clone()),
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Locations"),
                             )
-                            .when(loc.is_removable, |row| {
-                                let eject_path = loc.path.clone();
-                                let eject_label = loc.label.clone();
-                                row.child(
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "loc-eject-{i}"
-                                        ))))
-                                        .px(px(4.0))
-                                        .py(px(1.0))
-                                        .rounded_sm()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .hover(|s| s.bg(rgb(0x3a3a44)).text_color(rgb(0xffffff)))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.eject_location_volume(
-                                                eject_path.clone(),
-                                                eject_label.clone(),
-                                                window,
-                                                cx,
+                            .child(
+                                div()
+                                    .id("btn-refresh-sidebar-tree")
+                                    .size(px(18.0))
+                                    .rounded_sm()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(BG_CARD)))
+                                    .tooltip(make_tooltip(
+                                        "Refresh mounted volumes & expanded subfolders",
+                                    ))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.refresh_sidebar_tree(cx);
+                                    }))
+                                    .child(icons::icon(icons::RESET_ARROW, 11.0, TEXT_MUTED)),
+                            ),
+                    )
+                    .children(self.locations.iter().enumerate().map(|(i, loc)| {
+                        let is_active = self
+                            .current_dir
+                            .as_ref()
+                            .is_some_and(|cur| Self::sidebar_dir_matches(cur, &loc.path));
+                        let is_highlighted = self
+                            .sidebar_highlighted_dir
+                            .as_ref()
+                            .is_some_and(|h| Self::sidebar_dir_matches(h, &loc.path));
+                        let is_expanded = self.is_sidebar_dir_expanded(&loc.path);
+                        let loc_path = loc.path.clone();
+                        let chev_path = loc.path.clone();
+                        let loc_children: Vec<PathBuf> = if is_expanded {
+                            self.sidebar_children_cache
+                                .get(&Self::normalize_dir_key(&loc.path))
+                                .cloned()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .take(24)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
+                                    .px_1p5()
+                                    .py(px(4.0))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .bg(if is_highlighted {
+                                        rgb(0x1f3d66)
+                                    } else if is_active {
+                                        rgb(0x283a56)
+                                    } else {
+                                        rgb(0x1b1b1e)
+                                    })
+                                    .when(is_highlighted, |d| {
+                                        d.border_1().border_color(rgb(ACCENT_BLUE))
+                                    })
+                                    .hover(|s| s.bg(rgb(0x25252a)))
+                                    .text_color(if is_active || is_highlighted {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(TEXT_PRIMARY)
+                                    })
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.sidebar_highlighted_dir = None;
+                                        app.load_directory(loc_path.clone(), window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "loc-chev-{i}"
+                                            ))))
+                                            .p(px(2.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(0x3a3a44)))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.toggle_sidebar_dir_expanded(&chev_path, cx);
+                                            }))
+                                            .child(icons::icon(
+                                                if is_expanded {
+                                                    icons::CHEVRON_DOWN
+                                                } else {
+                                                    icons::CHEVRON_RIGHT
+                                                },
+                                                10.0,
+                                                TEXT_MUTED,
+                                            )),
+                                    )
+                                    .child(icons::icon(
+                                        if loc.is_home {
+                                            icons::HOME
+                                        } else {
+                                            icons::DRIVE
+                                        },
+                                        13.0,
+                                        TEXT_SECONDARY,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(loc.label.clone()),
+                                    )
+                                    .when(loc.is_removable, |row| {
+                                        let eject_path = loc.path.clone();
+                                        let eject_label = loc.label.clone();
+                                        row.child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "loc-eject-{i}"
+                                                ))))
+                                                .px(px(4.0))
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| {
+                                                    s.bg(rgb(0x3a3a44)).text_color(rgb(0xffffff))
+                                                })
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.eject_location_volume(
+                                                        eject_path.clone(),
+                                                        eject_label.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("⏏"),
+                                        )
+                                    }),
+                            )
+                            .children(loc_children.into_iter().enumerate().map(|(ci, child)| {
+                                let cname = child
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let child_active = self
+                                    .current_dir
+                                    .as_ref()
+                                    .is_some_and(|cur| Self::sidebar_dir_matches(cur, &child));
+                                let child_hl = self
+                                    .sidebar_highlighted_dir
+                                    .as_ref()
+                                    .is_some_and(|h| Self::sidebar_dir_matches(h, &child));
+                                let child_exp = self.is_sidebar_dir_expanded(&child);
+                                let child_click = child.clone();
+                                let child_chev = child.clone();
+                                let grand_children: Vec<PathBuf> = if child_exp {
+                                    self.sidebar_children_cache
+                                        .get(&Self::normalize_dir_key(&child))
+                                        .cloned()
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .take(20)
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                };
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "loc-sub-{i}-{ci}"
+                                            ))))
+                                            .pl(px(20.0))
+                                            .pr_2()
+                                            .py(px(3.0))
+                                            .rounded_md()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .when(child_hl, |d| {
+                                                d.bg(rgb(0x1f3d66))
+                                                    .border_1()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                            })
+                                            .when(!child_hl && child_active, |d| {
+                                                d.bg(rgb(0x283a56))
+                                            })
+                                            .hover(|s| s.bg(rgb(0x25252a)))
+                                            .text_color(if child_hl || child_active {
+                                                rgb(0xffffff)
+                                            } else {
+                                                rgb(TEXT_SECONDARY)
+                                            })
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.sidebar_highlighted_dir = None;
+                                                app.load_directory(
+                                                    child_click.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "loc-sub-chev-{i}-{ci}"
+                                                    ))))
+                                                    .p(px(1.5))
+                                                    .rounded_sm()
+                                                    .hover(|s| s.bg(rgb(0x3a3a44)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                    })
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        app.toggle_sidebar_dir_expanded(
+                                                            &child_chev,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(icons::icon(
+                                                        if child_exp {
+                                                            icons::CHEVRON_DOWN
+                                                        } else {
+                                                            icons::CHEVRON_RIGHT
+                                                        },
+                                                        9.0,
+                                                        TEXT_MUTED,
+                                                    )),
+                                            )
+                                            .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .child(cname),
+                                            ),
+                                    )
+                                    .children(grand_children.into_iter().enumerate().map(
+                                        |(gi, gc)| {
+                                            let gname = gc
+                                                .file_name()
+                                                .and_then(|s| s.to_str())
+                                                .unwrap_or("")
+                                                .to_string();
+                                            let gc_active = self.current_dir.as_ref().is_some_and(
+                                                |cur| Self::sidebar_dir_matches(cur, &gc),
                                             );
-                                        }))
-                                        .child("⏏"),
-                                )
-                            })
+                                            let gc_hl = self
+                                                .sidebar_highlighted_dir
+                                                .as_ref()
+                                                .is_some_and(|h| Self::sidebar_dir_matches(h, &gc));
+                                            let gc_click = gc.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "loc-gc-{i}-{ci}-{gi}"
+                                                ))))
+                                                .pl(px(36.0))
+                                                .pr_2()
+                                                .py(px(2.5))
+                                                .rounded_md()
+                                                .text_xs()
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.0))
+                                                .when(gc_hl, |d| {
+                                                    d.bg(rgb(0x1f3d66))
+                                                        .border_1()
+                                                        .border_color(rgb(ACCENT_BLUE))
+                                                })
+                                                .when(!gc_hl && gc_active, |d| d.bg(rgb(0x283a56)))
+                                                .hover(|s| s.bg(rgb(0x25252a)))
+                                                .text_color(if gc_hl || gc_active {
+                                                    rgb(0xffffff)
+                                                } else {
+                                                    rgb(TEXT_SECONDARY)
+                                                })
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.sidebar_highlighted_dir = None;
+                                                    app.load_directory(
+                                                        gc_click.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(icons::FOLDER, 11.5, TEXT_MUTED))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .child(gname),
+                                                )
+                                        },
+                                    ))
+                            }))
                     }))
                     // Folder Trash quick entry (persistent across sessions)
                     .when(self.current_dir.is_some(), |col| {

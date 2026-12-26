@@ -1921,9 +1921,11 @@ impl PhotoApp {
                                                         .into_any_element()
                                                 })
                                                 .when(color_label != ColorLabel::None, |row| {
+                                                    let swatch_w = (self.thumb_card_width * 0.22)
+                                                        .clamp(24.0, 64.0);
                                                     row.child(
                                                         div()
-                                                            .w(px(38.0))
+                                                            .w(px(swatch_w))
                                                             .h(px(9.0))
                                                             .rounded_sm()
                                                             .bg(rgb(color_label.rgb_hex())),
@@ -2219,7 +2221,7 @@ impl PhotoApp {
                     .map(|e| !e.is_identity())
                     .unwrap_or(false);
                 let review_issues: Vec<&'static str> = if self.mode == ViewMode::Caption {
-                    meta.map(Self::missing_required_fields_for)
+                    meta.map(|m| self.missing_required_fields_for_configured(m))
                         .unwrap_or_else(|| vec!["Headline", "Description"])
                 } else {
                     Vec::new()

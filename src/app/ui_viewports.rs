@@ -938,7 +938,7 @@ impl PhotoApp {
             .get(&entry.path)
             .cloned()
             .unwrap_or_default();
-        let issues = Self::missing_required_fields_for(&meta);
+        let issues = self.missing_required_fields_for_configured(&meta);
         let cur_rating = meta.rating;
         let cur_rejected = meta.rejected;
         let cur_color = meta.color_label;

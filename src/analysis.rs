@@ -650,17 +650,19 @@ pub enum AnalysisAnnotationTool {
     Polygon,
     Arrow,
     Pin,
+    Text,
     Measure,
 }
 
 impl AnalysisAnnotationTool {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Select,
         Self::Box,
         Self::Ellipse,
         Self::Polygon,
         Self::Arrow,
         Self::Pin,
+        Self::Text,
         Self::Measure,
     ];
 
@@ -672,6 +674,7 @@ impl AnalysisAnnotationTool {
             Self::Polygon => "Polygon",
             Self::Arrow => "Arrow",
             Self::Pin => "Pin #",
+            Self::Text => "Text",
             Self::Measure => "Measure",
         }
     }
@@ -815,6 +818,7 @@ impl AnalysisAnnotationsStore {
         if ann.label.trim().is_empty() {
             ann.label = match ann.tool {
                 AnalysisAnnotationTool::Pin => format!("#{}", list.len() + 1),
+                AnalysisAnnotationTool::Text => format!("Label {}", list.len() + 1),
                 AnalysisAnnotationTool::Box => format!("Region {}", list.len() + 1),
                 AnalysisAnnotationTool::Ellipse => format!("Ellipse {}", list.len() + 1),
                 AnalysisAnnotationTool::Polygon => format!("Polygon {}", list.len() + 1),
@@ -1682,9 +1686,87 @@ pub fn burn_annotations_onto_bgra8(
             AnalysisAnnotationTool::Pin | AnalysisAnnotationTool::Select => {
                 put_thick(&mut out, x0.round() as i32, y0.round() as i32, stroke_r + 4, a.color_hex);
             }
+            AnalysisAnnotationTool::Text => {
+                // High-contrast pill outline + anchor dot for Text annotations in Evidence exports
+                let bw = ((a.label.chars().count().max(4) as f32) * 8.0 + 16.0).min(w as f32 * 0.45);
+                let bh = 22.0_f32;
+                let lx = x0.clamp(2.0, (w as f32 - bw - 2.0).max(2.0));
+                let ty = y0.clamp(2.0, (h as f32 - bh - 2.0).max(2.0));
+                draw_segment(&mut out, lx, ty, lx + bw, ty, stroke_r, a.color_hex);
+                draw_segment(&mut out, lx + bw, ty, lx + bw, ty + bh, stroke_r, a.color_hex);
+                draw_segment(&mut out, lx + bw, ty + bh, lx, ty + bh, stroke_r, a.color_hex);
+                draw_segment(&mut out, lx, ty + bh, lx, ty, stroke_r, a.color_hex);
+                put_thick(&mut out, lx.round() as i32, (ty + bh * 0.5).round() as i32, stroke_r + 2, a.color_hex);
+            }
         }
     }
     out
+}
+
+/// Crisp integer nearest-neighbor upscaling for Analysis forensic inspection (eliminates GPU
+/// bilinear smoothing when viewing pixel-level visualizations like ELA, Noise, or Clone Detection).
+pub fn upscale_bgra8_nearest_neighbor(
+    src: &[u8],
+    w: u32,
+    h: u32,
+    target_long_edge: u32,
+) -> (u32, u32, Vec<u8>) {
+    let long = w.max(h);
+    if w == 0 || h == 0 || long >= target_long_edge || src.len() < (w as usize * h as usize * 4) {
+        return (w, h, src.to_vec());
+    }
+    let factor = (target_long_edge / long).clamp(1, 6);
+    if factor <= 1 {
+        return (w, h, src.to_vec());
+    }
+    let out_w = w * factor;
+    let out_h = h * factor;
+    let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
+    let f = factor as usize;
+    let sw = w as usize;
+    let sh = h as usize;
+    let ow = out_w as usize;
+    for sy in 0..sh {
+        let src_row = sy * sw * 4;
+        for sx in 0..sw {
+            let so = src_row + sx * 4;
+            let px = [src[so], src[so + 1], src[so + 2], src[so + 3]];
+            let dst_x0 = sx * f;
+            for dy in 0..f {
+                let dst_row = (sy * f + dy) * ow * 4;
+                for dx in 0..f {
+                    let d = dst_row + (dst_x0 + dx) * 4;
+                    out[d..d + 4].copy_from_slice(&px);
+                }
+            }
+        }
+    }
+    (out_w, out_h, out)
+}
+
+/// Export a standalone Annotated Evidence JPEG with all visible analysis annotations burned in
+/// (matching SwiftUI's `AnalysisEvidenceJPEGRenderer`).
+pub fn render_analysis_evidence_jpeg(
+    src_bgra: &[u8],
+    w: u32,
+    h: u32,
+    annotations: &[AnalysisAnnotation],
+    quality: u8,
+) -> anyhow::Result<Vec<u8>> {
+    if w == 0 || h == 0 || src_bgra.len() < (w as usize * h as usize * 4) {
+        return Err(anyhow!("Source image buffer is empty or truncated"));
+    }
+    let burned = burn_annotations_onto_bgra8(src_bgra, w, h, annotations);
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for px in burned.chunks_exact(4) {
+        rgb.push(px[2]);
+        rgb.push(px[1]);
+        rgb.push(px[0]);
+    }
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(60, 100));
+    enc.encode(&rgb, w, h, image::ExtendedColorType::Rgb8)?;
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2243,5 +2325,23 @@ mod tests {
         assert!((east[4].0 - 150.0).abs() < 1e-3 && (east[4].1 - 100.0).abs() < 1e-3);
         let south = compute_azimuth_ray_points((100.0, 100.0), 180.0, 50.0, 4);
         assert!((south[4].0 - 100.0).abs() < 1e-3 && (south[4].1 - 150.0).abs() < 1e-3);
+
+        // Nearest-neighbor upscaling duplicates pixels crisply without blending
+        let mut tiny = vec![0u8; 4 * 4 * 4];
+        tiny[0..4].copy_from_slice(&[10, 20, 250, 255]);
+        let (uw, uh, up) = upscale_bgra8_nearest_neighbor(&tiny, 4, 4, 16);
+        assert_eq!((uw, uh), (16, 16));
+        assert_eq!(&up[0..4], &[10, 20, 250, 255]);
+        assert_eq!(&up[12..16], &[10, 20, 250, 255]); // (3, 0) in 4x block still exact source pixel
+
+        // Standalone Evidence JPEG with Text pill annotation encodes valid SOI..EOI JPEG
+        let mut text_ann = AnalysisAnnotation::default();
+        text_ann.tool = AnalysisAnnotationTool::Text;
+        text_ann.label = "Vehicle A".to_string();
+        text_ann.x0 = 0.25;
+        text_ann.y0 = 0.25;
+        let jpg = render_analysis_evidence_jpeg(&bgra, 64, 64, &[text_ann], 92).unwrap();
+        assert!(jpg.len() > 200);
+        assert_eq!(&jpg[0..2], &[0xff, 0xd8], "Evidence JPEG must start with SOI marker");
     }
 }

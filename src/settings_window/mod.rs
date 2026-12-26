@@ -1806,17 +1806,20 @@ impl SettingsWindow {
                         let count = map.len();
                         let _ = app_handle.update(cx, |app, cx| {
                             for (k, v) in map {
+                                app.code_replacements.insert(k.clone(), v.clone());
                                 app.custom_vars.insert(k, v);
                             }
+                            crate::templates::save_code_replacements(&app.code_replacements);
                             save_custom_variables(&app.custom_vars);
-                            app.status_message =
-                                format!("Imported {count} Photo Mechanic code replacement(s)");
+                            app.status_message = format!(
+                                "Imported {count} Photo Mechanic code replacement(s) (\\code\\ & {{code}})"
+                            );
                             cx.notify();
                         });
                         let _ = this.update(cx, |win, cx| {
                             win.set_banner(
                                 true,
-                                format!("Imported {count} code replacement(s) into Custom Variables"),
+                                format!("Imported {count} code replacement(s) for \\code\\ and {{code}}"),
                             );
                             cx.notify();
                         });

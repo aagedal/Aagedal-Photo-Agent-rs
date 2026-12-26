@@ -29,6 +29,8 @@ impl PhotoApp {
             InputFieldId::CreatorJobTitle => &mut self.form.creator_job_title,
             InputFieldId::OrganisationInImage => &mut self.form.organisation_in_image,
             InputFieldId::DigitalImageGuid => &mut self.form.digital_image_guid,
+            InputFieldId::ImageSupplierName => &mut self.form.image_supplier_name,
+            InputFieldId::ImageSupplierId => &mut self.form.image_supplier_id,
             InputFieldId::ImageSupplierImageId => &mut self.form.image_supplier_image_id,
             InputFieldId::ContactEmail => &mut self.form.contact_email,
             InputFieldId::ContactPhone => &mut self.form.contact_phone,
@@ -68,6 +70,7 @@ impl PhotoApp {
             InputFieldId::RenameStartSeq => &mut self.rename_start_seq_buf,
             InputFieldId::RenameRecipeName => &mut self.rename_recipe_name_buf,
             InputFieldId::ExportFilenamePattern => &mut self.export_filename_buf,
+            InputFieldId::ExportCustomSubfolder => &mut self.export_custom_subfolder_buf,
             InputFieldId::ExportWatermarkText => &mut self.export_watermark_buf,
             InputFieldId::ExportPresetName => &mut self.export_preset_name_buf,
             InputFieldId::KeywordFilter => &mut self.keyword_filter_buf,
@@ -150,6 +153,7 @@ impl PhotoApp {
                 | InputFieldId::RenameStartSeq
                 | InputFieldId::RenameRecipeName
                 | InputFieldId::ExportFilenamePattern
+                | InputFieldId::ExportCustomSubfolder
                 | InputFieldId::ExportWatermarkText
                 | InputFieldId::ExportPresetName
                 | InputFieldId::KeywordFilter
@@ -893,6 +897,7 @@ impl PhotoApp {
             ],
             &[
                 InputFieldId::ExportFilenamePattern,
+                InputFieldId::ExportCustomSubfolder,
                 InputFieldId::ExportWatermarkText,
                 InputFieldId::ExportPresetName,
             ],
@@ -1109,6 +1114,32 @@ impl PhotoApp {
                 TextKeyAction::Changed => {
                     if Self::is_metadata_form_field(field_id) {
                         self.form.mark_touched(field_id);
+                        // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter
+                        if matches!(
+                            field_id,
+                            InputFieldId::Headline
+                                | InputFieldId::Title
+                                | InputFieldId::Description
+                                | InputFieldId::ExtendedDescription
+                                | InputFieldId::Instructions
+                                | InputFieldId::AddKeyword
+                                | InputFieldId::AddPerson
+                        ) && key_char == Some("\\")
+                            && (!self.code_replacements.is_empty()
+                                || !self.team_store.teams.is_empty())
+                        {
+                            let codes = self.code_replacements.clone();
+                            let teams = self.team_store.clone();
+                            if let Some(buf) = self.input_buffer_mut(field_id) {
+                                let step1 = crate::templates::expand_code_replacements(
+                                    &buf.value, &codes, "\\",
+                                );
+                                let expanded = teams.expand_inline_codes(&step1);
+                                if expanded != buf.value {
+                                    buf.set_value(expanded);
+                                }
+                            }
+                        }
                     } else if field_id == InputFieldId::QuickTemplateFilter {
                         self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {
@@ -1124,7 +1155,9 @@ impl PhotoApp {
                         self.rename_plan_dirty = true;
                     } else if matches!(
                         field_id,
-                        InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText
+                        InputFieldId::ExportFilenamePattern
+                            | InputFieldId::ExportCustomSubfolder
+                            | InputFieldId::ExportWatermarkText
                     ) {
                         self.sync_export_preset_from_inputs();
                     } else if matches!(
@@ -1348,10 +1381,11 @@ impl PhotoApp {
             self.context_menu = None;
         }
 
-        // Block image navigation while actively dragging a Develop slider, curve, crop, or mask handle (PR #154)
+        // Block image navigation while actively dragging a Develop slider, curve, crop, speed-edit, or mask handle (PR #154)
         let is_actively_dragging_edit_control = self.active_drag.is_some()
             || self.tone_curve_drag.is_some()
             || self.crop_drag_kind.is_some()
+            || self.speed_edit_drag.is_some()
             || self.layer_canvas_dragging;
 
         match action {
@@ -1869,6 +1903,29 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
+            ShortcutAction::ToggleMaskOverlay => {
+                if self.mode == ViewMode::Edit && self.selected_layer_id.is_some() {
+                    self.show_mask_overlay = !self.show_mask_overlay;
+                    self.status_message = if self.show_mask_overlay {
+                        format!(
+                            "Mask Overlay ON ({}) — Shift+O to cycle style",
+                            self.mask_overlay_style.label()
+                        )
+                    } else {
+                        "Mask Overlay OFF".to_string()
+                    };
+                    self.reprocess_preview(window, cx);
+                }
+            }
+            ShortcutAction::CycleMaskOverlayStyle => {
+                if self.mode == ViewMode::Edit && self.selected_layer_id.is_some() {
+                    self.mask_overlay_style = self.mask_overlay_style.cycle();
+                    self.show_mask_overlay = true;
+                    self.status_message =
+                        format!("Mask Overlay Style: {}", self.mask_overlay_style.label());
+                    self.reprocess_preview(window, cx);
+                }
+            }
             ShortcutAction::ToggleZoom => {
                 if self.mode != ViewMode::Browser {
                     self.toggle_zoom(cx);
@@ -2327,7 +2384,9 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
-            InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText => {
+            InputFieldId::ExportFilenamePattern
+            | InputFieldId::ExportCustomSubfolder
+            | InputFieldId::ExportWatermarkText => {
                 self.sync_export_preset_from_inputs();
                 self.active_input = None;
                 cx.notify();

@@ -409,6 +409,8 @@ pub enum MaskKind {
     Radial,
     Linear,
     Box,
+    /// SAM2 / AI Subject, Sky, Person, or interactive Point-Prompt mask (combinable with Brush dabs).
+    AiMask,
     /// Full-frame extra global adjustment layer (reorderable with local masks & LUTs).
     Global,
     /// External Adobe `.cube` 3D / 1D color grading LUT layer.
@@ -422,6 +424,7 @@ impl MaskKind {
             Self::Radial => "Radial",
             Self::Linear => "Linear",
             Self::Box => "Box",
+            Self::AiMask => "AI Mask",
             Self::Global => "Global",
             Self::Lut => "LUT",
         }
@@ -797,6 +800,12 @@ pub struct MaskLayer {
 
     // External Adobe `.cube` 3D / 1D LUT file path (used when `kind == MaskKind::Lut`)
     pub lut_path: Option<String>,
+
+    // SAM2 / AI Masking payload & interactive point prompts (used when `kind == MaskKind::AiMask`;
+    // painted `dabs` also apply additively/subtractively on top for AI+Brush refinement!)
+    pub ai_target: Option<crate::ai_masking::AiMaskTarget>,
+    pub ai_points: Vec<crate::ai_masking::AiMaskPoint>,
+    pub ai_mask: Option<crate::ai_masking::AiMaskAlpha>,
 }
 
 impl Default for MaskLayer {
@@ -843,6 +852,9 @@ impl Default for MaskLayer {
             anon_mosaic: true,
             anon_mosaic_size: 28.0,
             lut_path: None,
+            ai_target: None,
+            ai_points: Vec::new(),
+            ai_mask: None,
         }
     }
 }
@@ -1064,7 +1076,18 @@ impl MaskLayer {
         let inv_h = 1.0 / hf;
 
         match self.kind {
-            MaskKind::Brush => {
+            MaskKind::Brush | MaskKind::AiMask => {
+                if self.kind == MaskKind::AiMask
+                    && let Some(ref ai) = self.ai_mask
+                {
+                    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                        let ny = (y as f32 + 0.5) * inv_h;
+                        for (x, slot) in row.iter_mut().enumerate() {
+                            let nx = (x as f32 + 0.5) * inv_w;
+                            *slot = ai.sample(nx, ny);
+                        }
+                    });
+                }
                 if !self.dabs.is_empty() {
                     let ref_dim = wf.min(hf).max(1.0);
                     // Precompute pixel-space dab geometry once, then rasterize rows in parallel with Rayon

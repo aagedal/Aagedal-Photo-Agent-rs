@@ -4,10 +4,161 @@
 //! `FFmpegWhisperJobRunner`).
 
 use crate::ingest::sha256_file;
+use crate::templates::app_config_dir;
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Persisted settings for local FFmpeg Whisper + Silero VAD voice memo transcription
+/// (`transcription_settings.json`, matching SwiftUI `Settings -> Transcription`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranscriptionSettings {
+    pub ffmpeg_path: String,
+    pub whisper_model_path: String,
+    pub silero_vad_model_path: String,
+    pub enable_silero_vad: bool,
+    pub vad_threshold: f32,
+    pub language: String,
+    /// Optional IPTC target field when auto-applying transcripts (`""`, `"description"`, `"headline"`, `"instructions"`).
+    pub auto_apply_field: String,
+}
+
+impl Default for TranscriptionSettings {
+    fn default() -> Self {
+        let models = app_config_dir().join("models");
+        Self {
+            ffmpeg_path: detect_ffmpeg_binary(),
+            whisper_model_path: models.join("ggml-base.bin").to_string_lossy().to_string(),
+            silero_vad_model_path: models
+                .join("ggml-silero-v5.1.2.bin")
+                .to_string_lossy()
+                .to_string(),
+            enable_silero_vad: true,
+            vad_threshold: 0.5,
+            language: "auto".to_string(),
+            auto_apply_field: String::new(),
+        }
+    }
+}
+
+pub fn detect_ffmpeg_binary() -> String {
+    for cand in [
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+        "ffmpeg",
+    ] {
+        if cand == "ffmpeg" || Path::new(cand).is_file() {
+            return cand.to_string();
+        }
+    }
+    "ffmpeg".to_string()
+}
+
+pub fn transcription_settings_path() -> PathBuf {
+    app_config_dir().join("transcription_settings.json")
+}
+
+pub fn load_transcription_settings() -> TranscriptionSettings {
+    std::fs::read_to_string(transcription_settings_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_transcription_settings(settings: &TranscriptionSettings) -> Result<()> {
+    let path = transcription_settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(settings)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FfmpegWhisperProbe {
+    pub ffmpeg_found: bool,
+    pub ffmpeg_version: Option<String>,
+    pub has_whisper_filter: bool,
+    pub whisper_model_exists: bool,
+    pub silero_vad_exists: bool,
+}
+
+pub fn probe_ffmpeg_whisper(settings: &TranscriptionSettings) -> FfmpegWhisperProbe {
+    let bin = if settings.ffmpeg_path.trim().is_empty() {
+        "ffmpeg"
+    } else {
+        settings.ffmpeg_path.trim()
+    };
+    let mut probe = FfmpegWhisperProbe {
+        whisper_model_exists: Path::new(settings.whisper_model_path.trim()).is_file(),
+        silero_vad_exists: Path::new(settings.silero_vad_model_path.trim()).is_file(),
+        ..Default::default()
+    };
+    if let Ok(out) = Command::new(bin).arg("-version").output()
+        && out.status.success()
+    {
+        probe.ffmpeg_found = true;
+        probe.ffmpeg_version = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()
+            .map(|s| s.trim().to_string());
+    }
+    if probe.ffmpeg_found
+        && let Ok(out) = Command::new(bin).args(["-hide_banner", "-filters"]).output()
+        && out.status.success()
+    {
+        let txt = String::from_utf8_lossy(&out.stdout);
+        probe.has_whisper_filter = txt.lines().any(|l| l.contains(" whisper "));
+    }
+    probe
+}
+
+/// Discovered voice memo item in a folder for batch transcription UI.
+#[derive(Debug, Clone)]
+pub struct FolderVoiceMemoEntry {
+    pub photo_path: PathBuf,
+    pub wav_path: PathBuf,
+    pub existing_transcript: Option<String>,
+}
+
+/// Scan a folder for all photos with a matching same-stem `.WAV`/`.wav` voice memo.
+pub fn discover_folder_voice_memos(folder: &Path) -> Vec<FolderVoiceMemoEntry> {
+    let Ok(rd) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for p in files {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "wav" || ext == "xmp" || ext == "json" || ext == "txt" {
+            continue;
+        }
+        if let Some(wav) = discover_same_stem_wav(&p) {
+            let existing_transcript = load_verified_voice_memo(&p)
+                .ok()
+                .flatten()
+                .and_then(|(rec, _)| rec.transcript);
+            out.push(FolderVoiceMemoEntry {
+                photo_path: p,
+                wav_path: wav,
+                existing_transcript,
+            });
+        }
+    }
+    out
+}
 
 /// Durable association & optional transcript record stored in
 /// `{folder}/.photo_metadata/{photo_filename}.voice_memo.json`.
@@ -165,10 +316,13 @@ pub fn load_verified_voice_memo(photo_path: &Path) -> Result<Option<(VoiceMemoCo
     Ok(Some((rec, wav_path)))
 }
 
-/// Build the FFmpeg Whisper local transcription CLI argument vector (using FFmpeg's `whisper` filter).
-pub fn build_ffmpeg_whisper_args(
+/// Build the FFmpeg Whisper local transcription CLI argument vector (using FFmpeg's `whisper` filter),
+/// optionally attaching a Silero VAD model (`vad_model` + `vad_threshold`).
+pub fn build_ffmpeg_whisper_vad_args(
     wav_path: &Path,
     model_path: &Path,
+    silero_vad_model: Option<&Path>,
+    vad_threshold: f32,
     language: &str,
     out_txt_path: &Path,
 ) -> Vec<String> {
@@ -183,12 +337,21 @@ pub fn build_ffmpeg_whisper_args(
             .replace(':', "\\:")
             .replace('\'', "\\'")
     };
-    let filter = format!(
-        "whisper=model={}:language={}:format=text:destination={}",
+    let mut filter = format!(
+        "whisper=model={}:language={}",
         esc(model_path),
         lang,
-        esc(out_txt_path)
     );
+    if let Some(vad) = silero_vad_model
+        && !vad.as_os_str().is_empty()
+    {
+        filter.push_str(&format!(
+            ":vad_model={}:vad_threshold={:.2}",
+            esc(vad),
+            vad_threshold.clamp(0.05, 0.95)
+        ));
+    }
+    filter.push_str(&format!(":format=text:destination={}", esc(out_txt_path)));
     vec![
         "-hide_banner".to_string(),
         "-nostats".to_string(),
@@ -200,6 +363,96 @@ pub fn build_ffmpeg_whisper_args(
         "null".to_string(),
         "-".to_string(),
     ]
+}
+
+/// Build the FFmpeg Whisper local transcription CLI argument vector (using FFmpeg's `whisper` filter).
+#[allow(dead_code)]
+pub fn build_ffmpeg_whisper_args(
+    wav_path: &Path,
+    model_path: &Path,
+    language: &str,
+    out_txt_path: &Path,
+) -> Vec<String> {
+    build_ffmpeg_whisper_vad_args(wav_path, model_path, None, 0.5, language, out_txt_path)
+}
+
+/// Execute local FFmpeg Whisper (+ optional Silero VAD) on `wav_path`, verify SHA-256 integrity,
+/// persist the resulting transcript into `.photo_metadata/{photo}.voice_memo.json`, and also write
+/// `.photo_metadata/{stem}.transcript.txt` for `{voiceMemoTranscript}` variable expansion.
+pub fn transcribe_voice_memo_with_ffmpeg(
+    settings: &TranscriptionSettings,
+    photo_path: &Path,
+    wav_path: &Path,
+) -> Result<VoiceMemoCompanionRecord> {
+    let model_path = PathBuf::from(settings.whisper_model_path.trim());
+    if !model_path.is_file() {
+        return Err(anyhow!(
+            "Whisper GGML model not found at {}. Configure in Settings → Transcription & AI.",
+            model_path.display()
+        ));
+    }
+    let vad_opt = if settings.enable_silero_vad {
+        let vp = PathBuf::from(settings.silero_vad_model_path.trim());
+        vp.is_file().then_some(vp)
+    } else {
+        None
+    };
+
+    let mut rec = associate_voice_memo(photo_path, wav_path)?;
+    let stem = photo_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("memo");
+    let out_txt = std::env::temp_dir().join(format!(
+        "apa_whisper_{}_{}.txt",
+        stem,
+        Utc::now().timestamp_millis()
+    ));
+    let args = build_ffmpeg_whisper_vad_args(
+        wav_path,
+        &model_path,
+        vad_opt.as_deref(),
+        settings.vad_threshold,
+        &settings.language,
+        &out_txt,
+    );
+    let bin = if settings.ffmpeg_path.trim().is_empty() {
+        "ffmpeg"
+    } else {
+        settings.ffmpeg_path.trim()
+    };
+    let output = Command::new(bin)
+        .args(&args)
+        .output()
+        .map_err(|e| anyhow!("Failed to invoke FFmpeg ('{bin}'): {e}"))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&out_txt);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!(
+            "FFmpeg Whisper failed (ensure FFmpeg 8+ built with --enable-whisper): {}",
+            stderr.lines().rev().take(4).collect::<Vec<_>>().join(" | ")
+        ));
+    }
+
+    let transcript = std::fs::read_to_string(&out_txt)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let _ = std::fs::remove_file(&out_txt);
+
+    rec.transcript = Some(transcript.clone());
+    rec.language = Some(settings.language.trim().to_string());
+    rec.transcribed_at_utc = Some(Utc::now().to_rfc3339());
+    save_voice_memo_record(photo_path, &rec)?;
+
+    // Also mirror plain transcript into `.photo_metadata/<stem>.transcript.txt` for `{voiceMemoTranscript}`
+    if let Some(parent) = photo_path.parent() {
+        let meta_dir = parent.join(".photo_metadata");
+        let _ = std::fs::create_dir_all(&meta_dir);
+        let _ = std::fs::write(meta_dir.join(format!("{stem}.transcript.txt")), &transcript);
+    }
+
+    Ok(rec)
 }
 
 /// Spawn non-blocking system audio playback for a voice memo WAV file.
@@ -260,15 +513,24 @@ mod tests {
         std::fs::write(&wav, b"RIFF....TAMPERED").unwrap();
         assert!(load_verified_voice_memo(&photo).is_err());
 
-        // FFmpeg Whisper args format cleanly
-        let args = build_ffmpeg_whisper_args(
+        // FFmpeg Whisper + Silero VAD args format cleanly
+        let args = build_ffmpeg_whisper_vad_args(
             &wav,
             Path::new("/models/ggml-base.bin"),
+            Some(Path::new("/models/ggml-silero-v5.1.2.bin")),
+            0.55,
             "no",
             Path::new("/tmp/out.txt"),
         );
         assert!(args.iter().any(|a| a.contains("whisper=model=")));
+        assert!(args.iter().any(|a| a.contains("vad_model=")));
+        assert!(args.iter().any(|a| a.contains("vad_threshold=0.55")));
         assert!(args.iter().any(|a| a.contains("language=no")));
+
+        // Folder voice memo discovery finds the paired photo <-> WAV
+        let discovered = discover_folder_voice_memos(&tmp);
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].wav_path, wav);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -705,13 +705,16 @@ impl PhotoApp {
                             .find(|l| l.id == lid)
                             .map(|l| l.kind);
                         if let (Some(k), Some(pt)) = (kind, app.map_edit_viewport_point(mx, my)) {
-                            if k == MaskKind::Brush && app.brush_painting {
+                            if (k == MaskKind::Brush || k == MaskKind::AiMask) && app.brush_painting {
                                 app.drag_start_edits = Some(app.current_edits());
                                 app.layer_canvas_dragging = true;
                                 app.layer_drag_start = None;
                                 app.paint_brush_stroke_to(pt, window, cx);
                                 return;
-                            } else if !matches!(k, MaskKind::Brush | MaskKind::Global | MaskKind::Lut) {
+                            } else if k == MaskKind::AiMask {
+                                app.add_ai_mask_point_prompt(pt.0, pt.1, true, window, cx);
+                                return;
+                            } else if !matches!(k, MaskKind::Brush | MaskKind::AiMask | MaskKind::Global | MaskKind::Lut) {
                                 app.drag_start_edits = Some(app.current_edits());
                                 app.layer_canvas_dragging = true;
                                 app.layer_drag_start = Some(pt);
@@ -735,6 +738,26 @@ impl PhotoApp {
                         app.toggle_zoom(cx);
                     } else if app.zoom_level > 1.05 {
                         app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                    if let Some(lid) = app.selected_layer_id {
+                        let is_ai = app
+                            .current_edits()
+                            .layers
+                            .iter()
+                            .any(|l| l.id == lid && l.kind == MaskKind::AiMask);
+                        if is_ai && !app.brush_painting {
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            if let Some(pt) = app.map_edit_viewport_point(mx, my) {
+                                cx.stop_propagation();
+                                app.add_ai_mask_point_prompt(pt.0, pt.1, false, window, cx);
+                            }
+                        }
                     }
                 }),
             )

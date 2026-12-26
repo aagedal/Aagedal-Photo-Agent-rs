@@ -1,8 +1,13 @@
+mod ai_assist;
+mod ai_masking;
 mod analysis;
 mod app;
+mod c2pa_signing;
 mod conflict_recovery;
 mod deadline;
 mod decoder;
+mod device_sync;
+mod dng_converter;
 mod edits;
 mod export;
 mod face_models;
@@ -27,7 +32,9 @@ mod templates;
 mod trash;
 mod ui;
 mod upload;
+mod video_tools;
 mod voice_memo;
+mod web_import;
 
 use app::PhotoApp;
 use gpui::{
@@ -119,6 +126,9 @@ pub mod menu_actions {
             OpenStructuredImport,
             ImportLightroomCatalog,
             OpenKnownPeople,
+            OpenWebImport,
+            OpenVideoPlayer,
+            OpenVoiceTranscription,
             ShowShortcuts,
             MinimizeWindow,
             ZoomWindow,
@@ -140,6 +150,9 @@ fn build_app_menus() -> Vec<Menu> {
         Menu::new("File").items([
             MenuItem::action("Open Folder...", OpenFolder),
             MenuItem::action("Ingest / Import Photos...", ToggleIngest),
+            MenuItem::action("Web Import / Downloads...", OpenWebImport),
+            MenuItem::action("Video Player & Still Extraction...", OpenVideoPlayer),
+            MenuItem::action("Batch Transcribe Voice Memos (Whisper)...", OpenVoiceTranscription),
             MenuItem::action("Import Lightroom Catalog (.lrcat)...", ImportLightroomCatalog),
             MenuItem::action("Load Demo Assignment", LoadDemo),
             MenuItem::action("Refresh Folder", RefreshFolder),

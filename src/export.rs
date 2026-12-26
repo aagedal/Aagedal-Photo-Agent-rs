@@ -34,21 +34,53 @@ impl ExportBitDepth {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportHdrMode {
+    #[default]
+    Sdr,
+    /// 10-bit Rec.2020 Perceptual Quantizer (SMPTE ST 2084) HDR output (AVIF / JXL).
+    Hdr10Pq,
+    /// 10-bit Rec.2020 Hybrid Log-Gamma (ARIB STD-B67) HDR output (AVIF / JXL).
+    Hdr10Hlg,
+}
+
+impl ExportHdrMode {
+    pub const ALL: [Self; 3] = [Self::Sdr, Self::Hdr10Pq, Self::Hdr10Hlg];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sdr => "SDR",
+            Self::Hdr10Pq => "HDR 10-bit PQ",
+            Self::Hdr10Hlg => "HDR 10-bit HLG",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ExportFormat {
     #[default]
     Jpeg,
     Png,
     Tiff,
+    Avif,
+    Jxl,
 }
 
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 3] = [Self::Jpeg, Self::Png, Self::Tiff];
+    pub const ALL: [ExportFormat; 5] = [
+        Self::Jpeg,
+        Self::Png,
+        Self::Tiff,
+        Self::Avif,
+        Self::Jxl,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Jpeg => "JPEG",
             Self::Png => "PNG",
             Self::Tiff => "TIFF",
+            Self::Avif => "AVIF",
+            Self::Jxl => "JPEG XL",
         }
     }
 
@@ -57,7 +89,13 @@ impl ExportFormat {
             Self::Jpeg => "jpg",
             Self::Png => "png",
             Self::Tiff => "tif",
+            Self::Avif => "avif",
+            Self::Jxl => "jxl",
         }
+    }
+
+    pub fn supports_hdr(self) -> bool {
+        matches!(self, Self::Avif | Self::Jxl)
     }
 }
 
@@ -166,6 +204,10 @@ pub struct ExportPreset {
     pub watermark_position: WatermarkPosition,
     pub watermark_opacity: f32, // 0.15..=1.0
     pub check_required_fields: bool,
+    /// Dynamic range transfer mode for AVIF & JPEG XL (`Sdr`, `Hdr10Pq`, `Hdr10Hlg`).
+    pub hdr_mode: ExportHdrMode,
+    /// Cryptographically sign exported files with C2PA Content Credentials via `c2patool`.
+    pub sign_c2pa: bool,
 }
 
 impl Default for ExportPreset {
@@ -188,6 +230,8 @@ impl Default for ExportPreset {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
+            hdr_mode: ExportHdrMode::Sdr,
+            sign_c2pa: false,
         }
     }
 }
@@ -519,10 +563,16 @@ fn export_single_photo_from_linear(
         Some("png") => ExportFormat::Png,
         Some("tif") | Some("tiff") => ExportFormat::Tiff,
         Some("jpg") | Some("jpeg") => ExportFormat::Jpeg,
+        Some("avif") => ExportFormat::Avif,
+        Some("jxl") => ExportFormat::Jxl,
         _ => preset.format,
     };
-    let use_16bit = preset.bit_depth == ExportBitDepth::Bit16
-        && matches!(effective_fmt, ExportFormat::Png | ExportFormat::Tiff);
+    let use_16bit = (preset.bit_depth == ExportBitDepth::Bit16
+        && matches!(
+            effective_fmt,
+            ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Avif | ExportFormat::Jxl
+        ))
+        || (preset.hdr_mode != ExportHdrMode::Sdr && effective_fmt.supports_hdr());
 
     let has_redactions = !settings.redactions.is_empty()
         || settings
@@ -866,6 +916,56 @@ fn export_single_photo_from_linear(
             crate::metadata::jpeg::atomic_write(out_path, &tiff_buf)
                 .with_context(|| format!("write export TIFF {}", out_path.display()))?;
         }
+        ExportFormat::Avif => {
+            let exif_opt = match preset.metadata_policy {
+                ExportMetadataPolicy::FullIptcXmp => {
+                    Some(crate::metadata::exif::build_exif_tiff(tech, Some(&resolved_meta), 1))
+                }
+                ExportMetadataPolicy::CopyrightOnly => {
+                    let min_m = minimal_meta();
+                    Some(crate::metadata::exif::build_exif_tiff(tech, Some(&min_m), 1))
+                }
+                ExportMetadataPolicy::StripAll => None,
+            };
+            let avif_buf = if let Some(ref img16) = encoded_img_16 {
+                encode_avif_10bit_from_rgb16(
+                    img16,
+                    preset.jpeg_quality,
+                    preset.hdr_mode,
+                    exif_opt.as_deref(),
+                )?
+            } else if let Some(ref img8) = encoded_img_8 {
+                encode_avif_8bit_from_rgb8(img8, preset.jpeg_quality, exif_opt.as_deref())?
+            } else {
+                return Err(anyhow!("Missing rendered image buffer for AVIF export"));
+            };
+            crate::metadata::jpeg::atomic_write(out_path, &avif_buf)
+                .with_context(|| format!("write export AVIF {}", out_path.display()))?;
+        }
+        ExportFormat::Jxl => {
+            encode_jxl_file_via_cli(
+                encoded_img_8.as_ref(),
+                encoded_img_16.as_ref(),
+                out_path,
+                preset.jpeg_quality,
+                preset.hdr_mode,
+            )?;
+        }
+    }
+
+    // Optional cryptographic C2PA signing via c2patool
+    let c2pa_cfg = crate::c2pa_signing::load_c2pa_settings();
+    if preset.sign_c2pa || c2pa_cfg.sign_on_export {
+        let was_cropped = !settings.crop.is_full();
+        let had_color = settings.has_tonal_or_color_edits();
+        crate::c2pa_signing::sign_exported_file_in_place(
+            &c2pa_cfg,
+            out_path,
+            &resolved_meta,
+            was_cropped,
+            had_color,
+        )
+        .with_context(|| format!("C2PA sign exported file {}", out_path.display()))?;
     }
 
     Ok((final_w, final_h))
@@ -1266,6 +1366,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
+            ..Default::default()
         },
         ExportPreset {
             name: "Web / Social".to_string(),
@@ -1285,6 +1386,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.60,
             check_required_fields: false,
+            ..Default::default()
         },
         ExportPreset {
             name: "Client Proof (Watermark)".to_string(),
@@ -1304,6 +1406,32 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.72,
             check_required_fields: false,
+            ..Default::default()
+        },
+        ExportPreset {
+            name: "HDR AVIF (10-bit PQ)".to_string(),
+            format: ExportFormat::Avif,
+            bit_depth: ExportBitDepth::Bit16,
+            jpeg_quality: 86,
+            max_long_edge: Some(3840),
+            color_space: ExportColorSpace::Rec2020,
+            embed_icc_profile: true,
+            filename_pattern: "{filenameNoExt}_hdr".to_string(),
+            metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            hdr_mode: ExportHdrMode::Hdr10Pq,
+            ..Default::default()
+        },
+        ExportPreset {
+            name: "JPEG XL Archive".to_string(),
+            format: ExportFormat::Jxl,
+            bit_depth: ExportBitDepth::Bit16,
+            jpeg_quality: 92,
+            max_long_edge: None,
+            color_space: ExportColorSpace::DisplayP3,
+            embed_icc_profile: true,
+            filename_pattern: "{filenameNoExt}".to_string(),
+            metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            ..Default::default()
         },
         ExportPreset {
             name: "Full-Res Archive (16-bit TIFF)".to_string(),
@@ -1323,6 +1451,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
+            ..Default::default()
         },
         ExportPreset {
             name: "Full-Res Archive (PNG)".to_string(),
@@ -1342,6 +1471,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             watermark_position: WatermarkPosition::BottomRight,
             watermark_opacity: 0.65,
             check_required_fields: true,
+            ..Default::default()
         },
     ]
 }
@@ -2616,9 +2746,28 @@ pub fn generate_advanced_export_preview(
             let mut cursor = std::io::Cursor::new(&mut encoded_bytes);
             dyn_img.write_to(&mut cursor, image::ImageFormat::Tiff)?;
         }
+        ExportFormat::Avif => {
+            let rgb8 = dyn_img.to_rgb8();
+            encoded_bytes = encode_avif_8bit_from_rgb8(&rgb8, preset.jpeg_quality, None)?;
+        }
+        ExportFormat::Jxl => {
+            // Fast JPEG proxy estimation for JXL live split-loupe when cjxl isn't invoked in-memory
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut encoded_bytes,
+                preset.jpeg_quality.clamp(1, 100),
+            );
+            enc.encode_image(&dyn_img.to_rgb8())?;
+        }
     }
     let estimated_bytes = encoded_bytes.len() as u64;
-    let decoded_enc = image::load_from_memory(&encoded_bytes)?.to_rgb8();
+    let decoded_enc = if preset.format == ExportFormat::Avif {
+        // AVIF decode fallback to reference RGB if system image decoder doesn't enable dav1d
+        image::load_from_memory(&encoded_bytes)
+            .map(|i| i.to_rgb8())
+            .unwrap_or_else(|_| dyn_img.to_rgb8())
+    } else {
+        image::load_from_memory(&encoded_bytes)?.to_rgb8()
+    };
     let ref_rgb = dyn_img.to_rgb8();
 
     let to_bgra = |rgb: &ImageBuffer<image::Rgb<u8>, Vec<u8>>| -> Vec<u8> {
@@ -2641,4 +2790,283 @@ pub fn generate_advanced_export_preview(
         full_width,
         full_height,
     })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pure-Rust AVIF (8-bit & 10-bit HDR PQ/HLG via `ravif`) + CLI JPEG XL (`cjxl`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// SMPTE ST 2084 (PQ) OETF for normalized linear luminance `v_sdr` where `1.0` = SDR diffuse white
+/// (203 nits mapped against 10,000 nit peak).
+#[inline]
+fn linear_to_pq_oetf(v_sdr: f32) -> f32 {
+    let y = (v_sdr.max(0.0) * (203.0 / 10000.0)).clamp(0.0, 1.0);
+    let m1: f32 = 2610.0 / 16384.0;
+    let m2: f32 = 2523.0 / 4096.0 * 128.0;
+    let c1: f32 = 3424.0 / 4096.0;
+    let c2: f32 = 2413.0 / 4096.0 * 32.0;
+    let c3: f32 = 2392.0 / 4096.0 * 32.0;
+    let ym1 = y.powf(m1);
+    ((c1 + c2 * ym1) / (1.0 + c3 * ym1)).powf(m2).clamp(0.0, 1.0)
+}
+
+/// ARIB STD-B67 (HLG) OETF for normalized linear luminance `v` in `[0.0..=1.0]`.
+#[inline]
+fn linear_to_hlg_oetf(v: f32) -> f32 {
+    let e = v.clamp(0.0, 1.0);
+    if e <= 1.0 / 12.0 {
+        (3.0 * e).sqrt()
+    } else {
+        let a = 0.17883277_f32;
+        let b = 0.28466892_f32;
+        let c = 0.55991073_f32;
+        (a * (12.0 * e - b).ln() + c).clamp(0.0, 1.0)
+    }
+}
+
+/// Patch the `colr` `nclx` CICP box inside an AVIF byte stream to signal BT.2020 + PQ (16) or HLG (18).
+pub fn patch_avif_nclx_cicp(avif_bytes: &mut [u8], hdr_mode: ExportHdrMode) {
+    if hdr_mode == ExportHdrMode::Sdr {
+        return;
+    }
+    let transfer: u16 = match hdr_mode {
+        ExportHdrMode::Hdr10Pq => 16,  // SMPTE ST 2084 PQ
+        ExportHdrMode::Hdr10Hlg => 18, // ARIB STD-B67 HLG
+        ExportHdrMode::Sdr => 13,
+    };
+    let primaries: u16 = 9; // BT.2020
+    let matrix: u16 = 0; // Identity (GBR/RGB planes)
+    if let Some(pos) = avif_bytes.windows(8).position(|w| w == b"colrnclx") {
+        let off = pos + 8;
+        if off + 7 <= avif_bytes.len() {
+            avif_bytes[off..off + 2].copy_from_slice(&primaries.to_be_bytes());
+            avif_bytes[off + 2..off + 4].copy_from_slice(&transfer.to_be_bytes());
+            avif_bytes[off + 4..off + 6].copy_from_slice(&matrix.to_be_bytes());
+            avif_bytes[off + 6] = 0x80; // full-range flag
+        }
+    }
+}
+
+/// Pure-Rust 8-bit AVIF encoder backed by `ravif`.
+pub fn encode_avif_8bit_from_rgb8(
+    img: &RgbImage,
+    quality: u8,
+    exif_bytes: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    use rgb::FromSlice;
+    let mut enc = ravif::Encoder::new()
+        .with_quality(quality.clamp(10, 100) as f32)
+        .with_speed(6)
+        .with_bit_depth(ravif::BitDepth::Eight);
+    if let Some(exif) = exif_bytes {
+        enc = enc.with_exif(exif);
+    }
+    let rgb_pixels = img.as_raw().as_rgb();
+    let encoded = enc
+        .encode_rgb(ravif::Img::new(
+            rgb_pixels,
+            img.width() as usize,
+            img.height() as usize,
+        ))
+        .map_err(|e| anyhow!("AVIF 8-bit encode failed: {e}"))?;
+    Ok(encoded.avif_file)
+}
+
+/// Pure-Rust 10-bit AVIF encoder (SDR 10-bit OR HDR 10-bit PQ / HLG) backed by `ravif`.
+pub fn encode_avif_10bit_from_rgb16(
+    img16: &ImageBuffer<Rgb<u16>, Vec<u16>>,
+    quality: u8,
+    hdr_mode: ExportHdrMode,
+    exif_bytes: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let w = img16.width() as usize;
+    let h = img16.height() as usize;
+    let mut enc = ravif::Encoder::new()
+        .with_quality(quality.clamp(10, 100) as f32)
+        .with_speed(6)
+        .with_bit_depth(ravif::BitDepth::Ten)
+        .with_internal_color_model(ravif::ColorModel::RGB);
+    if let Some(exif) = exif_bytes {
+        enc = enc.with_exif(exif);
+    }
+
+    let planes: Vec<[u16; 3]> = img16
+        .pixels()
+        .map(|p| {
+            let map_ch = |v16: u16| -> u16 {
+                let norm = v16 as f32 / 65535.0;
+                let encoded = match hdr_mode {
+                    ExportHdrMode::Sdr => norm,
+                    ExportHdrMode::Hdr10Pq => {
+                        let lin = if norm <= 0.04045 {
+                            norm / 12.92
+                        } else {
+                            ((norm + 0.055) / 1.055).powf(2.4)
+                        };
+                        linear_to_pq_oetf(lin)
+                    }
+                    ExportHdrMode::Hdr10Hlg => {
+                        let lin = if norm <= 0.04045 {
+                            norm / 12.92
+                        } else {
+                            ((norm + 0.055) / 1.055).powf(2.4)
+                        };
+                        linear_to_hlg_oetf(lin)
+                    }
+                };
+                (encoded.clamp(0.0, 1.0) * 1023.0).round() as u16
+            };
+            let r = map_ch(p.0[0]);
+            let g = map_ch(p.0[1]);
+            let b = map_ch(p.0[2]);
+            [g, b, r]
+        })
+        .collect();
+
+    let mut encoded = enc
+        .encode_raw_planes_10_bit(
+            w,
+            h,
+            planes,
+            None::<[u16; 0]>,
+            ravif::PixelRange::Full,
+            ravif::MatrixCoefficients::Identity,
+        )
+        .map_err(|e| anyhow!("AVIF 10-bit encode failed: {e}"))?;
+    patch_avif_nclx_cicp(&mut encoded.avif_file, hdr_mode);
+    Ok(encoded.avif_file)
+}
+
+/// Build CLI arguments for `cjxl` (JPEG XL reference encoder) supporting SDR and HDR PQ/HLG.
+pub fn build_cjxl_args(
+    src_png: &Path,
+    out_jxl: &Path,
+    quality: u8,
+    hdr_mode: ExportHdrMode,
+) -> Vec<String> {
+    let mut args = vec![
+        src_png.to_string_lossy().to_string(),
+        out_jxl.to_string_lossy().to_string(),
+        "-q".to_string(),
+        quality.clamp(10, 100).to_string(),
+        "-e".to_string(),
+        "7".to_string(),
+    ];
+    match hdr_mode {
+        ExportHdrMode::Hdr10Pq => {
+            args.extend([
+                "--intensity_target=1000".to_string(),
+                "-x".to_string(),
+                "color_space=RGB_D65_202_Rel_PeQ".to_string(),
+            ]);
+        }
+        ExportHdrMode::Hdr10Hlg => {
+            args.extend([
+                "--intensity_target=1000".to_string(),
+                "-x".to_string(),
+                "color_space=RGB_D65_202_Rel_HLG".to_string(),
+            ]);
+        }
+        ExportHdrMode::Sdr => {}
+    }
+    args
+}
+
+/// Encode JPEG XL (`.jxl`) via `cjxl` (with automatic `ffmpeg -c:v libjxl` fallback).
+pub fn encode_jxl_file_via_cli(
+    img8: Option<&RgbImage>,
+    img16: Option<&ImageBuffer<Rgb<u16>, Vec<u16>>>,
+    out_path: &Path,
+    quality: u8,
+    hdr_mode: ExportHdrMode,
+) -> Result<()> {
+    let stamp = chrono::Utc::now().timestamp_millis();
+    let tmp_png = std::env::temp_dir().join(format!("apa_jxl_src_{stamp}.png"));
+    if let Some(i16) = img16 {
+        i16.save_with_format(&tmp_png, image::ImageFormat::Png)
+            .context("write 16-bit PNG intermediate for JXL export")?;
+    } else if let Some(i8) = img8 {
+        i8.save_with_format(&tmp_png, image::ImageFormat::Png)
+            .context("write 8-bit PNG intermediate for JXL export")?;
+    } else {
+        return Err(anyhow!("Missing rendered image buffer for JPEG XL export"));
+    }
+
+    let cjxl_bin = crate::c2pa_signing::detect_cli_binary("cjxl");
+    let cjxl_args = build_cjxl_args(&tmp_png, out_path, quality, hdr_mode);
+    let cjxl_try = std::process::Command::new(&cjxl_bin).args(&cjxl_args).output();
+
+    if let Ok(out) = cjxl_try
+        && out.status.success()
+        && out_path.is_file()
+    {
+        let _ = std::fs::remove_file(&tmp_png);
+        return Ok(());
+    }
+
+    let ffmpeg_bin = crate::voice_memo::detect_ffmpeg_binary();
+    let ff_try = std::process::Command::new(&ffmpeg_bin)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            &tmp_png.to_string_lossy(),
+            "-c:v",
+            "libjxl",
+            "-distance",
+            &format!("{:.2}", ((100.0 - quality as f32) / 20.0).clamp(0.0, 5.0)),
+        ])
+        .arg(out_path)
+        .output();
+    let _ = std::fs::remove_file(&tmp_png);
+
+    match ff_try {
+        Ok(out) if out.status.success() && out_path.is_file() => Ok(()),
+        Ok(out) => Err(anyhow!(
+            "JPEG XL export requires `cjxl` (brew install jpeg-xl) or FFmpeg with libjxl: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => Err(anyhow!(
+            "JPEG XL export requires `cjxl` (brew install jpeg-xl) or FFmpeg: {e}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod avif_jxl_tests {
+    use super::*;
+
+    #[test]
+    fn pure_rust_avif_8bit_and_10bit_hdr_pq_and_cjxl_args_work() {
+        let mut rgb8 = RgbImage::new(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                rgb8.put_pixel(x, y, Rgb([(x * 8) as u8, (y * 8) as u8, 128]));
+            }
+        }
+        let avif8 = encode_avif_8bit_from_rgb8(&rgb8, 82, None).unwrap();
+        assert!(avif8.len() > 64);
+        assert!(avif8.windows(4).any(|w| w == b"ftyp"), "expected ISOBMFF ftyp box");
+        assert!(avif8.windows(4).any(|w| w == b"avif"), "expected avif brand");
+
+        let rgb16: ImageBuffer<Rgb<u16>, Vec<u16>> = ImageBuffer::from_fn(32, 32, |x, y| {
+            Rgb([(x * 2000) as u16, (y * 2000) as u16, 40000])
+        });
+        let avif10 = encode_avif_10bit_from_rgb16(&rgb16, 85, ExportHdrMode::Hdr10Pq, None).unwrap();
+        assert!(avif10.len() > 64);
+        assert!(avif10.windows(8).any(|w| w == b"colrnclx"));
+        let pos = avif10.windows(8).position(|w| w == b"colrnclx").unwrap();
+        assert_eq!(u16::from_be_bytes([avif10[pos + 8], avif10[pos + 9]]), 9);
+        assert_eq!(u16::from_be_bytes([avif10[pos + 10], avif10[pos + 11]]), 16);
+
+        let args = build_cjxl_args(
+            Path::new("/tmp/in.png"),
+            Path::new("/tmp/out.jxl"),
+            90,
+            ExportHdrMode::Hdr10Hlg,
+        );
+        assert!(args.iter().any(|a| a.contains("RGB_D65_202_Rel_HLG")));
+    }
 }

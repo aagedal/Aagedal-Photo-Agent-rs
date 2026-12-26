@@ -120,6 +120,8 @@ impl PhotoApp {
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
             InputFieldId::KnownPeopleSearch => &mut self.known_people_search_buf,
             InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
+            InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
+            InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
         })
     }
 
@@ -200,6 +202,8 @@ impl PhotoApp {
                 | InputFieldId::AnalysisNewNote
                 | InputFieldId::KnownPeopleSearch
                 | InputFieldId::KnownPeopleRename
+                | InputFieldId::DescAssistPrompt
+                | InputFieldId::WebImportUrl
         )
     }
 
@@ -795,7 +799,7 @@ impl PhotoApp {
                             layer.x1 = e_pt.0;
                             layer.y1 = e_pt.1;
                         }
-                        MaskKind::Brush | MaskKind::Global | MaskKind::Lut => {}
+                        MaskKind::Brush | MaskKind::AiMask | MaskKind::Global | MaskKind::Lut => {}
                     }
                 }
             },

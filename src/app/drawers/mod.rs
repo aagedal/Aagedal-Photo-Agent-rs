@@ -10,6 +10,7 @@ mod upload;
 mod metadata_tools;
 mod trash;
 mod teams;
+mod media_tools;
 
 impl PhotoApp {
     // -------------------------------------------------------------------------

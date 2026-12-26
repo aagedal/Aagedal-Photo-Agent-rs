@@ -152,6 +152,7 @@ mod drawers;
 mod editor;
 mod faces_teams;
 mod input;
+mod known_people_window;
 mod loupe_compare;
 mod map_geo;
 mod scopes_workspace;
@@ -198,6 +199,36 @@ pub struct PhotoApp {
     pub(super) develop_color_match_compare: bool,
     pub(crate) whats_new_seen_version: String,
     pub(crate) show_whats_new_modal: bool,
+    // VLM Auto Draft Advisor, AI Description Assistant, Batch Voice Transcription, Video, Web Import & Jersey OCR
+    vlm_advisor_busy: bool,
+    vlm_last_advice: Option<crate::ai_assist::AutoDevelopVlmAdvice>,
+    show_description_assistant_modal: bool,
+    desc_assist_style: crate::ai_assist::DescriptionStyle,
+    desc_assist_prompt_buf: TextFieldBuffer,
+    desc_assist_busy: bool,
+    desc_assist_result: Option<crate::ai_assist::DescriptionDraftResult>,
+    desc_assist_error: Option<String>,
+    show_voice_transcription_modal: bool,
+    voice_batch_items: Vec<crate::voice_memo::FolderVoiceMemoEntry>,
+    voice_batch_running: bool,
+    voice_batch_done: usize,
+    voice_batch_total: usize,
+    voice_batch_cancel: Arc<AtomicBool>,
+    show_video_player_modal: bool,
+    video_active_path: Option<PathBuf>,
+    video_metadata: Option<crate::video_tools::VideoMetadata>,
+    video_position_secs: f64,
+    video_playing: bool,
+    video_frame_gen: u64,
+    video_current_frame: Option<Arc<RenderImage>>,
+    video_still_format: crate::video_tools::VideoStillFormat,
+    show_web_import_modal: bool,
+    web_import_url_buf: TextFieldBuffer,
+    web_import_candidates: Vec<crate::web_import::WebImportCandidate>,
+    web_import_history: crate::web_import::WebImportHistory,
+    web_import_busy: bool,
+    show_jersey_scan_modal: bool,
+    jersey_scan_candidates: Vec<crate::ai_masking::JerseyScanCandidate>,
     pub(crate) show_c2pa_detail_modal: bool,
     pub(crate) whisper_ffmpeg_path: String,
     pub(crate) whisper_model_path: String,
@@ -661,6 +692,8 @@ pub struct PhotoApp {
     analysis_ann_drag_curr: Option<(f32, f32)>,
     analysis_selected_ann_ids: BTreeSet<u64>,
     analysis_dragging_arrow_mid_id: Option<u64>,
+    analysis_polygon_draft: Vec<[f32; 2]>,
+    analysis_map_show_solar_rays: bool,
     analysis_closeup_cols: usize,
     analysis_compare_enabled: bool,
     analysis_compare_index: Option<usize>,
@@ -848,6 +881,35 @@ impl PhotoApp {
             develop_color_match_compare: false,
             whats_new_seen_version: ws.whats_new_seen_version.clone(),
             show_whats_new_modal: false,
+            vlm_advisor_busy: false,
+            vlm_last_advice: None,
+            show_description_assistant_modal: false,
+            desc_assist_style: crate::ai_assist::DescriptionStyle::WireCaption,
+            desc_assist_prompt_buf: TextFieldBuffer::single_line(""),
+            desc_assist_busy: false,
+            desc_assist_result: None,
+            desc_assist_error: None,
+            show_voice_transcription_modal: false,
+            voice_batch_items: Vec::new(),
+            voice_batch_running: false,
+            voice_batch_done: 0,
+            voice_batch_total: 0,
+            voice_batch_cancel: Arc::new(AtomicBool::new(false)),
+            show_video_player_modal: false,
+            video_active_path: None,
+            video_metadata: None,
+            video_position_secs: 0.0,
+            video_playing: false,
+            video_frame_gen: 0,
+            video_current_frame: None,
+            video_still_format: crate::video_tools::VideoStillFormat::Jpeg,
+            show_web_import_modal: false,
+            web_import_url_buf: TextFieldBuffer::single_line(""),
+            web_import_candidates: Vec::new(),
+            web_import_history: crate::web_import::WebImportHistory::default(),
+            web_import_busy: false,
+            show_jersey_scan_modal: false,
+            jersey_scan_candidates: Vec::new(),
             show_c2pa_detail_modal: false,
             whisper_ffmpeg_path: ws.whisper_ffmpeg_path.clone(),
             whisper_model_path: ws.whisper_model_path.clone(),
@@ -1273,6 +1335,8 @@ impl PhotoApp {
             analysis_ann_drag_curr: None,
             analysis_selected_ann_ids: BTreeSet::new(),
             analysis_dragging_arrow_mid_id: None,
+            analysis_polygon_draft: Vec::new(),
+            analysis_map_show_solar_rays: true,
             analysis_closeup_cols: 2,
             analysis_compare_enabled: false,
             analysis_compare_index: None,
@@ -2660,14 +2724,16 @@ impl Render for PhotoApp {
                 app.open_settings_window(SettingsTab::StructuredImport, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenKnownPeople, _, cx| {
-                app.set_main_view_mode(ViewMode::KnownPeople);
-                if app.known_people_selected_ids.is_empty()
-                    && let Some(first) = app.known_people.people.first()
-                {
-                    app.known_people_selected_ids.insert(first.id);
-                    app.known_people_rename_buf.set_value(&first.name);
-                }
-                cx.notify();
+                app.open_known_people_window(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenWebImport, _, cx| {
+                app.open_web_import_modal(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenVideoPlayer, _, cx| {
+                app.open_video_player_dialog(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::OpenVoiceTranscription, _, cx| {
+                app.open_voice_transcription_modal(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ShowShortcuts, _, cx| {
                 app.show_shortcuts_help = !app.show_shortcuts_help;
@@ -3243,6 +3309,7 @@ impl Render for PhotoApp {
                                     AnalysisAnnotationTool::Pin => 0xf59e0b,
                                     AnalysisAnnotationTool::Box => 0xef4444,
                                     AnalysisAnnotationTool::Ellipse => 0xa855f7,
+                                    AnalysisAnnotationTool::Polygon => 0x10b981,
                                     AnalysisAnnotationTool::Arrow => 0x38bdf8,
                                     AnalysisAnnotationTool::Measure => 0x22d3ee,
                                     AnalysisAnnotationTool::Select => 0x3b82f6,
@@ -3376,6 +3443,11 @@ impl Render for PhotoApp {
             .children(self.render_whats_new_modal(cx))
             .children(self.render_quick_template_modal(cx))
             .children(self.render_conflict_recovery_modal(cx))
+            .children(self.render_description_assistant_modal(cx))
+            .children(self.render_voice_transcription_modal(cx))
+            .children(self.render_video_player_modal(cx))
+            .children(self.render_web_import_modal(cx))
+            .children(self.render_jersey_scan_modal(cx))
     }
 }
 

@@ -1576,6 +1576,42 @@ impl PhotoApp {
                                 })
                                 .child(
                                     div()
+                                        .id("btn-exp-overview-jersey-scan")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x252b3b))
+                                        .border_1()
+                                        .border_color(rgb(0x3b82f6))
+                                        .hover(|s| s.bg(rgb(0x2f384e)))
+                                        .text_xs()
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.run_jersey_and_clothing_scan(cx);
+                                        }))
+                                        .child("Jerseys & Clothing"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-exp-overview-known-window")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_SUBTLE))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.open_known_people_window(cx);
+                                        }))
+                                        .child("Known Window"),
+                                )
+                                .child(
+                                    div()
                                         .id("btn-exp-overview-known-lib")
                                         .px_2p5()
                                         .py_1()

@@ -572,6 +572,44 @@ impl PhotoApp {
                         )
                         .child(
                             div()
+                                .id("an-osint-solar-rays")
+                                .h(px(26.0))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(if self.analysis_map_show_solar_rays {
+                                    rgb(0x362b14)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_map_show_solar_rays {
+                                    rgb(0xfbbf24)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(if self.analysis_map_show_solar_rays {
+                                    rgb(0xfde68a)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Toggle graphical Sun & Shadow azimuth ray overlay on OSINT map",
+                                ))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_map_show_solar_rays =
+                                        !app.analysis_map_show_solar_rays;
+                                    cx.notify();
+                                }))
+                                .child("Sun Rays"),
+                        )
+                        .child(
+                            div()
                                 .id("an-osint-revgeo")
                                 .size(px(26.0))
                                 .rounded_sm()
@@ -1503,7 +1541,43 @@ impl PhotoApp {
                                         let my: f32 = ev.position.y.into();
                                         let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
                                         let ny = ((my - oy) / bh).clamp(0.0, 1.0);
-                                        if app.analysis_ann_tool != AnalysisAnnotationTool::Select {
+                                        if app.analysis_ann_tool == AnalysisAnnotationTool::Polygon {
+                                            let close_hit = app.analysis_polygon_draft.len() >= 3
+                                                && app.analysis_polygon_draft.first().is_some_and(|p0| {
+                                                    (p0[0] - nx).hypot(p0[1] - ny) < 0.028
+                                                });
+                                            if ev.click_count >= 2 || close_hit {
+                                                if !close_hit {
+                                                    app.analysis_polygon_draft.push([nx, ny]);
+                                                }
+                                                if app.analysis_polygon_draft.len() >= 3
+                                                    && let Some(idx) = app.primary_index
+                                                    && let Some(entry) = app.photos.get(idx)
+                                                {
+                                                    let key = entry.path.to_string_lossy().to_string();
+                                                    let pts = std::mem::take(&mut app.analysis_polygon_draft);
+                                                    let new_id = app.analysis_annotations.add(
+                                                        &key,
+                                                        AnalysisAnnotation {
+                                                            tool: AnalysisAnnotationTool::Polygon,
+                                                            polygon_points: pts,
+                                                            color_hex: 0x10b981,
+                                                            ..AnalysisAnnotation::default()
+                                                        },
+                                                    );
+                                                    app.analysis_selected_ann_ids.clear();
+                                                    app.analysis_selected_ann_ids.insert(new_id);
+                                                    save_analysis_annotations(&app.analysis_annotations);
+                                                    app.status_message = "Added Polygon markup".to_string();
+                                                }
+                                            } else {
+                                                app.analysis_polygon_draft.push([nx, ny]);
+                                                app.status_message = format!(
+                                                    "Polygon vertex {} placed (click first vertex or double-click to close)",
+                                                    app.analysis_polygon_draft.len()
+                                                );
+                                            }
+                                        } else if app.analysis_ann_tool != AnalysisAnnotationTool::Select {
                                             app.analysis_ann_drag_start = Some((nx, ny));
                                             app.analysis_ann_drag_curr = Some((nx, ny));
                                         } else {
@@ -1654,6 +1728,56 @@ impl PhotoApp {
                                                 .child(ann.label.clone()),
                                         )
                                         .into_any_element(),
+                                    AnalysisAnnotationTool::Polygon => {
+                                        let edge_pts = ann.sample_polygon_edges(10);
+                                        let verts = ann.polygon_points.clone();
+                                        let col = ann.color_hex;
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .children(edge_pts.into_iter().map(|pt| {
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(pt[0].clamp(0.0, 0.995)))
+                                                    .top(relative(pt[1].clamp(0.0, 0.995)))
+                                                    .ml(px(-2.0))
+                                                    .mt(px(-2.0))
+                                                    .size(px(4.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(col))
+                                            }))
+                                            .children(verts.into_iter().map(|pt| {
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(pt[0].clamp(0.0, 0.99)))
+                                                    .top(relative(pt[1].clamp(0.0, 0.99)))
+                                                    .ml(px(-4.0))
+                                                    .mt(px(-4.0))
+                                                    .size(px(8.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(border_col))
+                                                    .border_1()
+                                                    .border_color(rgb(col))
+                                            }))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(x0))
+                                                    .top(relative(y0))
+                                                    .mt(px(-18.0))
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgba(0x141418e8))
+                                                    .border_1()
+                                                    .border_color(rgb(col))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0xffffff))
+                                                    .whitespace_nowrap()
+                                                    .child(ann.label.clone()),
+                                            )
+                                            .into_any_element()
+                                    }
                                     AnalysisAnnotationTool::Arrow => {
                                         let aid = ann.id;
                                         let pts = ann.sample_arrow_points(20);
@@ -1964,6 +2088,126 @@ impl PhotoApp {
                                                     .child(cell("B 400%", c400)),
                                             )
                                         }),
+                                )
+                            })
+                            // Live draft polygon preview while placing vertices
+                            .when(!self.analysis_polygon_draft.is_empty(), |vp| {
+                                let pts = self.analysis_polygon_draft.clone();
+                                let mut edge_samples = Vec::new();
+                                for win in pts.windows(2) {
+                                    for s in 0..8 {
+                                        let t = s as f32 / 8.0;
+                                        edge_samples.push([
+                                            win[0][0] + (win[1][0] - win[0][0]) * t,
+                                            win[0][1] + (win[1][1] - win[0][1]) * t,
+                                        ]);
+                                    }
+                                }
+                                let can_close = pts.len() >= 3;
+                                vp.children(edge_samples.into_iter().map(|pt| {
+                                    div()
+                                        .absolute()
+                                        .left(relative(pt[0].clamp(0.0, 0.995)))
+                                        .top(relative(pt[1].clamp(0.0, 0.995)))
+                                        .ml(px(-2.0))
+                                        .mt(px(-2.0))
+                                        .size(px(4.0))
+                                        .rounded_full()
+                                        .bg(rgb(0x34d399))
+                                }))
+                                .children(pts.into_iter().enumerate().map(|(i, pt)| {
+                                    div()
+                                        .absolute()
+                                        .left(relative(pt[0].clamp(0.0, 0.99)))
+                                        .top(relative(pt[1].clamp(0.0, 0.99)))
+                                        .ml(px(-4.5))
+                                        .mt(px(-4.5))
+                                        .size(px(9.0))
+                                        .rounded_full()
+                                        .bg(rgb(if i == 0 && can_close { 0xfbbf24 } else { 0x10b981 }))
+                                        .border_1()
+                                        .border_color(rgb(0xffffff))
+                                }))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(10.0))
+                                        .left(px(10.0))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgba(0x141418ec))
+                                        .border_1()
+                                        .border_color(rgb(0x10b981))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x6ee7b7))
+                                                .child(format!(
+                                                    "Polygon: {} pts",
+                                                    self.analysis_polygon_draft.len()
+                                                )),
+                                        )
+                                        .when(can_close, |row| {
+                                            row.child(
+                                                div()
+                                                    .id("an-poly-finish")
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x10b981))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0x062016))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        if app.analysis_polygon_draft.len() >= 3
+                                                            && let Some(idx) = app.primary_index
+                                                            && let Some(entry) = app.photos.get(idx)
+                                                        {
+                                                            let key = entry.path.to_string_lossy().to_string();
+                                                            let pts = std::mem::take(&mut app.analysis_polygon_draft);
+                                                            let new_id = app.analysis_annotations.add(
+                                                                &key,
+                                                                AnalysisAnnotation {
+                                                                    tool: AnalysisAnnotationTool::Polygon,
+                                                                    polygon_points: pts,
+                                                                    color_hex: 0x10b981,
+                                                                    ..AnalysisAnnotation::default()
+                                                                },
+                                                            );
+                                                            app.analysis_selected_ann_ids.clear();
+                                                            app.analysis_selected_ann_ids.insert(new_id);
+                                                            save_analysis_annotations(&app.analysis_annotations);
+                                                            app.status_message = "Added Polygon markup".to_string();
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child("Close Polygon"),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .id("an-poly-cancel")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x2a2a32))
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.analysis_polygon_draft.clear();
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel"),
+                                        ),
                                 )
                             })
                             // Live draft annotation preview while dragging

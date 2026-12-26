@@ -76,7 +76,7 @@ pub fn with_folder_face_lock<T>(folder: &Path, f: impl FnOnce() -> T) -> T {
 }
 
 /// Normalized bounding box (`0.0..=1.0`) in image space.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FaceBox {
     pub x: f32,
     pub y: f32,
@@ -1317,6 +1317,25 @@ pub struct KnownPerson {
     pub notes: String,
 }
 
+/// Portable archive container for Known People backup & cross-device migration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownPeopleArchive {
+    pub schema_version: u32,
+    pub exported_at_utc: String,
+    pub people: Vec<KnownPerson>,
+}
+
+/// Embedding-space migration report for the Known People library.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KnownPeopleMigrationSummary {
+    pub total_people: usize,
+    pub total_samples: usize,
+    pub auraface_v1_people: usize,
+    pub legacy_64d_people: usize,
+    pub no_embedding_people: usize,
+}
+
 /// Global Known People library stored in `app_config_dir()/known_people.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -1409,6 +1428,145 @@ impl KnownPeopleDatabase {
         let before = self.people.len();
         self.people.retain(|p| p.id != id);
         self.people.len() != before
+    }
+
+    /// Merge `source_id` identity into `target_id` (combining aliases, sample counts, and weighted
+    /// embeddings when dimensions match).
+    pub fn merge_people(&mut self, source_id: u64, target_id: u64) -> bool {
+        if source_id == target_id {
+            return false;
+        }
+        let Some(src_pos) = self.people.iter().position(|p| p.id == source_id) else {
+            return false;
+        };
+        if !self.people.iter().any(|p| p.id == target_id) {
+            return false;
+        }
+        let src = self.people.remove(src_pos);
+        if let Some(dst) = self.people.iter_mut().find(|p| p.id == target_id) {
+            if !src.name.eq_ignore_ascii_case(&dst.name)
+                && !dst
+                    .aliases
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case(&src.name))
+            {
+                dst.aliases.push(src.name.clone());
+            }
+            for al in src.aliases {
+                if !dst.aliases.iter().any(|a| a.eq_ignore_ascii_case(&al)) {
+                    dst.aliases.push(al);
+                }
+            }
+            if !src.embedding.is_empty() {
+                if dst.embedding.len() == src.embedding.len() {
+                    let dw = dst.sample_count.max(1) as f32;
+                    let sw = src.sample_count.max(1) as f32;
+                    for (d, s) in dst.embedding.iter_mut().zip(src.embedding.iter()) {
+                        *d = (*d * dw + *s * sw) / (dw + sw);
+                    }
+                    normalize_vec(&mut dst.embedding);
+                } else if src.embedding.len() > dst.embedding.len() {
+                    // Prefer higher-dimensional AuraFace-v1 512-d over legacy 64-d
+                    dst.embedding = src.embedding;
+                }
+            }
+            dst.sample_count = dst.sample_count.saturating_add(src.sample_count);
+            return true;
+        }
+        false
+    }
+
+    /// Summarize embedding-space migration status (AuraFace-v1 512-d vs legacy 64-d vs empty).
+    pub fn migration_summary(&self) -> KnownPeopleMigrationSummary {
+        let mut s = KnownPeopleMigrationSummary {
+            total_people: self.people.len(),
+            ..Default::default()
+        };
+        for p in &self.people {
+            s.total_samples += p.sample_count;
+            if p.embedding.len() >= 256 {
+                s.auraface_v1_people += 1;
+            } else if !p.embedding.is_empty() {
+                s.legacy_64d_people += 1;
+            } else {
+                s.no_embedding_people += 1;
+            }
+        }
+        s
+    }
+
+    /// Export a portable Known People archive JSON (`.apa-people.json`) for backup or device migration.
+    pub fn export_archive_to(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let archive = KnownPeopleArchive {
+            schema_version: 2,
+            exported_at_utc: chrono::Utc::now().to_rfc3339(),
+            people: self.people.clone(),
+        };
+        let json = serde_json::to_string_pretty(&archive)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Import a Known People archive JSON, either merging into existing identities or replacing them.
+    pub fn import_archive_from(&mut self, path: &Path, merge: bool) -> anyhow::Result<usize> {
+        let text = std::fs::read_to_string(path)?;
+        let archive: KnownPeopleArchive = serde_json::from_str(&text)?;
+        if !merge {
+            self.people.clear();
+            self.next_id = 1;
+        }
+        let mut imported = 0usize;
+        for person in archive.people {
+            self.upsert_from_cluster(&person.name, person.embedding, person.sample_count);
+            if let Some(dst) = self
+                .people
+                .iter_mut()
+                .find(|p| p.name.eq_ignore_ascii_case(&person.name))
+            {
+                for al in person.aliases {
+                    if !dst.aliases.iter().any(|a| a.eq_ignore_ascii_case(&al)) {
+                        dst.aliases.push(al);
+                    }
+                }
+                if dst.notes.is_empty() && !person.notes.is_empty() {
+                    dst.notes = person.notes;
+                }
+            }
+            imported += 1;
+        }
+        Ok(imported)
+    }
+
+    /// Privacy lifecycle action: strip legacy 64-d embeddings (forcing fresh AuraFace-v1 enrollment).
+    pub fn prune_legacy_embeddings(&mut self) -> usize {
+        let mut pruned = 0usize;
+        for p in &mut self.people {
+            if !p.embedding.is_empty() && p.embedding.len() < 256 {
+                p.embedding.clear();
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
+    /// Privacy lifecycle action: permanently purge all biometric face embeddings (retaining or
+    /// clearing names based on `clear_names`).
+    pub fn purge_biometric_data(&mut self, clear_names: bool) -> usize {
+        let count = self.people.len();
+        if clear_names {
+            self.people.clear();
+        } else {
+            for p in &mut self.people {
+                p.embedding.clear();
+                p.sample_count = 0;
+            }
+        }
+        count
     }
 
     pub fn contains_name(&self, name: &str) -> bool {
@@ -2733,5 +2891,44 @@ mod tests {
         let (matched, sim) = kp.find_best_match(&p2, 0.30).expect("clear match accepted");
         assert_eq!(matched.name, "Distinct Person");
         assert!(sim > 0.99);
+    }
+
+    #[test]
+    fn known_people_archive_merge_migration_and_privacy_purge_work() {
+        let mut db = KnownPeopleDatabase::default();
+        let id_a = db.upsert_from_cluster("Erling Haaland", vec![0.1; 512], 4);
+        let id_b = db.upsert_from_cluster("E. Haaland", vec![0.2; 64], 2);
+        let id_c = db.upsert_from_cluster("Martin Ødegaard", vec![0.3; 64], 3);
+
+        let sum = db.migration_summary();
+        assert_eq!(sum.total_people, 3);
+        assert_eq!(sum.auraface_v1_people, 1);
+        assert_eq!(sum.legacy_64d_people, 2);
+
+        // Merge duplicate into primary identity
+        assert!(db.merge_people(id_b, id_a));
+        assert_eq!(db.people.len(), 2);
+        let erling = db.people.iter().find(|p| p.id == id_a).unwrap();
+        assert_eq!(erling.sample_count, 6);
+        assert!(erling.aliases.iter().any(|a| a == "E. Haaland"));
+
+        // Export & re-import archive
+        let tmp = std::env::temp_dir().join("apa_known_people_archive_test.json");
+        db.export_archive_to(&tmp).unwrap();
+        let mut restored = KnownPeopleDatabase::default();
+        let imported = restored.import_archive_from(&tmp, false).unwrap();
+        assert_eq!(imported, 2);
+        let _ = std::fs::remove_file(&tmp);
+
+        // Prune legacy 64-d embeddings, keeping AuraFace-v1 512-d intact
+        let pruned = db.prune_legacy_embeddings();
+        assert_eq!(pruned, 1);
+        assert!(db.people.iter().find(|p| p.id == id_c).unwrap().embedding.is_empty());
+        assert_eq!(db.people.iter().find(|p| p.id == id_a).unwrap().embedding.len(), 512);
+
+        // Privacy lifecycle biometric purge clears all embeddings while retaining names
+        let purged = db.purge_biometric_data(false);
+        assert_eq!(purged, 2);
+        assert!(db.people.iter().all(|p| p.embedding.is_empty() && p.sample_count == 0));
     }
 }

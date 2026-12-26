@@ -329,25 +329,77 @@ impl PhotoApp {
                                     .child(fmt.label())
                             })),
                     )
-                    // JPEG Quality pills
-                    .when(self.export_preset.format == ExportFormat::Jpeg, |col| {
+                    // Quality pills (JPEG / AVIF / JPEG XL)
+                    .when(
+                        matches!(
+                            self.export_preset.format,
+                            ExportFormat::Jpeg | ExportFormat::Avif | ExportFormat::Jxl
+                        ),
+                        |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(format!(
+                                        "{} Quality ({}%)",
+                                        self.export_preset.format.label(),
+                                        self.export_preset.jpeg_quality
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .children([75u8, 82, 90, 95, 100].into_iter().map(|q| {
+                                        let active = self.export_preset.jpeg_quality == q;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!("eq-{q}"))))
+                                            .flex_1()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .flex()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .bg(if active {
+                                                rgb(0x23385c)
+                                            } else {
+                                                rgb(BG_CARD)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                rgb(ACCENT_BLUE)
+                                            } else {
+                                                rgb(BORDER_SUBTLE)
+                                            })
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.export_preset.jpeg_quality = q;
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{q}"))
+                                    })),
+                            )
+                        },
+                    )
+                    // HDR Transfer Mode pills (AVIF & JPEG XL: SDR / HDR 10-bit PQ / HDR 10-bit HLG)
+                    .when(self.export_preset.format.supports_hdr(), |col| {
                         col.child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child(format!(
-                                    "JPEG Quality ({}%)",
-                                    self.export_preset.jpeg_quality
-                                )),
+                                .child("Dynamic Range (10-bit HDR)"),
                         )
                         .child(
                             div()
                                 .flex()
                                 .gap_1()
-                                .children([75u8, 82, 90, 95, 100].into_iter().map(|q| {
-                                    let active = self.export_preset.jpeg_quality == q;
+                                .children(crate::export::ExportHdrMode::ALL.into_iter().map(|hm| {
+                                    let active = self.export_preset.hdr_mode == hm;
                                     div()
-                                        .id(ElementId::Name(SharedString::from(format!("eq-{q}"))))
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "ehdr-{hm:?}"
+                                        ))))
                                         .flex_1()
                                         .py(px(2.0))
                                         .rounded_sm()
@@ -368,13 +420,52 @@ impl PhotoApp {
                                         })
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.export_preset.jpeg_quality = q;
+                                            app.export_preset.hdr_mode = hm;
+                                            if hm != crate::export::ExportHdrMode::Sdr {
+                                                app.export_preset.color_space =
+                                                    crate::export::ExportColorSpace::Rec2020;
+                                            }
                                             cx.notify();
                                         }))
-                                        .child(format!("{q}"))
+                                        .child(hm.label())
                                 })),
                         )
                     })
+                    // Cryptographic C2PA Signing toggle
+                    .child(
+                        div()
+                            .id("export-toggle-c2pa-sign")
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(if self.export_preset.sign_c2pa {
+                                rgb(0x163222)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if self.export_preset.sign_c2pa {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .text_xs()
+                            .text_color(if self.export_preset.sign_c2pa {
+                                rgb(0x86efac)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.export_preset.sign_c2pa = !app.export_preset.sign_c2pa;
+                                cx.notify();
+                            }))
+                            .child(if self.export_preset.sign_c2pa {
+                                "✓ Cryptographically Sign with C2PA (c2patool)"
+                            } else {
+                                "Sign Export with C2PA Content Credentials"
+                            }),
+                    )
                     // Bit Depth pills for PNG / TIFF (8-bit vs 16-bit Archival)
                     .when(
                         matches!(self.export_preset.format, ExportFormat::Png | ExportFormat::Tiff),

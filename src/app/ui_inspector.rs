@@ -301,6 +301,8 @@ impl PhotoApp {
                     let linked = crate::voice_memo::voice_memo_record_path(&photo_path)
                         .is_some_and(|p| p.is_file());
                     let p_play = wav_path.clone();
+                    let p_tx_photo = photo_path.clone();
+                    let p_tx_wav = wav_path.clone();
                     let p_link_photo = photo_path.clone();
                     let p_link_wav = wav_path;
                     col.child(
@@ -354,6 +356,46 @@ impl PhotoApp {
                                                 cx.notify();
                                             }))
                                             .child("Play"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-vm-transcribe")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x1d4ed8))
+                                            .hover(|s| s.bg(rgb(0x2563eb)))
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "Transcribe WAV via FFmpeg Whisper + Silero VAD",
+                                            ))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.transcribe_single_voice_memo(
+                                                    p_tx_photo.clone(),
+                                                    p_tx_wav.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Whisper"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-vm-batch")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x272730))
+                                            .hover(|s| s.bg(rgb(0x343440)))
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Open Batch Folder Transcription"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.open_voice_transcription_modal(cx);
+                                            }))
+                                            .child("Batch"),
                                     )
                                     .when(!linked, |r| {
                                         r.child(
@@ -470,7 +512,28 @@ impl PhotoApp {
                                             }))
                                             .child("CR"),
                                     )
-                                }),
+                                })
+                                .child(
+                                    div()
+                                        .id("btn-insp-ai-desc")
+                                        .ml_1()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0x23334c))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Open Local AI Description Assistant (VLM caption & headline draft)",
+                                        ))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.open_description_assistant(cx);
+                                        }))
+                                        .child("AI Draft"),
+                                ),
                         )
                         .child(
                             div()
@@ -622,7 +685,28 @@ impl PhotoApp {
                                             }))
                                             .child("CR"),
                                     )
-                                }),
+                                })
+                                .child(
+                                    div()
+                                        .id("btn-insp-ai-desc")
+                                        .ml_1()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0x23334c))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(0x93c5fd))
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(
+                                            "Open Local AI Description Assistant (VLM caption & headline draft)",
+                                        ))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.open_description_assistant(cx);
+                                        }))
+                                        .child("AI Draft"),
+                                ),
                         )
                     })
                     .child(

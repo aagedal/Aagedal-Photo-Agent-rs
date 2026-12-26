@@ -1239,6 +1239,7 @@ impl PhotoApp {
             self.analysis_view_mode,
             self.analysis_channel,
             self.analysis_sweep_center,
+            self.analysis_nearest_neighbor,
         );
         if self.analysis_rendered_key.as_ref() != Some(&key) || show_dev {
             let analyzed = render_analysis_bgra8(
@@ -1249,7 +1250,12 @@ impl PhotoApp {
                 self.analysis_channel,
                 self.analysis_sweep_center,
             );
-            if let Some(img) = bgra8_to_render_image(src_w, src_h, analyzed)
+            let (disp_w, disp_h, disp_bgra) = if self.analysis_nearest_neighbor {
+                upscale_bgra8_nearest_neighbor(&analyzed, src_w, src_h, 1280)
+            } else {
+                (src_w, src_h, analyzed)
+            };
+            if let Some(img) = bgra8_to_render_image(disp_w, disp_h, disp_bgra)
                 && let Some(old) = self.analysis_rendered_image.replace(Arc::new(img))
             {
                 let _ = window.drop_image(old);

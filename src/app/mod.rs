@@ -5,8 +5,9 @@ use crate::analysis::{
     build_analysis_report_markdown, build_evidence_findings, calculate_solar_day,
     crop_bgra8_region, export_analysis_archive, extract_annotation_closeups,
     import_analysis_archive, load_analysis_annotations, load_analysis_notes,
-    parse_exif_or_iso_timestamp_utc, render_analysis_bgra8, render_analysis_pdf_report,
-    save_analysis_annotations, save_analysis_notes,
+    parse_exif_or_iso_timestamp_utc, render_analysis_bgra8, render_analysis_evidence_jpeg,
+    render_analysis_pdf_report, save_analysis_annotations, save_analysis_notes,
+    upscale_bgra8_nearest_neighbor,
 };
 use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
@@ -689,7 +690,7 @@ pub struct PhotoApp {
     analysis_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
     analysis_hover_sample: Option<(u32, u32, u8, u8, u8, u8)>,
     analysis_rendered_image: Option<Arc<RenderImage>>,
-    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8)>,
+    analysis_rendered_key: Option<(PathBuf, AnalysisPixelViewMode, AnalysisPixelChannel, u8, bool)>,
     analysis_scope_image: Option<Arc<RenderImage>>,
     analysis_notes: AnalysisNotesStore,
     analysis_note_buf: TextFieldBuffer,
@@ -3352,12 +3353,15 @@ impl Render for PhotoApp {
                         {
                             let key = entry.path.to_string_lossy().to_string();
                             let tool = app.analysis_ann_tool;
-                            if tool == AnalysisAnnotationTool::Pin
-                                || (x1 - x0).abs() > 0.01
+                            if matches!(
+                                tool,
+                                AnalysisAnnotationTool::Pin | AnalysisAnnotationTool::Text
+                            ) || (x1 - x0).abs() > 0.01
                                 || (y1 - y0).abs() > 0.01
                             {
                                 let color_hex = match tool {
                                     AnalysisAnnotationTool::Pin => 0xf59e0b,
+                                    AnalysisAnnotationTool::Text => 0xfbbf24,
                                     AnalysisAnnotationTool::Box => 0xef4444,
                                     AnalysisAnnotationTool::Ellipse => 0xa855f7,
                                     AnalysisAnnotationTool::Polygon => 0x10b981,

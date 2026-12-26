@@ -379,8 +379,10 @@ impl PhotoApp {
                                 .tooltip(make_tooltip(
                                     "Nearest-neighbor pixel scaling (crisp 1:1 forensic pixel grid)",
                                 ))
-                                .on_click(cx.listener(|app, _, _, cx| {
+                                .on_click(cx.listener(|app, _, window, cx| {
                                     app.analysis_nearest_neighbor = !app.analysis_nearest_neighbor;
+                                    app.analysis_rendered_key = None;
+                                    app.refresh_analysis_render(window);
                                     cx.notify();
                                 }))
                                 .child("Nearest"),
@@ -916,6 +918,77 @@ impl PhotoApp {
                                     cx.notify();
                                 }))
                                 .child("PDF")
+                        })
+                        .child({
+                            let active_path_jpg = active_path_pdf.clone();
+                            div()
+                                .id("an-export-evidence-jpg")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Export standalone Annotated Evidence JPEG with burned-in annotations",
+                                ))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    let Some((ref bgra, w, h)) = app.analysis_scope_full_bgra else {
+                                        app.status_message =
+                                            "Load an image in Analysis before exporting Evidence JPEG"
+                                                .to_string();
+                                        cx.notify();
+                                        return;
+                                    };
+                                    let pk = active_path_jpg.to_string_lossy().to_string();
+                                    let anns = app
+                                        .analysis_annotations
+                                        .by_path
+                                        .get(&pk)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    match render_analysis_evidence_jpeg(bgra, w, h, &anns, 92) {
+                                        Ok(jpg_bytes) => {
+                                            let stem = active_path_jpg
+                                                .file_stem()
+                                                .and_then(|s| s.to_str())
+                                                .unwrap_or("photo");
+                                            let out_path = active_path_jpg
+                                                .parent()
+                                                .unwrap_or_else(|| Path::new("."))
+                                                .join(format!("{stem}_evidence.jpg"));
+                                            match std::fs::write(&out_path, jpg_bytes) {
+                                                Ok(()) => {
+                                                    app.status_message = format!(
+                                                        "Exported Annotated Evidence JPEG → {}",
+                                                        out_path
+                                                            .file_name()
+                                                            .and_then(|s| s.to_str())
+                                                            .unwrap_or("evidence.jpg")
+                                                    );
+                                                }
+                                                Err(e) => {
+                                                    app.status_message = format!(
+                                                        "Failed to write Evidence JPEG: {e}"
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            app.status_message =
+                                                format!("Evidence JPEG error: {e}");
+                                        }
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("JPG")
                         })
                         .child({
                             let active_path_arch = active_path_arch.clone();
@@ -1701,6 +1774,22 @@ impl PhotoApp {
                                         .text_size(px(10.0))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(rgb(0xffffff))
+                                        .child(ann.label.clone())
+                                        .into_any_element(),
+                                    AnalysisAnnotationTool::Text => div()
+                                        .absolute()
+                                        .left(relative(ann.x0.clamp(0.0, 0.92)))
+                                        .top(relative(ann.y0.clamp(0.0, 0.92)))
+                                        .px_2()
+                                        .py(px(3.0))
+                                        .rounded_full()
+                                        .bg(rgba(0x141418ee))
+                                        .border_2()
+                                        .border_color(rgb(border_col))
+                                        .text_size(px(13.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .whitespace_nowrap()
                                         .child(ann.label.clone())
                                         .into_any_element(),
                                     AnalysisAnnotationTool::Ellipse => div()

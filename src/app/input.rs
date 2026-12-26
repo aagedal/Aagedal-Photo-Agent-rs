@@ -968,14 +968,9 @@ impl PhotoApp {
         let key = event.keystroke.key.as_str();
         let key_char = event.keystroke.key_char.as_deref();
 
-        // Global Cmd/Ctrl+Q quits cleanly (flushes edits synchronously!)
+        // Global Cmd/Ctrl+Q routes through `request_quit` so active jobs warn and pending XMP writes drain!
         if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("q") {
-            if self.mode == ViewMode::Edit {
-                self.flush_current_edits_sync();
-            } else if self.form.dirty {
-                self.apply_form_to_selection(false, cx);
-            }
-            cx.quit();
+            self.request_quit(cx);
             return;
         }
 
@@ -1022,12 +1017,18 @@ impl PhotoApp {
             return;
         }
 
-        // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) & Alt+N (Fix Next Issue) work even while typing!
+        // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
+        // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
         if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
             self.copy_previous_photo_metadata(cx);
             return;
         }
-        if mods.alt && !mods.primary && !mods.shift && key.eq_ignore_ascii_case("n") {
+        if self.active_input.is_none()
+            && mods.alt
+            && !mods.primary
+            && !mods.shift
+            && key.eq_ignore_ascii_case("n")
+        {
             self.jump_to_next_metadata_issue(window, cx);
             return;
         }
@@ -1160,6 +1161,9 @@ impl PhotoApp {
                     ) {
                         self.commit_mission_editor_buffers(field_id);
                     }
+                    cx.notify();
+                }
+                TextKeyAction::CursorMoved => {
                     cx.notify();
                 }
                 TextKeyAction::Cancel => {
@@ -2307,6 +2311,12 @@ impl PhotoApp {
             | InputFieldId::MissionCountry
             | InputFieldId::MissionCountryCode
             | InputFieldId::MissionVenue
+            | InputFieldId::MissionEvent
+            | InputFieldId::MissionJobId
+            | InputFieldId::MissionCreator
+            | InputFieldId::MissionCredit
+            | InputFieldId::MissionCopyright
+            | InputFieldId::MissionInstructions
             | InputFieldId::MissionGpsCoords
             | InputFieldId::MissionContactName
             | InputFieldId::MissionContactRole
@@ -2394,8 +2404,11 @@ impl PhotoApp {
                 cx.notify();
             }
             _ => {
-                self.apply_form_to_selection(false, cx);
+                if Self::is_metadata_form_field(field_id) {
+                    self.apply_form_to_selection(false, cx);
+                }
                 self.active_input = None;
+                cx.notify();
             }
         }
     }

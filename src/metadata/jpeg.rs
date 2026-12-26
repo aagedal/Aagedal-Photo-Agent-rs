@@ -575,7 +575,9 @@ fn rewrite_jpeg_bytes_inner(
             // Drop any stale ExtendedXMP segments so they never conflict with the freshly written XMP
             0xE1 if payload.starts_with(EXTENDED_XMP_APP1_HEADER) => {}
             0xED if payload.starts_with(PHOTOSHOP_3_HEADER) => {
-                if existing_app13.is_none() {
+                if let Some(buf) = existing_app13.as_mut() {
+                    buf.extend_from_slice(&payload[PHOTOSHOP_3_HEADER.len()..]);
+                } else {
                     existing_app13 = Some(payload.to_vec());
                 }
             }

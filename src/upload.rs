@@ -260,7 +260,27 @@ pub fn save_upload_destinations(dests: &[UploadDestination]) {
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(dests) {
-        let _ = std::fs::write(dir.join("upload_destinations.json"), json);
+        let path = dir.join("upload_destinations.json");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_extension(format!("json.tmp.{}.{nanos}", std::process::id()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut f) = opts.open(&tmp) {
+            use std::io::Write;
+            if f.write_all(json.as_bytes()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
     }
 }
 
@@ -362,18 +382,20 @@ impl UploadedTracker {
 }
 
 fn build_curl_auth_config(dest: &UploadDestination) -> Option<String> {
-    if dest.username.trim().is_empty() {
+    let user_clean = dest.username.trim().replace(['\r', '\n', '\0'], "");
+    if user_clean.is_empty() {
         return None;
     }
     let resolved_pw = if let Some(env_name) = dest.password.strip_prefix('$') {
         std::env::var(env_name).unwrap_or_default()
     } else {
         dest.password.clone()
-    };
+    }
+    .replace(['\r', '\n', '\0'], "");
     let user_val = if resolved_pw.is_empty() {
-        dest.username.trim().to_string()
+        user_clean
     } else {
-        format!("{}:{}", dest.username.trim(), resolved_pw)
+        format!("{user_clean}:{resolved_pw}")
     };
     let escaped = user_val.replace('\\', "\\\\").replace('"', "\\\"");
     Some(format!("user = \"{escaped}\"\n"))
@@ -384,7 +406,7 @@ fn run_curl_command_cancellable(
     stdin_config: Option<String>,
     cancel: &AtomicBool,
 ) -> Result<std::process::Output> {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::process::Stdio;
     if cancel.load(Ordering::Relaxed) {
         return Err(anyhow!("Upload cancelled"));
@@ -407,20 +429,46 @@ fn run_curl_command_cancellable(
     {
         let _ = stdin.write_all(cfg.as_bytes());
     }
-    loop {
+    // Drain stdout/stderr concurrently on helper threads so large remote directory listings
+    // (`--list-only`) never deadlock the child on a full OS pipe buffer.
+    const MAX_CAPTURE_BYTES: u64 = 4 * 1024 * 1024;
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(MAX_CAPTURE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_CAPTURE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let status = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(anyhow!("Upload cancelled"));
         }
         match child.try_wait() {
-            Ok(Some(_)) => {
-                return child.wait_with_output().with_context(|| "wait for `curl`");
-            }
+            Ok(Some(st)) => break st,
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
             Err(err) => return Err(err).with_context(|| "poll `curl`"),
         }
-    }
+    };
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn run_curl_command(cmd: Command, stdin_config: Option<String>) -> Result<std::process::Output> {
@@ -447,13 +495,21 @@ pub fn build_remote_upload_plan(
     if target.is_empty() {
         return Err(anyhow!("Upload destination target is empty"));
     }
-    let explicit_ftps = dest.protocol == UploadProtocol::Ftps
-        && !target.to_ascii_lowercase().starts_with("ftps://");
-    let clean_target = target
-        .trim_start_matches("ftp://")
-        .trim_start_matches("ftps://")
-        .trim_start_matches("sftp://")
-        .trim_end_matches('/');
+    if target.contains(['\r', '\n', '\0']) || file_name.contains(['\r', '\n', '\0']) {
+        return Err(anyhow!("Upload target or filename contains illegal control characters"));
+    }
+    let lower_target = target.to_ascii_lowercase();
+    let explicit_ftps = dest.protocol == UploadProtocol::Ftps && !lower_target.starts_with("ftps://");
+    let stripped_target = if lower_target.starts_with("ftps://") {
+        &target[7..]
+    } else if lower_target.starts_with("sftp://") {
+        &target[7..]
+    } else if lower_target.starts_with("ftp://") {
+        &target[6..]
+    } else {
+        target
+    };
+    let clean_target = stripped_target.trim_end_matches('/');
     let scheme = if explicit_ftps {
         "ftp"
     } else {
@@ -478,6 +534,7 @@ pub fn build_remote_upload_plan(
             format!("-RNTO {file_name}"),
         ],
         UploadProtocol::Sftp => {
+            let esc_sftp = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
             let src_remote = if remote_dir.is_empty() {
                 tmp_name.clone()
             } else {
@@ -488,7 +545,11 @@ pub fn build_remote_upload_plan(
             } else {
                 format!("{remote_dir}/{file_name}")
             };
-            vec![format!("-rename \"{src_remote}\" \"{dst_remote}\"")]
+            vec![format!(
+                "-rename \"{}\" \"{}\"",
+                esc_sftp(&src_remote),
+                esc_sftp(&dst_remote)
+            )]
         }
         UploadProtocol::LocalFolder => Vec::new(),
     };

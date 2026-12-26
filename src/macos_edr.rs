@@ -70,9 +70,18 @@ pub fn f32_to_f16(val: f32) -> u16 {
 /// into tightly packed `RGBA16Float` (`[u16; 4]` per pixel, alpha = `1.0_f16` = `0x3C00`).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn linear_to_rgba16f(linear: &LinearImage) -> Vec<u16> {
+    let mut out = Vec::new();
+    linear_to_rgba16f_into(linear, &mut out);
+    out
+}
+
+/// Convert `linear` into `out` (reusing its allocation across HDR frames to avoid repeated
+/// multi-megabyte UI-thread allocations during interactive edits).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn linear_to_rgba16f_into(linear: &LinearImage, out: &mut Vec<u16>) {
     use rayon::prelude::*;
     let px_count = (linear.width as usize) * (linear.height as usize);
-    let mut out = vec![0u16; px_count * 4];
+    out.resize(px_count * 4, 0);
     let src = &linear.pixels;
     const ONE_F16: u16 = 0x3C00; // 1.0 in IEEE 754 binary16
 
@@ -92,7 +101,6 @@ pub fn linear_to_rgba16f(linear: &LinearImage) -> Vec<u16> {
                 }
             }
         });
-    out
 }
 
 /// Compute the exact `ObjectFit::Contain` destination rectangle inside `viewport` for an image
@@ -122,7 +130,7 @@ pub fn fit_contain_bounds(viewport: Bounds<Pixels>, img_w: u32, img_h: u32) -> B
 mod imp {
     use super::*;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr;
 
@@ -411,9 +419,13 @@ mod imp {
         command_queue: *mut c_void,
         staging_tex: Cell<*mut c_void>,
         staging_size: Cell<(u32, u32)>,
+        last_cmd_buf: Cell<*mut c_void>,
         last_hidden: Cell<bool>,
         last_bounds_key: Cell<(i32, i32, i32, i32, i32)>,
-        last_image_key: Cell<(usize, u32, u32)>,
+        /// Retains the last presented `Arc<LinearImage>` to prevent ABA pointer reuse in cache checks.
+        last_linear: RefCell<Option<Arc<LinearImage>>>,
+        /// Reusable RGBA16Float conversion scratch buffer.
+        f16_scratch: RefCell<Vec<u16>>,
     }
 
     impl MacEdrPhotoHost {
@@ -536,9 +548,11 @@ mod imp {
                         command_queue,
                         staging_tex: Cell::new(ptr::null_mut()),
                         staging_size: Cell::new((0, 0)),
+                        last_cmd_buf: Cell::new(ptr::null_mut()),
                         last_hidden: Cell::new(true),
                         last_bounds_key: Cell::new((-1, -1, -1, -1, -1)),
-                        last_image_key: Cell::new((0, 0, 0)),
+                        last_linear: RefCell::new(None),
+                        f16_scratch: RefCell::new(Vec::new()),
                     })
                 })();
                 objc_autoreleasePoolPop(pool);
@@ -591,8 +605,8 @@ mod imp {
             }
             self.last_hidden.set(hidden);
             if hidden {
-                // Force a fresh blit next time we unhide
-                self.last_image_key.set((0, 0, 0));
+                // Force a fresh blit next time we unhide and release the retained image ref
+                *self.last_linear.borrow_mut() = None;
             }
         }
 
@@ -604,7 +618,12 @@ mod imp {
             viewport: Bounds<Pixels>,
             scale_factor: f32,
         ) {
-            if self.metal_layer.is_null() || linear.width == 0 || linear.height == 0 {
+            if self.metal_layer.is_null()
+                || linear.width == 0
+                || linear.height == 0
+                || linear.width > 16384
+                || linear.height > 16384
+            {
                 self.set_hidden(true);
                 return;
             }
@@ -627,13 +646,14 @@ mod imp {
                 (h * 2.0).round() as i32,
                 (scale * 100.0).round() as i32,
             );
-            let image_key = (Arc::as_ptr(linear) as usize, linear.width, linear.height);
+            let same_image = self
+                .last_linear
+                .borrow()
+                .as_ref()
+                .is_some_and(|prev| Arc::ptr_eq(prev, linear));
             let was_hidden = self.last_hidden.get();
 
-            if !was_hidden
-                && self.last_bounds_key.get() == bounds_key
-                && self.last_image_key.get() == image_key
-            {
+            if !was_hidden && self.last_bounds_key.get() == bounds_key && same_image {
                 return;
             }
 
@@ -689,11 +709,19 @@ mod imp {
                 self.last_bounds_key.set(bounds_key);
 
                 // Upload RGBA16Float into shared staging texture (only when image changed)
-                let need_upload = self.last_image_key.get() != image_key
+                let need_upload = !same_image
                     || self.staging_size.get() != (img_w, img_h)
                     || self.staging_tex.get().is_null();
 
                 if need_upload {
+                    // Wait for any previous in-flight GPU blit reading `staging_tex` before
+                    // mutating or releasing it on the CPU (prevents MTLStorageModeShared data race).
+                    let prev_cmd = self.last_cmd_buf.replace(ptr::null_mut());
+                    if !prev_cmd.is_null() {
+                        msg_void(prev_cmd, sel(c"waitUntilCompleted"));
+                        objc_release(prev_cmd);
+                    }
+
                     if self.staging_size.get() != (img_w, img_h)
                         || self.staging_tex.get().is_null()
                     {
@@ -743,7 +771,8 @@ mod imp {
 
                     let staging = self.staging_tex.get();
                     if !staging.is_null() {
-                        let f16_rgba = linear_to_rgba16f(linear);
+                        let mut scratch = self.f16_scratch.borrow_mut();
+                        linear_to_rgba16f_into(linear, &mut scratch);
                         let replace_fn: unsafe extern "C" fn(
                             *mut c_void,
                             *mut c_void,
@@ -765,7 +794,7 @@ mod imp {
                             sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
                             region,
                             0,
-                            f16_rgba.as_ptr() as *const c_void,
+                            scratch.as_ptr() as *const c_void,
                             (img_w as usize) * 8,
                         );
                     }
@@ -779,7 +808,17 @@ mod imp {
                         let dst_tex = msg_ptr(drawable, sel(c"texture"));
                         let cmd_buf = msg_ptr(self.command_queue, sel(c"commandBuffer"));
                         if !dst_tex.is_null() && !cmd_buf.is_null() {
-                            let blit = msg_ptr(cmd_buf, sel(c"blitCommandEncoder"));
+                            let msg_usize_fn: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+                                std::mem::transmute(objc_msgSend as *const c_void);
+                            let dst_w = msg_usize_fn(dst_tex, sel(c"width"));
+                            let dst_h = msg_usize_fn(dst_tex, sel(c"height"));
+                            let copy_w = (img_w as usize).min(dst_w);
+                            let copy_h = (img_h as usize).min(dst_h);
+                            let blit = if copy_w > 0 && copy_h > 0 {
+                                msg_ptr(cmd_buf, sel(c"blitCommandEncoder"))
+                            } else {
+                                ptr::null_mut()
+                            };
                             if !blit.is_null() {
                                 let copy_fn: unsafe extern "C" fn(
                                     *mut c_void,
@@ -802,8 +841,8 @@ mod imp {
                                     0,
                                     MTLOrigin { x: 0, y: 0, z: 0 },
                                     MTLSize {
-                                        width: img_w as usize,
-                                        height: img_h as usize,
+                                        width: copy_w,
+                                        height: copy_h,
                                         depth: 1,
                                     },
                                     dst_tex,
@@ -813,8 +852,13 @@ mod imp {
                                 );
                                 msg_void(blit, sel(c"endEncoding"));
                                 msg_void_ptr(cmd_buf, sel(c"presentDrawable:"), drawable);
+                                objc_retain(cmd_buf);
                                 msg_void(cmd_buf, sel(c"commit"));
-                                self.last_image_key.set(image_key);
+                                let old_cmd = self.last_cmd_buf.replace(cmd_buf);
+                                if !old_cmd.is_null() {
+                                    objc_release(old_cmd);
+                                }
+                                *self.last_linear.borrow_mut() = Some(Arc::clone(linear));
                             }
                         }
                     }
@@ -839,6 +883,12 @@ mod imp {
                         self.metal_layer = ptr::null_mut();
                     }
                 });
+                let prev_cmd = self.last_cmd_buf.replace(ptr::null_mut());
+                if !prev_cmd.is_null() {
+                    msg_void(prev_cmd, sel(c"waitUntilCompleted"));
+                    objc_release(prev_cmd);
+                }
+                *self.last_linear.borrow_mut() = None;
                 let st = self.staging_tex.get();
                 if !st.is_null() {
                     objc_release(st);

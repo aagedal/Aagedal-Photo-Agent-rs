@@ -1380,7 +1380,7 @@ pub fn build_exif_tiff(
         && secs.is_finite()
         && secs > 0.0
     {
-        let (n, d) = if secs >= 1.0 {
+        let (n, d) = if secs >= 0.3 {
             ((secs * 10.0).round() as u32, 10u32)
         } else {
             (1u32, (1.0 / secs).round().clamp(1.0, 1_000_000.0) as u32)
@@ -1594,15 +1594,20 @@ pub fn patch_exif_app1_orientation(app1: &[u8], new_orientation: u16) -> Option<
 }
 
 fn deg_to_dms_rationals(abs_deg: f64) -> [(u32, u32); 3] {
-    let d = abs_deg.floor();
-    let rem_m = (abs_deg - d) * 60.0;
-    let m = rem_m.floor();
-    let s = (rem_m - m) * 60.0;
-    [
-        (d as u32, 1),
-        (m as u32, 1),
-        ((s * 10000.0).round() as u32, 10000),
-    ]
+    let mut d = abs_deg.floor() as u32;
+    let rem_m = (abs_deg - d as f64) * 60.0;
+    let mut m = rem_m.floor() as u32;
+    let s = (rem_m - m as f64) * 60.0;
+    let mut s_scaled = (s * 10000.0).round() as u32;
+    if s_scaled >= 600_000 {
+        s_scaled = 0;
+        m += 1;
+        if m >= 60 {
+            m = 0;
+            d += 1;
+        }
+    }
+    [(d, 1), (m, 1), (s_scaled, 10000)]
 }
 
 fn write_ifd_block(out: &mut Vec<u8>, entries: &[RawIfdEntry]) -> (Option<usize>, Option<usize>) {

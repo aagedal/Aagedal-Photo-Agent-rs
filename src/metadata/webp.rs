@@ -38,7 +38,12 @@ pub fn parse_webp_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
             bytes[pos + 7],
         ]) as usize;
         let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(size).min(bytes.len());
+        let Some(payload_end) = payload_start
+            .checked_add(size)
+            .filter(|&end| end <= bytes.len())
+        else {
+            break;
+        };
         let data = &bytes[payload_start..payload_end];
 
         match fourcc {
@@ -164,7 +169,10 @@ pub fn rewrite_webp_bytes(
             bytes[pos + 7],
         ]) as usize;
         let payload_start = pos + 8;
-        let payload_end = payload_start.saturating_add(size).min(bytes.len());
+        let payload_end = payload_start
+            .checked_add(size)
+            .filter(|&end| end <= bytes.len())
+            .ok_or_else(|| anyhow!("truncated WebP chunk ({:?})", std::str::from_utf8(&fourcc).unwrap_or("????")))?;
         let data = &bytes[payload_start..payload_end];
 
         match &fourcc {

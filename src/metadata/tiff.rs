@@ -133,7 +133,12 @@ pub fn inject_tiff_icc_profile(bytes: &[u8], icc_profile: &[u8]) -> Result<Vec<u
         return Err(anyhow!("only classic TIFF supports ICC injection"));
     }
     let ifd0_off = read_u32(bytes, 4, le).ok_or_else(|| anyhow!("truncated IFD0 offset"))? as usize;
-    let (orig_entries, _) = parse_classic_ifd(bytes, ifd0_off, le)?;
+    let (orig_entries, next_ifd) = parse_classic_ifd(bytes, ifd0_off, le)?;
+    if next_ifd != 0 {
+        return Err(anyhow!(
+            "multi-page/multi-IFD TIFF cannot be rewritten in-place without dropping secondary IFDs"
+        ));
+    }
 
     let strip_offsets = orig_entries
         .iter()
@@ -272,7 +277,12 @@ pub fn rewrite_tiff_bytes_with_icc(
     }
     let ifd0_off = read_u32(bytes, 4, le).ok_or_else(|| anyhow!("truncated IFD0 offset"))? as usize;
 
-    let (orig_entries, _next_ifd) = parse_classic_ifd(bytes, ifd0_off, le)?;
+    let (orig_entries, next_ifd) = parse_classic_ifd(bytes, ifd0_off, le)?;
+    if next_ifd != 0 {
+        return Err(anyhow!(
+            "multi-page/multi-IFD TIFF cannot be rewritten in-place safely; use XMP sidecar"
+        ));
+    }
 
     // Reject TIFF files with complex SubIFDs or unknown offset chains (e.g. renamed DNG/RAW)
     if orig_entries.iter().any(|e| e.tag == 0xC612 || e.tag == 0x014A) {
@@ -355,8 +365,15 @@ pub fn rewrite_tiff_bytes_with_icc(
         .map(|e| entry_u32_vec(e, le))
         .unwrap_or_default();
 
+    if !strip_offsets.is_empty() && strip_offsets.len() != strip_counts.len() {
+        return Err(anyhow!(
+            "TIFF StripOffsets/StripByteCounts length mismatch ({} vs {})",
+            strip_offsets.len(),
+            strip_counts.len()
+        ));
+    }
     let mut strip_blobs: Vec<&[u8]> = Vec::new();
-    if !strip_offsets.is_empty() && strip_offsets.len() == strip_counts.len() {
+    if !strip_offsets.is_empty() {
         for (&off, &cnt) in strip_offsets.iter().zip(strip_counts.iter()) {
             let start = off as usize;
             let end = start
@@ -369,8 +386,15 @@ pub fn rewrite_tiff_bytes_with_icc(
         }
     }
 
+    if !tile_offsets.is_empty() && tile_offsets.len() != tile_counts.len() {
+        return Err(anyhow!(
+            "TIFF TileOffsets/TileByteCounts length mismatch ({} vs {})",
+            tile_offsets.len(),
+            tile_counts.len()
+        ));
+    }
     let mut tile_blobs: Vec<&[u8]> = Vec::new();
-    if !tile_offsets.is_empty() && tile_offsets.len() == tile_counts.len() {
+    if !tile_offsets.is_empty() {
         for (&off, &cnt) in tile_offsets.iter().zip(tile_counts.iter()) {
             let start = off as usize;
             let end = start
@@ -395,7 +419,9 @@ pub fn rewrite_tiff_bytes_with_icc(
         if out.len() % 2 != 0 {
             out.push(0);
         }
-        new_strip_offsets.push(out.len() as u32);
+        let off = u32::try_from(out.len())
+            .map_err(|_| anyhow!("TIFF exceeds classic 4 GiB offset limit"))?;
+        new_strip_offsets.push(off);
         out.extend_from_slice(blob);
     }
 
@@ -404,7 +430,9 @@ pub fn rewrite_tiff_bytes_with_icc(
         if out.len() % 2 != 0 {
             out.push(0);
         }
-        new_tile_offsets.push(out.len() as u32);
+        let off = u32::try_from(out.len())
+            .map_err(|_| anyhow!("TIFF exceeds classic 4 GiB offset limit"))?;
+        new_tile_offsets.push(off);
         out.extend_from_slice(blob);
     }
 
@@ -544,9 +572,12 @@ pub fn rewrite_tiff_bytes_with_icc(
 
 fn parse_classic_ifd(tiff: &[u8], offset: usize, le: bool) -> Result<(Vec<TiffEntry>, u32)> {
     let count = read_u16(tiff, offset, le).ok_or_else(|| anyhow!("IFD out of bounds"))? as usize;
+    if count > 1024 {
+        return Err(anyhow!("TIFF IFD has too many entries ({count})"));
+    }
     let mut pos = offset + 2;
-    let mut entries = Vec::with_capacity(count.min(1024));
-    for _ in 0..count.min(1024) {
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
         if pos + 12 > tiff.len() {
             return Err(anyhow!("truncated TIFF IFD entry"));
         }
@@ -559,8 +590,7 @@ fn parse_classic_ifd(tiff: &[u8], offset: usize, le: bool) -> Result<(Vec<TiffEn
             4 | 9 | 11 | 13 => 4,
             5 | 10 | 12 => 8,
             _ => {
-                pos += 12;
-                continue;
+                return Err(anyhow!("unsupported TIFF field type {typ} on tag 0x{tag:04X}"));
             }
         };
         let total = (cnt as usize)
@@ -574,8 +604,7 @@ fn parse_classic_ifd(tiff: &[u8], offset: usize, le: bool) -> Result<(Vec<TiffEn
                 .checked_add(total)
                 .ok_or_else(|| anyhow!("TIFF value offset overflow"))?;
             if end > tiff.len() {
-                pos += 12;
-                continue;
+                return Err(anyhow!("TIFF tag 0x{tag:04X} value out of bounds"));
             }
             tiff[val_off..end].to_vec()
         };

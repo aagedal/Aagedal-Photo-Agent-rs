@@ -77,7 +77,9 @@ impl Default for DeviceSyncSettings {
             sync_teams: true,
             sync_keywords: true,
             sync_shortcuts: true,
-            sync_ai_transcription: true,
+            // Disabled by default so local API keys and OS-specific binary paths are never
+            // auto-shared to cloud folders unless explicitly opted in (and stripped on sync).
+            sync_ai_transcription: false,
             last_sync_utc: None,
         }
     }
@@ -175,7 +177,7 @@ fn enabled_sync_filenames(settings: &DeviceSyncSettings) -> Vec<&'static str> {
     let mut files = Vec::new();
     if settings.sync_preferences {
         files.push("settings.json");
-        files.push("custom_variables.json");
+        files.push("variables.json");
     }
     if settings.sync_templates {
         files.push("templates.json");
@@ -198,13 +200,61 @@ fn enabled_sync_filenames(settings: &DeviceSyncSettings) -> Vec<&'static str> {
     files
 }
 
+/// Strip secrets (`api_key`) and machine-specific executable paths (`ffmpeg_path`) before pushing
+/// AI/transcription settings to a shared cloud sync folder.
+fn sanitize_payload_for_push(fname: &str, mut val: Value) -> Value {
+    if let Some(obj) = val.as_object_mut() {
+        if fname == "vlm_settings.json" {
+            obj.remove("api_key");
+        } else if fname == "transcription_settings.json" {
+            obj.remove("ffmpeg_path");
+        }
+    }
+    val
+}
+
+/// Preserve local secrets (`api_key`) and machine-specific binary paths (`ffmpeg_path`) when
+/// pulling remote AI/transcription settings from a shared sync folder so untrusted cloud edits
+/// can never inject an arbitrary executable path or wipe local credentials.
+fn merge_pulled_payload_with_local(fname: &str, mut remote_val: Value, local_path: &Path) -> Value {
+    if let Some(obj) = remote_val.as_object_mut() {
+        let local_obj = std::fs::read_to_string(local_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.as_object().cloned());
+        if fname == "vlm_settings.json" {
+            obj.remove("api_key");
+            if let Some(local_key) = local_obj.as_ref().and_then(|m| m.get("api_key")).cloned() {
+                obj.insert("api_key".to_string(), local_key);
+            }
+        } else if fname == "transcription_settings.json" {
+            obj.remove("ffmpeg_path");
+            if let Some(local_bin) = local_obj
+                .as_ref()
+                .and_then(|m| m.get("ffmpeg_path"))
+                .cloned()
+            {
+                obj.insert("ffmpeg_path".to_string(), local_bin);
+            }
+        }
+    }
+    remote_val
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
     std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -234,10 +284,10 @@ pub fn sync_directories(
         match (local_exists, remote_exists) {
             (false, false) => {}
             (true, false) => {
-                // Push local -> remote
+                // Push local -> remote (sanitizing secrets & local binary paths)
                 let raw = std::fs::read_to_string(&local_path)
                     .with_context(|| format!("read local {fname}"))?;
-                let payload: Value = serde_json::from_str(&raw)?;
+                let payload = sanitize_payload_for_push(fname, serde_json::from_str(&raw)?);
                 let env = SyncEnvelope {
                     schema_version: 1,
                     file_name: fname.to_string(),
@@ -251,18 +301,38 @@ pub fn sync_directories(
                 report.pushed.push(fname.to_string());
             }
             (false, true) => {
-                // Pull remote -> local
+                // Pull remote -> local (validating envelope metadata & stripping dangerous fields)
                 let raw = std::fs::read_to_string(&remote_path)?;
                 let env: SyncEnvelope = serde_json::from_str(&raw)?;
-                write_atomic(&local_path, serde_json::to_string_pretty(&env.payload)?.as_bytes())?;
+                if env.schema_version != 1 || env.file_name != fname {
+                    return Err(anyhow!(
+                        "Invalid sync envelope for {fname} (schema={}, file={})",
+                        env.schema_version,
+                        env.file_name
+                    ));
+                }
+                let safe_payload = merge_pulled_payload_with_local(fname, env.payload, &local_path);
+                write_atomic(
+                    &local_path,
+                    serde_json::to_string_pretty(&safe_payload)?.as_bytes(),
+                )?;
                 report.pulled.push(fname.to_string());
             }
             (true, true) => {
                 let local_sha = sha256_bytes_hex(&local_path)?;
                 let remote_raw = std::fs::read_to_string(&remote_path)?;
                 let remote_env: SyncEnvelope = serde_json::from_str(&remote_raw)?;
-                let local_val: Value =
-                    serde_json::from_str(&std::fs::read_to_string(&local_path)?)?;
+                if remote_env.schema_version != 1 || remote_env.file_name != fname {
+                    return Err(anyhow!(
+                        "Invalid sync envelope for {fname} (schema={}, file={})",
+                        remote_env.schema_version,
+                        remote_env.file_name
+                    ));
+                }
+                let local_val: Value = sanitize_payload_for_push(
+                    fname,
+                    serde_json::from_str(&std::fs::read_to_string(&local_path)?)?,
+                );
 
                 if local_sha == remote_env.sha256_hex || local_val == remote_env.payload {
                     report.unchanged.push(fname.to_string());
@@ -283,12 +353,14 @@ pub fn sync_directories(
                         let conflict_name = format!(
                             "{}.conflict_{}.json",
                             fname.trim_end_matches(".json"),
-                            Utc::now().format("%Y%m%d_%H%M%S")
+                            Utc::now().format("%Y%m%d_%H%M%S_%3f")
                         );
                         let conflict_path = local_config_dir.join(&conflict_name);
+                        let safe_remote =
+                            merge_pulled_payload_with_local(fname, remote_env.payload.clone(), &local_path);
                         write_atomic(
                             &conflict_path,
-                            serde_json::to_string_pretty(&remote_env.payload)?.as_bytes(),
+                            serde_json::to_string_pretty(&safe_remote)?.as_bytes(),
                         )?;
                         report.conflicts_archived.push(conflict_name);
                         true
@@ -308,9 +380,11 @@ pub fn sync_directories(
                     write_atomic(&remote_path, serde_json::to_string_pretty(&env)?.as_bytes())?;
                     report.pushed.push(fname.to_string());
                 } else {
+                    let safe_payload =
+                        merge_pulled_payload_with_local(fname, remote_env.payload, &local_path);
                     write_atomic(
                         &local_path,
-                        serde_json::to_string_pretty(&remote_env.payload)?.as_bytes(),
+                        serde_json::to_string_pretty(&safe_payload)?.as_bytes(),
                     )?;
                     report.pulled.push(fname.to_string());
                 }

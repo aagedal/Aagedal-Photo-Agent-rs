@@ -334,13 +334,13 @@ fn parse_box_header_slice(buf: &[u8], pos: usize) -> Option<([u8; 4], usize, usi
             buf[pos + 14],
             buf[pos + 15],
         ]);
-        (16usize, s64 as usize)
+        (16usize, usize::try_from(s64).ok()?)
     } else if size32 == 0 {
         (8usize, buf.len() - pos)
     } else {
         (8usize, size32 as usize)
     };
-    if size < hdr || pos + size > buf.len() {
+    if size < hdr || pos.checked_add(size).is_none_or(|end| end > buf.len()) {
         return None;
     }
     Some((btype, hdr, size))
@@ -351,7 +351,7 @@ fn read_box_header<R: Read + Seek>(
     pos: u64,
     limit: u64,
 ) -> Option<([u8; 4], u64, u64)> {
-    if pos + 8 > limit {
+    if pos.checked_add(8).is_none_or(|end| end > limit) {
         return None;
     }
     reader.seek(SeekFrom::Start(pos)).ok()?;
@@ -361,7 +361,7 @@ fn read_box_header<R: Read + Seek>(
     let btype = [hdr8[4], hdr8[5], hdr8[6], hdr8[7]];
 
     let (hdr_len, box_size) = if size32 == 1 {
-        if pos + 16 > limit {
+        if pos.checked_add(16).is_none_or(|end| end > limit) {
             return None;
         }
         let mut ext = [0u8; 8];
@@ -373,7 +373,7 @@ fn read_box_header<R: Read + Seek>(
         (8u64, size32)
     };
 
-    if box_size < hdr_len || pos + box_size > limit {
+    if box_size < hdr_len || pos.checked_add(box_size).is_none_or(|end| end > limit) {
         return None;
     }
     Some((btype, hdr_len, box_size))

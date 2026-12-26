@@ -134,9 +134,29 @@ pub fn save_vlm_settings(settings: &VlmSettings) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(settings)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("json.tmp.{}.{nanos}", std::process::id()));
+    write_private_file(&tmp, json.as_bytes())?;
+    if let Err(err) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+fn write_private_file(path: &Path, data: &[u8]) -> Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(data)?;
     Ok(())
 }
 
@@ -377,32 +397,87 @@ fn post_vlm_vision_prompt(
         }),
     };
 
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || url.contains(['\r', '\n', '\0'])
+    {
+        return Err(anyhow!(
+            "VLM endpoint URL must start with http:// or https://."
+        ));
+    }
+
     let payload = serde_json::to_vec(&body)?;
     let mut cmd = Command::new("curl");
     cmd.args([
         "-sS",
         "--fail-with-body",
+        "--globoff",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
         "--max-time",
         &settings.timeout_secs.clamp(5, 180).to_string(),
         "-H",
         "Content-Type: application/json",
     ]);
-    if !settings.api_key.trim().is_empty() {
-        cmd.arg("-H")
-            .arg(format!("Authorization: Bearer {}", settings.api_key.trim()));
+
+    // Pass Authorization header via a 0600 temp curl config file instead of CLI argv
+    // so the API key is never exposed in `ps` / `/proc/<pid>/cmdline`.
+    let api_key = settings.api_key.trim();
+    let mut auth_cfg_path: Option<PathBuf> = None;
+    if !api_key.is_empty() {
+        if api_key.contains(['\r', '\n', '\0']) {
+            return Err(anyhow!("VLM API key contains invalid control characters."));
+        }
+        let escaped = api_key.replace('\\', "\\\\").replace('"', "\\\"");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let cfg_path = std::env::temp_dir().join(format!(
+            "apa_vlm_auth_{}_{nanos}.cfg",
+            std::process::id()
+        ));
+        write_private_file(
+            &cfg_path,
+            format!("header = \"Authorization: Bearer {escaped}\"\n").as_bytes(),
+        )?;
+        cmd.arg("-K").arg(&cfg_path);
+        auth_cfg_path = Some(cfg_path);
     }
-    cmd.args(["--data-binary", "@-", url])
+    cmd.args(["--data-binary", "@-", "--", url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
+    let child_res = cmd
         .spawn()
-        .context("Failed to launch curl for local/remote VLM HTTP request")?;
+        .context("Failed to launch curl for local/remote VLM HTTP request");
+    let mut child = match child_res {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(p) = auth_cfg_path {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e);
+        }
+    };
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&payload)?;
+        // Ignore BrokenPipe so HTTP 4xx/5xx error bodies from curl aren't masked
+        if let Err(e) = stdin.write_all(&payload)
+            && e.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            if let Some(p) = auth_cfg_path {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e.into());
+        }
     }
-    let output = child.wait_with_output()?;
+    let output = child.wait_with_output();
+    if let Some(p) = auth_cfg_path {
+        let _ = std::fs::remove_file(p);
+    }
+    let output = output?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);

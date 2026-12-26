@@ -64,7 +64,9 @@ pub fn save_web_import_history(history: &WebImportHistory) -> Result<()> {
 /// Validate that a URL is an HTTP(S) URL.
 pub fn validate_http_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        || trimmed.contains(['\r', '\n', '\0'])
+    {
         return Err(anyhow!(
             "Only http:// and https:// URLs are supported for Web Import."
         ));
@@ -81,22 +83,37 @@ pub fn resolve_relative_url(base_url: &str, href: &str) -> Option<String> {
     if h.starts_with("https://") || h.starts_with("http://") {
         return Some(h.to_string());
     }
+    // Reject non-HTTP(S) schemes like `ftp://`, `file://`, `mailto:`
+    if let Some(colon) = h.find(':') {
+        let before_colon = &h[..colon];
+        if !before_colon.is_empty()
+            && before_colon
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return None;
+        }
+    }
     let scheme_end = base_url.find("://")?;
     let scheme = &base_url[..scheme_end];
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
     if let Some(rest) = h.strip_prefix("//") {
         return Some(format!("{scheme}://{rest}"));
     }
     let after_scheme = &base_url[scheme_end + 3..];
     let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
-    let origin = &base_url[..scheme_end + 3 + host_end];
+    let origin_end = scheme_end + 3 + host_end;
+    let origin = &base_url[..origin_end];
     if h.starts_with('/') {
         Some(format!("{origin}{h}"))
+    } else if origin_end < base_url.len() {
+        let path_part = &base_url[origin_end..];
+        let dir_end = path_part.rfind('/').map(|i| origin_end + i + 1).unwrap_or(origin_end);
+        Some(format!("{}{h}", &base_url[..dir_end]))
     } else {
-        let base_dir = base_url
-            .rfind('/')
-            .map(|i| &base_url[..=i])
-            .unwrap_or(origin);
-        Some(format!("{base_dir}{h}"))
+        Some(format!("{origin}/{h}"))
     }
 }
 
@@ -114,7 +131,8 @@ pub fn extract_image_urls_from_html(base_url: &str, html: &str) -> Vec<WebImport
         if let Ok(re) = Regex::new(pat) {
             for cap in re.captures_iter(html) {
                 if let Some(m) = cap.get(1)
-                    && let Some(resolved) = resolve_relative_url(base_url, m.as_str())
+                    && let raw_href = m.as_str().replace("&amp;", "&")
+                    && let Some(resolved) = resolve_relative_url(base_url, &raw_href)
                     && seen.insert(resolved.clone())
                 {
                     let label = resolved
@@ -174,10 +192,18 @@ pub fn discover_web_import_candidates(raw_input: &str) -> Result<Vec<WebImportCa
     let out = Command::new("curl")
         .args([
             "-fsSL",
+            "--globoff",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-filesize",
+            "52428800",
             "--max-time",
             "20",
             "-A",
             "AagedalPhotoAgent/0.2",
+            "--",
             &page_url,
         ])
         .output()
@@ -272,10 +298,18 @@ pub fn download_web_image(url: &str, dest_dir: &Path) -> Result<WebImportRecord>
     let out = Command::new("curl")
         .args([
             "-fsSL",
+            "--globoff",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-filesize",
+            "52428800",
             "--max-time",
             "30",
             "-A",
             "AagedalPhotoAgent/0.2",
+            "--",
             &clean_url,
         ])
         .output()
@@ -290,7 +324,9 @@ pub fn download_web_image(url: &str, dest_dir: &Path) -> Result<WebImportRecord>
     if bytes.is_empty() {
         return Err(anyhow!("Downloaded empty file from {clean_url}"));
     }
-    let ext = infer_image_extension(&bytes, &clean_url).unwrap_or("jpg");
+    let ext = infer_image_extension(&bytes, "").ok_or_else(|| {
+        anyhow!("Downloaded payload from {clean_url} is not a supported image format")
+    })?;
     let raw_stem = clean_url
         .rsplit('/')
         .next()

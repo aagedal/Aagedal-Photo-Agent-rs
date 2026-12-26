@@ -2565,7 +2565,9 @@ impl PhotoApp {
                         let Some(&idx) = frames.get(slot) else {
                             continue;
                         };
-                        let entry = &self.photos[idx];
+                        let Some(entry) = self.photos.get(idx) else {
+                            continue;
+                        };
                         let meta = self.metadata_map.get(&entry.path);
                         let rating = meta.map(|m| m.rating).unwrap_or(0);
                         let color = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);

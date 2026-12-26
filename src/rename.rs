@@ -163,9 +163,26 @@ pub fn build_rename_plan(
         .iter()
         .filter_map(|&idx| photos.get(idx).map(|e| e.path.clone()))
         .collect();
+    let selected_paths_lower: HashSet<String> = selected_paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .collect();
 
-    // Track claimed target paths (case-insensitively on macOS/Windows safety)
+    // Track claimed target paths (case-insensitively for macOS/Windows safety),
+    // including sidecar targets so distinct sidecars can never silently overwrite each other.
     let mut claimed: HashSet<String> = HashSet::new();
+    let mut batch_source_sidecars_lower: HashSet<String> = HashSet::new();
+    for p in &selected_paths {
+        for sc in [
+            sidecar_xmp_path(p),
+            alt_sidecar_xmp_path(p),
+            EditSettings::sidecar_path(p),
+        ] {
+            if sc.exists() {
+                batch_source_sidecars_lower.insert(sc.to_string_lossy().to_ascii_lowercase());
+            }
+        }
+    }
     let mut plan = Vec::with_capacity(selected_indices.len());
 
     // Pre-index sibling photos by (parent_dir, lowercase_stem) for fast RAW+JPEG pair lookup
@@ -256,7 +273,17 @@ pub fn build_rename_plan(
         stem = recipe.case_mode.apply(&stem);
         let base_stem = sanitize_filename_stem(&stem);
 
-        // Deduplicate against already-claimed targets and unrelated files on disk
+        // Determine which sidecars belong to this entry and haven't already been claimed
+        // (e.g. by the first photo of a selected RAW+JPEG pair sharing `<stem>.xmp`).
+        let xmp_src = sidecar_xmp_path(&entry.path);
+        let will_move_xmp = xmp_src.exists() && !claimed_linked_sources.contains(&xmp_src);
+        let alt_xmp_src = alt_sidecar_xmp_path(&entry.path);
+        let will_move_alt_xmp =
+            alt_xmp_src.exists() && !claimed_linked_sources.contains(&alt_xmp_src);
+        let ed_src = EditSettings::sidecar_path(&entry.path);
+        let will_move_ed = ed_src.exists() && !claimed_linked_sources.contains(&ed_src);
+
+        // Deduplicate against already-claimed targets and unrelated files/sidecars on disk
         let mut candidate_stem = base_stem.clone();
         let mut suffix = 2usize;
         let target = loop {
@@ -268,10 +295,35 @@ pub fn build_rename_plan(
             let cand = parent.join(&fname);
             let key = cand.to_string_lossy().to_ascii_lowercase();
             let exists_outside_batch =
-                cand.exists() && cand != entry.path && !selected_paths.contains(&cand);
+                cand.exists() && cand != entry.path && !selected_paths_lower.contains(&key);
 
-            if !claimed.contains(&key) && !exists_outside_batch {
+            let mut sidecar_conflict = false;
+            let sidecar_checks = [
+                (will_move_xmp, &xmp_src, sidecar_xmp_path(&cand)),
+                (will_move_alt_xmp, &alt_xmp_src, alt_sidecar_xmp_path(&cand)),
+                (will_move_ed, &ed_src, EditSettings::sidecar_path(&cand)),
+            ];
+            for (will_move, sc_src, sc_dst) in &sidecar_checks {
+                if !*will_move {
+                    continue;
+                }
+                let sc_key = sc_dst.to_string_lossy().to_ascii_lowercase();
+                let sc_exists_outside = sc_dst.exists()
+                    && sc_dst != *sc_src
+                    && !batch_source_sidecars_lower.contains(&sc_key);
+                if claimed.contains(&sc_key) || sc_exists_outside {
+                    sidecar_conflict = true;
+                    break;
+                }
+            }
+
+            if !claimed.contains(&key) && !exists_outside_batch && !sidecar_conflict {
                 claimed.insert(key);
+                for (will_move, _, sc_dst) in &sidecar_checks {
+                    if *will_move {
+                        claimed.insert(sc_dst.to_string_lossy().to_ascii_lowercase());
+                    }
+                }
                 break cand;
             }
             candidate_stem = format!("{base_stem}_{suffix}");
@@ -283,8 +335,7 @@ pub fn build_rename_plan(
 
         if changed {
             // 1. Standard `.xmp` sidecar
-            let xmp_src = sidecar_xmp_path(&entry.path);
-            if xmp_src.exists() && claimed_linked_sources.insert(xmp_src.clone()) {
+            if will_move_xmp && claimed_linked_sources.insert(xmp_src.clone()) {
                 let xmp_dst = sidecar_xmp_path(&target);
                 if xmp_dst != xmp_src {
                     linked.push(LinkedFileRename {
@@ -296,8 +347,7 @@ pub fn build_rename_plan(
             }
 
             // 2. Alternate `.ext.xmp` sidecar
-            let alt_xmp_src = alt_sidecar_xmp_path(&entry.path);
-            if alt_xmp_src.exists() && claimed_linked_sources.insert(alt_xmp_src.clone()) {
+            if will_move_alt_xmp && claimed_linked_sources.insert(alt_xmp_src.clone()) {
                 let alt_xmp_dst = alt_sidecar_xmp_path(&target);
                 if alt_xmp_dst != alt_xmp_src {
                     linked.push(LinkedFileRename {
@@ -309,8 +359,7 @@ pub fn build_rename_plan(
             }
 
             // 3. Legacy `.edits.json` sidecar
-            let ed_src = EditSettings::sidecar_path(&entry.path);
-            if ed_src.exists() && claimed_linked_sources.insert(ed_src.clone()) {
+            if will_move_ed && claimed_linked_sources.insert(ed_src.clone()) {
                 let ed_dst = EditSettings::sidecar_path(&target);
                 if ed_dst != ed_src {
                     linked.push(LinkedFileRename {
@@ -347,14 +396,42 @@ pub fn build_rename_plan(
                     let sib_key = sib_dst.to_string_lossy().to_ascii_lowercase();
                     let sib_exists_outside = sib_dst.exists()
                         && sib_dst != *sib
-                        && !selected_paths.contains(&sib_dst);
+                        && !selected_paths_lower.contains(&sib_key);
                     if sib_dst != *sib && !sib_exists_outside && !claimed.contains(&sib_key) {
                         claimed.insert(sib_key);
                         linked.push(LinkedFileRename {
                             original: sib.clone(),
-                            target: sib_dst,
+                            target: sib_dst.clone(),
                             kind: LinkedFileKind::PairedPhoto,
                         });
+                        // Also move the paired photo's own `.ext.xmp` and `.edits.json` sidecars
+                        for (sc_src, sc_dst, sc_kind) in [
+                            (
+                                alt_sidecar_xmp_path(sib),
+                                alt_sidecar_xmp_path(&sib_dst),
+                                LinkedFileKind::AltXmpSidecar,
+                            ),
+                            (
+                                EditSettings::sidecar_path(sib),
+                                EditSettings::sidecar_path(&sib_dst),
+                                LinkedFileKind::EditsSidecar,
+                            ),
+                        ] {
+                            let sc_key = sc_dst.to_string_lossy().to_ascii_lowercase();
+                            if sc_src.exists()
+                                && sc_dst != sc_src
+                                && !sc_dst.exists()
+                                && !claimed.contains(&sc_key)
+                                && claimed_linked_sources.insert(sc_src.clone())
+                            {
+                                claimed.insert(sc_key);
+                                linked.push(LinkedFileRename {
+                                    original: sc_src,
+                                    target: sc_dst,
+                                    kind: sc_kind,
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -421,14 +498,15 @@ pub fn execute_rename_plan(plan: &[RenamePlanItem]) -> Result<Vec<ExecutedRename
     }
 
     // Phase 2: move every temporary path to its final destination
-    let mut completed: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(staged.len()); // (orig, final)
-    for (idx, (orig, tmp, dst)) in staged.iter().enumerate() {
+    let mut completed: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::with_capacity(staged.len()); // (orig, temp, final)
+    for (orig, tmp, dst) in &staged {
         if let Err(err) = std::fs::rename(tmp, dst) {
-            // Roll back completed phase-2 moves back to temp, then all back to orig
-            for (c_orig, c_dst) in completed.iter().rev() {
-                let _ = std::fs::rename(c_dst, c_orig);
+            // Roll back completed phase-2 moves back to their unique temp paths first
+            // so cyclic renames never clobber live files, then restore every staged file to orig.
+            for (_, c_tmp, c_dst) in completed.iter().rev() {
+                let _ = std::fs::rename(c_dst, c_tmp);
             }
-            for (r_orig, r_tmp, _) in staged[idx..].iter().rev() {
+            for (r_orig, r_tmp, _) in staged.iter().rev() {
                 if r_tmp.exists() {
                     let _ = std::fs::rename(r_tmp, r_orig);
                 }
@@ -437,7 +515,7 @@ pub fn execute_rename_plan(plan: &[RenamePlanItem]) -> Result<Vec<ExecutedRename
                 format!("finalize rename {} -> {}", orig.display(), dst.display())
             });
         }
-        completed.push((orig.clone(), dst.clone()));
+        completed.push((orig.clone(), tmp.clone(), dst.clone()));
     }
 
     // Build executed summary for photos (including paired photos if renamed)
@@ -654,6 +732,71 @@ mod tests {
 
         assert_eq!(std::fs::read(&p1).unwrap(), b"second");
         assert_eq!(std::fs::read(&p2).unwrap(), b"first");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn batch_rename_avoids_sidecar_collisions_and_supports_case_only_rename() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_rename_sc_collision_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Two unrelated photos (different extensions) with separate `.xmp` sidecars targeting the same stem
+        let p1 = tmp.join("alpha.CR3");
+        let x1 = tmp.join("alpha.xmp");
+        let p2 = tmp.join("beta.JPG");
+        let x2 = tmp.join("beta.xmp");
+        std::fs::write(&p1, b"raw-alpha").unwrap();
+        std::fs::write(&x1, b"<xmp>alpha</xmp>").unwrap();
+        std::fs::write(&p2, b"jpg-beta").unwrap();
+        std::fs::write(&x2, b"<xmp>beta</xmp>").unwrap();
+
+        let photos = vec![mk_entry(p1.clone(), true), mk_entry(p2.clone(), false)];
+        let recipe = RenameRecipe {
+            pattern: "same_stem".to_string(),
+            start_seq: 1,
+            include_linked_pairs: false,
+            ..Default::default()
+        };
+        let plan = build_rename_plan(
+            &photos,
+            &[0, 1],
+            &HashMap::new(),
+            &HashMap::new(),
+            &BTreeMap::new(),
+            &recipe,
+        );
+        execute_rename_plan(&plan).unwrap();
+
+        // Both sidecars must survive intact without overwriting each other
+        assert_eq!(std::fs::read(tmp.join("same_stem.xmp")).unwrap(), b"<xmp>alpha</xmp>");
+        assert_eq!(std::fs::read(tmp.join("same_stem_2.xmp")).unwrap(), b"<xmp>beta</xmp>");
+
+        // Case-only rename should not append `_2`
+        let upper = tmp.join("IMG_CASE.JPG");
+        std::fs::write(&upper, b"case-data").unwrap();
+        let case_photos = vec![mk_entry(upper.clone(), false)];
+        let case_recipe = RenameRecipe {
+            pattern: String::new(),
+            case_mode: RenameCase::Lower,
+            include_linked_pairs: false,
+            ..Default::default()
+        };
+        let case_plan = build_rename_plan(
+            &case_photos,
+            &[0],
+            &HashMap::new(),
+            &HashMap::new(),
+            &BTreeMap::new(),
+            &case_recipe,
+        );
+        assert_eq!(path_file_name(&case_plan[0].target), "img_case.JPG");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

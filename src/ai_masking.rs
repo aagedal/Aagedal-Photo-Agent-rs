@@ -124,6 +124,37 @@ impl AiMaskAlpha {
         let bot = v01 * (1.0 - tx) + v11 * tx;
         ((top * (1.0 - ty) + bot * ty) / 255.0).clamp(0.0, 1.0)
     }
+
+    /// Resample this alpha matte into a cropped normalized rectangle so AI masks (and AI
+    /// Anonymizer redactions) stay aligned with the subject when a photo is cropped.
+    pub fn crop(&self, crop: crate::edits::CropRect) -> Self {
+        let c = crop.sanitized();
+        let w = self.width as usize;
+        let h = self.height as usize;
+        if w == 0 || h == 0 || c.is_full() {
+            return self.clone();
+        }
+        let mut out = vec![0u8; w * h];
+        let inv_w = if w > 1 { 1.0 / (w - 1) as f32 } else { 0.0 };
+        let inv_h = if h > 1 { 1.0 / (h - 1) as f32 } else { 0.0 };
+        for y in 0..h {
+            let src_y = c.y + (y as f32 * inv_h) * c.h;
+            for x in 0..w {
+                let src_x = c.x + (x as f32 * inv_w) * c.w;
+                let a = if (0.0..=1.0).contains(&src_x) && (0.0..=1.0).contains(&src_y) {
+                    self.sample(src_x, src_y)
+                } else {
+                    0.0
+                };
+                out[y * w + x] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Self {
+            width: self.width,
+            height: self.height,
+            alpha_u8: out,
+        }
+    }
 }
 
 fn sample_rgb_norm(img: &RgbImage, nx: f32, ny: f32) -> [f32; 3] {

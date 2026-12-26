@@ -1105,6 +1105,9 @@ impl SettingsWindow {
                     }
                     cx.notify();
                 }
+                TextKeyAction::CursorMoved => {
+                    cx.notify();
+                }
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
                     self.handle_submit(field, cx);
                     cx.notify();

@@ -39,8 +39,15 @@ pub(super) fn spawn_metadata_writer_thread(
 
                 let mut push_msg = |msg: MetadataWriterMsg| match msg {
                     MetadataWriterMsg::Write(job) => {
-                        let job = *job;
-                        if !latest_by_path.contains_key(&job.path) {
+                        let mut job = *job;
+                        if let Some(prev) = latest_by_path.get(&job.path) {
+                            // Preserve explicit force-overwrite retries and pending edit payloads
+                            // across coalesced bursts for the same path.
+                            job.force_overwrite_baseline |= prev.force_overwrite_baseline;
+                            if job.edits.is_none() {
+                                job.edits = prev.edits.clone();
+                            }
+                        } else {
                             order.push(job.path.clone());
                         }
                         latest_by_path.insert(job.path.clone(), job);
@@ -53,20 +60,17 @@ pub(super) fn spawn_metadata_writer_thread(
                     push_msg(next);
                 }
 
-                let mut batch_err: Option<String> = None;
+                let mut batch_errors: Vec<String> = Vec::new();
                 for path in order {
                     if let Some(job) = latest_by_path.remove(&path) {
                         // Detect external XMP sidecar modification since we loaded/wrote it
                         let current_rev = sidecar_xmp_revision(&job.path);
-                        let expected_rev = xmp_baselines
+                        let baseline_entry = xmp_baselines
                             .lock()
                             .ok()
-                            .and_then(|map| map.get(&job.path).copied())
-                            .flatten();
-                        let baseline_mismatch = xmp_baselines
-                            .lock()
-                            .ok()
-                            .and_then(|map| map.get(&job.path).copied())
+                            .and_then(|map| map.get(&job.path).copied());
+                        let expected_rev = baseline_entry.flatten();
+                        let baseline_mismatch = baseline_entry
                             .map(|expected| expected != current_rev)
                             .unwrap_or(false);
 
@@ -91,7 +95,7 @@ pub(super) fn spawn_metadata_writer_thread(
                                     current_rev,
                                 ));
                             }
-                            batch_err = Some(reason);
+                            batch_errors.push(reason);
                             continue;
                         }
 
@@ -121,15 +125,23 @@ pub(super) fn spawn_metadata_writer_thread(
                                         current_rev,
                                     ));
                                 }
-                                batch_err = Some(msg);
+                                batch_errors.push(msg);
                             }
                         }
                     }
                 }
-                if let Some(msg) = batch_err
+                if !batch_errors.is_empty()
                     && let Ok(mut guard) = last_error.lock()
                 {
-                    *guard = Some(msg);
+                    *guard = Some(if batch_errors.len() == 1 {
+                        batch_errors.remove(0)
+                    } else {
+                        format!(
+                            "{} (+{} more)",
+                            batch_errors[0],
+                            batch_errors.len() - 1
+                        )
+                    });
                 }
                 for ack in flush_waiters {
                     let _ = ack.send(());

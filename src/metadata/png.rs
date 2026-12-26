@@ -92,7 +92,20 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
             }
             b"eXIf" => {
                 if let Some(parsed) = parse_tiff_full(data) {
+                    // Preserve C2PA flags if a `caBX` chunk already appeared earlier in the PNG
+                    let prev_c2pa = (
+                        bundle.technical.has_c2pa,
+                        bundle.technical.c2pa_claim_generator.clone(),
+                        bundle.technical.c2pa_author.clone(),
+                        bundle.technical.c2pa_edited,
+                    );
                     bundle.technical = parsed.technical;
+                    if prev_c2pa.0 {
+                        bundle.technical.has_c2pa = true;
+                        bundle.technical.c2pa_claim_generator = prev_c2pa.1;
+                        bundle.technical.c2pa_author = prev_c2pa.2;
+                        bundle.technical.c2pa_edited = prev_c2pa.3;
+                    }
                     if let Some(desc) = parsed.exif_description {
                         bundle.metadata.description = desc;
                     }
@@ -378,6 +391,18 @@ fn rewrite_png_bytes_inner(
     Ok(out)
 }
 
+const MAX_PNG_DECOMPRESSED_BYTES: usize = 8 * 1024 * 1024;
+
+fn decompress_png_zlib_capped(compressed: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = ZlibDecoder::new(compressed).take((MAX_PNG_DECOMPRESSED_BYTES + 1) as u64);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).ok()?;
+    if out.len() > MAX_PNG_DECOMPRESSED_BYTES {
+        return None;
+    }
+    Some(out)
+}
+
 fn parse_png_iccp_chunk(data: &[u8]) -> Option<String> {
     let nul = data.iter().position(|&b| b == 0)?;
     let fallback_name = String::from_utf8_lossy(&data[..nul]).trim().to_string();
@@ -386,9 +411,7 @@ fn parse_png_iccp_chunk(data: &[u8]) -> Option<String> {
     }
     // byte at nul + 1 is compression method (0 = deflate)
     let compressed = &data[nul + 2..];
-    let mut decoder = ZlibDecoder::new(compressed);
-    let mut icc_bytes = Vec::new();
-    if decoder.read_to_end(&mut icc_bytes).is_ok()
+    if let Some(icc_bytes) = decompress_png_zlib_capped(compressed)
         && let Some(desc) = parse_icc_description(&icc_bytes)
     {
         return Some(desc);
@@ -423,9 +446,7 @@ fn extract_png_xmp_itxt(data: &[u8]) -> Option<String> {
     if comp_flag == 0 {
         Some(String::from_utf8_lossy(&data[p..]).to_string())
     } else if comp_flag == 1 {
-        let mut decoder = ZlibDecoder::new(&data[p..]);
-        let mut out = Vec::new();
-        decoder.read_to_end(&mut out).ok()?;
+        let out = decompress_png_zlib_capped(&data[p..])?;
         Some(String::from_utf8_lossy(&out).to_string())
     } else {
         None

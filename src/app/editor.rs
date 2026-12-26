@@ -559,7 +559,6 @@ impl PhotoApp {
         let queue = Arc::clone(&self.auto_draft_queue);
         let cancel = Arc::clone(&self.auto_draft_cancel);
         let decoder = self.decoder.clone();
-        let xmp_baselines = Arc::clone(&self.xmp_baselines);
         let default_raw_profile = self.default_raw_decode_profile;
 
         cx.spawn_in(window, async move |this, cx| {
@@ -606,7 +605,6 @@ impl PhotoApp {
                     snapshot.unwrap_or_else(|| (EditSettings::default(), PhotoMetadata::default(), Vec::new()));
                 let dec = decoder.clone();
                 let path_bg = path.clone();
-                let xmp_bg = Arc::clone(&xmp_baselines);
                 let raw_profile = base_ed
                     .raw_decode_profile
                     .unwrap_or(default_raw_profile);
@@ -635,17 +633,13 @@ impl PhotoApp {
                         } else {
                             read_metadata(&path_bg).metadata
                         };
-                        write_metadata(&path_bg, &meta_to_write, Some(&draft.settings))?;
-                        if let Ok(mut map) = xmp_bg.lock() {
-                            map.insert(path_bg.clone(), sidecar_xmp_revision(&path_bg));
-                        }
-                        Ok::<_, anyhow::Error>(draft)
+                        Ok::<_, anyhow::Error>((draft, meta_to_write))
                     })
                     .await;
 
                 processed += 1;
                 match item_res {
-                    Ok(draft) => {
+                    Ok((draft, meta_to_write)) => {
                         if draft.is_unsure {
                             unsure_count += 1;
                         }
@@ -653,16 +647,28 @@ impl PhotoApp {
                             app.auto_draft_done = processed;
                             app.activity_text =
                                 format!("Auto Draft: {processed}/{} photos...", app.auto_draft_total);
-                            app.edits.insert(path.clone(), draft.settings.clone());
-                            if draft.is_unsure {
-                                app.auto_draft_unsure.insert(path.clone());
-                            } else {
-                                app.auto_draft_unsure.remove(&path);
-                            }
-                            app.invalidate_preview_cache(&path, window);
-                            if app.editing_path.as_ref() == Some(&path) && app.mode == ViewMode::Edit
-                            {
-                                app.reprocess_preview(window, cx);
+                            // Route persistence through the serialized `apa-meta-writer` thread so
+                            // Auto Draft never races concurrent manual metadata edits.
+                            app.enqueue_metadata_write(
+                                path.clone(),
+                                meta_to_write,
+                                Some(draft.settings.clone()),
+                            );
+                            if app.photos.iter().any(|p| p.path == path) {
+                                app.edits.insert(path.clone(), draft.settings.clone());
+                                if draft.is_unsure {
+                                    app.auto_draft_unsure.insert(path.clone());
+                                } else {
+                                    app.auto_draft_unsure.remove(&path);
+                                }
+                                app.invalidate_preview_cache(&path, window);
+                                if app.editing_path.as_ref() == Some(&path)
+                                    && app.mode == ViewMode::Edit
+                                {
+                                    app.reprocess_preview(window, cx);
+                                } else {
+                                    cx.notify();
+                                }
                             } else {
                                 cx.notify();
                             }

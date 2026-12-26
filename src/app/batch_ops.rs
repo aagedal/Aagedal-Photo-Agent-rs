@@ -260,6 +260,10 @@ impl PhotoApp {
 
         self.photos.retain(|e| !removed_paths.contains(&e.path));
         self.rebuild_paired_raw_index();
+        // Clear index-based Compare Burst / Analysis references invalidated by `photos.retain`
+        self.compare_burst_indices.clear();
+        self.compare_eliminated_stack.clear();
+        self.analysis_compare_index = None;
         let count = trashed_items.len();
         self.push_browser_undo(BrowserUndoAction::Trash(TrashBatch {
             items: trashed_items,
@@ -1292,6 +1296,23 @@ impl PhotoApp {
                     if self.editing_path.as_ref() == Some(old_path) {
                         self.editing_path = Some(new_path.clone());
                     }
+                    if let Some(hdr) = self.hdr_preview_cache.remove(old_path) {
+                        self.hdr_preview_cache.insert(new_path.clone(), hdr);
+                    }
+                    if self.auto_draft_unsure.remove(old_path) {
+                        self.auto_draft_unsure.insert(new_path.clone());
+                    }
+                    if let Some(sha) = self.analysis_sha256_cache.remove(old_path) {
+                        self.analysis_sha256_cache.insert(new_path.clone(), sha);
+                    }
+                    if self.failed_thumbnails.remove(old_path) {
+                        self.failed_thumbnails.insert(new_path.clone());
+                    }
+                    if let Ok(mut baselines) = self.xmp_baselines.lock()
+                        && let Some(rev) = baselines.remove(old_path)
+                    {
+                        baselines.insert(new_path.clone(), rev);
+                    }
                     if self.face_db.rename_photo_references(&old_name, &new_name) {
                         face_changed = true;
                     }
@@ -1299,6 +1320,7 @@ impl PhotoApp {
                         upload_changed = true;
                     }
                 }
+                self.rebuild_paired_raw_index();
                 if face_changed
                     && let Some(dir) = &self.current_dir
                 {
@@ -2526,12 +2548,25 @@ impl PhotoApp {
                 app.is_uploading = false;
                 app.activity_text = "Idle".to_string();
                 let ok_count = uploaded_records.len();
-                for (orig_name, sent_name) in uploaded_records {
-                    app.uploaded_tracker
-                        .mark_uploaded(&orig_name, &dest_name, &sent_name);
-                }
-                if let Some(ref dir) = current_dir {
-                    let _ = app.uploaded_tracker.save(dir);
+                let same_folder = current_dir.is_some() && app.current_dir == current_dir;
+                if same_folder {
+                    for (orig_name, sent_name) in uploaded_records {
+                        app.uploaded_tracker
+                            .mark_uploaded(&orig_name, &dest_name, &sent_name);
+                    }
+                    if let Some(ref dir) = current_dir {
+                        let _ = app.uploaded_tracker.save(dir);
+                    }
+                } else if let Some(ref dir) = current_dir
+                    && !uploaded_records.is_empty()
+                {
+                    // Folder changed while upload was running — update the original folder's tracker
+                    // on disk without polluting the newly opened folder's in-memory tracker.
+                    let mut orig_tracker = UploadedTracker::load(dir);
+                    for (orig_name, sent_name) in uploaded_records {
+                        orig_tracker.mark_uploaded(&orig_name, &dest_name, &sent_name);
+                    }
+                    let _ = orig_tracker.save(dir);
                 }
                 if cancelled {
                     app.status_message =
@@ -2978,7 +3013,7 @@ fn parse_ingest_capture_datetime(
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
             return Some(dt.naive_local());
         }
-        if s.len() >= 19 {
+        if s.len() >= 19 && s.is_char_boundary(19) {
             let prefix = &s[..19];
             for fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M:%S"] {
                 if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(prefix, fmt) {
@@ -2986,7 +3021,7 @@ fn parse_ingest_capture_datetime(
                 }
             }
         }
-        if s.len() >= 10 {
+        if s.len() >= 10 && s.is_char_boundary(10) {
             let date_part = &s[..10];
             for fmt in ["%Y-%m-%d", "%Y:%m:%d"] {
                 if let Ok(d) = chrono::NaiveDate::parse_from_str(date_part, fmt) {

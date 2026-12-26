@@ -5,7 +5,7 @@
 
 use crate::ingest::sha256_file;
 use crate::templates::app_config_dir;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -300,7 +300,18 @@ pub fn load_verified_voice_memo(photo_path: &Path) -> Result<Option<(VoiceMemoCo
     let parent = photo_path
         .parent()
         .ok_or_else(|| anyhow!("Photo has no parent folder"))?;
-    let wav_path = parent.join(&rec.audio_file_name);
+    // Prevent path traversal or absolute path override from untrusted sidecar JSON
+    let audio_rel = Path::new(&rec.audio_file_name);
+    let mut comps = audio_rel.components();
+    let is_single_normal = matches!(comps.next(), Some(std::path::Component::Normal(_)))
+        && comps.next().is_none();
+    if !is_single_normal {
+        return Err(anyhow!(
+            "Unsafe linked voice memo filename rejected: {}",
+            rec.audio_file_name
+        ));
+    }
+    let wav_path = parent.join(audio_rel);
     if !wav_path.is_file() {
         return Err(anyhow!(
             "Linked voice memo WAV missing: {}",
@@ -326,16 +337,27 @@ pub fn build_ffmpeg_whisper_vad_args(
     language: &str,
     out_txt_path: &Path,
 ) -> Vec<String> {
-    let lang = if language.trim().is_empty() {
-        "auto"
+    let raw_lang = language.trim();
+    let lang = if !raw_lang.is_empty()
+        && raw_lang.len() <= 16
+        && raw_lang
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        raw_lang
     } else {
-        language.trim()
+        "auto"
     };
     let esc = |p: &Path| {
         p.to_string_lossy()
             .replace('\\', "\\\\")
             .replace(':', "\\:")
             .replace('\'', "\\'")
+            .replace(',', "\\,")
+            .replace(';', "\\;")
+            .replace('[', "\\[")
+            .replace(']', "\\]")
+            .replace('=', "\\=")
     };
     let mut filter = format!(
         "whisper=model={}:language={}",
@@ -398,15 +420,17 @@ pub fn transcribe_voice_memo_with_ffmpeg(
         None
     };
 
-    let mut rec = associate_voice_memo(photo_path, wav_path)?;
     let stem = photo_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("memo");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let out_txt = std::env::temp_dir().join(format!(
-        "apa_whisper_{}_{}.txt",
-        stem,
-        Utc::now().timestamp_millis()
+        "apa_whisper_{}_{nanos}.txt",
+        std::process::id()
     ));
     let args = build_ffmpeg_whisper_vad_args(
         wav_path,
@@ -435,11 +459,13 @@ pub fn transcribe_voice_memo_with_ffmpeg(
     }
 
     let transcript = std::fs::read_to_string(&out_txt)
-        .unwrap_or_default()
+        .with_context(|| "FFmpeg succeeded but produced no Whisper transcript output file")?
         .trim()
         .to_string();
     let _ = std::fs::remove_file(&out_txt);
 
+    // Only associate & persist after FFmpeg succeeds so failed runs never wipe prior transcripts
+    let mut rec = associate_voice_memo(photo_path, wav_path)?;
     rec.transcript = Some(transcript.clone());
     rec.language = Some(settings.language.trim().to_string());
     rec.transcribed_at_utc = Some(Utc::now().to_rfc3339());

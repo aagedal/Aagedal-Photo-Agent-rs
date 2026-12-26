@@ -258,23 +258,47 @@ pub fn save_workflow_plans_to(dir: &Path, store: &WorkflowPlansStore) -> Result<
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Write/merge an `IptcPatchPlanItem` directly into the photo's adjacent `.xmp` sidecar
 /// so both Aagedal Photo Agent and external XMP-aware tools pick up the approved patch.
 pub fn apply_iptc_patch_item_to_xmp(item: &IptcPatchPlanItem) -> Result<PathBuf> {
     let photo = Path::new(&item.photo_path);
-    let xmp_path = photo.with_extension("xmp");
-    if let Some(parent) = xmp_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
+    if !photo.is_file() {
+        return Err(anyhow!(
+            "Target photo does not exist on disk: {}",
+            photo.display()
+        ));
     }
+    let ext = photo
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    const PHOTO_EXTS: &[&str] = &[
+        "jpg", "jpeg", "png", "tif", "tiff", "webp", "jxl", "heic", "heif", "hif", "avif",
+        "arw", "cr2", "cr3", "nef", "nrw", "raf", "dng", "orf", "rw2", "pef", "srw", "x3f",
+    ];
+    if !PHOTO_EXTS.contains(&ext.as_str()) {
+        return Err(anyhow!(
+            "Refusing to write XMP sidecar for non-photo path: {}",
+            photo.display()
+        ));
+    }
+    let xmp_path = photo.with_extension("xmp");
 
     let existing = std::fs::read_to_string(&xmp_path).unwrap_or_default();
     let mut attrs = Vec::new();
@@ -430,6 +454,11 @@ pub fn review_patch_plan_in(dir: &Path, plan_id: &str, approve: bool) -> Result<
         .iter_mut()
         .find(|p| p.id == plan_id)
         .ok_or_else(|| anyhow!("IPTC patch plan '{plan_id}' not found"))?;
+    if plan.status == PatchPlanStatus::Executed {
+        return Err(anyhow!(
+            "IPTC patch plan '{plan_id}' was already executed and cannot be re-reviewed"
+        ));
+    }
     plan.status = if approve {
         PatchPlanStatus::Approved
     } else {

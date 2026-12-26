@@ -176,6 +176,9 @@ pub struct ImportedPkcs12Info {
 }
 
 fn run_openssl_with_pass(openssl_bin: &str, args: &[&str], passphrase: &str) -> Result<Vec<u8>> {
+    if passphrase.contains(['\r', '\n', '\0']) {
+        return Err(anyhow!("PKCS#12 passphrase cannot contain newline or NUL characters"));
+    }
     let mut child = Command::new(openssl_bin)
         .args(args)
         .stdin(Stdio::piped())
@@ -184,7 +187,15 @@ fn run_openssl_with_pass(openssl_bin: &str, args: &[&str], passphrase: &str) -> 
         .spawn()
         .with_context(|| format!("launch openssl ('{openssl_bin}')"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "{passphrase}");
+        writeln!(stdin, "{passphrase}")
+            .or_else(|e| {
+                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
+            .context("write passphrase to openssl stdin")?;
     }
     let out = child.wait_with_output()?;
     if !out.status.success() {
@@ -235,19 +246,45 @@ pub fn import_pkcs12_credential(
     let key_path = dest_dir.join("signing_key.pem");
     let chain_path = dest_dir.join("signing_ca_chain.pem");
 
+    if cert_bytes.is_empty() {
+        return Err(anyhow!("PKCS#12 archive contained no client certificate"));
+    }
+    if key_bytes.is_empty() {
+        return Err(anyhow!("PKCS#12 archive contained no private key"));
+    }
+
     // Combine leaf + CA chain into signing_cert.pem (c2patool expects full chain in cert PEM)
     let mut full_cert = cert_bytes.clone();
     if !chain_bytes.is_empty() {
         full_cert.push(b'\n');
         full_cert.extend_from_slice(&chain_bytes);
         std::fs::write(&chain_path, &chain_bytes)?;
+    } else if chain_path.exists() {
+        // Remove any stale CA chain from a prior credential import
+        let _ = std::fs::remove_file(&chain_path);
     }
     std::fs::write(&cert_path, &full_cert)?;
-    std::fs::write(&key_path, &key_bytes)?;
-    #[cfg(unix)]
+
+    // Write unencrypted private key atomically with 0600 mode from creation (no world-readable window)
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let key_tmp = dest_dir.join(format!("signing_key.pem.tmp.{}.{nanos}", std::process::id()));
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&key_tmp)?;
+        f.write_all(&key_bytes)?;
+    }
+    if let Err(err) = std::fs::rename(&key_tmp, &key_path) {
+        let _ = std::fs::remove_file(&key_tmp);
+        return Err(err.into());
     }
 
     let info_out = Command::new(openssl_bin)
@@ -262,6 +299,12 @@ pub fn import_pkcs12_credential(
         ])
         .output()
         .context("inspect extracted X.509 certificate")?;
+    if !info_out.status.success() {
+        return Err(anyhow!(
+            "Failed to inspect extracted X.509 certificate: {}",
+            String::from_utf8_lossy(&info_out.stderr).trim()
+        ));
+    }
     let info_txt = String::from_utf8_lossy(&info_out.stdout);
     let mut subject = String::new();
     let mut issuer = String::new();
@@ -447,15 +490,29 @@ pub fn sign_exported_file_in_place(
     }
 
     let manifest = build_c2pa_manifest_json(settings, meta, was_cropped, had_color_edits);
-    let stamp = chrono::Utc::now().timestamp_millis();
-    let manifest_path = std::env::temp_dir().join(format!("apa_c2pa_manifest_{stamp}.json"));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let manifest_path = std::env::temp_dir().join(format!("apa_c2pa_manifest_{pid}_{nanos}.json"));
     let ext = target_path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("jpg");
-    let signed_tmp = target_path.with_extension(format!("c2pa_signed_{stamp}.{ext}"));
+    let signed_tmp = target_path.with_extension(format!("c2pa_signed_{pid}_{nanos}.{ext}"));
 
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&manifest_path)?;
+        f.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
+    }
 
     let c2pa_bin = if settings.c2patool_path.trim().is_empty() {
         "c2patool"
@@ -480,7 +537,10 @@ pub fn sign_exported_file_in_place(
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    std::fs::rename(&signed_tmp, target_path)?;
+    if let Err(err) = std::fs::rename(&signed_tmp, target_path) {
+        let _ = std::fs::remove_file(&signed_tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 

@@ -130,8 +130,9 @@ pub fn build_dng_converter_args(
         "-o".to_string(),
         out_name,
     ];
-    if !settings.camera_raw_compat.trim().is_empty() {
-        args.push(format!("-cr{}", settings.camera_raw_compat.trim()));
+    let compat = settings.camera_raw_compat.trim();
+    if !compat.is_empty() && compat.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        args.push(format!("-cr{compat}"));
     }
     args.push(raw_path.to_string_lossy().to_string());
     args
@@ -161,17 +162,29 @@ pub fn convert_raw_to_cached_dng(
     if let Some(parent) = out_dng.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let args = build_dng_converter_args(settings, raw_path, &out_dng);
+    // Stage conversion into a unique sibling temp `.dng` before atomic rename so concurrent
+    // callers never observe a half-written cache file and failed runs never poison the cache.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dng = out_dng.with_extension(format!("tmp.{}.{nanos}.dng", std::process::id()));
+    let args = build_dng_converter_args(settings, raw_path, &tmp_dng);
     let output = Command::new(bin)
         .args(&args)
         .output()
         .with_context(|| format!("launch Adobe DNG Converter ('{bin}')"))?;
-    if !output.status.success() || !out_dng.is_file() {
+    if !output.status.success() || !tmp_dng.is_file() {
+        let _ = std::fs::remove_file(&tmp_dng);
         return Err(anyhow!(
             "Adobe DNG Converter failed (exit {:?}): {}",
             output.status.code(),
             String::from_utf8_lossy(&output.stderr).trim()
         ));
+    }
+    if let Err(err) = std::fs::rename(&tmp_dng, &out_dng) {
+        let _ = std::fs::remove_file(&tmp_dng);
+        return Err(err.into());
     }
     Ok(out_dng)
 }

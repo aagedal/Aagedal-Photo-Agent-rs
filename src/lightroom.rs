@@ -317,9 +317,13 @@ fn decode_text_or_zlib(bytes: &[u8]) -> Option<String> {
         return Some(String::from_utf8_lossy(bytes).into_owned());
     }
     let try_inflate = |slice: &[u8]| -> Option<String> {
-        let mut decoder = ZlibDecoder::new(slice);
+        const MAX_LR_DECOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+        let mut decoder = ZlibDecoder::new(slice).take(MAX_LR_DECOMPRESSED_BYTES + 1);
         let mut out = String::new();
         decoder.read_to_string(&mut out).ok()?;
+        if out.len() as u64 > MAX_LR_DECOMPRESSED_BYTES {
+            return None;
+        }
         Some(out)
     };
     // Lightroom commonly prefixes compressed XMP/develop blobs with a 4-byte big-endian size header.
@@ -412,11 +416,18 @@ fn join_catalog_rel_path(root: &Path, folder_rel: &str, file_name: &str) -> Path
     let mut path = root.to_path_buf();
     for seg in folder_rel.split(['/', '\\']) {
         let s = seg.trim();
-        if !s.is_empty() && s != "." {
+        if !s.is_empty() && s != "." && s != ".." {
             path.push(s);
         }
     }
-    path.push(file_name);
+    // Never let an untrusted catalog `file_name` override `root` or traverse upward via `..`
+    let safe_name = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .unwrap_or("photo");
+    path.push(safe_name);
     path
 }
 

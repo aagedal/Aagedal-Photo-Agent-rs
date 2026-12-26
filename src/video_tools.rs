@@ -48,7 +48,7 @@ pub struct VideoMetadata {
 
 /// Format seconds as `HH:MM:SS.ff` timecode.
 pub fn format_timecode(secs: f64) -> String {
-    let clamped = secs.max(0.0);
+    let clamped = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
     let total_ms = (clamped * 1000.0).round() as u64;
     let h = total_ms / 3_600_000;
     let m = (total_ms % 3_600_000) / 60_000;
@@ -90,19 +90,23 @@ pub fn parse_ffprobe_json(json_bytes: &[u8]) -> Result<VideoMetadata> {
                     .and_then(Value::as_str)
                     .unwrap_or("video")
                     .to_string();
-                if let Some(rate) = s
-                    .get("avg_frame_rate")
-                    .or_else(|| s.get("r_frame_rate"))
-                    .and_then(Value::as_str)
-                {
+                // Check `avg_frame_rate` first, falling back to `r_frame_rate` when `avg_frame_rate`
+                // is `"0/0"` (common on VFR / MKV / MOV containers).
+                let parse_rate = |val: Option<&Value>| -> Option<f64> {
+                    let rate = val?.as_str()?;
                     let mut parts = rate.split('/');
-                    if let (Some(n), Some(d)) = (parts.next(), parts.next())
-                        && let (Ok(num), Ok(den)) = (n.parse::<f64>(), d.parse::<f64>())
-                        && den > 0.0
-                        && num > 0.0
-                    {
-                        meta.fps = (num / den).clamp(1.0, 240.0);
+                    let num = parts.next()?.parse::<f64>().ok()?;
+                    let den = parts.next()?.parse::<f64>().ok()?;
+                    if den > 0.0 && num > 0.0 && (num / den).is_finite() {
+                        Some((num / den).clamp(1.0, 240.0))
+                    } else {
+                        None
                     }
+                };
+                if let Some(fps) =
+                    parse_rate(s.get("avg_frame_rate")).or_else(|| parse_rate(s.get("r_frame_rate")))
+                {
+                    meta.fps = fps;
                 }
             } else if codec_type == "audio" && meta.audio_codec.is_none() {
                 meta.audio_codec = s
@@ -249,7 +253,12 @@ pub fn save_video_still(
     }
 
     let bin = detect_ffmpeg_binary();
-    let ts = format!("{:.3}", timestamp_secs.max(0.0));
+    let safe_ts = if timestamp_secs.is_finite() {
+        timestamp_secs.max(0.0)
+    } else {
+        0.0
+    };
+    let ts = format!("{safe_ts:.3}");
     let mut cmd = Command::new(&bin);
     cmd.args([
         "-hide_banner",
@@ -271,6 +280,7 @@ pub fn save_video_still(
         .output()
         .with_context(|| format!("launch ffmpeg ('{bin}') for still extraction"))?;
     if !out.status.success() || !out_path.is_file() {
+        let _ = std::fs::remove_file(&out_path);
         return Err(anyhow!(
             "Failed to save video still: {}",
             String::from_utf8_lossy(&out.stderr).trim()

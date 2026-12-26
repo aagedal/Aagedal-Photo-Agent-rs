@@ -816,6 +816,13 @@ fn apply_scalar_property(
 
     // SwiftUI Aagedal Photo Agent app-private develop namespace (`aaphoto:`) interop
     if uri == NS_AAPHOTO {
+        if loc == "RAWDecodeProfile" {
+            if let Some(profile) = crate::edits::RawDecodeProfile::from_stored_str(value) {
+                crs.edits.raw_decode_profile = Some(profile);
+                crs.has_crs = true;
+            }
+            return;
+        }
         if let Ok(v) = value.parse::<f32>() {
             match loc {
                 "GlobalDensity" => {
@@ -1139,6 +1146,13 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
         "DefaultVersionId" => {
             if let Ok(vid) = value.trim().parse::<u64>() {
                 edits.default_version_id = Some(vid);
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "RawDecodeProfile" => {
+            if let Some(profile) = crate::edits::RawDecodeProfile::from_stored_str(value) {
+                edits.raw_decode_profile = Some(profile);
                 *has_apa_edits = true;
             }
             return;
@@ -1589,6 +1603,7 @@ const MANAGED_XMLNS: &[&str] = &[
     "xmlns:tiff",
     "xmlns:crs",
     "xmlns:apa",
+    "xmlns:aaphoto",
 ];
 
 fn is_managed_attr_uri(
@@ -1601,7 +1616,7 @@ fn is_managed_attr_uri(
         return manage_edits || export_opts.is_some();
     }
     if uri == NS_AAPHOTO {
-        return export_opts.is_some();
+        return export_opts.is_some() || (manage_edits && loc == "RAWDecodeProfile");
     }
     if uri == NS_CRS {
         if export_opts.is_some() {
@@ -1978,7 +1993,8 @@ fn serialize_xmp_internal(
          \x20   xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"\n\
          \x20   xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\"\n\
          \x20   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"\n\
-         \x20   xmlns:apa=\"https://aagedal.me/ns/photo-agent/1.0/\"",
+         \x20   xmlns:apa=\"https://aagedal.me/ns/photo-agent/1.0/\"\n\
+         \x20   xmlns:aaphoto=\"http://aagedal.me/ns/photo/1.0/\"",
     );
 
     for (k, v) in &preserved.extra_xmlns {
@@ -2284,6 +2300,13 @@ fn serialize_xmp_internal(
                 xml.push_str(&format!(
                     "\n    apa:ToneMapping=\"{}\"",
                     e.tone_mapping.code()
+                ));
+            }
+            if let Some(profile) = e.raw_decode_profile {
+                xml.push_str(&format!(
+                    "\n    apa:RawDecodeProfile=\"{}\"\n    aaphoto:RAWDecodeProfile=\"{}\"",
+                    profile.as_str(),
+                    profile.as_str()
                 ));
             }
             if e.luma_noise_reduction > 0.1 {
@@ -2782,4 +2805,39 @@ fn parse_xmp_rational_or_float(s: &str) -> Option<f64> {
         return None;
     }
     t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+#[cfg(test)]
+mod raw_decode_xmp_tests {
+    use super::*;
+    use crate::edits::RawDecodeProfile;
+
+    #[test]
+    fn raw_decode_profile_roundtrips_in_aaphoto_and_apa_xmp() {
+        let mut edits = EditSettings::default();
+        edits.raw_decode_profile = Some(RawDecodeProfile::Linear);
+        let xml = serialize_xmp_preserving(None, &PhotoMetadata::default(), Some(&edits));
+        assert!(xml.contains("aaphoto:RAWDecodeProfile=\"linear\""));
+        assert!(xml.contains("apa:RawDecodeProfile=\"linear\""));
+
+        let parsed = parse_xmp(&xml);
+        assert_eq!(
+            parsed.edits.unwrap().raw_decode_profile,
+            Some(RawDecodeProfile::Linear)
+        );
+
+        // Legacy SwiftUI "flat" / "native" values in aaphoto:RAWDecodeProfile also parse cleanly
+        let legacy_xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about=""
+           xmlns:aaphoto="http://aagedal.me/ns/photo/1.0/"
+           aaphoto:RAWDecodeProfile="flat"/>
+         </rdf:RDF>
+        </x:xmpmeta>"#;
+        let parsed_legacy = parse_xmp(legacy_xml);
+        assert_eq!(
+            parsed_legacy.edits.unwrap().raw_decode_profile,
+            Some(RawDecodeProfile::Linear)
+        );
+    }
 }

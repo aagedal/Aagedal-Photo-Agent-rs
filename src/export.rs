@@ -334,7 +334,8 @@ pub fn export_all_named_versions(
     }
 
     // Decode the full-res linear source ONCE and reuse across all named versions
-    let full = decoder.load_linear_full(src_path)?;
+    let effective_profile = settings.raw_decode_profile.unwrap_or_default();
+    let full = decoder.load_linear_full_with_profile(src_path, effective_profile)?;
     let mut exported = Vec::with_capacity(settings.versions.len());
     for (idx, ver) in settings.versions.iter().enumerate() {
         let mut ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
@@ -411,7 +412,8 @@ pub fn export_photo_with_versions_mode(
         return Ok(vec![out_path]);
     }
 
-    let full = decoder.load_linear_full(src_path)?;
+    let effective_profile = settings.raw_decode_profile.unwrap_or_default();
+    let full = decoder.load_linear_full_with_profile(src_path, effective_profile)?;
     let mut exported = Vec::with_capacity(settings.versions.len() + 1);
 
     // 1. Export Main Edit
@@ -478,7 +480,8 @@ pub fn export_single_photo(
     sequence_index: usize,
     preset: &ExportPreset,
 ) -> Result<(u32, u32)> {
-    let full = decoder.load_linear_full(src_path)?;
+    let effective_profile = settings.raw_decode_profile.unwrap_or_default();
+    let full = decoder.load_linear_full_with_profile(src_path, effective_profile)?;
     export_single_photo_from_linear(
         &full,
         src_path,
@@ -2197,4 +2200,445 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn edited_folder_backup_discovers_copies_verifies_and_cancels() {
+        let tmp = std::env::temp_dir().join("apa_backup_edited_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("shoot");
+        let dst_dir = tmp.join("backup_drive");
+        std::fs::create_dir_all(src_dir.join("Edited_JPEG")).unwrap();
+        std::fs::create_dir_all(src_dir.join("Signed_Wire")).unwrap();
+        std::fs::create_dir_all(src_dir.join("Uploaded")).unwrap();
+        std::fs::create_dir_all(src_dir.join(".photo_metadata")).unwrap();
+        std::fs::create_dir_all(src_dir.join(".face_data")).unwrap();
+        std::fs::create_dir_all(src_dir.join("IgnoreMe")).unwrap();
+
+        std::fs::write(src_dir.join("Edited_JPEG/A.jpg"), b"jpeg-bytes-12345").unwrap();
+        std::fs::write(src_dir.join("Signed_Wire/A_signed.jpg"), b"signed-bytes").unwrap();
+        std::fs::write(src_dir.join("Uploaded/A.jpg"), b"uploaded-bytes").unwrap();
+        std::fs::write(src_dir.join(".photo_metadata/mission.json"), b"{}").unwrap();
+        std::fs::write(src_dir.join(".face_data/faces.json"), b"[]").unwrap();
+        std::fs::write(src_dir.join("IMG_001.xmp"), b"<xmp/>").unwrap();
+        std::fs::write(src_dir.join("IMG_001.NEF"), b"raw-ignored").unwrap();
+        std::fs::write(src_dir.join("IgnoreMe/foo.txt"), b"skip").unwrap();
+
+        let disc = discover_edited_folder_backup(&src_dir, None);
+        assert_eq!(disc.total_files, 6);
+        assert_eq!(disc.groups.len(), 6);
+
+        let jobs = build_backup_copy_jobs(&disc, &src_dir, &dst_dir);
+        assert_eq!(jobs.len(), 6);
+
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut updates = 0usize;
+        let res = run_edited_folder_backup(&jobs, true, &cancel, |_, _| updates += 1);
+        assert!(!res.cancelled);
+        assert_eq!(res.copied_files, 6);
+        assert_eq!(res.verified_files, 6);
+        assert_eq!(res.failed_files, 0);
+        assert_eq!(updates, 6);
+        assert!(dst_dir.join("Edited_JPEG/A.jpg").is_file());
+        assert!(dst_dir.join("IMG_001.xmp").is_file());
+        assert!(!dst_dir.join("IMG_001.NEF").exists());
+
+        // Pre-cancelled run stops immediately
+        let dst_dir2 = tmp.join("backup_cancelled");
+        let jobs2 = build_backup_copy_jobs(&disc, &src_dir, &dst_dir2);
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let res2 = run_edited_folder_backup(&jobs2, true, &cancel, |_, _| {});
+        assert!(res2.cancelled);
+        assert_eq!(res2.copied_files, 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn advanced_export_preview_estimates_size_and_decodes_encoded_comparison() {
+        let mut pixels = vec![0.0f32; 64 * 48 * 3];
+        for y in 0..48 {
+            for x in 0..64 {
+                let o = (y * 64 + x) * 3;
+                pixels[o] = ((x * 19 + y * 7) % 64) as f32 / 64.0;
+                pixels[o + 1] = ((x * 5 + y * 23) % 64) as f32 / 64.0;
+                pixels[o + 2] = ((x * 13 + y * 11) % 64) as f32 / 64.0;
+            }
+        }
+        let lin = LinearImage {
+            width: 64,
+            height: 48,
+            pixels,
+        };
+        let low_q = ExportPreset {
+            format: ExportFormat::Jpeg,
+            jpeg_quality: 35,
+            max_long_edge: None,
+            ..Default::default()
+        };
+        let high_q = ExportPreset {
+            format: ExportFormat::Jpeg,
+            jpeg_quality: 96,
+            max_long_edge: None,
+            ..Default::default()
+        };
+        let p_low = generate_advanced_export_preview(&lin, &EditSettings::default(), &low_q).unwrap();
+        let p_high = generate_advanced_export_preview(&lin, &EditSettings::default(), &high_q).unwrap();
+        assert_eq!(p_low.width, 64);
+        assert_eq!(p_low.height, 48);
+        assert_eq!(p_low.ref_bgra.len(), 64 * 48 * 4);
+        assert_eq!(p_low.encoded_bgra.len(), 64 * 48 * 4);
+        assert!(
+            p_high.estimated_bytes > p_low.estimated_bytes,
+            "quality 96 ({}) should produce larger JPEG than quality 35 ({})",
+            p_high.estimated_bytes,
+            p_low.estimated_bytes
+        );
+    }
+}
+
+// =============================================================================
+// Backup Edited Files Service (matching SwiftUI EditedFolderBackupService)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupFolderKind {
+    EditedRender,
+    SignedRender,
+    UploadedRender,
+    MetadataSidecars,
+    FaceData,
+    XmpSidecars,
+}
+
+impl BackupFolderKind {
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::EditedRender => "Edited Renders",
+            Self::SignedRender => "Signed Renders",
+            Self::UploadedRender => "Uploaded Renders",
+            Self::MetadataSidecars => "Metadata Sidecars",
+            Self::FaceData => "Face Data",
+            Self::XmpSidecars => "XMP Sidecars",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct DiscoveredBackupGroup {
+    pub source_path: PathBuf,
+    pub relative_path: String,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub kind: BackupFolderKind,
+    pub explicit_files: Option<Vec<PathBuf>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BackupDiscoveryResult {
+    pub groups: Vec<DiscoveredBackupGroup>,
+    pub total_files: usize,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupCopyJob {
+    pub src: PathBuf,
+    pub dst: PathBuf,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BackupRunResult {
+    pub copied_files: usize,
+    pub verified_files: usize,
+    pub failed_files: usize,
+    pub cancelled: bool,
+    pub total_bytes: u64,
+}
+
+fn dir_stats_recursive(dir: &Path) -> (usize, u64) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for ent in entries.flatten() {
+        let p = ent.path();
+        if let Ok(md) = ent.metadata() {
+            if md.is_dir() {
+                let (c, b) = dir_stats_recursive(&p);
+                count += c;
+                bytes += b;
+            } else if md.is_file() {
+                count += 1;
+                bytes += md.len();
+            }
+        }
+    }
+    (count, bytes)
+}
+
+fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            collect_files_recursive(&p, out);
+        } else if p.is_file() {
+            out.push(p);
+        }
+    }
+}
+
+/// Scan a working folder for edited/rendered outputs (`Edited_*`, `Signed_*`, `Edited/`,
+/// `Uploaded/`, optional custom export subfolder), `.photo_metadata/`, `.face_data/`, and `*.xmp`.
+pub fn discover_edited_folder_backup(
+    folder: &Path,
+    custom_export_subfolder: Option<&str>,
+) -> BackupDiscoveryResult {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return BackupDiscoveryResult::default();
+    };
+    let custom_top = custom_export_subfolder
+        .map(|s| s.trim().trim_matches('/'))
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.split('/').next());
+
+    let mut groups = Vec::new();
+    let mut xmp_files = Vec::new();
+
+    for ent in entries.flatten() {
+        let path = ent.path();
+        let Ok(md) = ent.metadata() else { continue };
+        let name = ent.file_name().to_string_lossy().to_string();
+        if md.is_file() {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+            {
+                xmp_files.push(path);
+            }
+            continue;
+        }
+        if !md.is_dir() {
+            continue;
+        }
+        let kind = if name.starts_with("Edited_")
+            || name == "Edited"
+            || custom_top.is_some_and(|c| c == name)
+        {
+            Some(BackupFolderKind::EditedRender)
+        } else if name.starts_with("Signed_") {
+            Some(BackupFolderKind::SignedRender)
+        } else if name == "Uploaded" {
+            Some(BackupFolderKind::UploadedRender)
+        } else if name == ".photo_metadata" {
+            Some(BackupFolderKind::MetadataSidecars)
+        } else if name == ".face_data" {
+            Some(BackupFolderKind::FaceData)
+        } else {
+            None
+        };
+        if let Some(k) = kind {
+            let (file_count, total_bytes) = dir_stats_recursive(&path);
+            if file_count > 0 {
+                groups.push(DiscoveredBackupGroup {
+                    source_path: path,
+                    relative_path: name,
+                    file_count,
+                    total_bytes,
+                    kind: k,
+                    explicit_files: None,
+                });
+            }
+        }
+    }
+
+    if !xmp_files.is_empty() {
+        xmp_files.sort();
+        let total_bytes: u64 = xmp_files
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+            .sum();
+        groups.push(DiscoveredBackupGroup {
+            source_path: folder.to_path_buf(),
+            relative_path: "*.xmp".to_string(),
+            file_count: xmp_files.len(),
+            total_bytes,
+            kind: BackupFolderKind::XmpSidecars,
+            explicit_files: Some(xmp_files),
+        });
+    }
+
+    groups.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    let total_files = groups.iter().map(|g| g.file_count).sum();
+    let total_bytes = groups.iter().map(|g| g.total_bytes).sum();
+    BackupDiscoveryResult {
+        groups,
+        total_files,
+        total_bytes,
+    }
+}
+
+pub fn build_backup_copy_jobs(
+    discovery: &BackupDiscoveryResult,
+    source_root: &Path,
+    dest_root: &Path,
+) -> Vec<BackupCopyJob> {
+    let mut jobs = Vec::new();
+    for g in &discovery.groups {
+        if let Some(ref files) = g.explicit_files {
+            for f in files {
+                if let Ok(rel) = f.strip_prefix(source_root) {
+                    jobs.push(BackupCopyJob {
+                        src: f.clone(),
+                        dst: dest_root.join(rel),
+                    });
+                }
+            }
+        } else {
+            let mut files = Vec::new();
+            collect_files_recursive(&g.source_path, &mut files);
+            for f in files {
+                if let Ok(rel) = f.strip_prefix(source_root).map(PathBuf::from) {
+                    jobs.push(BackupCopyJob {
+                        src: f,
+                        dst: dest_root.join(rel),
+                    });
+                }
+            }
+        }
+    }
+    jobs
+}
+
+pub fn run_edited_folder_backup(
+    jobs: &[BackupCopyJob],
+    verify_sha256: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_progress: impl FnMut(usize, usize),
+) -> BackupRunResult {
+    let mut res = BackupRunResult::default();
+    let total = jobs.len();
+    for (idx, job) in jobs.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            res.cancelled = true;
+            break;
+        }
+        let copy_ok = (|| -> Result<u64> {
+            if let Some(parent) = job.dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let bytes = std::fs::copy(&job.src, &job.dst)?;
+            if verify_sha256 {
+                let h_src = crate::ingest::sha256_file(&job.src)?;
+                let h_dst = crate::ingest::sha256_file(&job.dst)?;
+                if h_src != h_dst {
+                    let _ = std::fs::remove_file(&job.dst);
+                    return Err(anyhow!("SHA-256 mismatch after backup copy"));
+                }
+            }
+            Ok(bytes)
+        })();
+        match copy_ok {
+            Ok(bytes) => {
+                res.copied_files += 1;
+                if verify_sha256 {
+                    res.verified_files += 1;
+                }
+                res.total_bytes += bytes;
+            }
+            Err(_) => {
+                res.failed_files += 1;
+            }
+        }
+        on_progress(idx + 1, total);
+    }
+    res
+}
+
+// =============================================================================
+// Advanced Export Live Split-Loupe Preview & Real-Time File-Size Estimation
+// =============================================================================
+
+#[derive(Debug, Clone)]
+pub struct ExportPreviewResult {
+    pub ref_bgra: Vec<u8>,
+    pub encoded_bgra: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub estimated_bytes: u64,
+    pub full_width: u32,
+    pub full_height: u32,
+}
+
+/// Render an in-memory reference + actually encoded round-trip comparison for Advanced Export
+/// Split-Loupe inspection and real-time file-size estimation.
+pub fn generate_advanced_export_preview(
+    linear: &LinearImage,
+    settings: &EditSettings,
+    preset: &ExportPreset,
+) -> Result<ExportPreviewResult> {
+    let (w, h, mut rgb8) = linear.render_rgb8_rotated(settings);
+    crate::metadata::icc::convert_srgb8_to_export_color_space(&mut rgb8, preset.color_space);
+    let mut dyn_img = DynamicImage::ImageRgb8(
+        ImageBuffer::from_raw(w, h, rgb8)
+            .ok_or_else(|| anyhow!("construct export preview RGB buffer"))?,
+    );
+    if let Some(max_edge) = preset.max_long_edge
+        && dyn_img.width().max(dyn_img.height()) > max_edge
+    {
+        dyn_img = dyn_img.resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3);
+    }
+    let full_width = dyn_img.width();
+    let full_height = dyn_img.height();
+
+    // Encode in-memory to the target format/quality to get real byte size & real compression artifacts
+    let mut encoded_bytes = Vec::new();
+    match preset.format {
+        ExportFormat::Jpeg => {
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut encoded_bytes,
+                preset.jpeg_quality.clamp(1, 100),
+            );
+            enc.encode_image(&dyn_img.to_rgb8())?;
+        }
+        ExportFormat::Png => {
+            let mut cursor = std::io::Cursor::new(&mut encoded_bytes);
+            dyn_img.write_to(&mut cursor, image::ImageFormat::Png)?;
+        }
+        ExportFormat::Tiff => {
+            let mut cursor = std::io::Cursor::new(&mut encoded_bytes);
+            dyn_img.write_to(&mut cursor, image::ImageFormat::Tiff)?;
+        }
+    }
+    let estimated_bytes = encoded_bytes.len() as u64;
+    let decoded_enc = image::load_from_memory(&encoded_bytes)?.to_rgb8();
+    let ref_rgb = dyn_img.to_rgb8();
+
+    let to_bgra = |rgb: &ImageBuffer<image::Rgb<u8>, Vec<u8>>| -> Vec<u8> {
+        let mut out = vec![0u8; (rgb.width() * rgb.height() * 4) as usize];
+        for (dst, src) in out.chunks_exact_mut(4).zip(rgb.as_raw().chunks_exact(3)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = 255;
+        }
+        out
+    };
+
+    Ok(ExportPreviewResult {
+        ref_bgra: to_bgra(&ref_rgb),
+        encoded_bgra: to_bgra(&decoded_enc),
+        width: full_width,
+        height: full_height,
+        estimated_bytes,
+        full_width,
+        full_height,
+    })
 }

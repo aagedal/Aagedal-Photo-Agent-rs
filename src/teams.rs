@@ -1,6 +1,10 @@
+use crate::pdf::{PdfDocument, PdfFont, PdfPageFormat};
 use crate::templates::app_config_dir;
+use anyhow::{Result, anyhow};
+use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 
 /// A single member (athlete, coach, official, or subject) on a team / assignment roster.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,7 +54,14 @@ pub struct Team {
     pub organization: String,
     /// Optional keywords associated with this team.
     pub default_keywords: Vec<String>,
+    /// Kit/jersey primary swatch color as RGB hex (e.g. `0x2563eb`). Used in Match Setup & Roster PDF.
+    #[serde(default = "default_kit_color_hex")]
+    pub kit_color_hex: u32,
     pub members: Vec<TeamMember>,
+}
+
+fn default_kit_color_hex() -> u32 {
+    0x2563eb
 }
 
 /// A resolved roster member along with its owning team context.
@@ -264,6 +275,7 @@ impl TeamStore {
             category: category.trim().to_string(),
             organization: organization.trim().to_string(),
             default_keywords: Vec::new(),
+            kit_color_hex: default_kit_color_hex(),
             members: Vec::new(),
         });
         id
@@ -641,6 +653,7 @@ pub fn default_team_store() -> TeamStore {
             "norway".to_string(),
             "landslaget".to_string(),
         ],
+        kit_color_hex: 0xdc2626,
         members: vec![
             TeamMember {
                 number: "1".into(),
@@ -688,6 +701,7 @@ pub fn default_team_store() -> TeamStore {
         category: "Editorial".to_string(),
         organization: String::new(),
         default_keywords: vec!["editorial".to_string(), "press".to_string()],
+        kit_color_hex: 0x2563eb,
         members: vec![
             TeamMember {
                 number: "1".into(),
@@ -868,4 +882,349 @@ Ståle Solbakken (Head Coach)
         assert_eq!((imp2, skip2), (2, 0));
         assert_eq!(dst.teams[0].members.len(), 1);
     }
+
+    #[test]
+    fn match_setup_validation_persistence_and_roster_pdf_export_work() {
+        let mut store = TeamStore::default();
+        let home_id = store.create_team(
+            "Bodø/Glimt".into(),
+            "BG".into(),
+            "Football".into(),
+            "Eliteserien".into(),
+        );
+        let away_id = store.create_team(
+            "Rosenborg".into(),
+            "RBK".into(),
+            "Football".into(),
+            "Eliteserien".into(),
+        );
+        store.teams[0].kit_color_hex = 0xeab308;
+        let mut lines = String::new();
+        for n in 1..=36 {
+            lines.push_str(&format!("{n}\tPlayer {n}\tMidfielder\n"));
+        }
+        store.import_roster_text(&home_id, &lines);
+
+        // Same team for Home & Away must be rejected
+        let bad = MatchSetupConfig {
+            mode: MatchSetupMode::TeamMatch,
+            home_team_id: Some(home_id.clone()),
+            away_team_id: Some(home_id.clone()),
+            event_team_id: None,
+        };
+        assert!(bad.validate(&store).is_err());
+
+        let good = MatchSetupConfig {
+            mode: MatchSetupMode::TeamMatch,
+            home_team_id: Some(home_id.clone()),
+            away_team_id: Some(away_id.clone()),
+            event_team_id: None,
+        };
+        good.validate(&store).unwrap();
+        good.apply_active_teams(&mut store);
+        assert_eq!(store.active_team_ids, vec![home_id.clone(), away_id.clone()]);
+
+        // Per-folder persistence round-trip
+        let tmp = std::env::temp_dir().join("apa_match_setup_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        save_folder_match_setup(&tmp, &good).unwrap();
+        let loaded = load_folder_match_setup(&tmp).unwrap();
+        assert_eq!(loaded, good);
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // Multi-page A4 2-column Roster PDF with embedded face thumbnail
+        let thumb = RgbImage::from_fn(24, 24, |_, _| image::Rgb([210, 175, 145]));
+        let pdf = export_team_roster_pdf(&store.teams[0], "2026-12-26", |m| {
+            (m.number == "1").then(|| thumb.clone())
+        })
+        .unwrap();
+        assert!(pdf.starts_with(b"%PDF-1.4\n"));
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.contains("36 players"));
+        assert!(s.contains("/Subtype /Image"));
+        assert!(s.ends_with("%%EOF\n"));
+    }
+}
+
+// =============================================================================
+// Per-Folder Match Setup (matching SwiftUI MatchSetupView)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MatchSetupMode {
+    #[default]
+    TeamMatch,
+    IndividualEvent,
+}
+
+impl MatchSetupMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TeamMatch => "Team Match",
+            Self::IndividualEvent => "Individual Event",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatchSetupConfig {
+    pub mode: MatchSetupMode,
+    pub home_team_id: Option<String>,
+    pub away_team_id: Option<String>,
+    pub event_team_id: Option<String>,
+}
+
+impl MatchSetupConfig {
+    pub fn validate(&self, store: &TeamStore) -> Result<()> {
+        let valid = |id: &Option<String>| {
+            id.as_deref()
+                .is_some_and(|tid| store.teams.iter().any(|t| t.id == tid))
+        };
+        match self.mode {
+            MatchSetupMode::TeamMatch => {
+                let h = valid(&self.home_team_id);
+                let a = valid(&self.away_team_id);
+                if !h && !a {
+                    return Err(anyhow!("Select at least one Home or Away team"));
+                }
+                if h && a && self.home_team_id == self.away_team_id {
+                    return Err(anyhow!("Home and Away must be different teams"));
+                }
+                Ok(())
+            }
+            MatchSetupMode::IndividualEvent => {
+                if !valid(&self.event_team_id) {
+                    return Err(anyhow!("Select a startlist for the individual event"));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn apply_active_teams(&self, store: &mut TeamStore) {
+        let mut active = Vec::new();
+        match self.mode {
+            MatchSetupMode::TeamMatch => {
+                if let Some(ref h) = self.home_team_id
+                    && store.teams.iter().any(|t| &t.id == h)
+                {
+                    active.push(h.clone());
+                }
+                if let Some(ref a) = self.away_team_id
+                    && store.teams.iter().any(|t| &t.id == a)
+                    && !active.contains(a)
+                {
+                    active.push(a.clone());
+                }
+            }
+            MatchSetupMode::IndividualEvent => {
+                if let Some(ref e) = self.event_team_id
+                    && store.teams.iter().any(|t| &t.id == e)
+                {
+                    active.push(e.clone());
+                }
+            }
+        }
+        store.active_team_ids = active;
+    }
+}
+
+pub fn load_folder_match_setup(folder: &Path) -> Option<MatchSetupConfig> {
+    let path = folder.join(".photo_metadata").join("match_setup.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+pub fn save_folder_match_setup(folder: &Path, cfg: &MatchSetupConfig) -> Result<()> {
+    let dir = folder.join(".photo_metadata");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("match_setup.json");
+    let json = serde_json::to_string_pretty(cfg)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+// =============================================================================
+// Pure-Rust Roster PDF Exporter (matching SwiftUI RosterPDFExporter)
+// =============================================================================
+
+/// Render a team roster to an A4 2-column balanced PDF with team header, kit-color swatch,
+/// alternating player rows, jersey numbers, names, roles, and optional embedded face thumbnails.
+pub fn export_team_roster_pdf(
+    team: &Team,
+    exported_date: &str,
+    face_thumb: impl Fn(&TeamMember) -> Option<RgbImage>,
+) -> Result<Vec<u8>> {
+    let mut players = team.members.clone();
+    players.sort_by(|a, b| {
+        let na = a.number.trim().parse::<u32>().ok();
+        let nb = b.number.trim().parse::<u32>().ok();
+        match (na, nb) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.name.cmp(&b.name),
+        }
+    });
+
+    let title = if team.name.trim().is_empty() {
+        "Untitled Team"
+    } else {
+        team.name.trim()
+    };
+    let mut doc = PdfDocument::new(
+        format!("{title} — Roster"),
+        "Aagedal Photo Agent",
+        "Aagedal Photo Agent Rust",
+    );
+
+    let margin = 48.0f32;
+    let row_h = 38.0f32;
+    let row_gap = 6.0f32;
+    let gutter = 22.0f32;
+    let pitch = row_h + row_gap;
+
+    let ink = (0.11, 0.11, 0.12);
+    let subtle = (0.45, 0.45, 0.47);
+    let hairline = (0.82, 0.82, 0.84);
+    let row_fill = (0.96, 0.96, 0.97);
+    let row_fill_alt = (0.92, 0.92, 0.94);
+    let placeholder_fill = (0.88, 0.88, 0.90);
+
+    let swatch_rgb = (
+        ((team.kit_color_hex >> 16) & 0xff) as f32 / 255.0,
+        ((team.kit_color_hex >> 8) & 0xff) as f32 / 255.0,
+        (team.kit_color_hex & 0xff) as f32 / 255.0,
+    );
+
+    let mut idx = 0usize;
+    let mut is_first_page = true;
+
+    while idx < players.len() || is_first_page {
+        let page = doc.add_page(PdfPageFormat::A4);
+        let (pw, ph) = doc.page_size(page);
+        let content_w = pw - margin * 2.0;
+        let col_w = (content_w - gutter) / 2.0;
+        let mut body_top = ph - margin;
+
+        if is_first_page {
+            // Kit color swatch + bold title + subtitle + divider
+            doc.fill_rounded_rect(page, margin, body_top - 22.0, 22.0, 22.0, 5.0, swatch_rgb);
+            doc.stroke_rect(page, margin, body_top - 22.0, 22.0, 22.0, 0.8, hairline);
+            let title_x = margin + 34.0;
+            doc.draw_text(page, title, title_x, body_top - 18.0, PdfFont::Bold, 20.0, ink);
+            let sub = format!(
+                "{} player{}  ·  {}",
+                players.len(),
+                if players.len() == 1 { "" } else { "s" },
+                exported_date
+            );
+            doc.draw_text(page, &sub, title_x, body_top - 36.0, PdfFont::Regular, 11.0, subtle);
+            let line_y = body_top - 48.0;
+            doc.draw_line(page, margin, line_y, margin + content_w, line_y, 1.0, hairline);
+            body_top = line_y - 16.0;
+
+            if players.is_empty() {
+                doc.draw_text(
+                    page,
+                    "No players in this roster yet.",
+                    margin,
+                    body_top - 14.0,
+                    PdfFont::Regular,
+                    12.0,
+                    subtle,
+                );
+            }
+        }
+
+        let cap_per_col = (((body_top - margin + row_gap) / pitch).floor() as usize).max(1);
+        let count_this_page = (players.len() - idx).min(cap_per_col * 2);
+        let left_rows = count_this_page.div_ceil(2);
+
+        for k in 0..count_this_page {
+            let col = if k < left_rows { 0 } else { 1 };
+            let row_in_col = if col == 0 { k } else { k - left_rows };
+            let x = margin + col as f32 * (col_w + gutter);
+            let y_top = body_top - row_in_col as f32 * pitch;
+            let y_bot = y_top - row_h;
+
+            let bg = if row_in_col % 2 == 1 {
+                row_fill_alt
+            } else {
+                row_fill
+            };
+            doc.fill_rounded_rect(page, x, y_bot, col_w, row_h, 6.0, bg);
+
+            let inset = 5.0f32;
+            let img_side = row_h - inset * 2.0;
+            let img_x = x + inset;
+            let img_y = y_bot + inset;
+
+            let player = &players[idx];
+            if let Some(rgb_img) = face_thumb(player)
+                && let Ok(im_id) = doc.embed_rgb_image(&rgb_img, 85)
+            {
+                doc.draw_image_cover(page, im_id, img_x, img_y, img_side, img_side);
+            } else {
+                doc.fill_rounded_rect(page, img_x, img_y, img_side, img_side, 4.0, placeholder_fill);
+            }
+
+            let num_x = img_x + img_side + 8.0;
+            let num_str = if player.number.trim().is_empty() {
+                "—"
+            } else {
+                player.number.trim()
+            };
+            doc.draw_text(
+                page,
+                &format!("{num_str:>3}"),
+                num_x,
+                y_bot + 14.0,
+                PdfFont::MonoBold,
+                13.0,
+                ink,
+            );
+
+            let name_x = num_x + 30.0;
+            let pname = if player.name.trim().is_empty() {
+                "—"
+            } else {
+                player.name.trim()
+            };
+            doc.draw_text(
+                page,
+                pname,
+                name_x,
+                if player.role.trim().is_empty() {
+                    y_bot + 15.0
+                } else {
+                    y_bot + 20.0
+                },
+                PdfFont::Bold,
+                11.0,
+                ink,
+            );
+            if !player.role.trim().is_empty() {
+                doc.draw_text(
+                    page,
+                    player.role.trim(),
+                    name_x,
+                    y_bot + 8.0,
+                    PdfFont::Regular,
+                    8.5,
+                    subtle,
+                );
+            }
+            idx += 1;
+        }
+
+        is_first_page = false;
+    }
+
+    Ok(doc.to_bytes())
 }

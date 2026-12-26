@@ -1937,6 +1937,15 @@ pub struct WorkspaceSettings {
     // Approved Keywords controlled vocabulary
     pub approved_keywords_mode: ApprovedKeywordsMode,
     pub approved_keywords: Vec<String>,
+    // Default RAW decode profile ("Camera" or "Linear") when per-image override is None
+    pub default_raw_decode_profile: crate::edits::RawDecodeProfile,
+    // Last seen What's New release version string
+    pub whats_new_seen_version: String,
+    // Local Whisper transcription preferences
+    pub whisper_ffmpeg_path: String,
+    pub whisper_model_path: String,
+    pub whisper_language: String,
+    pub whisper_auto_associate_wav: bool,
 }
 
 impl Default for WorkspaceSettings {
@@ -1998,6 +2007,12 @@ impl Default for WorkspaceSettings {
             description_min_len: 0,
             approved_keywords_mode: ApprovedKeywordsMode::Off,
             approved_keywords: Vec::new(),
+            default_raw_decode_profile: crate::edits::RawDecodeProfile::Camera,
+            whats_new_seen_version: String::new(),
+            whisper_ffmpeg_path: "ffmpeg".to_string(),
+            whisper_model_path: String::new(),
+            whisper_language: "auto".to_string(),
+            whisper_auto_associate_wav: true,
         }
     }
 }

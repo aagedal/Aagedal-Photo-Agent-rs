@@ -366,6 +366,205 @@ impl SettingsWindow {
                         ),
                 ),
             )
+            // Develop RAW Decode Default & Voice Transcription
+            .child({
+                let (def_raw_prof, auto_wav) = {
+                    let a = self.app.read(cx);
+                    (a.default_raw_decode_profile, a.whisper_auto_associate_wav)
+                };
+                self.render_group_card("Develop RAW & Voice Memos").child(
+                    Self::card_body()
+                        .child(
+                            div()
+                                .py_2()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child("Default RAW Decode Profile"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("Applied when a photo has no per-image RAW override (aaphoto:RAWDecodeProfile)"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .children(crate::edits::RawDecodeProfile::ALL.into_iter().map(|prof| {
+                                            let active = def_raw_prof == prof;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "set-raw-prof-{prof:?}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                                                .text_size(px(11.0))
+                                                .text_color(if active { rgb(0xffffff) } else { rgb(TEXT_SECONDARY) })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |win, _, _, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.default_raw_decode_profile = prof;
+                                                        a.save_workspace_settings();
+                                                        cx.notify();
+                                                    });
+                                                }))
+                                                .child(prof.label())
+                                        })),
+                                ),
+                        )
+                        .child(Self::hairline())
+                        .child(self.render_toggle_row(
+                            "set-auto-wav",
+                            "Auto-Discover Same-Stem WAV Voice Memos",
+                            "Surface same-stem .WAV companions in the Inspector with SHA-256 verification and playback",
+                            auto_wav,
+                            |win, cx| {
+                                win.app.update(cx, |a, cx| {
+                                    a.whisper_auto_associate_wav = !a.whisper_auto_associate_wav;
+                                    a.save_workspace_settings();
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        )),
+                )
+            })
+            // Local MCP Automation Server & Staged IPTC Patch Plans Review
+            .child({
+                let store = crate::mcp::load_patch_plan_store();
+                let pending_count = store
+                    .plans
+                    .iter()
+                    .filter(|p| p.status == crate::mcp::PatchPlanStatus::PendingReview)
+                    .count();
+                self.render_group_card("Local MCP Automation (photo-agent-mcp)").child(
+                    Self::card_body()
+                        .child(
+                            div()
+                                .py_2()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(format!(
+                                            "Stdio MCP server binary `photo-agent-mcp` · {} staged IPTC patch plan(s) pending human review",
+                                            pending_count
+                                        )),
+                                )
+                                .children(store.plans.into_iter().take(5).map(|plan| {
+                                    let pid_ok = plan.id.clone();
+                                    let pid_rej = plan.id.clone();
+                                    let is_pending =
+                                        plan.status == crate::mcp::PatchPlanStatus::PendingReview;
+                                    div()
+                                        .p_2()
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .border_1()
+                                        .border_color(rgb(BORDER_HAIRLINE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(format!(
+                                                            "{} ({} item(s))",
+                                                            plan.title,
+                                                            plan.items.len()
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(format!("Status: {:?}", plan.status)),
+                                                ),
+                                        )
+                                        .when(is_pending, |r| {
+                                            r.child(
+                                                div()
+                                                    .flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("mcp-approve-{}", pid_ok),
+                                                            )))
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_GREEN))
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                                let _ = crate::mcp::review_patch_plan_in(
+                                                                    &crate::mcp::automation_dir(),
+                                                                    &pid_ok,
+                                                                    true,
+                                                                );
+                                                                win.set_banner(true, "Approved MCP IPTC patch plan");
+                                                                cx.notify();
+                                                            }))
+                                                            .child("Approve"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("mcp-reject-{}", pid_rej),
+                                                            )))
+                                                            .px_2()
+                                                            .py(px(2.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_RED))
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                                let _ = crate::mcp::review_patch_plan_in(
+                                                                    &crate::mcp::automation_dir(),
+                                                                    &pid_rej,
+                                                                    false,
+                                                                );
+                                                                win.set_banner(true, "Rejected MCP IPTC patch plan");
+                                                                cx.notify();
+                                                            }))
+                                                            .child("Reject"),
+                                                    ),
+                                            )
+                                        })
+                                })),
+                        ),
+                )
+            })
     }
 
     // -----------------------------------------------------------------------

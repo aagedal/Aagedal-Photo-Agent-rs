@@ -1,12 +1,20 @@
 use crate::analysis::{
     AnalysisAnnotation, AnalysisAnnotationTool, AnalysisAnnotationsStore, AnalysisInspectorTab,
-    AnalysisNotesStore, AnalysisPixelChannel, AnalysisPixelViewMode, AnalysisWorkspaceMode,
-    EvidenceSeverity, build_analysis_report_markdown, build_evidence_findings, crop_bgra8_region,
-    load_analysis_annotations, load_analysis_notes, render_analysis_bgra8,
+    AnalysisNotesStore, AnalysisPdfReportOptions, AnalysisPixelChannel, AnalysisPixelViewMode,
+    AnalysisProjectArchive, AnalysisWorkspaceMode, EvidenceSeverity, SolarDay, SolarPolarCondition,
+    build_analysis_report_markdown, build_evidence_findings, calculate_solar_day,
+    crop_bgra8_region, export_analysis_archive, extract_annotation_closeups,
+    import_analysis_archive, load_analysis_annotations, load_analysis_notes,
+    parse_exif_or_iso_timestamp_utc, render_analysis_bgra8, render_analysis_pdf_report,
     save_analysis_annotations, save_analysis_notes,
 };
 use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
+};
+use crate::deadline::{
+    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, DeliveryReceipt,
+    append_delivery_receipt, evaluate_deadline_preflight, freeze_delivery_plan,
+    load_deadline_profiles, load_delivery_receipts,
 };
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
@@ -14,19 +22,22 @@ use crate::decoder::{
     list_system_locations, scan_directory,
 };
 use crate::edits::{
-    BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE, DevelopSection, EditSettings,
-    FilmLookPreset, GamutProofTarget, HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage,
-    MaskKind, MaskLayer, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode,
-    WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra,
-    apply_post_layers_bgra, compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached,
-    render_hdr_scope_bgra8, render_scope_bgra8, temperature_slider_to_kelvin,
+    BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
+    DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
+    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer,
+    RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode, WatermarkLayer,
+    WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra, apply_post_layers_bgra,
+    compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached, render_hdr_scope_bgra8,
+    render_scope_bgra8, temperature_slider_to_kelvin,
 };
 use crate::export::{
-    ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat, ExportMetadataPolicy,
-    ExportPreset, RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition, check_required_fields,
+    BackupDiscoveryResult, ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat,
+    ExportMetadataPolicy, ExportPreset, RESIZE_OPTIONS, ReportPhotoItem, WatermarkPosition,
+    build_backup_copy_jobs, check_required_fields, discover_edited_folder_backup,
     export_all_named_versions, export_html_contact_sheet, export_metadata_csv,
-    export_photo_with_versions_mode, export_single_photo, load_export_presets, resize_label,
-    resolve_export_filename, save_export_presets,
+    export_photo_with_versions_mode, export_single_photo, generate_advanced_export_preview,
+    load_export_presets, resize_label, resolve_export_filename, run_edited_folder_backup,
+    save_export_presets,
 };
 use crate::face_models::{
     AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
@@ -135,6 +146,7 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod clean_feed;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -181,6 +193,16 @@ pub struct PhotoApp {
     pending_startup_workspace_tab: Option<PrimaryWorkspaceTab>,
     sidebar_before_focused: Option<bool>,
     pub(crate) settings_window: Option<WindowHandle<SettingsWindow>>,
+    pub(super) clean_feed_window: Option<WindowHandle<clean_feed::CleanFeedWindow>>,
+    pub(crate) default_raw_decode_profile: RawDecodeProfile,
+    pub(super) develop_color_match_compare: bool,
+    pub(crate) whats_new_seen_version: String,
+    pub(crate) show_whats_new_modal: bool,
+    pub(crate) show_c2pa_detail_modal: bool,
+    pub(crate) whisper_ffmpeg_path: String,
+    pub(crate) whisper_model_path: String,
+    pub(crate) whisper_language: String,
+    pub(crate) whisper_auto_associate_wav: bool,
     detached_scope_windows: HashMap<DetachedScopeWindowId, WindowHandle<DetachedScopeWindow>>,
     detached_scope_images: HashMap<DetachedScopeWindowId, Arc<RenderImage>>,
     last_develop_scope_bgra: Option<(Vec<u8>, u32, u32)>,
@@ -392,6 +414,16 @@ pub struct PhotoApp {
     export_filename_buf: TextFieldBuffer,
     export_watermark_buf: TextFieldBuffer,
     export_preset_name_buf: TextFieldBuffer,
+    // Advanced Export Split-Loupe Preview & Backup Edited Files state
+    export_preview_ref_img: Option<Arc<RenderImage>>,
+    export_preview_enc_img: Option<Arc<RenderImage>>,
+    export_preview_bytes: Option<u64>,
+    export_preview_dims: Option<(u32, u32)>,
+    export_preview_busy: bool,
+    backup_discovery: Option<BackupDiscoveryResult>,
+    backup_running: bool,
+    backup_cancel: Arc<AtomicBool>,
+    backup_progress: (usize, usize),
 
     // Photo Ingest state
     ingest_config: IngestConfig,
@@ -408,6 +440,12 @@ pub struct PhotoApp {
 
     // Upload / Delivery state
     upload_destinations: Vec<UploadDestination>,
+    // Deadline Workspace, Delivery Plans & Privacy-Preserving Receipts
+    deadline_profiles: Vec<DeadlineProfile>,
+    active_deadline_profile_idx: usize,
+    deadline_accepted_warnings: BTreeSet<String>,
+    frozen_delivery_plan: Option<DeliveryPlan>,
+    delivery_receipts: Vec<DeliveryReceipt>,
     upload_dest_index: usize,
     upload_dest_name_buf: TextFieldBuffer,
     upload_target_buf: TextFieldBuffer,
@@ -482,6 +520,7 @@ pub struct PhotoApp {
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
+    match_setup: crate::teams::MatchSetupConfig,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -620,6 +659,13 @@ pub struct PhotoApp {
     analysis_ann_tool: AnalysisAnnotationTool,
     analysis_ann_drag_start: Option<(f32, f32)>,
     analysis_ann_drag_curr: Option<(f32, f32)>,
+    analysis_selected_ann_ids: BTreeSet<u64>,
+    analysis_dragging_arrow_mid_id: Option<u64>,
+    analysis_closeup_cols: usize,
+    analysis_compare_enabled: bool,
+    analysis_compare_index: Option<usize>,
+    analysis_dual_loupe_enabled: bool,
+    analysis_dual_loupe_norm: [f32; 2],
     analysis_show_developed: bool,
 
     // Active editor state & macOS EDR hardware presentation
@@ -762,6 +808,8 @@ impl PhotoApp {
             .map(|m| m.id.clone());
         let analysis_notes = load_analysis_notes();
         let analysis_annotations = load_analysis_annotations();
+        let deadline_profiles = load_deadline_profiles();
+        let delivery_receipts = load_delivery_receipts();
         let develop_templates = load_develop_templates();
         let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
         let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
@@ -795,6 +843,16 @@ impl PhotoApp {
             pending_startup_workspace_tab: None,
             sidebar_before_focused: None,
             settings_window: None,
+            clean_feed_window: None,
+            default_raw_decode_profile: ws.default_raw_decode_profile,
+            develop_color_match_compare: false,
+            whats_new_seen_version: ws.whats_new_seen_version.clone(),
+            show_whats_new_modal: false,
+            show_c2pa_detail_modal: false,
+            whisper_ffmpeg_path: ws.whisper_ffmpeg_path.clone(),
+            whisper_model_path: ws.whisper_model_path.clone(),
+            whisper_language: ws.whisper_language.clone(),
+            whisper_auto_associate_wav: ws.whisper_auto_associate_wav,
             detached_scope_windows: HashMap::new(),
             detached_scope_images: HashMap::new(),
             last_develop_scope_bgra: None,
@@ -993,6 +1051,15 @@ impl PhotoApp {
             export_preset_name_buf: TextFieldBuffer::single_line(""),
             export_presets,
             export_preset,
+            export_preview_ref_img: None,
+            export_preview_enc_img: None,
+            export_preview_bytes: None,
+            export_preview_dims: None,
+            export_preview_busy: false,
+            backup_discovery: None,
+            backup_running: false,
+            backup_cancel: Arc::new(AtomicBool::new(false)),
+            backup_progress: (0, 0),
             ingest_subfolder_buf: TextFieldBuffer::single_line(
                 ingest_config.subfolder_pattern.clone(),
             ),
@@ -1016,6 +1083,11 @@ impl PhotoApp {
             is_testing_upload: false,
             upload_test_result: None,
             upload_destinations,
+            deadline_profiles,
+            active_deadline_profile_idx: 0,
+            deadline_accepted_warnings: BTreeSet::new(),
+            frozen_delivery_plan: None,
+            delivery_receipts,
             upload_dest_index: 0,
             uploaded_tracker: UploadedTracker::default(),
             is_uploading: false,
@@ -1074,6 +1146,7 @@ impl PhotoApp {
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
+            match_setup: crate::teams::MatchSetupConfig::default(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),
@@ -1198,6 +1271,13 @@ impl PhotoApp {
             analysis_ann_tool: AnalysisAnnotationTool::Select,
             analysis_ann_drag_start: None,
             analysis_ann_drag_curr: None,
+            analysis_selected_ann_ids: BTreeSet::new(),
+            analysis_dragging_arrow_mid_id: None,
+            analysis_closeup_cols: 2,
+            analysis_compare_enabled: false,
+            analysis_compare_index: None,
+            analysis_dual_loupe_enabled: false,
+            analysis_dual_loupe_norm: [0.5, 0.5],
             analysis_show_developed: false,
             edr_host: MacEdrPhotoHost::attach(window).map(Rc::new),
             hdr_preview_cache: HashMap::new(),
@@ -1396,6 +1476,12 @@ impl PhotoApp {
             description_min_len: self.description_min_len,
             approved_keywords_mode: self.approved_keywords_mode,
             approved_keywords: self.approved_keywords.clone(),
+            default_raw_decode_profile: self.default_raw_decode_profile,
+            whats_new_seen_version: self.whats_new_seen_version.clone(),
+            whisper_ffmpeg_path: self.whisper_ffmpeg_path.clone(),
+            whisper_model_path: self.whisper_model_path.clone(),
+            whisper_language: self.whisper_language.clone(),
+            whisper_auto_associate_wav: self.whisper_auto_associate_wav,
         }
     }
 
@@ -2943,6 +3029,34 @@ impl Render for PhotoApp {
                             cx.notify();
                         }
                     }
+                } else if let Some(mid_ann_id) = app.analysis_dragging_arrow_mid_id {
+                    if ev.dragging() {
+                        let b = app.analysis_viewport_bounds.get();
+                        let bw: f32 = b.size.width.into();
+                        let bh: f32 = b.size.height.into();
+                        if bw > 10.0 && bh > 10.0
+                            && let Some(idx) = app.primary_index
+                            && let Some(entry) = app.photos.get(idx)
+                        {
+                            let ox: f32 = b.origin.x.into();
+                            let oy: f32 = b.origin.y.into();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let nx = ((mx - ox) / bw).clamp(0.0, 1.0);
+                            let ny = ((my - oy) / bh).clamp(0.0, 1.0);
+                            let key = entry.path.to_string_lossy().to_string();
+                            if let Some(list) = app.analysis_annotations.by_path.get_mut(&key)
+                                && let Some(ann) = list.iter_mut().find(|a| a.id == mid_ann_id)
+                            {
+                                ann.curve_midpoint = Some([nx, ny]);
+                                cx.notify();
+                            }
+                        }
+                    } else {
+                        app.analysis_dragging_arrow_mid_id = None;
+                        save_analysis_annotations(&app.analysis_annotations);
+                        cx.notify();
+                    }
                 } else if let Some(_start) = app.analysis_ann_drag_start {
                     if ev.dragging() {
                         let b = app.analysis_viewport_bounds.get();
@@ -3108,6 +3222,10 @@ impl Render for PhotoApp {
                             cx.notify();
                         }
                     }
+                    if app.analysis_dragging_arrow_mid_id.take().is_some() {
+                        save_analysis_annotations(&app.analysis_annotations);
+                        cx.notify();
+                    }
                     if let (Some((x0, y0)), Some((x1, y1))) = (
                         app.analysis_ann_drag_start.take(),
                         app.analysis_ann_drag_curr.take(),
@@ -3124,10 +3242,12 @@ impl Render for PhotoApp {
                                 let color_hex = match tool {
                                     AnalysisAnnotationTool::Pin => 0xf59e0b,
                                     AnalysisAnnotationTool::Box => 0xef4444,
+                                    AnalysisAnnotationTool::Ellipse => 0xa855f7,
+                                    AnalysisAnnotationTool::Arrow => 0x38bdf8,
                                     AnalysisAnnotationTool::Measure => 0x22d3ee,
                                     AnalysisAnnotationTool::Select => 0x3b82f6,
                                 };
-                                app.analysis_annotations.add(
+                                let new_id = app.analysis_annotations.add(
                                     &key,
                                     AnalysisAnnotation {
                                         tool,
@@ -3139,6 +3259,8 @@ impl Render for PhotoApp {
                                         ..AnalysisAnnotation::default()
                                     },
                                 );
+                                app.analysis_selected_ann_ids.clear();
+                                app.analysis_selected_ann_ids.insert(new_id);
                                 save_analysis_annotations(&app.analysis_annotations);
                                 app.status_message = format!("Added {} markup", tool.label());
                             }
@@ -3250,6 +3372,8 @@ impl Render for PhotoApp {
             .children(self.render_tab_context_menu(cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
+            .children(self.render_c2pa_detail_modal(cx))
+            .children(self.render_whats_new_modal(cx))
             .children(self.render_quick_template_modal(cx))
             .children(self.render_conflict_recovery_modal(cx))
     }

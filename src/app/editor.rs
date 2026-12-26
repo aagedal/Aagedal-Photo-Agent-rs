@@ -5,6 +5,60 @@ impl PhotoApp {
     // Editor pipeline (RAW linear development, sliders, XMP save, export)
     // -------------------------------------------------------------------------
 
+    pub(super) fn effective_raw_decode_profile(&self, path: &Path) -> RawDecodeProfile {
+        self.edits
+            .get(path)
+            .and_then(|e| e.raw_decode_profile)
+            .unwrap_or(self.default_raw_decode_profile)
+    }
+
+    /// Returns the secondary photo index for live color-matching comparison in Develop.
+    pub(super) fn develop_color_match_partner_index(&self) -> Option<usize> {
+        let primary = self.primary_index?;
+        if let Some(&other) = self.selected_indices.iter().find(|&&i| i != primary) {
+            return Some(other);
+        }
+        if primary + 1 < self.photos.len() {
+            Some(primary + 1)
+        } else if primary > 0 {
+            Some(primary - 1)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn set_per_image_raw_decode_profile(
+        &mut self,
+        profile: Option<RawDecodeProfile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.editing_path.clone() else {
+            return;
+        };
+        self.update_current_edits(
+            |s| {
+                s.raw_decode_profile = profile;
+            },
+            true,
+            window,
+            cx,
+        );
+        // Force a fresh RAW decode with the new profile if this is a RAW photo
+        if let Some(idx) = self.photos.iter().position(|p| p.path == path)
+            && self.photos[idx].is_raw
+        {
+            self.working = None;
+            self.working_proxy_interactive = None;
+            self.edit_base_cache = None;
+            self.open_in_editor(idx, window, cx);
+        } else {
+            let label = profile.map(|p| p.label()).unwrap_or("Default");
+            self.status_message = format!("RAW Decode Profile: {label}");
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_in_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.photos.get(index).cloned() else {
             return;
@@ -26,8 +80,12 @@ impl PhotoApp {
             self.maybe_auto_save_dirty_form(cx);
         }
         self.close_detached_scopes_if_leaving(ViewMode::Edit, cx);
-        self.selected_indices.clear();
-        self.selected_indices.insert(index);
+        // Preserve multi-selection when opening Develop on one of several selected photos
+        // so live Multi-Select Global Editing applies across the entire selection!
+        if !(self.selected_indices.len() > 1 && self.selected_indices.contains(&index)) {
+            self.selected_indices.clear();
+            self.selected_indices.insert(index);
+        }
         self.primary_index = Some(index);
         self.sync_form_from_selection();
         self.set_main_view_mode(ViewMode::Edit);
@@ -67,6 +125,7 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
         let path = entry.path.clone();
         let is_raw = entry.is_raw;
+        let raw_profile = self.effective_raw_decode_profile(&entry.path);
 
         cx.spawn_in(window, async move |this, cx| {
             if is_raw {
@@ -102,7 +161,9 @@ impl PhotoApp {
             let p_full = path.clone();
             let full_res = cx
                 .background_executor()
-                .spawn(async move { dec_full.load_linear_working(&p_full, WORKING_MAX_EDGE) })
+                .spawn(async move {
+                    dec_full.load_linear_working_with_profile(&p_full, WORKING_MAX_EDGE, raw_profile)
+                })
                 .await;
 
             let _ = this.update_in(cx, |app, window, cx| {
@@ -255,13 +316,58 @@ impl PhotoApp {
         };
         let prev = self.edits.get(&path).cloned().unwrap_or_default();
         if persist_xmp && self.active_drag.is_none() {
-            self.push_edit_undo(&path, prev);
+            self.push_edit_undo(&path, prev.clone());
         }
         let entry = self.edits.entry(path.clone()).or_default();
         mutate(entry);
+        let after = entry.clone();
+
+        // Multi-Select Live Global Editing (matching SwiftUI commit e1a0aac7):
+        // When >1 photos are selected and editing Global layer, selectively propagate only
+        // the touched global fields to all other selected photos without clobbering their
+        // untouched adjustments, local masks, watermarks, crops, or versions.
+        let mut secondary_updated = 0usize;
+        if self.mode == ViewMode::Edit
+            && self.selected_indices.len() > 1
+            && self.selected_layer_id.is_none()
+        {
+            let patch = DevelopMultiSelectGlobalPatch::diff(&prev, &after);
+            if !patch.is_empty() {
+                let secondary_paths: Vec<PathBuf> = self
+                    .selected_indices
+                    .iter()
+                    .filter_map(|&idx| self.photos.get(idx))
+                    .map(|p| p.path.clone())
+                    .filter(|p| p != &path)
+                    .collect();
+                for sp in secondary_paths {
+                    let target = self.edits.entry(sp.clone()).or_default();
+                    let before_s = target.clone();
+                    if persist_xmp && self.active_drag.is_none() {
+                        self.push_edit_undo(&sp, before_s);
+                    }
+                    let target_mut = self.edits.entry(sp.clone()).or_default();
+                    patch.apply_to(target_mut);
+                    let updated_copy = target_mut.clone();
+                    secondary_updated += 1;
+                    if persist_xmp {
+                        let meta_clone = self.metadata_map.entry(sp.clone()).or_default().clone();
+                        self.enqueue_metadata_write(sp.clone(), meta_clone, Some(updated_copy));
+                        self.invalidate_preview_cache(&sp, window);
+                    }
+                }
+            }
+        }
+
         if persist_xmp {
             self.persist_current_edits_to_xmp();
             self.invalidate_preview_cache(&path, window);
+            if secondary_updated > 0 {
+                self.status_message = format!(
+                    "Applied Global edit to {} selected photos",
+                    secondary_updated + 1
+                );
+            }
         }
         self.show_before = false;
         self.reprocess_preview(window, cx);
@@ -454,6 +560,7 @@ impl PhotoApp {
         let cancel = Arc::clone(&self.auto_draft_cancel);
         let decoder = self.decoder.clone();
         let xmp_baselines = Arc::clone(&self.xmp_baselines);
+        let default_raw_profile = self.default_raw_decode_profile;
 
         cx.spawn_in(window, async move |this, cx| {
             let mut processed = 0usize;
@@ -500,11 +607,15 @@ impl PhotoApp {
                 let dec = decoder.clone();
                 let path_bg = path.clone();
                 let xmp_bg = Arc::clone(&xmp_baselines);
+                let raw_profile = base_ed
+                    .raw_decode_profile
+                    .unwrap_or(default_raw_profile);
 
                 let item_res = cx
                     .background_executor()
                     .spawn(async move {
-                        let working = dec.load_linear_working(&path_bg, 1280)?;
+                        let working =
+                            dec.load_linear_working_with_profile(&path_bg, 1280, raw_profile)?;
                         let face_boxes = if !cached_faces.is_empty() {
                             cached_faces
                         } else if let Ok(dyn_img) = dec.load_preview_dynamic(&path_bg, 1280) {

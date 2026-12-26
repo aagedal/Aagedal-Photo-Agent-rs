@@ -770,9 +770,76 @@ impl PhotoApp {
                             .or_else(|| self.thumbnails.get(p).map(|t| &t.image))
                     })
                 });
+                let partner_preview = if self.develop_color_match_compare {
+                    self.develop_color_match_partner_index().and_then(|idx| {
+                        let p = &self.photos.get(idx)?.path;
+                        let img = self
+                            .preview_cache
+                            .get(p)
+                            .map(|(_, _, arc)| arc.clone())
+                            .or_else(|| self.thumbnails.get(p).map(|t| t.image.clone()))?;
+                        let fname = self.photos[idx].file_name.clone();
+                        Some((img, fname))
+                    })
+                } else {
+                    None
+                };
                 match preview_arc {
                     Some(img_arc) => {
-                        if zoomed {
+                        if let Some((partner_img, partner_name)) = partner_preview {
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .relative()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            img(img_arc.clone())
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .relative()
+                                        .border_l_1()
+                                        .border_color(rgb(0x2e2e36))
+                                        .pl_2()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            img(partner_img)
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(px(8.0))
+                                                .right(px(8.0))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_sm()
+                                                .bg(rgba(0x141416d8))
+                                                .border_1()
+                                                .border_color(rgb(0x3a3a44))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(format!("Ref: {partner_name}")),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else if zoomed {
                             div()
                                 .w(relative(self.zoom_level))
                                 .h(relative(self.zoom_level))
@@ -1682,6 +1749,30 @@ impl PhotoApp {
                     .flex_wrap()
                     .items_center()
                     .gap_1()
+                    .when(
+                        self.selected_indices.len() > 1 && self.selected_layer_id.is_none(),
+                        |row| {
+                            row.child(
+                                div()
+                                    .id("ed-pill-multiselect")
+                                    .px_1p5()
+                                    .py(px(2.5))
+                                    .rounded_sm()
+                                    .bg(rgba(0x1e293be8))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .text_xs()
+                                    .text_color(rgb(0x93c5fd))
+                                    .tooltip(make_tooltip(
+                                        "Multi-Select Global Editing: slider changes selectively update all selected photos",
+                                    ))
+                                    .child(format!(
+                                        "Multi-Edit ({} photos)",
+                                        self.selected_indices.len()
+                                    )),
+                            )
+                        },
+                    )
                     .when(self.show_before, |row| {
                         row.child(
                             div()

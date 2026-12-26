@@ -2056,12 +2056,38 @@ impl PhotoApp {
                     .child(self.form.digital_source_type.label())
                     .child(icons::icon(icons::CHEVRON_DOWN, 11.0, TEXT_MUTED)),
             )
-            // GPS Location + Interactive Map & Reverse Geocoding
+            // Location + Inline Search / Unified Coordinates / Format Menu & Interactive Map (PR #149)
             .child({
                 let gps_coords = self.form_gps_coords();
                 let geo_key = gps_coords.map(|(lat, lon)| geocode_cache_key(lat, lon));
                 let geo_result = geo_key.as_ref().and_then(|k| self.geocode_cache.get(k)).cloned();
                 let geo_loading = geo_key.as_ref().is_some_and(|k| self.geocode_inflight.contains(k));
+                let fmt_idx = self.gps_coord_format;
+                let format_coord_string = |lat: f64, lon: f64, fmt: u8| -> String {
+                    match fmt {
+                        1 => format_dms(lat, lon),
+                        2 => {
+                            let fmt_ddm = |v: f64, pos: char, neg: char| {
+                                let h = if v < 0.0 { neg } else { pos };
+                                let a = v.abs();
+                                let d = a.floor() as u32;
+                                let m = (a - d as f64) * 60.0;
+                                format!("{d}° {m:.4}' {h}")
+                            };
+                            format!(
+                                "{} {}",
+                                fmt_ddm(lat, 'N', 'S'),
+                                fmt_ddm(lon, 'E', 'W')
+                            )
+                        }
+                        _ => format!("{lat:.6}, {lon:.6}"),
+                    }
+                };
+                let fmt_label = match fmt_idx {
+                    1 => "DMS",
+                    2 => "DDM",
+                    _ => "DD",
+                };
                 div()
                     .mt_1()
                     .flex()
@@ -2072,27 +2098,129 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_1()
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_1()
+                                    .flex_shrink_0()
                                     .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .child(icons::icon(
                                         icons::MAP_PIN,
                                         11.0,
                                         if gps_coords.is_some() { ACCENT_BLUE } else { TEXT_MUTED },
                                     ))
-                                    .child("GPS Location"),
+                                    .child("Location"),
+                            )
+                            // Inline unified place search + coordinate input right on header row (PR #149)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(90.0))
+                                    .child(self.render_text_box(
+                                        InputFieldId::GpsMapSearch,
+                                        &self.gps_map_search_buf,
+                                        "Place or lat, lon…",
+                                        false,
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(3.0))
+                                    .gap(px(2.0))
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .id("btn-insp-map-search-hdr")
+                                            .size(px(20.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Apply coordinates or search place"))
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                let q = app.gps_map_search_buf.value.trim().to_string();
+                                                if q.is_empty() {
+                                                    return;
+                                                }
+                                                if let Some((lat, lon)) = parse_lat_lon_pair(&q) {
+                                                    app.form.gps_lat.set_value(format!("{lat:.6}"));
+                                                    app.form.gps_lon.set_value(format!("{lon:.6}"));
+                                                    app.form.mark_touched(InputFieldId::GpsLat);
+                                                    app.form.mark_touched(InputFieldId::GpsLon);
+                                                    app.sync_inspector_map_from_form();
+                                                    app.status_message = format!("Set GPS to {lat:.6}, {lon:.6}");
+                                                    cx.notify();
+                                                } else {
+                                                    app.request_forward_geocode(MapPanelId::Inspector, q, window, cx);
+                                                }
+                                            }))
+                                            .child(icons::icon(icons::SEARCH, 10.5, TEXT_PRIMARY)),
+                                    )
                                     .when_some(gps_coords, |row, (lat, lon)| {
+                                        let copy_text = format_coord_string(lat, lon, fmt_idx);
                                         row.child(
+                                            div()
+                                                .id("btn-insp-copy-gps")
+                                                .px_1()
+                                                .h(px(20.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(format!("Copy {fmt_label}: {copy_text}")))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                                    app.status_message = format!("Copied GPS ({fmt_label}): {copy_text}");
+                                                    cx.notify();
+                                                }))
+                                                .child("Copy"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-insp-gps-fmt")
+                                                .px_1()
+                                                .h(px(20.0))
+                                                .rounded_sm()
+                                                .bg(if self.show_gps_format_menu {
+                                                    rgb(0x1f3254)
+                                                } else {
+                                                    rgb(BG_CARD)
+                                                })
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(9.0))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Coordinate format (DD / DMS / DDM)"))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.show_gps_format_menu = !app.show_gps_format_menu;
+                                                    cx.notify();
+                                                }))
+                                                .child(fmt_label),
+                                        )
+                                        .child(
                                             div()
                                                 .id("btn-insp-revgeo")
                                                 .size(px(20.0))
@@ -2182,6 +2310,38 @@ impl PhotoApp {
                                     ),
                             ),
                     )
+                    .when(self.show_gps_format_menu, |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children([(0u8, "Decimal (DD)"), (1u8, "DMS"), (2u8, "DDM")].into_iter().map(
+                                    |(idx_opt, lbl)| {
+                                        let active = fmt_idx == idx_opt;
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!("gps-fmt-{idx_opt}"))))
+                                            .flex_1()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(if active { rgb(0x23385c) } else { rgb(BG_CARD) })
+                                            .border_1()
+                                            .border_color(if active { rgb(ACCENT_BLUE) } else { rgb(BORDER_SUBTLE) })
+                                            .flex()
+                                            .justify_center()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.gps_coord_format = idx_opt;
+                                                app.show_gps_format_menu = false;
+                                                cx.notify();
+                                            }))
+                                            .child(lbl)
+                                    },
+                                )),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -2202,42 +2362,7 @@ impl PhotoApp {
                             ))),
                     )
                     .when(self.show_inspector_gps_map, |col| {
-                        col.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(div().flex_1().child(self.render_text_box(
-                                    InputFieldId::GpsMapSearch,
-                                    &self.gps_map_search_buf,
-                                    "Search place or lat, lon…",
-                                    false,
-                                    cx,
-                                )))
-                                .child(
-                                    div()
-                                        .id("btn-insp-map-search")
-                                        .size(px(24.0))
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .tooltip(make_tooltip("Search & jump map to location (Enter)"))
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            let q = app.gps_map_search_buf.value.trim().to_string();
-                                            if !q.is_empty() {
-                                                app.request_forward_geocode(MapPanelId::Inspector, q, window, cx);
-                                            }
-                                        }))
-                                        .child(icons::icon(icons::SEARCH, 12.0, TEXT_PRIMARY)),
-                                ),
-                        )
-                        .child(self.render_interactive_map(
+                        col.child(self.render_interactive_map(
                             MapPanelId::Inspector,
                             Some(164.0),
                             gps_coords,

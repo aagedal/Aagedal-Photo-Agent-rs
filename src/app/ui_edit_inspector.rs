@@ -1097,11 +1097,17 @@ impl PhotoApp {
                                     let vid = ver.id;
                                     let vname = ver.name.clone();
                                     let vname_msg = vname.clone();
+                                    let vname_prom = vname.clone();
+                                    let is_default = cur_edits.default_version_id == Some(vid);
                                     div()
                                         .px_1p5()
                                         .py(px(2.0))
                                         .rounded_sm()
-                                        .bg(rgb(0x1b1b20))
+                                        .bg(if is_default {
+                                            rgb(0x1f2d44)
+                                        } else {
+                                            rgb(0x1b1b20)
+                                        })
                                         .flex()
                                         .items_center()
                                         .justify_between()
@@ -1112,6 +1118,9 @@ impl PhotoApp {
                                                     "ver-load-{vid}"
                                                 ))))
                                                 .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
                                                 .text_xs()
                                                 .text_color(rgb(0x93c5fd))
                                                 .cursor_pointer()
@@ -1128,7 +1137,79 @@ impl PhotoApp {
                                                     app.status_message =
                                                         format!("Loaded snapshot '{vname_msg}'");
                                                 }))
-                                                .child(vname),
+                                                .child(if is_default {
+                                                    format!("★ {vname}")
+                                                } else {
+                                                    vname
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "ver-default-{vid}"
+                                                ))))
+                                                .px_1()
+                                                .rounded_sm()
+                                                .text_size(px(9.5))
+                                                .text_color(if is_default {
+                                                    rgb(ACCENT_STAR)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .hover(|s| s.text_color(rgb(ACCENT_STAR)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(if is_default {
+                                                    "Default version for Export/Deliver (click to clear)"
+                                                } else {
+                                                    "Set as Default version for Export/Deliver"
+                                                }))
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.default_version_id =
+                                                                if s.default_version_id == Some(vid)
+                                                                {
+                                                                    None
+                                                                } else {
+                                                                    Some(vid)
+                                                                };
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(if is_default { "Def" } else { "☆" }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "ver-promote-{vid}"
+                                                ))))
+                                                .px_1()
+                                                .rounded_sm()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Make Main Edit (promotes version & clears default)",
+                                                ))
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.selected_layer_id = None;
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.promote_version_to_main(vid);
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    app.status_message = format!(
+                                                        "Promoted '{vname_prom}' to Main Edit"
+                                                    );
+                                                }))
+                                                .child("Main"),
                                         )
                                         .child(
                                             div()
@@ -1143,6 +1224,9 @@ impl PhotoApp {
                                                     app.update_current_edits(
                                                         |s| {
                                                             s.versions.retain(|v| v.id != vid);
+                                                            if s.default_version_id == Some(vid) {
+                                                                s.default_version_id = None;
+                                                            }
                                                         },
                                                         true,
                                                         window,
@@ -2781,6 +2865,485 @@ impl PhotoApp {
                                     )
                                 })
                                 .into_any_element()
+                        })
+                        // Linked Mask & Quick Mask Actions (PR #153) + Collapsible Luminance Range (PR #156)
+                        .child({
+                            let link_candidates: Vec<(u64, String)> = cur_edits
+                                .layers
+                                .iter()
+                                .filter(|l| {
+                                    l.id != lid
+                                        && !matches!(l.kind, MaskKind::Global | MaskKind::Lut)
+                                })
+                                .map(|l| (l.id, l.name.clone()))
+                                .collect();
+                            let linked_id = layer.linked_mask_id;
+                            let lum_expanded = self.luminance_range_expanded;
+                            let lum_active = layer.has_lum_range();
+                            let lum_min = layer.lum_range_min;
+                            let lum_max = layer.lum_range_max;
+                            let lum_sm = layer.lum_range_smoothness;
+                            let lum_feather = layer.lum_range_feather;
+
+                            let lum_step_row = |id_pfx: &'static str,
+                                                lbl: &'static str,
+                                                val: f32,
+                                                disabled: bool,
+                                                cx: &mut Context<Self>,
+                                                dec_fn: Box<dyn Fn(&mut MaskLayer)>,
+                                                inc_fn: Box<dyn Fn(&mut MaskLayer)>| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1()
+                                    .opacity(if disabled { 0.45 } else { 1.0 })
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(lbl),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("lum-dec-{id_pfx}"),
+                                                    )))
+                                                    .size(px(18.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x2a2a32))
+                                                    .hover(|s| s.bg(rgb(0x363640)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            if disabled {
+                                                                return;
+                                                            }
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(l) = s
+                                                                        .layers
+                                                                        .iter_mut()
+                                                                        .find(|l| l.id == lid)
+                                                                    {
+                                                                        dec_fn(l);
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child("−"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(34.0))
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(format!("{:.0}%", val * 100.0)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("lum-inc-{id_pfx}"),
+                                                    )))
+                                                    .size(px(18.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x2a2a32))
+                                                    .hover(|s| s.bg(rgb(0x363640)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            if disabled {
+                                                                return;
+                                                            }
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(l) = s
+                                                                        .layers
+                                                                        .iter_mut()
+                                                                        .find(|l| l.id == lid)
+                                                                    {
+                                                                        inc_fn(l);
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child("+"),
+                                            ),
+                                    )
+                            };
+
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                // Quick Mask Actions: Duplicate & Invert + Reset Adjustments (PR #153)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .id("btn-lyr-dup-inv")
+                                                .flex_1()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x26262e))
+                                                .border_1()
+                                                .border_color(rgb(0x35353f))
+                                                .hover(|s| s.bg(rgb(0x31313b)))
+                                                .flex()
+                                                .justify_center()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Duplicate mask layer with inverted polarity",
+                                                ))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.duplicate_and_invert_selected_layer(
+                                                        window, cx,
+                                                    );
+                                                }))
+                                                .child("Dup & Invert"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-lyr-reset-adj")
+                                                .flex_1()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x26262e))
+                                                .border_1()
+                                                .border_color(rgb(0x35353f))
+                                                .hover(|s| s.bg(rgb(0x31313b)))
+                                                .flex()
+                                                .justify_center()
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Reset tonal/color sliders on this mask (keeps shape)",
+                                                ))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.reset_selected_layer_adjustments(
+                                                        window, cx,
+                                                    );
+                                                }))
+                                                .child("Reset Adj"),
+                                        ),
+                                )
+                                // Resolve-style Linked Mask geometry selector (PR #153)
+                                .when(!link_candidates.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .p_1p5()
+                                            .rounded_md()
+                                            .bg(rgb(0x212127))
+                                            .border_1()
+                                            .border_color(rgb(0x30303a))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(TEXT_SECONDARY))
+                                                            .child("Link Geometry"),
+                                                    )
+                                                    .when(linked_id.is_some(), |row| {
+                                                        row.child(
+                                                            div()
+                                                                .id("btn-unlink-mask")
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(0x93c5fd))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, window, cx| {
+                                                                        app.update_current_edits(
+                                                                            |s| {
+                                                                                let snap = s.layers.clone();
+                                                                                if let Some(l) = s
+                                                                                    .layers
+                                                                                    .iter_mut()
+                                                                                    .find(|l| l.id == lid)
+                                                                                {
+                                                                                    l.materialize_from_source(&snap);
+                                                                                }
+                                                                            },
+                                                                            true,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child("Unlink"),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap(px(3.0))
+                                                    .children(link_candidates.into_iter().map(
+                                                        |(cid, cname)| {
+                                                            let is_linked = linked_id == Some(cid);
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "link-src-{cid}"
+                                                                    )),
+                                                                ))
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .text_size(px(9.5))
+                                                                .cursor_pointer()
+                                                                .bg(if is_linked {
+                                                                    rgb(0x23385c)
+                                                                } else {
+                                                                    rgb(0x2a2a32)
+                                                                })
+                                                                .border_1()
+                                                                .border_color(if is_linked {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x383842)
+                                                                })
+                                                                .text_color(if is_linked {
+                                                                    rgb(0xbfdbfe)
+                                                                } else {
+                                                                    rgb(TEXT_MUTED)
+                                                                })
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, window, cx| {
+                                                                        app.update_current_edits(
+                                                                            |s| {
+                                                                                if let Some(l) = s
+                                                                                    .layers
+                                                                                    .iter_mut()
+                                                                                    .find(|l| l.id == lid)
+                                                                                {
+                                                                                    l.linked_mask_id =
+                                                                                        if l.linked_mask_id == Some(cid) {
+                                                                                            None
+                                                                                        } else {
+                                                                                            Some(cid)
+                                                                                        };
+                                                                                }
+                                                                            },
+                                                                            true,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child(cname)
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                })
+                                // Collapsible Luminance Range Gating (PR #153 & #156)
+                                .child(
+                                    div()
+                                        .p_1p5()
+                                        .rounded_md()
+                                        .bg(rgb(0x212127))
+                                        .border_1()
+                                        .border_color(if lum_active {
+                                            rgb(ACCENT_BLUE)
+                                        } else {
+                                            rgb(0x30303a)
+                                        })
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .id("btn-toggle-lum-range")
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.0))
+                                                        .text_size(px(10.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(if lum_active {
+                                                            rgb(0x93c5fd)
+                                                        } else {
+                                                            rgb(TEXT_PRIMARY)
+                                                        })
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.luminance_range_expanded =
+                                                                !app.luminance_range_expanded;
+                                                            app.save_workspace_settings();
+                                                            cx.notify();
+                                                        }))
+                                                        .child(icons::icon(
+                                                            if lum_expanded {
+                                                                icons::CHEVRON_DOWN
+                                                            } else {
+                                                                icons::CHEVRON_RIGHT
+                                                            },
+                                                            9.0,
+                                                            TEXT_MUTED,
+                                                        ))
+                                                        .child(if lum_active {
+                                                            format!(
+                                                                "Luminance ({:.0}–{:.0}%)",
+                                                                lum_min * 100.0,
+                                                                lum_max * 100.0
+                                                            )
+                                                        } else {
+                                                            "Luminance Range".to_string()
+                                                        }),
+                                                )
+                                                .when(lum_active, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .id("btn-reset-lum-range")
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .hover(|s| {
+                                                                s.text_color(rgb(TEXT_PRIMARY))
+                                                            })
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.update_current_edits(
+                                                                        |s| {
+                                                                            if let Some(l) = s
+                                                                                .layers
+                                                                                .iter_mut()
+                                                                                .find(|l| {
+                                                                                    l.id == lid
+                                                                                })
+                                                                            {
+                                                                                l.lum_range_min =
+                                                                                    0.0;
+                                                                                l.lum_range_max =
+                                                                                    1.0;
+                                                                                l.lum_range_smoothness =
+                                                                                    0.15;
+                                                                                l.lum_range_feather =
+                                                                                    0.0;
+                                                                            }
+                                                                        },
+                                                                        true,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("Reset"),
+                                                    )
+                                                }),
+                                        )
+                                        .when(lum_expanded, |c| {
+                                            c.child(lum_step_row(
+                                                "min",
+                                                "Min Luma",
+                                                lum_min,
+                                                false,
+                                                cx,
+                                                Box::new(|l| {
+                                                    l.lum_range_min =
+                                                        (l.lum_range_min - 0.05).clamp(0.0, 0.95);
+                                                }),
+                                                Box::new(|l| {
+                                                    l.lum_range_min = (l.lum_range_min + 0.05)
+                                                        .clamp(0.0, (l.lum_range_max - 0.05).max(0.0));
+                                                }),
+                                            ))
+                                            .child(lum_step_row(
+                                                "max",
+                                                "Max Luma",
+                                                lum_max,
+                                                false,
+                                                cx,
+                                                Box::new(|l| {
+                                                    l.lum_range_max = (l.lum_range_max - 0.05)
+                                                        .clamp((l.lum_range_min + 0.05).min(1.0), 1.0);
+                                                }),
+                                                Box::new(|l| {
+                                                    l.lum_range_max =
+                                                        (l.lum_range_max + 0.05).clamp(0.05, 1.0);
+                                                }),
+                                            ))
+                                            // Always show Smoothness & Feather (dimmed when full-range) to prevent layout shift (PR #156)
+                                            .child(lum_step_row(
+                                                "sm",
+                                                "Smoothness",
+                                                lum_sm,
+                                                !lum_active,
+                                                cx,
+                                                Box::new(|l| {
+                                                    l.lum_range_smoothness =
+                                                        (l.lum_range_smoothness - 0.05)
+                                                            .clamp(0.0, 0.5);
+                                                }),
+                                                Box::new(|l| {
+                                                    l.lum_range_smoothness =
+                                                        (l.lum_range_smoothness + 0.05)
+                                                            .clamp(0.0, 0.5);
+                                                }),
+                                            ))
+                                            .child(lum_step_row(
+                                                "fth",
+                                                "Feather",
+                                                lum_feather,
+                                                !lum_active,
+                                                cx,
+                                                Box::new(|l| {
+                                                    l.lum_range_feather =
+                                                        (l.lum_range_feather - 0.05)
+                                                            .clamp(0.0, 1.0);
+                                                }),
+                                                Box::new(|l| {
+                                                    l.lum_range_feather =
+                                                        (l.lum_range_feather + 0.05)
+                                                            .clamp(0.0, 1.0);
+                                                }),
+                                            ))
+                                        }),
+                                )
                         })
                         // Mask Adjustments header + sliders (matches Screenshot 2!)
                         .child(

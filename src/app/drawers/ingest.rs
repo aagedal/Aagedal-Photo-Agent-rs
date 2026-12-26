@@ -571,6 +571,40 @@ impl PhotoApp {
                                             }))
                                             .child("Browse..."),
                                     ),
+                            )
+                            // Process variables on import toggle (PR #147, persisted)
+                            .child(
+                                div()
+                                    .id("btn-ingest-process-vars")
+                                    .mt_1()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(if self.ingest_config.process_variables_on_import {
+                                        rgb(0x1b2d42)
+                                    } else {
+                                        rgb(BG_CARD)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.ingest_config.process_variables_on_import {
+                                        rgb(ACCENT_BLUE)
+                                    } else {
+                                        rgb(BORDER_SUBTLE)
+                                    })
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.ingest_config.process_variables_on_import =
+                                            !app.ingest_config.process_variables_on_import;
+                                        app.save_workspace_settings();
+                                        cx.notify();
+                                    }))
+                                    .child(if self.ingest_config.process_variables_on_import {
+                                        "✓ Process {variables} on import"
+                                    } else {
+                                        "☐ Process {variables} on import"
+                                    }),
                             ),
                     )
                     .child(

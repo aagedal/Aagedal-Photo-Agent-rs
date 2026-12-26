@@ -1011,10 +1011,10 @@ fn apply_scalar_property(
             meta.color_label = ColorLabel::from_xmp(value);
         }
         (NS_EXIF, "GPSLatitude") | ("", "GPSLatitude") => {
-            meta.gps_latitude = parse_xmp_gps(value);
+            meta.gps_latitude = parse_xmp_gps_coord(value, true);
         }
         (NS_EXIF, "GPSLongitude") | ("", "GPSLongitude") => {
-            meta.gps_longitude = parse_xmp_gps(value);
+            meta.gps_longitude = parse_xmp_gps_coord(value, false);
         }
         (NS_EXIF, "GPSAltitude") => {
             *gps_alt_raw = parse_xmp_rational_or_float(value);
@@ -1132,6 +1132,13 @@ fn apply_apa_scalar(loc: &str, value: &str, edits: &mut EditSettings, has_apa_ed
                 && !parsed.is_empty()
             {
                 edits.versions = parsed;
+                *has_apa_edits = true;
+            }
+            return;
+        }
+        "DefaultVersionId" => {
+            if let Ok(vid) = value.trim().parse::<u64>() {
+                edits.default_version_id = Some(vid);
                 *has_apa_edits = true;
             }
             return;
@@ -2389,6 +2396,9 @@ fn serialize_xmp_internal(
             {
                 xml.push_str(&format!("\n    apa:VersionsJson=\"{}\"", escape_xml(&json)));
             }
+            if let Some(def_vid) = e.default_version_id {
+                xml.push_str(&format!("\n    apa:DefaultVersionId=\"{def_vid}\""));
+            }
         }
     }
 
@@ -2701,36 +2711,63 @@ fn format_xmp_gps(coord: f64, pos_hemi: char, neg_hemi: char) -> String {
     format!("{deg},{mins:.6}{hemi}")
 }
 
-fn parse_xmp_gps(s: &str) -> Option<f64> {
+/// Parse canonical Adobe/XMP GPS coordinates (`DDD,MM.mmk`, `DDD,MM,SSk`, or signed decimal),
+/// rejecting non-finite/out-of-range values and preserving negative zero (`-0,30` / `-0°30'0"`).
+pub fn parse_xmp_gps_coord(s: &str, is_latitude: bool) -> Option<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return None;
     }
+    let max_abs = if is_latitude { 90.0 } else { 180.0 };
     if let Ok(d) = trimmed.parse::<f64>() {
-        return d.is_finite().then_some(d);
+        return (d.is_finite() && d.abs() <= max_abs).then_some(d);
     }
     let last = trimmed.chars().last()?;
-    let sign = match last {
-        'S' | 's' | 'W' | 'w' => -1.0,
-        'N' | 'n' | 'E' | 'e' => 1.0,
-        _ => return None,
+    let (hemi_sign, body) = match last {
+        'S' | 's' if is_latitude => (Some(-1.0), &trimmed[..trimmed.len() - 1]),
+        'N' | 'n' if is_latitude => (Some(1.0), &trimmed[..trimmed.len() - 1]),
+        'W' | 'w' if !is_latitude => (Some(-1.0), &trimmed[..trimmed.len() - 1]),
+        'E' | 'e' if !is_latitude => (Some(1.0), &trimmed[..trimmed.len() - 1]),
+        'S' | 's' | 'N' | 'n' | 'W' | 'w' | 'E' | 'e' => return None,
+        _ => (None, trimmed),
     };
-    let body = &trimmed[..trimmed.len() - 1];
     let parts: Vec<&str> = body.split(',').collect();
-    if parts.len() == 2 {
-        let deg: f64 = parts[0].trim().parse().ok()?;
-        let mins: f64 = parts[1].trim().parse().ok()?;
-        let val = sign * (deg + mins / 60.0);
-        val.is_finite().then_some(val)
-    } else if parts.len() == 3 {
-        let deg: f64 = parts[0].trim().parse().ok()?;
-        let mins: f64 = parts[1].trim().parse().ok()?;
-        let secs: f64 = parts[2].trim().parse().ok()?;
-        let val = sign * (deg + mins / 60.0 + secs / 3600.0);
-        val.is_finite().then_some(val)
-    } else {
-        None
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
     }
+    let raw_deg_str = parts[0].trim();
+    let deg: f64 = raw_deg_str.parse().ok()?;
+    let mins: f64 = parts[1].trim().parse().ok()?;
+    let secs: f64 = if parts.len() == 3 {
+        parts[2].trim().parse().ok()?
+    } else {
+        0.0
+    };
+    if !deg.is_finite() || !mins.is_finite() || !secs.is_finite() {
+        return None;
+    }
+    if mins < 0.0 || mins >= 60.0 || secs < 0.0 || secs >= 60.0 {
+        return None;
+    }
+    let explicit_neg = raw_deg_str.starts_with('-') || deg.is_sign_negative();
+    let sign = match hemi_sign {
+        Some(hs) => {
+            if explicit_neg {
+                -hs
+            } else {
+                hs
+            }
+        }
+        None => {
+            if explicit_neg {
+                -1.0
+            } else {
+                1.0
+            }
+        }
+    };
+    let val = sign * (deg.abs() + mins / 60.0 + secs / 3600.0);
+    (val.is_finite() && val.abs() <= max_abs).then_some(val)
 }
 
 fn parse_xmp_rational_or_float(s: &str) -> Option<f64> {

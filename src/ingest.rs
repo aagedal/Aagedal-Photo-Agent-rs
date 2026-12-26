@@ -29,9 +29,13 @@ impl IngestMode {
 #[serde(default)]
 pub struct IngestConfig {
     pub source_dir: PathBuf,
+    /// Additional source cards/folders for multi-source ingest (PR #147).
+    pub extra_source_dirs: Vec<PathBuf>,
     pub dest_root: PathBuf,
     /// Optional secondary backup root written & checksum-verified in the same pass.
     pub backup_root: Option<PathBuf>,
+    /// Additional backup roots for 3+ destination dual/triple-copy ingest (PR #147).
+    pub extra_backup_roots: Vec<PathBuf>,
     /// Optional subfolder template under `dest_root`, e.g. `{date:YYYY-MM-DD}_{event}`.
     pub subfolder_pattern: String,
     /// Optional filename stem template (empty = preserve original filename).
@@ -43,6 +47,8 @@ pub struct IngestConfig {
     pub verify_checksum: bool,
     pub mode: IngestMode,
     pub template_name: Option<String>,
+    /// Expand `{variables}` in metadata automatically during ingest (PR #147).
+    pub process_variables_on_import: bool,
     /// Automatically run face detection on the destination folder after a non-cancelled ingest.
     pub scan_faces_after_import: bool,
     /// Automatically queue newly ingested photos into background Auto Draft after import.
@@ -56,8 +62,10 @@ impl Default for IngestConfig {
             .unwrap_or_else(|| PathBuf::from("."));
         Self {
             source_dir: PathBuf::new(),
+            extra_source_dirs: Vec::new(),
             dest_root,
             backup_root: None,
+            extra_backup_roots: Vec::new(),
             subfolder_pattern: "{date:YYYY-MM-DD}".to_string(),
             rename_pattern: String::new(),
             start_sequence: 1,
@@ -66,9 +74,38 @@ impl Default for IngestConfig {
             verify_checksum: true,
             mode: IngestMode::Copy,
             template_name: None,
+            process_variables_on_import: true,
             scan_faces_after_import: false,
             auto_draft_after_import: false,
         }
+    }
+}
+
+impl IngestConfig {
+    /// All active backup roots (primary `backup_root` + `extra_backup_roots`), deduplicated.
+    pub fn all_backup_roots(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for p in self
+            .backup_root
+            .iter()
+            .chain(self.extra_backup_roots.iter())
+        {
+            if !p.as_os_str().is_empty() && !out.contains(p) {
+                out.push(p.clone());
+            }
+        }
+        out
+    }
+
+    /// All active source directories (primary `source_dir` + `extra_source_dirs`), deduplicated.
+    pub fn all_source_dirs(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for p in std::iter::once(&self.source_dir).chain(self.extra_source_dirs.iter()) {
+            if !p.as_os_str().is_empty() && p.is_dir() && !out.contains(p) {
+                out.push(p.clone());
+            }
+        }
+        out
     }
 }
 
@@ -115,6 +152,21 @@ pub fn find_matching_date_folders(dest_root: &Path, date_prefix: &str) -> Vec<Pa
         .collect();
     matches.sort();
     matches
+}
+
+/// Recursively (or flatly) scan all configured source folders/cards with cross-source deduplication (PR #147/#148).
+pub fn scan_all_ingest_sources(config: &IngestConfig) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for dir in config.all_source_dirs() {
+        for p in scan_ingest_sources(&dir, config.recursive) {
+            let key = p.canonicalize().unwrap_or_else(|_| p.clone());
+            if seen.insert(key) {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 /// Recursively (or flatly) scan a source folder / memory card (e.g. `DCIM/100CANON`) for supported photos.
@@ -554,10 +606,10 @@ fn ingest_single_file(
         }
     }
 
-    // Optional dual-destination verified backup copy (also staged + atomically promoted)
-    if let Some(ref backup_root) = config.backup_root
-        && !backup_root.as_os_str().is_empty()
-    {
+    // Optional multi-backup verified copies (each leg staged + SHA-256 verified + atomically promoted, PR #147/#148)
+    let backup_roots = config.all_backup_roots();
+    let mut backup_file_paths: Vec<PathBuf> = Vec::with_capacity(backup_roots.len());
+    for backup_root in &backup_roots {
         let rel_sub = dest_dir
             .strip_prefix(&config.dest_root)
             .unwrap_or_else(|_| Path::new(""));
@@ -574,25 +626,37 @@ fn ingest_single_file(
         }
         staged_copy_and_verify(&target_path, &backup_file, src_hash)
             .with_context(|| format!("backup copy -> {}", backup_file.display()))?;
+        backup_file_paths.push(backup_file);
     }
 
-    // Sync matching .xmp, .ext.xmp, and .edits.json sidecars if present next to source
+    // Sync matching .xmp, .ext.xmp, and .edits.json sidecars if present next to source (including to backups!)
     let sidecar_pairs = [
         (
             crate::metadata::sidecar_xmp_path(src),
             crate::metadata::sidecar_xmp_path(&target_path),
+            0u8,
         ),
         (
             crate::metadata::alt_sidecar_xmp_path(src),
             crate::metadata::alt_sidecar_xmp_path(&target_path),
+            1u8,
         ),
         (
             crate::edits::EditSettings::sidecar_path(src),
             crate::edits::EditSettings::sidecar_path(&target_path),
+            2u8,
         ),
     ];
-    for (src_sc, dst_sc) in sidecar_pairs {
+    for (src_sc, dst_sc, kind) in sidecar_pairs {
         if src_sc.is_file() {
+            for bpath in &backup_file_paths {
+                let b_sc = match kind {
+                    0 => crate::metadata::sidecar_xmp_path(bpath),
+                    1 => crate::metadata::alt_sidecar_xmp_path(bpath),
+                    _ => crate::edits::EditSettings::sidecar_path(bpath),
+                };
+                let _ = std::fs::copy(&src_sc, &b_sc);
+            }
             match config.mode {
                 IngestMode::Copy => {
                     let _ = std::fs::copy(&src_sc, &dst_sc);
@@ -623,9 +687,25 @@ fn ingest_single_file(
                 seq,
             );
         }
+        if config.process_variables_on_import {
+            crate::templates::resolve_metadata_in_place(
+                &mut b.metadata,
+                &target_path,
+                &b.technical,
+                custom_vars,
+                seq,
+            );
+        }
         b.metadata.has_saved_metadata = true;
         write_metadata(&target_path, &b.metadata, b.edits.as_ref())
             .with_context(|| format!("apply metadata to {}", target_path.display()))?;
+        // Mirror updated XMP sidecar to backup legs when present
+        let primary_xmp = crate::metadata::sidecar_xmp_path(&target_path);
+        if primary_xmp.is_file() {
+            for bpath in &backup_file_paths {
+                let _ = std::fs::copy(&primary_xmp, crate::metadata::sidecar_xmp_path(bpath));
+            }
+        }
         // Record pre-template source fingerprint so re-ingesting the same card skips duplicates
         // even though the embedded XMP changed the destination file's byte length.
         if let Some(final_name) = target_path.file_name().and_then(|s| s.to_str()) {
@@ -1207,5 +1287,36 @@ mod tests {
         ];
         let splits = mission_suggested_split_boundaries(&times, &[&m1, &m2]);
         assert_eq!(splits, vec![2]);
+    }
+
+    #[test]
+    fn multi_source_scan_deduplicates_and_multi_backup_roots_collect_cleanly() {
+        let base = std::env::temp_dir().join(format!(
+            "apa_multi_src_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let card1 = base.join("CARD1");
+        let card2 = base.join("CARD2");
+        std::fs::create_dir_all(&card1).unwrap();
+        std::fs::create_dir_all(&card2).unwrap();
+        std::fs::write(card1.join("A001.jpg"), b"a").unwrap();
+        std::fs::write(card2.join("B001.jpg"), b"b").unwrap();
+
+        let cfg = IngestConfig {
+            source_dir: card1.clone(),
+            extra_source_dirs: vec![card2.clone(), card1.clone()],
+            backup_root: Some(base.join("BAK1")),
+            extra_backup_roots: vec![base.join("BAK2"), base.join("BAK1")],
+            ..IngestConfig::default()
+        };
+        assert_eq!(cfg.all_source_dirs().len(), 2);
+        assert_eq!(cfg.all_backup_roots().len(), 2);
+        let scanned = scan_all_ingest_sources(&cfg);
+        assert_eq!(scanned.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

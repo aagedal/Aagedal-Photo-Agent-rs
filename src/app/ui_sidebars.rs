@@ -357,12 +357,27 @@ impl PhotoApp {
                             )),
                     ),
             )
-            // Bottom pinned Technical EXIF Inspector
-            .child(
+            // Bottom pinned Technical EXIF Inspector (collapsible to Essentials mode, PR #147)
+            .child({
+                let tech_expanded = self.technical_metadata_expanded;
+                let cropped_str = primary_path
+                    .as_ref()
+                    .and_then(|p| self.edits.get(p))
+                    .filter(|e| !e.crop.is_full() && tech.width > 0 && tech.height > 0)
+                    .map(|e| {
+                        let cw = (tech.width as f32 * e.crop.w).round().max(1.0) as u32;
+                        let ch = (tech.height as f32 * e.crop.h).round().max(1.0) as u32;
+                        format!("{cw} × {ch}")
+                    });
+                let bit_str = tech.bit_depth.map(|b| format!("{b}-bit"));
+                let has_essentials = res_str.is_some()
+                    || cropped_str.is_some()
+                    || bit_str.is_some()
+                    || tech.color_space.is_some();
                 div()
                     .id("dev-sidebar-exif")
                     .flex_shrink_0()
-                    .max_h(px(210.0))
+                    .max_h(px(if tech_expanded { 210.0 } else { 96.0 }))
                     .overflow_y_scroll()
                     .border_t_1()
                     .border_color(rgb(0x2d2d33))
@@ -379,11 +394,34 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id("dev-exif-hdr")
-                                    .text_size(px(9.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(9.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .tooltip(make_tooltip("Click any EXIF value below to copy"))
-                                    .child("EXIF"),
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(if tech_expanded {
+                                        "Collapse Technical Metadata to essentials"
+                                    } else {
+                                        "Expand full Technical EXIF"
+                                    }))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.technical_metadata_expanded =
+                                            !app.technical_metadata_expanded;
+                                        app.save_workspace_settings();
+                                        cx.notify();
+                                    }))
+                                    .child(icons::icon(
+                                        if tech_expanded {
+                                            icons::CHEVRON_DOWN
+                                        } else {
+                                            icons::CHEVRON_RIGHT
+                                        },
+                                        8.5,
+                                        TEXT_MUTED,
+                                    ))
+                                    .child("TECHNICAL"),
                             )
                             .child(
                                 div()
@@ -406,17 +444,23 @@ impl PhotoApp {
                                     .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
                             ),
                     )
-                    .children(tech_row("cam", "Camera", tech.camera, cx))
-                    .children(tech_row("lens", "Lens", tech.lens, cx))
-                    .children(tech_row("cap", "Captured", tech.captured, cx))
-                    .children(tech_row("fl", "Focal", tech.focal_length, cx))
-                    .children(tech_row("ap", "Aperture", tech.aperture, cx))
-                    .children(tech_row("sh", "Shutter", tech.shutter, cx))
-                    .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                    .when(tech_expanded, |c| {
+                        c.children(tech_row("cam", "Camera", tech.camera.clone(), cx))
+                            .children(tech_row("lens", "Lens", tech.lens.clone(), cx))
+                            .children(tech_row("cap", "Captured", tech.captured.clone(), cx))
+                            .children(tech_row("fl", "Focal", tech.focal_length.clone(), cx))
+                            .children(tech_row("ap", "Aperture", tech.aperture.clone(), cx))
+                            .children(tech_row("sh", "Shutter", tech.shutter.clone(), cx))
+                            .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                    })
                     .children(tech_row("res", "Resolution", res_str, cx))
+                    .children(tech_row("crop", "Cropped", cropped_str, cx))
+                    .children(tech_row("bits", "Bit Depth", bit_str, cx))
                     .children(tech_row("cs", "Color Space", tech.color_space, cx))
-                    .children(tech_row("sz", "File Size", size_str, cx)),
-            )
+                    .when(tech_expanded || !has_essentials, |c| {
+                        c.children(tech_row("sz", "File Size", size_str, cx))
+                    })
+            })
     }
 
     pub(super) fn render_planning_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -438,40 +482,8 @@ impl PhotoApp {
             .cloned()
             .collect();
 
-        let quick_preset_btn = |id: &'static str,
-                                title: &'static str,
-                                color: MissionColorPreset,
-                                kws: &'static [&'static str],
-                                cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(26.0))
-                .rounded_md()
-                .bg(rgb(0x212126))
-                .border_1()
-                .border_color(rgb(0x34343e))
-                .hover(|s| s.bg(rgb(0x2a2a32)))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(5.0))
-                .tooltip(make_tooltip(format!("Quick-add {title} (12:00–15:00)")))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.create_mission_on_day(
-                        app.planning_window_start,
-                        12 * 60,
-                        15 * 60,
-                        title,
-                        color,
-                        kws,
-                        cx,
-                    );
-                }))
-                .child(div().size(px(7.0)).rounded_full().bg(rgb(color.rgb())))
-                .child(icons::icon(icons::PLUS_SMALL, 11.0, TEXT_SECONDARY))
-        };
+        let quick_presets = self.mission_store.quick_presets.clone();
+        let has_selected_mission = self.planning_selected_mission_id.is_some();
 
         div()
             .w(px(236.0))
@@ -1121,7 +1133,7 @@ impl PhotoApp {
                     ),
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(0x2d2d33)))
-            // Quick Mission Presets (compact 1-row icon strip)
+            // Editable persisted Quick Mission Presets (2-hour default duration, PR #149)
             .child(
                 div()
                     .flex_shrink_0()
@@ -1130,39 +1142,181 @@ impl PhotoApp {
                     .gap_1p5()
                     .child(
                         div()
-                            .id("plan-presets-hdr")
-                            .text_size(px(9.5))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_MUTED))
-                            .tooltip(make_tooltip("Quick-create a pre-tagged mission on the first visible day"))
-                            .child("PRESETS"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .id("plan-presets-hdr")
+                                    .text_size(px(9.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .tooltip(make_tooltip("Click a preset to create a mission on the first visible day"))
+                                    .child("PRESETS"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(has_selected_mission, |row| {
+                                        row.child(
+                                            div()
+                                                .id("plan-preset-save-cur")
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Save selected mission as a Quick Preset"))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    if let Some(m) = app
+                                                        .planning_selected_mission_id
+                                                        .as_deref()
+                                                        .and_then(|id| app.mission_store.mission(id))
+                                                        .cloned()
+                                                    {
+                                                        let dur = (m.end_minute - m.start_minute).max(30);
+                                                        let preset = crate::planning::QuickMissionPreset {
+                                                            id: format!("qmp-{}", now_unix_ms()),
+                                                            title: m.display_title(),
+                                                            duration_minutes: dur,
+                                                            color_hex: m.color_hex.clone(),
+                                                            default_event: m.metadata.event.clone(),
+                                                            default_keywords: m.metadata.keywords.clone(),
+                                                        };
+                                                        let pname = preset.title.clone();
+                                                        app.mission_store.quick_presets.push(preset);
+                                                        save_mission_store(&app.mission_store);
+                                                        app.status_message = format!("Saved preset '{pname}'");
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("+ Save"),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .id("plan-preset-reset")
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Reset Quick Presets to defaults"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.mission_store.reset_quick_presets();
+                                                save_mission_store(&app.mission_store);
+                                                app.status_message = "Reset Quick Mission Presets to defaults".to_string();
+                                                cx.notify();
+                                            }))
+                                            .child("Reset"),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(quick_preset_btn(
-                                "plan-preset-sports",
-                                "Sports Match",
-                                MissionColorPreset::Blue,
-                                &["sports"],
-                                cx,
-                            ))
-                            .child(quick_preset_btn(
-                                "plan-preset-press",
-                                "Press Briefing",
-                                MissionColorPreset::Teal,
-                                &["news", "press"],
-                                cx,
-                            ))
-                            .child(quick_preset_btn(
-                                "plan-preset-portrait",
-                                "Editorial Portrait",
-                                MissionColorPreset::Purple,
-                                &["portrait", "editorial"],
-                                cx,
-                            )),
+                            .flex_col()
+                            .gap(px(4.0))
+                            .children(quick_presets.into_iter().enumerate().map(|(pi, preset)| {
+                                let pid = preset.id.clone();
+                                let title = preset.title.clone();
+                                let dur_hr = preset.duration_minutes as f32 / 60.0;
+                                let color_rgb = parse_mission_hex(&preset.color_hex);
+                                let preset_apply = preset.clone();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "plan-qmp-{pi}"
+                                            ))))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(px(24.0))
+                                            .px_2()
+                                            .rounded_sm()
+                                            .bg(rgb(0x212126))
+                                            .border_1()
+                                            .border_color(rgb(0x34343e))
+                                            .hover(|s| s.bg(rgb(0x2a2a32)))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .tooltip(make_tooltip(format!(
+                                                "Add {title} ({dur_hr:.1}h) on {}",
+                                                self.planning_window_start
+                                            )))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                let created = app.mission_store.create_from_preset(
+                                                    &preset_apply,
+                                                    app.planning_window_start,
+                                                    12 * 60,
+                                                );
+                                                app.planning_selected_mission_id = Some(created.id.clone());
+                                                app.sync_mission_editor_buffers();
+                                                save_mission_store(&app.mission_store);
+                                                app.status_message =
+                                                    format!("Created '{}' from preset", created.title);
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(5.0))
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .size(px(7.0))
+                                                            .flex_shrink_0()
+                                                            .rounded_full()
+                                                            .bg(rgb(color_rgb)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .text_size(px(10.5))
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(title),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{dur_hr:.0}h")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "plan-qmp-rm-{pi}"
+                                            ))))
+                                            .size(px(18.0))
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(rgb(0x3a1f24)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.mission_store
+                                                    .quick_presets
+                                                    .retain(|p| p.id != pid);
+                                                save_mission_store(&app.mission_store);
+                                                cx.notify();
+                                            }))
+                                            .child("×"),
+                                    )
+                            })),
                     ),
             )
     }
@@ -1885,12 +2039,28 @@ impl PhotoApp {
                                         }),
                                 ),
                         )
-                        .child(
+                        .child({
+                            let tech_expanded = self.technical_metadata_expanded;
+                            let cropped_str = self
+                                .primary_index
+                                .and_then(|i| self.photos.get(i))
+                                .and_then(|p| self.edits.get(&p.path))
+                                .filter(|e| !e.crop.is_full() && tech.width > 0 && tech.height > 0)
+                                .map(|e| {
+                                    let cw = (tech.width as f32 * e.crop.w).round().max(1.0) as u32;
+                                    let ch = (tech.height as f32 * e.crop.h).round().max(1.0) as u32;
+                                    format!("{cw} × {ch}")
+                                });
+                            let bit_str = tech.bit_depth.map(|b| format!("{b}-bit"));
+                            let has_essentials = res_str.is_some()
+                                || cropped_str.is_some()
+                                || bit_str.is_some()
+                                || tech.color_space.is_some();
                             div()
                                 .id("sidebar-exif-scroll")
                                 .flex_1()
-                                .min_h(px(96.0))
-                                .max_h(px(235.0))
+                                .min_h(px(if tech_expanded { 96.0 } else { 52.0 }))
+                                .max_h(px(if tech_expanded { 235.0 } else { 92.0 }))
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
@@ -1904,10 +2074,34 @@ impl PhotoApp {
                                         .child(
                                             div()
                                                 .id("lbl-exif-sidebar")
-                                                .text_size(px(9.0))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .tooltip(make_tooltip("Click any EXIF value below to copy"))
-                                                .child("EXIF"),
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.0))
+                                                .text_size(px(9.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(if tech_expanded {
+                                                    "Collapse Technical Metadata to essentials"
+                                                } else {
+                                                    "Expand full Technical EXIF"
+                                                }))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.technical_metadata_expanded =
+                                                        !app.technical_metadata_expanded;
+                                                    app.save_workspace_settings();
+                                                    cx.notify();
+                                                }))
+                                                .child(icons::icon(
+                                                    if tech_expanded {
+                                                        icons::CHEVRON_DOWN
+                                                    } else {
+                                                        icons::CHEVRON_RIGHT
+                                                    },
+                                                    8.5,
+                                                    TEXT_MUTED,
+                                                ))
+                                                .child("TECHNICAL"),
                                         )
                                         .child(
                                             div()
@@ -1930,46 +2124,118 @@ impl PhotoApp {
                                                 .child(icons::icon(icons::VARIABLES, 11.0, 0x93c5fd)),
                                         ),
                                 )
-                                .children(tech_row("camera", "Camera", tech.camera, cx))
-                                .children(tech_row("serial", "Serial No.", tech.serial_number, cx))
-                                .children(tech_row("fw", "Firmware", tech.software, cx))
-                                .children(tech_row("lens", "Lens", tech.lens, cx))
-                                .children(tech_row("lens-id", "Lens ID", tech.lens_id, cx))
-                                .children(tech_row("captured", "Captured", tech.captured, cx))
-                                .children(tech_row("modified", "Modified", tech.modified, cx))
-                                .children(tech_row("fl", "Focal Length", tech.focal_length, cx))
-                                .children(tech_row("fl35", "35mm Eq.", tech.focal_length_35mm, cx))
-                                .children(tech_row("ap", "Aperture", tech.aperture, cx))
-                                .children(tech_row("shutter", "Shutter", tech.shutter, cx))
-                                .children(tech_row("ev", "EV Comp.", tech.exposure_bias, cx))
-                                .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
-                                .children(tech_row("wb", "White Bal.", tech.white_balance, cx))
-                                .children(tech_row("meter", "Metering", tech.metering_mode, cx))
-                                .children(tech_row("prog", "Program", tech.exposure_program, cx))
-                                .children(tech_row("flash", "Flash", tech.flash, cx))
-                                .children(tech_row(
-                                    "sc",
-                                    "Shutter Count",
-                                    tech.shutter_count.map(|v| v.to_string()),
-                                    cx,
-                                ))
-                                .children(tech_row(
-                                    "temp",
-                                    "Camera Temp.",
-                                    tech.camera_temperature.map(|t| format!("{t} °C")),
-                                    cx,
-                                ))
+                                .when(tech_expanded, |c| {
+                                    c.children(tech_row("camera", "Camera", tech.camera.clone(), cx))
+                                        .children(tech_row(
+                                            "serial",
+                                            "Serial No.",
+                                            tech.serial_number.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "fw",
+                                            "Firmware",
+                                            tech.software.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row("lens", "Lens", tech.lens.clone(), cx))
+                                        .children(tech_row(
+                                            "lens-id",
+                                            "Lens ID",
+                                            tech.lens_id.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "captured",
+                                            "Captured",
+                                            tech.captured.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "modified",
+                                            "Modified",
+                                            tech.modified.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "fl",
+                                            "Focal Length",
+                                            tech.focal_length.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "fl35",
+                                            "35mm Eq.",
+                                            tech.focal_length_35mm.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "ap",
+                                            "Aperture",
+                                            tech.aperture.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "shutter",
+                                            "Shutter",
+                                            tech.shutter.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "ev",
+                                            "EV Comp.",
+                                            tech.exposure_bias.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "iso",
+                                            "ISO",
+                                            tech.iso.map(|v| v.to_string()),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "wb",
+                                            "White Bal.",
+                                            tech.white_balance.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "meter",
+                                            "Metering",
+                                            tech.metering_mode.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "prog",
+                                            "Program",
+                                            tech.exposure_program.clone(),
+                                            cx,
+                                        ))
+                                        .children(tech_row("flash", "Flash", tech.flash.clone(), cx))
+                                        .children(tech_row(
+                                            "sc",
+                                            "Shutter Count",
+                                            tech.shutter_count.map(|v| v.to_string()),
+                                            cx,
+                                        ))
+                                        .children(tech_row(
+                                            "temp",
+                                            "Camera Temp.",
+                                            tech.camera_temperature.map(|t| format!("{t} °C")),
+                                            cx,
+                                        ))
+                                })
                                 .children(tech_row("res", "Resolution", res_str, cx))
-                                .children(tech_row(
-                                    "bits",
-                                    "Bit Depth",
-                                    tech.bit_depth.map(|b| format!("{b}-bit")),
-                                    cx,
-                                ))
+                                .children(tech_row("crop", "Cropped", cropped_str, cx))
+                                .children(tech_row("bits", "Bit Depth", bit_str, cx))
                                 .children(tech_row("cs", "Color Space", tech.color_space, cx))
-                                .children(tech_row("size", "File Size", size_str, cx))
-                                .children(tech_row("c2pa", "C2PA", c2pa_str, cx)),
-                        ),
+                                .when(tech_expanded || !has_essentials, |c| {
+                                    c.children(tech_row("size", "File Size", size_str, cx))
+                                })
+                                .when(tech_expanded, |c| {
+                                    c.children(tech_row("c2pa", "C2PA", c2pa_str, cx))
+                                })
+                        })
                 )
             })
             // Collapsible Activity Monitor & Background Task Log (toggled by Activity footer button)

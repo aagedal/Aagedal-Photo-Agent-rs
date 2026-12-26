@@ -118,6 +118,27 @@ impl WatermarkPosition {
     }
 }
 
+/// Which Develop edit versions to write when exporting a photo that has named versions (PR #156).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportEditVersionsMode {
+    /// Export Main Edit (or Default version) plus every named version suffixed by version name.
+    #[default]
+    AllVersions,
+    /// Export only the photo's Main Edit (honoring any version marked "Set as Default").
+    MainOnly,
+}
+
+impl ExportEditVersionsMode {
+    pub const ALL: [Self; 2] = [Self::AllVersions, Self::MainOnly];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AllVersions => "All Edit Versions",
+            Self::MainOnly => "Main Version Only",
+        }
+    }
+}
+
 /// Export configuration preset saved in `export_presets.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -135,6 +156,7 @@ pub struct ExportPreset {
     pub embed_icc_profile: bool,
     pub filename_pattern: String,
     pub metadata_policy: ExportMetadataPolicy,
+    pub edit_versions_mode: ExportEditVersionsMode,
     pub watermark_enabled: bool,
     pub watermark_text: String,
     /// Optional PNG/RGBA logo file path overlaid instead of (or in addition to) text watermark.
@@ -158,6 +180,7 @@ impl Default for ExportPreset {
             embed_icc_profile: true,
             filename_pattern: "{dateCaptured:YYYYMMDD}_{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
             watermark_image_path: None,
@@ -314,14 +337,118 @@ pub fn export_all_named_versions(
     let full = decoder.load_linear_full(src_path)?;
     let mut exported = Vec::with_capacity(settings.versions.len());
     for (idx, ver) in settings.versions.iter().enumerate() {
-        let ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
+        let mut ver_settings: EditSettings = serde_json::from_str(&ver.settings_json)
             .unwrap_or_else(|_| settings.clone());
+        // Preserve active redactions from Main across version exports (PR #156)
+        for r in &settings.redactions {
+            if !ver_settings.redactions.contains(r) {
+                ver_settings.redactions.push(*r);
+            }
+        }
         let slug = sanitize_filename_stem(ver.name.trim());
         let suffix = if slug.is_empty() {
             format!("v{}", idx + 1)
         } else {
             slug
         };
+        let out_path = out_dir.join(format!("{base_stem}_{suffix}.{ext}"));
+        export_single_photo_from_linear(
+            &full,
+            src_path,
+            &out_path,
+            &ver_settings,
+            meta,
+            tech,
+            custom_vars,
+            sequence_index,
+            preset,
+        )?;
+        exported.push(out_path);
+    }
+    Ok(exported)
+}
+
+/// Export a photo respecting `preset.edit_versions_mode` and `settings.default_version_id` (PR #156):
+/// - `MainOnly`: exports the default version (or Main Edit) to `{base_stem}.{ext}`.
+/// - `AllVersions`: exports Main Edit to `{base_stem}.{ext}` plus each named version to
+///   `{base_stem}_{sanitized_version_name}.{ext}` (decoding full-res RAW only once).
+#[allow(clippy::too_many_arguments)]
+pub fn export_photo_with_versions_mode(
+    decoder: &dyn PhotoDecoder,
+    src_path: &Path,
+    out_dir: &Path,
+    settings: &EditSettings,
+    meta: &PhotoMetadata,
+    tech: &TechnicalMeta,
+    custom_vars: &BTreeMap<String, String>,
+    sequence_index: usize,
+    preset: &ExportPreset,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(out_dir)?;
+    let base_name =
+        resolve_export_filename(preset, src_path, meta, tech, custom_vars, sequence_index);
+    let base_stem = Path::new(&base_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("photo");
+    let ext = preset.format.extension();
+
+    if preset.edit_versions_mode == ExportEditVersionsMode::MainOnly || settings.versions.is_empty()
+    {
+        let resolved = settings.resolve_export_settings();
+        let out_path = out_dir.join(&base_name);
+        export_single_photo(
+            decoder,
+            src_path,
+            &out_path,
+            &resolved,
+            meta,
+            tech,
+            custom_vars,
+            sequence_index,
+            preset,
+        )?;
+        return Ok(vec![out_path]);
+    }
+
+    let full = decoder.load_linear_full(src_path)?;
+    let mut exported = Vec::with_capacity(settings.versions.len() + 1);
+
+    // 1. Export Main Edit
+    let main_out = out_dir.join(&base_name);
+    export_single_photo_from_linear(
+        &full,
+        src_path,
+        &main_out,
+        settings,
+        meta,
+        tech,
+        custom_vars,
+        sequence_index,
+        preset,
+    )?;
+    exported.push(main_out);
+
+    // 2. Export every named version with sanitized suffix
+    let mut used_suffixes = std::collections::HashSet::new();
+    for (idx, ver) in settings.versions.iter().enumerate() {
+        let mut ver_settings: EditSettings =
+            serde_json::from_str(&ver.settings_json).unwrap_or_else(|_| settings.clone());
+        for r in &settings.redactions {
+            if !ver_settings.redactions.contains(r) {
+                ver_settings.redactions.push(*r);
+            }
+        }
+        let slug = sanitize_filename_stem(ver.name.trim());
+        let mut suffix = if slug.is_empty() {
+            format!("v{}", idx + 1)
+        } else {
+            slug
+        };
+        if !used_suffixes.insert(suffix.to_ascii_lowercase()) {
+            suffix = format!("{suffix}_{}", idx + 1);
+            used_suffixes.insert(suffix.to_ascii_lowercase());
+        }
         let out_path = out_dir.join(format!("{base_stem}_{suffix}.{ext}"));
         export_single_photo_from_linear(
             &full,
@@ -1128,6 +1255,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             embed_icc_profile: true,
             filename_pattern: "{dateCaptured:YYYYMMDD}_{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
             watermark_image_path: None,
@@ -1146,6 +1274,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}_web".to_string(),
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: false,
             watermark_text: "© {year} {creator}".to_string(),
             watermark_image_path: None,
@@ -1164,6 +1293,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}_proof".to_string(),
             metadata_policy: ExportMetadataPolicy::CopyrightOnly,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: true,
             watermark_text: "© {year} {creator}".to_string(),
             watermark_image_path: None,
@@ -1182,6 +1312,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: false,
             watermark_text: String::new(),
             watermark_image_path: None,
@@ -1200,6 +1331,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             embed_icc_profile: true,
             filename_pattern: "{filenameNoExt}".to_string(),
             metadata_policy: ExportMetadataPolicy::FullIptcXmp,
+            edit_versions_mode: ExportEditVersionsMode::AllVersions,
             watermark_enabled: false,
             watermark_text: String::new(),
             watermark_image_path: None,

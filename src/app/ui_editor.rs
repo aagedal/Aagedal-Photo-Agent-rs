@@ -843,7 +843,7 @@ impl PhotoApp {
                                 .h(px(ch))
                                 .bg(rgba(0x00000088)),
                         )
-                        // Active crop frame + Rule-of-Thirds lines + corner handles
+                        // Active crop frame + Rule-of-Thirds lines + full edge/corner resize cursors (PR #147)
                         .child(
                             div()
                                 .absolute()
@@ -853,6 +853,11 @@ impl PhotoApp {
                                 .h(px(ch))
                                 .border_2()
                                 .border_color(rgb(0xffffff))
+                                .cursor(if self.crop_drag_kind.is_some() {
+                                    gpui::CursorStyle::ClosedHand
+                                } else {
+                                    gpui::CursorStyle::OpenHand
+                                })
                                 .child(
                                     div()
                                         .absolute()
@@ -889,50 +894,91 @@ impl PhotoApp {
                                         .h(px(1.0))
                                         .bg(rgba(0xffffff55)),
                                 )
-                                // 4 corner handles
+                                // 4 edge resize bands with native directional cursors
                                 .child(
                                     div()
                                         .absolute()
-                                        .top(px(-5.0))
-                                        .left(px(-5.0))
-                                        .size(px(10.0))
-                                        .rounded_sm()
-                                        .bg(rgb(ACCENT_BLUE))
-                                        .border_1()
-                                        .border_color(rgb(0xffffff)),
+                                        .top(px(-4.0))
+                                        .left(px(10.0))
+                                        .right(px(10.0))
+                                        .h(px(8.0))
+                                        .cursor(gpui::CursorStyle::ResizeUpDown),
                                 )
                                 .child(
                                     div()
                                         .absolute()
-                                        .top(px(-5.0))
-                                        .right(px(-5.0))
-                                        .size(px(10.0))
-                                        .rounded_sm()
-                                        .bg(rgb(ACCENT_BLUE))
-                                        .border_1()
-                                        .border_color(rgb(0xffffff)),
+                                        .bottom(px(-4.0))
+                                        .left(px(10.0))
+                                        .right(px(10.0))
+                                        .h(px(8.0))
+                                        .cursor(gpui::CursorStyle::ResizeUpDown),
                                 )
                                 .child(
                                     div()
                                         .absolute()
-                                        .bottom(px(-5.0))
-                                        .left(px(-5.0))
-                                        .size(px(10.0))
-                                        .rounded_sm()
-                                        .bg(rgb(ACCENT_BLUE))
-                                        .border_1()
-                                        .border_color(rgb(0xffffff)),
+                                        .left(px(-4.0))
+                                        .top(px(10.0))
+                                        .bottom(px(10.0))
+                                        .w(px(8.0))
+                                        .cursor(gpui::CursorStyle::ResizeLeftRight),
                                 )
                                 .child(
                                     div()
                                         .absolute()
-                                        .bottom(px(-5.0))
-                                        .right(px(-5.0))
-                                        .size(px(10.0))
+                                        .right(px(-4.0))
+                                        .top(px(10.0))
+                                        .bottom(px(10.0))
+                                        .w(px(8.0))
+                                        .cursor(gpui::CursorStyle::ResizeLeftRight),
+                                )
+                                // 4 corner handles with diagonal resize cursors
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-6.0))
+                                        .left(px(-6.0))
+                                        .size(px(12.0))
                                         .rounded_sm()
                                         .bg(rgb(ACCENT_BLUE))
                                         .border_1()
-                                        .border_color(rgb(0xffffff)),
+                                        .border_color(rgb(0xffffff))
+                                        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-6.0))
+                                        .right(px(-6.0))
+                                        .size(px(12.0))
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .border_1()
+                                        .border_color(rgb(0xffffff))
+                                        .cursor(gpui::CursorStyle::ResizeUpRightDownLeft),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(-6.0))
+                                        .left(px(-6.0))
+                                        .size(px(12.0))
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .border_1()
+                                        .border_color(rgb(0xffffff))
+                                        .cursor(gpui::CursorStyle::ResizeUpRightDownLeft),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(-6.0))
+                                        .right(px(-6.0))
+                                        .size(px(12.0))
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .border_1()
+                                        .border_color(rgb(0xffffff))
+                                        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight),
                                 ),
                         )
                 },
@@ -1312,6 +1358,15 @@ impl PhotoApp {
                                                         })
                                                 }
                                             };
+                                            let (icon_w, icon_h) = match preset.aspect_ratio() {
+                                                None => (11.0_f32, 9.0_f32),
+                                                Some(r) => {
+                                                    let diag = 13.0_f32;
+                                                    let h = diag / (r * r + 1.0).sqrt();
+                                                    let w = (h * r).max(5.0);
+                                                    (w.min(13.0), h.clamp(5.0, 11.0))
+                                                }
+                                            };
                                             div()
                                                 .id(ElementId::Name(SharedString::from(format!(
                                                     "crop-{preset:?}"
@@ -1331,6 +1386,9 @@ impl PhotoApp {
                                                     rgb(0x3a3a44)
                                                 })
                                                 .hover(|s| s.bg(rgb(0x32323c)))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.0))
                                                 .text_size(px(10.5))
                                                 .text_color(if is_active {
                                                     rgb(0xffffff)
@@ -1343,6 +1401,18 @@ impl PhotoApp {
                                                         app.apply_crop_preset(preset, window, cx);
                                                     },
                                                 ))
+                                                .child(
+                                                    div()
+                                                        .w(px(icon_w))
+                                                        .h(px(icon_h))
+                                                        .rounded(px(1.5))
+                                                        .border_1()
+                                                        .border_color(if is_active {
+                                                            rgb(0x93c5fd)
+                                                        } else {
+                                                            rgb(TEXT_MUTED)
+                                                        }),
+                                                )
                                                 .child(preset.label())
                                         })),
                                 )

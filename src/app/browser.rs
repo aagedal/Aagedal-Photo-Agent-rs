@@ -158,14 +158,22 @@ impl PhotoApp {
         self.toolbar_popover = ToolbarPopover::None;
         self.show_folder_people_editor = false;
         self.folder_quick_people_undo = None;
+        self.deliver_scope = DeliverSelectionScope::Selected;
+        self.tab_context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
 
         match scan_directory(&dir) {
             Ok(entries) => {
                 let raw_count = entries.iter().filter(|e| e.is_raw).count();
                 if !entries.is_empty() {
-                    self.selected_indices.insert(0);
-                    self.primary_index = Some(0);
+                    // Safely pre-select last edited/reviewed photo if it belongs to this folder (PR #155)
+                    let restored_idx = self
+                        .last_selected_photo_path
+                        .as_ref()
+                        .and_then(|p| entries.iter().position(|e| &e.path == p))
+                        .unwrap_or(0);
+                    self.selected_indices.insert(restored_idx);
+                    self.primary_index = Some(restored_idx);
                 }
                 self.activity_text = format!("Loading {} photos...", entries.len());
                 self.log_activity(
@@ -647,15 +655,29 @@ impl PhotoApp {
         }
     }
 
-    /// Close a browser tab (or warn if background work is running when closing the last tab).
+    /// Close any Organize browser tab; closing the last open tab opens a fresh empty tab (PR #149).
     pub(super) fn close_browser_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_context_menu = None;
         if self.browser_tabs.len() <= 1 {
             if let Some(jobs) = self.active_background_jobs_summary() {
                 self.status_message = format!(
-                    "Background work running ({jobs}) — keep window open or press Cmd/Ctrl+Q twice to quit"
+                    "Background work running ({jobs}) — keep window open or wait for tasks to finish"
                 );
                 cx.notify();
+                return;
             }
+            self.browser_tabs.clear();
+            self.active_tab_index = 0;
+            self.current_dir = None;
+            self.photos.clear();
+            self.thumbnails.clear();
+            self.selected_indices.clear();
+            self.primary_index = None;
+            self.subfolders.clear();
+            self.active_folder_mission_context = None;
+            self.save_workspace_settings();
+            self.status_message = "Closed tab — opened empty workspace".to_string();
+            cx.notify();
             return;
         }
         if idx < self.browser_tabs.len() {
@@ -670,6 +692,44 @@ impl PhotoApp {
                 cx.notify();
             }
         }
+    }
+
+    /// Reveal an Organize tab's folder in the left sidebar, expanding and highlighting it (PR #156).
+    pub(super) fn show_tab_in_sidebar(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_context_menu = None;
+        let Some(dir) = self.browser_tabs.get(idx).cloned() else {
+            return;
+        };
+        self.show_sidebar = true;
+        self.sidebar_highlighted_dir = Some(dir.clone());
+        if self.current_dir.as_ref() != Some(&dir) && dir.is_dir() {
+            self.active_tab_index = idx;
+            self.load_directory(dir.clone(), window, cx);
+        }
+        self.status_message = format!(
+            "Highlighted {} in sidebar",
+            dir.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("folder")
+        );
+        self.save_workspace_settings();
+        cx.notify();
+    }
+
+    /// Reveal a folder in macOS Finder / Linux file manager (PR #156).
+    pub(super) fn reveal_folder_in_finder(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        self.tab_context_menu = None;
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+        #[cfg(not(target_os = "macos"))]
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+        self.status_message = format!("Revealed {} in Finder", dir.display());
+        cx.notify();
     }
 
     /// Two-tier thumbnail + metadata loader: prioritizes currently visible/selected viewport photos

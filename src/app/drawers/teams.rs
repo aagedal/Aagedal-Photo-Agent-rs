@@ -52,7 +52,69 @@ impl PhotoApp {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .id("btn-team-export-bundle")
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Copy all teams as shareable JSON bundle"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                if let Ok(json) = app.team_store.export_bundle_json(None) {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(json));
+                                                    app.status_message = format!(
+                                                        "Copied {} team(s) JSON bundle to clipboard",
+                                                        app.team_store.teams.len()
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("Export JSON"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-team-import-bundle")
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Import teams JSON bundle from clipboard"))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                if let Some(text) =
+                                                    cx.read_from_clipboard().and_then(|c| c.text())
+                                                {
+                                                    match app.team_store.import_bundle_json(&text, false) {
+                                                        Ok((imp, skip)) => {
+                                                            save_team_store(&app.team_store);
+                                                            app.status_message = format!(
+                                                                "Imported {imp} team(s) from JSON ({skip} skipped)"
+                                                            );
+                                                        }
+                                                        Err(e) => {
+                                                            app.status_message = format!(
+                                                                "Clipboard is not a valid Team Bundle JSON: {e}"
+                                                            );
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child("Import JSON"),
+                                    )
                                     .child(
                                         div()
                                             .id("btn-team-new-toggle")

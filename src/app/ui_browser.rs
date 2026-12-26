@@ -970,7 +970,7 @@ impl PhotoApp {
                 .to_string();
             vec![(0, label, true)]
         };
-        let can_close_tabs = self.browser_tabs.len() > 1;
+        let can_close_tabs = !self.browser_tabs.is_empty();
         let is_split = self.browser_split_mode != BrowserSplitMode::Single;
 
         div()
@@ -1023,10 +1023,22 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(5.0))
                             .on_click(cx.listener(move |app, _, window, cx| {
+                                app.tab_context_menu = None;
                                 if ti < app.browser_tabs.len() {
                                     app.switch_browser_tab(ti, window, cx);
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                    app.toolbar_popover = ToolbarPopover::None;
+                                    app.context_menu = None;
+                                    if ti < app.browser_tabs.len() {
+                                        app.tab_context_menu = Some((ti, ev.position));
+                                        cx.notify();
+                                    }
+                                }),
+                            )
                             .child(icons::icon(
                                 icons::FOLDER,
                                 11.5,
@@ -1584,10 +1596,36 @@ impl PhotoApp {
                             None
                         };
                         let thumb = self.thumbnails.get(&entry.path);
+                        let proportional_card_w = if self.browser_proportional_rows {
+                            let aspect = self
+                                .technical_map
+                                .get(&entry.path)
+                                .and_then(|t| {
+                                    if t.width > 0 && t.height > 0 {
+                                        Some(t.width as f32 / t.height as f32)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(1.42)
+                                .clamp(0.62, 1.85);
+                            (thumb_h * aspect + 8.0).clamp(card_w * 0.58, card_w * 1.65)
+                        } else {
+                            card_w
+                        };
+                        let label_border_hex = if self.thumb_color_border
+                            && color_label != ColorLabel::None
+                            && !is_primary
+                            && !is_selected
+                        {
+                            Some(color_label.rgb_hex())
+                        } else {
+                            None
+                        };
 
                         div()
                             .id(ElementId::Name(SharedString::from(format!("card-{idx}"))))
-                            .w(px(card_w))
+                            .w(px(proportional_card_w))
                             .flex()
                             .flex_col()
                             .gap(px(5.0))
@@ -1641,6 +1679,8 @@ impl PhotoApp {
                                         rgb(ACCENT_BLUE)
                                     } else if is_selected {
                                         rgb(0x60a5fa)
+                                    } else if let Some(lbl_hex) = label_border_hex {
+                                        rgb(lbl_hex)
                                     } else {
                                         rgb(0x1b1b1d)
                                     })
@@ -1847,7 +1887,26 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .child(
+                                                .child(if self.thumb_compact_stars && rating > 0 {
+                                                    div()
+                                                        .px_1()
+                                                        .py(px(0.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x2b2517))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(2.0))
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(ACCENT_STAR))
+                                                        .child(icons::icon(
+                                                            icons::STAR_FILLED,
+                                                            9.5,
+                                                            ACCENT_STAR,
+                                                        ))
+                                                        .child(format!("{rating}"))
+                                                        .into_any_element()
+                                                } else {
                                                     div()
                                                         .flex()
                                                         .items_center()
@@ -1858,8 +1917,9 @@ impl PhotoApp {
                                                                 11.0,
                                                                 ACCENT_STAR,
                                                             )
-                                                        })),
-                                                )
+                                                        }))
+                                                        .into_any_element()
+                                                })
                                                 .when(color_label != ColorLabel::None, |row| {
                                                     row.child(
                                                         div()
@@ -2174,9 +2234,37 @@ impl PhotoApp {
                     entry.file_name.clone()
                 };
 
+                // Fit Develop filmstrip thumbnails to each photo's aspect ratio with equal spacing (PR #151)
+                let tile_w = if is_edit_mode {
+                    let aspect = self
+                        .technical_map
+                        .get(&entry.path)
+                        .and_then(|t| {
+                            if t.width > 0 && t.height > 0 {
+                                Some(t.width as f32 / t.height as f32)
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
+                            thumb.and_then(|t| {
+                                if t.width > 0 && t.height > 0 {
+                                    Some(t.width as f32 / t.height as f32)
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .unwrap_or(1.5)
+                        .clamp(0.65, 1.85);
+                    (58.0 * aspect).round().clamp(44.0, 108.0)
+                } else {
+                    88.0
+                };
+
                 div()
                     .id(ElementId::Name(SharedString::from(format!("strip-{idx}"))))
-                    .w(px(88.0))
+                    .w(px(tile_w))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()

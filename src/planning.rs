@@ -739,8 +739,9 @@ impl Default for PlannedMission {
             id: generate_mission_id(),
             title: "New Mission".to_string(),
             date: today.format("%Y-%m-%d").to_string(),
+            // 2-hour default mission duration (PR #149)
             start_minute: 12 * 60,
-            end_minute: 15 * 60,
+            end_minute: 14 * 60,
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             metadata: PhotoMetadata::default(),
             include_gps: true,
@@ -1119,13 +1120,110 @@ pub fn generate_mission_id() -> String {
     format!("m-{ts:x}-{n}")
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// User-editable Quick Mission Preset persisted in `MissionPlanStore` (PR #149).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct QuickMissionPreset {
+    pub id: String,
+    pub title: String,
+    pub duration_minutes: i32,
+    pub color_hex: String,
+    pub default_event: String,
+    pub default_keywords: Vec<String>,
+}
+
+impl Default for QuickMissionPreset {
+    fn default() -> Self {
+        Self {
+            id: format!("qmp-{}", now_unix_ms()),
+            title: "Press Assignment".to_string(),
+            duration_minutes: 120,
+            color_hex: MissionColorPreset::Blue.hex().to_string(),
+            default_event: String::new(),
+            default_keywords: Vec::new(),
+        }
+    }
+}
+
+pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
+    vec![
+        QuickMissionPreset {
+            id: "preset-press".to_string(),
+            title: "Press Conference".to_string(),
+            duration_minutes: 120,
+            color_hex: MissionColorPreset::Blue.hex().to_string(),
+            default_event: "Press Conference".to_string(),
+            default_keywords: vec!["press conference".to_string(), "news".to_string()],
+        },
+        QuickMissionPreset {
+            id: "preset-sports".to_string(),
+            title: "Sports Match".to_string(),
+            duration_minutes: 120,
+            color_hex: MissionColorPreset::Green.hex().to_string(),
+            default_event: "Match".to_string(),
+            default_keywords: vec!["sports".to_string()],
+        },
+        QuickMissionPreset {
+            id: "preset-portrait".to_string(),
+            title: "Portrait Session".to_string(),
+            duration_minutes: 60,
+            color_hex: MissionColorPreset::Purple.hex().to_string(),
+            default_event: "Portrait".to_string(),
+            default_keywords: vec!["portrait".to_string()],
+        },
+        QuickMissionPreset {
+            id: "preset-breaking".to_string(),
+            title: "Breaking News".to_string(),
+            duration_minutes: 120,
+            color_hex: MissionColorPreset::Red.hex().to_string(),
+            default_event: "Breaking News".to_string(),
+            default_keywords: vec!["breaking news".to_string()],
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MissionPlanStore {
     pub missions: Vec<PlannedMission>,
+    pub quick_presets: Vec<QuickMissionPreset>,
+}
+
+impl Default for MissionPlanStore {
+    fn default() -> Self {
+        Self {
+            missions: Vec::new(),
+            quick_presets: default_quick_mission_presets(),
+        }
+    }
 }
 
 impl MissionPlanStore {
+    pub fn reset_quick_presets(&mut self) {
+        self.quick_presets = default_quick_mission_presets();
+    }
+
+    /// Instantiate a new `PlannedMission` from a `QuickMissionPreset` on `date` starting at `start_minute`.
+    pub fn create_from_preset(
+        &mut self,
+        preset: &QuickMissionPreset,
+        date: NaiveDate,
+        start_minute: i32,
+    ) -> PlannedMission {
+        let dur = preset.duration_minutes.clamp(15, 24 * 60);
+        let start = start_minute.clamp(0, 24 * 60 - 15);
+        let end = (start + dur).min(24 * 60);
+        let mut m = PlannedMission::default();
+        m.title = preset.title.clone();
+        m.date = date.format("%Y-%m-%d").to_string();
+        m.start_minute = start;
+        m.end_minute = end;
+        m.color_hex = preset.color_hex.clone();
+        m.metadata.event = preset.default_event.clone();
+        m.metadata.keywords = preset.default_keywords.clone();
+        self.upsert(m.clone());
+        m
+    }
     pub fn mission(&self, id: &str) -> Option<&PlannedMission> {
         self.missions.iter().find(|m| m.id == id)
     }
@@ -2425,5 +2523,25 @@ mod tests {
         let legacy_ctx: FolderMissionContext = serde_json::from_str(legacy_ctx_json).unwrap();
         assert_eq!(legacy_ctx.effective_contacts().len(), 1);
         assert_eq!(legacy_ctx.effective_contacts()[0].name, "Legacy Contact");
+    }
+
+    #[test]
+    fn quick_mission_presets_and_two_hour_default_duration() {
+        let def = PlannedMission::default();
+        assert_eq!(def.end_minute - def.start_minute, 120);
+
+        let mut store = MissionPlanStore::default();
+        assert!(!store.quick_presets.is_empty());
+        let preset = store.quick_presets[0].clone();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let created = store.create_from_preset(&preset, day, 9 * 60);
+        assert_eq!(created.title, preset.title);
+        assert_eq!(created.start_minute, 9 * 60);
+        assert_eq!(created.end_minute, 9 * 60 + preset.duration_minutes);
+        assert_eq!(store.missions.len(), 1);
+
+        store.quick_presets.clear();
+        store.reset_quick_presets();
+        assert!(!store.quick_presets.is_empty());
     }
 }

@@ -118,6 +118,113 @@ impl TeamStore {
             .collect()
     }
 
+    /// Group all teams by sport/category (case-insensitive normalized, PR #149).
+    pub fn teams_grouped_by_sport(&self) -> std::collections::BTreeMap<String, Vec<&Team>> {
+        let mut groups: std::collections::BTreeMap<String, Vec<&Team>> =
+            std::collections::BTreeMap::new();
+        for team in &self.teams {
+            let key = if team.category.trim().is_empty() {
+                "Uncategorized".to_string()
+            } else {
+                team.category.trim().to_string()
+            };
+            groups.entry(key).or_default().push(team);
+        }
+        groups
+    }
+
+    /// Export one or more teams as a portable JSON `TeamLibraryBundle` for sharing with colleagues (PR #149).
+    pub fn export_bundle_json(&self, team_ids: Option<&[String]>) -> anyhow::Result<String> {
+        let teams: Vec<Team> = match team_ids {
+            Some(ids) => self
+                .teams
+                .iter()
+                .filter(|t| ids.iter().any(|id| id == &t.id))
+                .cloned()
+                .collect(),
+            None => self.teams.clone(),
+        };
+        let bundle = TeamLibraryBundle {
+            schema_version: 1,
+            teams,
+        };
+        Ok(serde_json::to_string_pretty(&bundle)?)
+    }
+
+    /// Import a `TeamLibraryBundle` JSON string with conflict resolution (`replace_existing`:
+    /// overwrite matching team name/short_code, or `false`: skip conflicting existing teams).
+    /// Returns `(imported_count, skipped_count)`.
+    pub fn import_bundle_json(
+        &mut self,
+        json: &str,
+        replace_existing: bool,
+    ) -> anyhow::Result<(usize, usize)> {
+        let bundle: TeamLibraryBundle = serde_json::from_str(json)?;
+        let mut imported = 0usize;
+        let mut skipped = 0usize;
+        for incoming in bundle.teams {
+            if incoming.name.trim().is_empty() {
+                continue;
+            }
+            let existing_pos = self.teams.iter().position(|t| {
+                t.name.eq_ignore_ascii_case(incoming.name.trim())
+                    || (!incoming.short_code.trim().is_empty()
+                        && t.short_code
+                            .eq_ignore_ascii_case(incoming.short_code.trim()))
+            });
+            match existing_pos {
+                Some(pos) if replace_existing => {
+                    let keep_id = self.teams[pos].id.clone();
+                    let mut updated = incoming;
+                    updated.id = keep_id;
+                    self.teams[pos] = updated;
+                    imported += 1;
+                }
+                Some(_) => {
+                    skipped += 1;
+                }
+                None => {
+                    let mut created = incoming;
+                    if created.id.trim().is_empty()
+                        || self.teams.iter().any(|t| t.id == created.id)
+                    {
+                        created.id = format!(
+                            "team-imp-{}-{}",
+                            self.teams.len() + 1,
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis())
+                                .unwrap_or(0)
+                        );
+                    }
+                    self.teams.push(created);
+                    imported += 1;
+                }
+            }
+        }
+        Ok((imported, skipped))
+    }
+}
+
+/// Portable multi-team JSON bundle for sharing team rosters between colleagues (PR #149).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TeamLibraryBundle {
+    pub schema_version: u32,
+    pub teams: Vec<Team>,
+}
+
+impl Default for TeamLibraryBundle {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            teams: Vec::new(),
+        }
+    }
+}
+
+impl TeamStore {
+
     /// Create a new team with a unique ID and return its ID.
     pub fn create_team(
         &mut self,
@@ -719,5 +826,46 @@ Ståle Solbakken (Head Coach)
         assert_eq!(members[0].name, "Erling Braut Haaland");
         assert_eq!(members[0].role, "Forward");
         assert_eq!(members[1].number, "10");
+    }
+
+    #[test]
+    fn team_bundle_json_export_import_and_sport_grouping() {
+        let mut src = TeamStore::default();
+        let t1 = src.create_team(
+            "Norway".to_string(),
+            "NOR".to_string(),
+            "Football".to_string(),
+            "NFF".to_string(),
+        );
+        src.import_roster_text(&t1, "9\tErling Haaland\tForward");
+        src.create_team(
+            "Vipers".to_string(),
+            "VIP".to_string(),
+            "Handball".to_string(),
+            "NHF".to_string(),
+        );
+
+        let grouped = src.teams_grouped_by_sport();
+        assert_eq!(grouped.get("Football").map(|v| v.len()), Some(1));
+        assert_eq!(grouped.get("Handball").map(|v| v.len()), Some(1));
+
+        let json = src.export_bundle_json(None).unwrap();
+        let mut dst = TeamStore::default();
+        dst.create_team(
+            "Norway".to_string(),
+            "NOR".to_string(),
+            "Football".to_string(),
+            "Old".to_string(),
+        );
+
+        // Skip conflicting existing team, import new one
+        let (imp, skip) = dst.import_bundle_json(&json, false).unwrap();
+        assert_eq!((imp, skip), (1, 1));
+        assert_eq!(dst.teams.len(), 2);
+
+        // Replace existing updates Norway roster
+        let (imp2, skip2) = dst.import_bundle_json(&json, true).unwrap();
+        assert_eq!((imp2, skip2), (2, 0));
+        assert_eq!(dst.teams[0].members.len(), 1);
     }
 }

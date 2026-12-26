@@ -334,6 +334,39 @@ impl PhotoApp {
                                 .child(icons::icon(icons::CROSSHAIR, 12.0, TEXT_PRIMARY))
                                 .child("Loupe"),
                         )
+                        // Nearest-Neighbor pixel scaling toggle (PR #149, default ON)
+                        .child(
+                            div()
+                                .id("an-nearest-toggle")
+                                .h(px(26.0))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(if self.analysis_nearest_neighbor {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
+                                .border_1()
+                                .border_color(if self.analysis_nearest_neighbor {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "Nearest-neighbor pixel scaling (crisp 1:1 forensic pixel grid)",
+                                ))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.analysis_nearest_neighbor = !app.analysis_nearest_neighbor;
+                                    cx.notify();
+                                }))
+                                .child("Nearest"),
+                        )
                         // Original vs Developed toggle (when active photo has Develop edits)
                         .when(
                             active_entry.is_some_and(|e| {

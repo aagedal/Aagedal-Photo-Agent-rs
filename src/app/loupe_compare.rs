@@ -720,19 +720,27 @@ impl PhotoApp {
             return;
         };
         let path = entry.path.clone();
-        if !self.show_before {
+        let transient_mode = self.show_before
+            || self.hold_mute_edits
+            || self.hold_show_original_uncropped;
+        if !transient_mode {
             if self.preview_cache.contains_key(&path) || !self.preview_inflight.insert(path.clone()) {
                 return;
             }
         }
         let decoder = self.decoder.clone();
-        let settings = if self.show_before && self.primary_index == Some(index) {
-            EditSettings::default()
+        let raw_edits = self.edits.get(&path).cloned().unwrap_or_default();
+        let settings = if transient_mode && self.primary_index == Some(index) {
+            if self.show_before || self.hold_show_original_uncropped {
+                raw_edits.with_only_redactions_uncropped()
+            } else {
+                raw_edits.with_edits_muted_keeping_crop_and_redactions()
+            }
         } else {
-            self.edits.get(&path).cloned().unwrap_or_default()
+            raw_edits
         };
         let generation = self.loupe_load_gen;
-        let is_before = self.show_before;
+        let is_before = transient_mode;
         let path_for_cleanup = path.clone();
 
         cx.spawn_in(window, async move |this, cx| {

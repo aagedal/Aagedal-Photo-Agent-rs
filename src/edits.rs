@@ -730,6 +730,9 @@ pub struct BrushDab {
     pub erase: bool,
 }
 
+/// Maximum number of local/global/LUT adjustment layers per photo (matches SwiftUI PR #153).
+pub const MAX_MASK_LAYERS: usize = 16;
+
 /// Non-destructive local adjustment & anonymizer layer (stored in `EditSettings::layers`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -740,6 +743,17 @@ pub struct MaskLayer {
     pub enabled: bool,
     pub inverted: bool,
     pub opacity: f32,
+    /// Optional Resolve-style linked source mask ID: shares geometry/alpha with independent
+    /// invert, luminance range, opacity, and tonal/anonymizer adjustments.
+    pub linked_mask_id: Option<u64>,
+
+    // Luminance range gating (0.0..=1.0 perceptual luma; 0.0..=1.0 = full range / disabled)
+    pub lum_range_min: f32,
+    pub lum_range_max: f32,
+    pub lum_range_smoothness: f32,
+    /// Spatial matte feather (`0.0..=1.0`) applied to the luminance range matte at full resolution
+    /// for low/medium blur radii.
+    pub lum_range_feather: f32,
 
     // Brush dabs (for MaskKind::Brush)
     pub dabs: Vec<BrushDab>,
@@ -794,6 +808,11 @@ impl Default for MaskLayer {
             enabled: true,
             inverted: false,
             opacity: 1.0,
+            linked_mask_id: None,
+            lum_range_min: 0.0,
+            lum_range_max: 1.0,
+            lum_range_smoothness: 0.15,
+            lum_range_feather: 0.0,
             dabs: Vec::new(),
             cx: 0.5,
             cy: 0.5,
@@ -840,6 +859,67 @@ impl MaskLayer {
             layer.feather = 0.08;
         }
         layer
+    }
+
+    pub fn has_lum_range(&self) -> bool {
+        self.lum_range_min > 0.002 || self.lum_range_max < 0.998
+    }
+
+    pub fn reset_adjustments(&mut self) {
+        self.temperature = 0.0;
+        self.tint = 0.0;
+        self.exposure = 0.0;
+        self.contrast = 0.0;
+        self.highlights = 0.0;
+        self.shadows = 0.0;
+        self.whites = 0.0;
+        self.blacks = 0.0;
+        self.saturation = 0.0;
+        self.vibrance = 0.0;
+        self.clarity = 0.0;
+        self.dehaze = 0.0;
+        self.sharpness = 0.0;
+    }
+
+    /// Resolve geometry source for Resolve-style linked masks (cycle-safe, max 8 hops).
+    pub fn resolved_geometry<'a>(&'a self, all_layers: &'a [MaskLayer]) -> &'a MaskLayer {
+        let mut cur = self;
+        for _ in 0..8 {
+            let Some(link_id) = cur.linked_mask_id else {
+                break;
+            };
+            if link_id == cur.id {
+                break;
+            }
+            match all_layers.iter().find(|l| l.id == link_id) {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
+        cur
+    }
+
+    /// Copy resolved geometry/dabs from linked source onto `self` and clear `linked_mask_id`.
+    /// Prevents linked masks (especially Anonymizer layers) from losing geometry when their
+    /// source layer is deleted, muted, or dropped during paste/export merges.
+    pub fn materialize_from_source(&mut self, all_layers: &[MaskLayer]) {
+        if self.linked_mask_id.is_none() {
+            return;
+        }
+        let src = self.resolved_geometry(all_layers).clone();
+        self.kind = src.kind;
+        self.dabs = src.dabs;
+        self.cx = src.cx;
+        self.cy = src.cy;
+        self.rx = src.rx;
+        self.ry = src.ry;
+        self.feather = src.feather;
+        self.corner_radius = src.corner_radius;
+        self.x0 = src.x0;
+        self.y0 = src.y0;
+        self.x1 = src.x1;
+        self.y1 = src.y1;
+        self.linked_mask_id = None;
     }
 
     pub fn has_tonal_adjustments(&self) -> bool {
@@ -907,9 +987,75 @@ impl MaskLayer {
 
     /// Rasterize this layer's mask into a `w * h` alpha buffer (`0.0..=1.0`, scaled by `opacity`).
     pub fn rasterize_mask(&self, w: usize, h: usize) -> Vec<f32> {
+        self.rasterize_geometry_raw(w, h, self.inverted, self.opacity)
+    }
+
+    /// Rasterize this layer's mask with Resolve-style `linked_mask_id` geometry resolution and
+    /// optional perceptual luminance-range gating + full-resolution spatial feathering.
+    pub fn rasterize_mask_with_context(
+        &self,
+        all_layers: &[MaskLayer],
+        w: usize,
+        h: usize,
+        linear_rgb: Option<&[f32]>,
+        bgra: Option<&[u8]>,
+    ) -> Vec<f32> {
+        let geom = self.resolved_geometry(all_layers);
+        let mut mask = geom.rasterize_geometry_raw(w, h, self.inverted, self.opacity);
+        if !self.has_lum_range() || w == 0 || h == 0 {
+            return mask;
+        }
+        let lo = self.lum_range_min.clamp(0.0, 1.0);
+        let hi = self.lum_range_max.clamp(lo, 1.0);
+        let sm = self.lum_range_smoothness.clamp(0.0, 0.5).max(0.004);
+        let mut lum_matte = vec![1.0f32; w * h];
+        if let Some(lin) = linear_rgb
+            && lin.len() >= w * h * 3
+        {
+            lum_matte.par_iter_mut().enumerate().for_each(|(i, dst)| {
+                let o = i * 3;
+                let y_lin =
+                    (0.2126 * lin[o] + 0.7152 * lin[o + 1] + 0.0722 * lin[o + 2]).clamp(0.0, 1.0);
+                // Perceptual gamma (~sRGB) so 0.5 maps cleanly to middle gray
+                let y = y_lin.powf(1.0 / 2.2);
+                *dst = eval_lum_range_gate(y, lo, hi, sm);
+            });
+        } else if let Some(px) = bgra
+            && px.len() >= w * h * 4
+        {
+            lum_matte.par_iter_mut().enumerate().for_each(|(i, dst)| {
+                let o = i * 4;
+                let r = px[o + 2] as f32 / 255.0;
+                let g = px[o + 1] as f32 / 255.0;
+                let b = px[o] as f32 / 255.0;
+                let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+                *dst = eval_lum_range_gate(y, lo, hi, sm);
+            });
+        } else {
+            return mask;
+        }
+
+        if self.lum_range_feather > 0.005 {
+            // Keep full resolution for low/medium feather radii to eliminate pixelation (PR #156)
+            let max_sigma = (w.max(h) as f32 * 0.025).clamp(2.0, 24.0);
+            let radius = (self.lum_range_feather.clamp(0.0, 1.0) * max_sigma).round() as usize;
+            if radius >= 1 {
+                box_blur_alpha_separable(&mut lum_matte, w, h, radius);
+            }
+        }
+
+        mask.par_iter_mut()
+            .zip(lum_matte.par_iter())
+            .for_each(|(m, l)| {
+                *m = (*m * *l).clamp(0.0, 1.0);
+            });
+        mask
+    }
+
+    fn rasterize_geometry_raw(&self, w: usize, h: usize, inverted: bool, opacity: f32) -> Vec<f32> {
         let total = w * h;
         let mut mask = vec![0.0f32; total];
-        if w == 0 || h == 0 || self.opacity <= 1e-4 {
+        if w == 0 || h == 0 || opacity <= 1e-4 {
             return mask;
         }
         let wf = w as f32;
@@ -1072,16 +1218,74 @@ impl MaskLayer {
             }
         }
 
-        let op = self.opacity.clamp(0.0, 1.0);
-        if self.inverted || (op - 1.0).abs() > 1e-3 {
+        let op = opacity.clamp(0.0, 1.0);
+        if inverted || (op - 1.0).abs() > 1e-3 {
             mask.par_iter_mut().for_each(|v| {
-                let m = if self.inverted { 1.0 - *v } else { *v };
+                let m = if inverted { 1.0 - *v } else { *v };
                 *v = (m * op).clamp(0.0, 1.0);
             });
         }
 
         mask
     }
+}
+
+#[inline(always)]
+fn eval_lum_range_gate(y: f32, lo: f32, hi: f32, sm: f32) -> f32 {
+    let low_edge = if lo <= 0.002 {
+        1.0
+    } else {
+        let t = ((y - (lo - sm)) / (2.0 * sm)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let high_edge = if hi >= 0.998 {
+        1.0
+    } else {
+        let t = (((hi + sm) - y) / (2.0 * sm)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    low_edge.min(high_edge)
+}
+
+/// Fast separable 2-pass box blur on a single-channel `f32` alpha matte (full resolution for smooth feathering).
+fn box_blur_alpha_separable(buf: &mut [f32], w: usize, h: usize, radius: usize) {
+    if w < 2 || h < 2 || radius == 0 {
+        return;
+    }
+    let r = radius.min(w.max(h));
+    let mut tmp = vec![0.0f32; w * h];
+    let inv_k = 1.0 / (2 * r + 1) as f32;
+
+    // Horizontal pass
+    tmp.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
+        let row = &buf[y * w..(y + 1) * w];
+        let mut sum = 0.0f32;
+        for dx in -(r as isize)..=(r as isize) {
+            let sx = dx.clamp(0, (w - 1) as isize) as usize;
+            sum += row[sx];
+        }
+        out_row[0] = sum * inv_k;
+        for x in 1..w {
+            let add_x = (x + r).min(w - 1);
+            let sub_x = x.saturating_sub(r + 1);
+            sum += row[add_x] - row[sub_x];
+            out_row[x] = (sum * inv_k).clamp(0.0, 1.0);
+        }
+    });
+
+    // Vertical pass
+    buf.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
+        let y0 = y.saturating_sub(r);
+        let y1 = (y + r).min(h - 1);
+        let count = (y1 - y0 + 1) as f32;
+        for x in 0..w {
+            let mut sum = 0.0f32;
+            for sy in y0..=y1 {
+                sum += tmp[sy * w + x];
+            }
+            out_row[x] = (sum / count).clamp(0.0, 1.0);
+        }
+    });
 }
 
 /// Per-color HSL / Color Density adjustment band (`-100.0..=100.0`).
@@ -1336,6 +1540,8 @@ pub struct EditSettings {
 
     // Named Develop snapshots / versions (non-recursive JSON payloads)
     pub versions: Vec<EditVersion>,
+    /// Optional named version designated as the default for Export/Deliver outside Develop (PR #156).
+    pub default_version_id: Option<u64>,
 
     // High Dynamic Range (HDR) editing: unbounded linear light above 1.0 (SDR diffuse white = 203 nits)
     pub hdr_enabled: bool,
@@ -1481,6 +1687,7 @@ impl Default for EditSettings {
             layers: Vec::new(),
             watermarks: Vec::new(),
             versions: Vec::new(),
+            default_version_id: None,
             hdr_enabled: false,
             hdr_headroom_stops: 2.0,
         }
@@ -1568,6 +1775,7 @@ impl EditSettings {
         let next_id = self.versions.iter().map(|v| v.id).max().unwrap_or(0) + 1;
         let mut snap = self.clone();
         snap.versions.clear();
+        snap.default_version_id = None;
         let settings_json = serde_json::to_string(&snap).unwrap_or_default();
         self.versions.push(EditVersion {
             id: next_id,
@@ -1577,7 +1785,7 @@ impl EditSettings {
         next_id
     }
 
-    /// Load a named version into `self`, preserving the full `versions` list.
+    /// Load a named version into `self`, preserving the full `versions` list and `default_version_id`.
     pub fn apply_named_version(&mut self, version_id: u64) -> bool {
         let Some(json) = self
             .versions
@@ -1589,10 +1797,123 @@ impl EditSettings {
         };
         if let Ok(mut loaded) = serde_json::from_str::<EditSettings>(&json) {
             loaded.versions = std::mem::take(&mut self.versions);
+            loaded.default_version_id = self.default_version_id;
             *self = loaded;
             return true;
         }
         false
+    }
+
+    /// Promote a named version to Main Edit and clear `default_version_id` (PR #156).
+    pub fn promote_version_to_main(&mut self, version_id: u64) -> bool {
+        if !self.apply_named_version(version_id) {
+            return false;
+        }
+        self.default_version_id = None;
+        true
+    }
+
+    /// Resolve effective settings for Export/Deliver outside Develop: honors `default_version_id`
+    /// while union-preserving any Anonymizer redactions & masked anonymizer layers saved on Main (PR #156).
+    pub fn resolve_export_settings(&self) -> EditSettings {
+        let Some(def_id) = self.default_version_id else {
+            return self.clone();
+        };
+        let Some(ver) = self.versions.iter().find(|v| v.id == def_id) else {
+            return self.clone();
+        };
+        let Ok(mut resolved) = serde_json::from_str::<EditSettings>(&ver.settings_json) else {
+            return self.clone();
+        };
+        for r in &self.redactions {
+            if !resolved.redactions.contains(r) {
+                resolved.redactions.push(*r);
+            }
+        }
+        let mut next_layer_id = resolved.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        for main_layer in &self.layers {
+            if main_layer.enabled
+                && main_layer.anonymizer_enabled
+                && !resolved
+                    .layers
+                    .iter()
+                    .any(|l| l.anonymizer_enabled && l.name == main_layer.name)
+            {
+                let mut mat = main_layer.clone();
+                mat.materialize_from_source(&self.layers);
+                mat.id = next_layer_id;
+                next_layer_id += 1;
+                resolved.layers.push(mat);
+            }
+        }
+        resolved
+    }
+
+    /// Remove a layer by ID, first materializing geometry onto any linked layers that pointed to it (PR #153).
+    pub fn remove_layer_preserving_links(&mut self, layer_id: u64) -> bool {
+        let snapshot = self.layers.clone();
+        for layer in &mut self.layers {
+            if layer.linked_mask_id == Some(layer_id) {
+                layer.materialize_from_source(&snapshot);
+            }
+        }
+        let before = self.layers.len();
+        self.layers.retain(|l| l.id != layer_id);
+        self.layers.len() != before
+    }
+
+    /// Transient `D`-hold preview (PR #147 & #154): mute global & local tonal/color/film/detail
+    /// adjustments while preserving crop, rotation, straighten, flips, watermarks, and all
+    /// Anonymizer redactions (materializing any linked anonymizer masks first).
+    pub fn with_edits_muted_keeping_crop_and_redactions(&self) -> EditSettings {
+        let mut out = EditSettings {
+            rotation_quarter_turns: self.rotation_quarter_turns,
+            straighten_degrees: self.straighten_degrees,
+            flip_horizontal: self.flip_horizontal,
+            flip_vertical: self.flip_vertical,
+            crop: self.crop,
+            redactions: self.redactions.clone(),
+            watermarks: self.watermarks.clone(),
+            hdr_enabled: self.hdr_enabled,
+            hdr_headroom_stops: self.hdr_headroom_stops,
+            ..Default::default()
+        };
+        for layer in &self.layers {
+            if layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic) {
+                let mut anon = layer.clone();
+                anon.materialize_from_source(&self.layers);
+                anon.reset_adjustments();
+                out.layers.push(anon);
+            }
+        }
+        out
+    }
+
+    /// Transient `M`-hold "Before" preview (PR #147 & #151): full unedited, uncropped original
+    /// (keeps rotation & active Anonymizer redactions so redacted regions never leak unredacted).
+    pub fn with_only_redactions_uncropped(&self) -> EditSettings {
+        let mut out = EditSettings {
+            rotation_quarter_turns: self.rotation_quarter_turns,
+            redactions: self.redactions.clone(),
+            ..Default::default()
+        };
+        for layer in &self.layers {
+            if layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic) {
+                let mut anon = layer.clone();
+                anon.materialize_from_source(&self.layers);
+                anon.reset_adjustments();
+                out.layers.push(anon);
+            }
+        }
+        out
+    }
+
+    /// True if this photo has any active privacy redaction (legacy boxes or masked Anonymizer layer).
+    pub fn has_active_redactions(&self) -> bool {
+        !self.redactions.is_empty()
+            || self.layers.iter().any(|l| {
+                l.enabled && l.anonymizer_enabled && (l.anon_blur || l.anon_mosaic)
+            })
     }
 
     /// Selectively merge fields from `source` into `self` according to `mask`.
@@ -3525,7 +3846,8 @@ impl LinearImage {
             if !layer.enabled || !layer.has_tonal_adjustments() {
                 continue;
             }
-            let mask = layer.rasterize_mask(w, h);
+            let mask =
+                layer.rasterize_mask_with_context(&projected_layers, w, h, Some(&lin_buf), None);
             let local_settings = layer.to_edit_settings();
             let lparams = PrecomputedParams::from_settings(&local_settings);
             lin_buf
@@ -3780,7 +4102,8 @@ impl LinearImage {
             if !layer.enabled || !layer.has_tonal_adjustments() {
                 continue;
             }
-            let mask = layer.rasterize_mask(w, h);
+            let mask =
+                layer.rasterize_mask_with_context(&projected_layers, w, h, Some(&lin_buf), None);
             let local_settings = layer.to_edit_settings();
             let lparams = PrecomputedParams::from_settings(&local_settings);
             lin_buf
@@ -4017,12 +4340,11 @@ fn eval_vignette(dist: f32, amount: f32, midpoint: f32, feather: f32) -> f32 {
     let end = (midpoint + feather * 0.65).clamp(start + 0.05, 1.4);
     let t = ((dist - start) / (end - start)).clamp(0.0, 1.0);
     let smooth = t * t * (3.0 - 2.0 * t);
+    // Smooth exponential EV falloff (PR #152) avoiding harsh linear edge clipping
     if amount < 0.0 {
-        // Darken corners naturally in linear light
-        (1.0 + amount * 0.92 * smooth).max(0.04)
+        2.0f32.powf(amount * 2.4 * smooth).max(0.02)
     } else {
-        // Lighten corners
-        1.0 + amount * 1.35 * smooth
+        2.0f32.powf(amount * 1.4 * smooth)
     }
 }
 
@@ -4993,7 +5315,7 @@ fn apply_mask_layers_bgra_impl(
             }
         }
 
-        let mask = layer.rasterize_mask(w, h);
+        let mask = layer.rasterize_mask_with_context(layers, w, h, None, Some(bgra));
 
         // 1. Masked local tonal & color adjustments (fallback path when working from cached BGRA8)
         if needs_tonal {
@@ -7361,5 +7683,97 @@ mod tests {
         );
         assert_eq!(reordered[0], ScopeMode::Chromaticity);
         assert_eq!(reordered[1], ScopeMode::Waveform);
+    }
+
+    #[test]
+    fn linked_masks_luminance_range_versions_and_redaction_safe_holds() {
+        // 1. Linked mask shares source geometry, applies own invert, and materializes on source delete
+        let mut s = EditSettings::default();
+        let mut src = MaskLayer::new(1, MaskKind::Radial, "Subject".to_string());
+        src.cx = 0.25;
+        src.cy = 0.25;
+        src.rx = 0.2;
+        src.ry = 0.2;
+        src.feather = 0.05;
+
+        let mut linked = MaskLayer::new(2, MaskKind::Brush, "Background".to_string());
+        linked.linked_mask_id = Some(1);
+        linked.inverted = true;
+        linked.anonymizer_enabled = true;
+        linked.exposure = 1.5;
+
+        s.layers = vec![src, linked];
+        let m_linked = s.layers[1].rasterize_mask_with_context(&s.layers, 40, 40, None, None);
+        // Inside source radial (10,10) should be inverted -> ~0; far corner (35,35) -> ~1
+        assert!(m_linked[10 * 40 + 10] < 0.1);
+        assert!(m_linked[35 * 40 + 35] > 0.9);
+
+        // Hold-D mute keeps crop & materialized anonymizer while clearing exposure
+        s.exposure = 2.0;
+        s.crop = CropRect { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
+        let muted = s.with_edits_muted_keeping_crop_and_redactions();
+        assert_eq!(muted.exposure, 0.0);
+        assert!(!muted.crop.is_full());
+        assert_eq!(muted.layers.len(), 1);
+        assert_eq!(muted.layers[0].linked_mask_id, None);
+        assert_eq!(muted.layers[0].kind, MaskKind::Radial);
+        assert_eq!(muted.layers[0].exposure, 0.0);
+
+        // Hold-M uncropped before resets crop while still preserving materialized anonymizer
+        let before = s.with_only_redactions_uncropped();
+        assert!(before.crop.is_full());
+        assert_eq!(before.layers.len(), 1);
+        assert!(before.has_active_redactions());
+
+        // Deleting source materializes linked layer geometry
+        assert!(s.remove_layer_preserving_links(1));
+        assert_eq!(s.layers.len(), 1);
+        assert_eq!(s.layers[0].linked_mask_id, None);
+        assert_eq!(s.layers[0].kind, MaskKind::Radial);
+        assert!((s.layers[0].cx - 0.25).abs() < 1e-4);
+
+        // 2. Luminance range gating isolates bright pixels cleanly with spatial feather
+        let mut lin = vec![0.0f32; 20 * 20 * 3];
+        for y in 0..20 {
+            for x in 10..20 {
+                let o = (y * 20 + x) * 3;
+                lin[o] = 0.85;
+                lin[o + 1] = 0.85;
+                lin[o + 2] = 0.85;
+            }
+        }
+        let mut lum_layer = MaskLayer::new(10, MaskKind::Global, "Highlights".to_string());
+        lum_layer.lum_range_min = 0.6;
+        lum_layer.lum_range_max = 1.0;
+        lum_layer.lum_range_smoothness = 0.05;
+        lum_layer.lum_range_feather = 0.1;
+        let matte = lum_layer.rasterize_mask_with_context(&[lum_layer.clone()], 20, 20, Some(&lin), None);
+        assert!(matte[10 * 20 + 2] < 0.15, "dark side should be excluded");
+        assert!(matte[10 * 20 + 18] > 0.85, "bright side should be included");
+
+        // 3. Default version export resolution + promote_version_to_main clears default_version_id
+        let mut vedit = EditSettings {
+            exposure: 0.5,
+            redactions: vec![RedactRegion::default()],
+            ..Default::default()
+        };
+        let mut alt = EditSettings {
+            exposure: -1.5,
+            black_and_white: true,
+            ..Default::default()
+        };
+        alt.versions.clear();
+        let vid = vedit.save_named_version("Mono Wire".to_string());
+        vedit.versions[0].settings_json = serde_json::to_string(&alt).unwrap();
+        vedit.default_version_id = Some(vid);
+
+        let resolved = vedit.resolve_export_settings();
+        assert!(resolved.black_and_white);
+        assert!((resolved.exposure - (-1.5)).abs() < 1e-4);
+        assert_eq!(resolved.redactions.len(), 1, "Main redactions must survive default version switch");
+
+        assert!(vedit.promote_version_to_main(vid));
+        assert!(vedit.black_and_white);
+        assert_eq!(vedit.default_version_id, None);
     }
 }

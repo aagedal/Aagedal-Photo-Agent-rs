@@ -337,6 +337,31 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
+        // Release transient D (mute develop, keep crop/redactions) and M (uncropped before) holds (PR #147/#148)
+        if key == "d" && self.hold_mute_edits {
+            self.hold_mute_edits = false;
+            if self.mode == ViewMode::Edit {
+                self.reprocess_preview(window, cx);
+            } else if self.mode == ViewMode::Loupe {
+                if let Some(old) = self.rendered_preview.take() {
+                    let _ = window.drop_image(old);
+                }
+                cx.notify();
+            }
+            return;
+        }
+        if key == "m" && self.hold_show_original_uncropped {
+            self.hold_show_original_uncropped = false;
+            if self.mode == ViewMode::Edit {
+                self.reprocess_preview(window, cx);
+            } else if self.mode == ViewMode::Loupe {
+                if let Some(old) = self.rendered_preview.take() {
+                    let _ = window.drop_image(old);
+                }
+                cx.notify();
+            }
+            return;
+        }
         let Some(held) = self.speed_edit_held_key.as_deref() else {
             return;
         };
@@ -393,8 +418,11 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let cur = self.current_edits();
-        if cur.layers.len() >= 8 {
-            self.status_message = "Maximum of 8 Develop layers per photo reached".to_string();
+        if cur.layers.len() >= crate::edits::MAX_MASK_LAYERS {
+            self.status_message = format!(
+                "Maximum of {} Develop layers per photo reached",
+                crate::edits::MAX_MASK_LAYERS
+            );
             cx.notify();
             return;
         }
@@ -642,7 +670,7 @@ impl PhotoApp {
         self.edit_cursor_local = None;
         self.update_current_edits(
             |s| {
-                s.layers.retain(|l| l.id != lid);
+                s.remove_layer_preserving_links(lid);
             },
             true,
             window,
@@ -1260,6 +1288,44 @@ impl PhotoApp {
             }
         }
 
+        // Transient hold-`D` (mute develop adjustments, keep crop/redactions) and hold-`M`
+        // (full unedited, uncropped original) previews in Loupe & Develop (PR #147 & #148).
+        if matches!(self.mode, ViewMode::Loupe | ViewMode::Edit)
+            && !mods.primary
+            && !mods.control
+            && !mods.alt
+            && !mods.shift
+            && !self.is_speed_edit_active()
+        {
+            let k_low = key.to_ascii_lowercase();
+            if k_low == "d" {
+                if !self.hold_mute_edits {
+                    self.hold_mute_edits = true;
+                    self.hold_show_original_uncropped = false;
+                    if self.mode == ViewMode::Edit {
+                        self.reprocess_preview(window, cx);
+                    } else if let Some(idx) = self.primary_index {
+                        self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+                        cx.notify();
+                    }
+                }
+                return;
+            }
+            if k_low == "m" {
+                if !self.hold_show_original_uncropped {
+                    self.hold_show_original_uncropped = true;
+                    self.hold_mute_edits = false;
+                    if self.mode == ViewMode::Edit {
+                        self.reprocess_preview(window, cx);
+                    } else if let Some(idx) = self.primary_index {
+                        self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+                        cx.notify();
+                    }
+                }
+                return;
+            }
+        }
+
         let Some(action) = resolve_shortcut_with_profile(
             key,
             key_char,
@@ -1274,27 +1340,53 @@ impl PhotoApp {
             self.context_menu = None;
         }
 
+        // Block image navigation while actively dragging a Develop slider, curve, crop, or mask handle (PR #154)
+        let is_actively_dragging_edit_control = self.active_drag.is_some()
+            || self.tone_curve_drag.is_some()
+            || self.crop_drag_kind.is_some()
+            || self.layer_canvas_dragging;
+
         match action {
-            ShortcutAction::NavLeft { extend } => self.select_relative(-1, extend, window, cx),
-            ShortcutAction::NavRight { extend } => self.select_relative(1, extend, window, cx),
+            ShortcutAction::NavLeft { extend } => {
+                if !is_actively_dragging_edit_control {
+                    self.select_relative(-1, extend, window, cx);
+                }
+            }
+            ShortcutAction::NavRight { extend } => {
+                if !is_actively_dragging_edit_control {
+                    self.select_relative(1, extend, window, cx);
+                }
+            }
             ShortcutAction::NavUp { extend } => {
-                let step = if self.mode == ViewMode::Browser {
-                    -(self.grid_columns() as isize)
-                } else {
-                    -1
-                };
-                self.select_relative(step, extend, window, cx);
+                if !is_actively_dragging_edit_control {
+                    let step = if self.mode == ViewMode::Browser {
+                        -(self.grid_columns() as isize)
+                    } else {
+                        -1
+                    };
+                    self.select_relative(step, extend, window, cx);
+                }
             }
             ShortcutAction::NavDown { extend } => {
-                let step = if self.mode == ViewMode::Browser {
-                    self.grid_columns() as isize
-                } else {
-                    1
-                };
-                self.select_relative(step, extend, window, cx);
+                if !is_actively_dragging_edit_control {
+                    let step = if self.mode == ViewMode::Browser {
+                        self.grid_columns() as isize
+                    } else {
+                        1
+                    };
+                    self.select_relative(step, extend, window, cx);
+                }
             }
-            ShortcutAction::NavFirst => self.select_edge(false, window, cx),
-            ShortcutAction::NavLast => self.select_edge(true, window, cx),
+            ShortcutAction::NavFirst => {
+                if !is_actively_dragging_edit_control {
+                    self.select_edge(false, window, cx);
+                }
+            }
+            ShortcutAction::NavLast => {
+                if !is_actively_dragging_edit_control {
+                    self.select_edge(true, window, cx);
+                }
+            }
             ShortcutAction::SelectAll => {
                 if self.mode == ViewMode::Browser {
                     self.select_all_visible(window, cx);

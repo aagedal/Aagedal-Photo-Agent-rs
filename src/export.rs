@@ -422,7 +422,7 @@ fn inherit_privacy_redactions_from_main(main: &EditSettings, target: &mut EditSe
         }
     }
     for layer in &main.layers {
-        if !(layer.enabled && layer.anonymizer_enabled && (layer.anon_blur || layer.anon_mosaic)) {
+        if !layer.is_active_anonymizer() {
             continue;
         }
         if target.layers.iter().any(|l| l.id == layer.id) {

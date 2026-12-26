@@ -104,6 +104,8 @@ pub enum ShortcutAction {
     AutoDraftBatch,
     ResetEdits,
     ToggleBrushErase,
+    ToggleMaskOverlay,
+    CycleMaskOverlayStyle,
     ToggleZoom,
     ZoomInOrGridLarger,
     ZoomOutOrGridSmaller,
@@ -440,6 +442,8 @@ fn command_id_to_action(id: &str) -> Option<ShortcutAction> {
         "auto_tone" => Some(ShortcutAction::AutoTone),
         "toggle_before_after" => Some(ShortcutAction::ToggleBeforeAfter),
         "toggle_clipping" => Some(ShortcutAction::ToggleClippingOverlay),
+        "toggle_mask_overlay" => Some(ShortcutAction::ToggleMaskOverlay),
+        "cycle_mask_overlay_style" => Some(ShortcutAction::CycleMaskOverlayStyle),
         "toggle_crop" => Some(ShortcutAction::ToggleCropTool),
         "toggle_wb_eyedropper" => Some(ShortcutAction::ToggleWbEyedropper),
         "cycle_scope" => Some(ShortcutAction::CycleScopeMode),
@@ -765,6 +769,8 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::AutoDraftBatch => ("Draft", "Auto Draft batch develop", Editing),
         ShortcutAction::ResetEdits => ("Rst", "Reset Edits", Editing),
         ShortcutAction::ToggleBrushErase => ("Eras", "Toggle Brush Add / Erase", Editing),
+        ShortcutAction::ToggleMaskOverlay => ("Mask", "Toggle Mask Overlay (O)", Editing),
+        ShortcutAction::CycleMaskOverlayStyle => ("MStl", "Cycle Mask Overlay Style (Shift+O)", Editing),
         ShortcutAction::ToggleZoom => ("Zoom", "Toggle 100% Zoom", Navigation),
         ShortcutAction::ZoomInOrGridLarger => ("+", "Zoom in / larger thumbs", Navigation),
         ShortcutAction::ZoomOutOrGridSmaller => ("-", "Zoom out / smaller thumbs", Navigation),
@@ -1104,6 +1110,9 @@ pub fn resolve_shortcut(
             ("w", _) if ctx == ShortcutContext::Edit => {
                 return Some(ShortcutAction::ToggleWbEyedropper);
             }
+            ("o", _) if ctx == ShortcutContext::Edit => {
+                return Some(ShortcutAction::CycleMaskOverlayStyle);
+            }
             ("\\", _) | (_, "|") if ctx == ShortcutContext::Edit => {
                 return Some(ShortcutAction::ToggleBeforeAfterSplit);
             }
@@ -1198,6 +1207,7 @@ pub fn resolve_shortcut(
             "f" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleFaceUi),
             "w" => return Some(ShortcutAction::CycleScopeMode),
             "s" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::CycleSortField),
+            "o" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleMaskOverlay),
             "o" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::OpenFolder),
             _ => {}
         }
@@ -1812,6 +1822,24 @@ mod tests {
         assert!(
             prof.set_command_binding("toggle_compare", KeyChord::new("q", true, false, false, false))
                 .is_err()
+        );
+
+        // Develop O / Shift+O mask overlay shortcuts
+        assert_eq!(
+            resolve_shortcut("o", Some("o"), ShortcutModifiers::default(), ShortcutContext::Edit),
+            Some(ShortcutAction::ToggleMaskOverlay)
+        );
+        assert_eq!(
+            resolve_shortcut(
+                "o",
+                Some("O"),
+                ShortcutModifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                ShortcutContext::Edit
+            ),
+            Some(ShortcutAction::CycleMaskOverlayStyle)
         );
     }
 }

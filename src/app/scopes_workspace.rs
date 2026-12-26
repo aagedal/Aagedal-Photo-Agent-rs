@@ -79,6 +79,14 @@ impl PhotoApp {
                         let _ = window.drop_image(old);
                     }
                 }
+            } else {
+                // Sidebar closed in Develop: keep the docked right-inspector scope live!
+                let scope_bgra = render_scope_bgra8(bgra, w, h, self.scope_mode, 240, 240);
+                if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
+                    && let Some(old) = self.scope_image.replace(Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
+                }
             }
             self.refresh_open_detached_scopes_in(DetachedScopeContext::Develop, window);
             return;
@@ -122,6 +130,21 @@ impl PhotoApp {
                     {
                         let _ = window.drop_image(old);
                     }
+                }
+            } else {
+                // Sidebar closed in Develop: keep the docked right-inspector scope live!
+                let scope_bgra = render_hdr_scope_bgra8(
+                    linear,
+                    self.scope_mode,
+                    self.scope_scale,
+                    hdr_headroom_stops,
+                    240,
+                    240,
+                );
+                if let Some(img) = bgra8_to_render_image(240, 240, scope_bgra)
+                    && let Some(old) = self.scope_image.replace(Arc::new(img))
+                {
+                    let _ = window.drop_image(old);
                 }
             }
             // Also refresh any open detached Develop scope windows using full linear HDR data

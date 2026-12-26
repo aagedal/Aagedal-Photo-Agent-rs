@@ -25,10 +25,11 @@ use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
     DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
     HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer,
-    RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask, ToneMappingMode, WatermarkLayer,
-    WatermarkLayerPos, WhiteBalancePreset, apply_gamut_soft_proof_bgra, apply_post_layers_bgra,
-    compute_wb_from_neutral_rgb, eval_tone_curve, load_cube_lut_cached, render_hdr_scope_bgra8,
-    render_scope_bgra8, temperature_slider_to_kelvin,
+    MaskOverlayStyle, MosaicShape, RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask,
+    ToneMappingMode, WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset,
+    apply_gamut_soft_proof_bgra, apply_post_layers_bgra_styled, compute_wb_from_neutral_rgb,
+    eval_tone_curve, load_cube_lut_cached, render_hdr_scope_bgra8, render_scope_bgra8,
+    temperature_slider_to_kelvin,
 };
 use crate::export::{
     BackupDiscoveryResult, ExportBitDepth, ExportColorSpace, ExportEditVersionsMode, ExportFormat,
@@ -762,6 +763,7 @@ pub struct PhotoApp {
     selected_layer_id: Option<u64>,
     show_crop_panel: bool,
     show_mask_overlay: bool,
+    mask_overlay_style: MaskOverlayStyle,
     brush_painting: bool,
     brush_erase: bool,
     brush_size: f32,
@@ -1398,6 +1400,7 @@ impl PhotoApp {
             selected_layer_id: None,
             show_crop_panel: false,
             show_mask_overlay: false,
+            mask_overlay_style: MaskOverlayStyle::RubyRed,
             brush_painting: false,
             brush_erase: false,
             brush_size: 20.0,
@@ -2906,6 +2909,9 @@ impl Render for PhotoApp {
                             });
                             match kind {
                                 Some(MaskKind::Brush) => {
+                                    app.paint_brush_stroke_to(pt, window, cx);
+                                }
+                                Some(MaskKind::AiMask) if app.brush_painting => {
                                     app.paint_brush_stroke_to(pt, window, cx);
                                 }
                                 Some(_) => {

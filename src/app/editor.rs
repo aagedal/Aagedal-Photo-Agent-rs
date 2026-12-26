@@ -59,6 +59,26 @@ impl PhotoApp {
         }
     }
 
+    /// Flush any active Develop slider, curve, crop, mask, or speed-edit drag back to the current
+    /// photo/layer before switching photos or layers (SwiftUI PR #154 `0f11082d`).
+    pub(super) fn flush_active_develop_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_drag = self.active_drag.is_some()
+            || self.tone_curve_drag.is_some()
+            || self.crop_drag_kind.is_some()
+            || self.layer_canvas_dragging
+            || self.speed_edit_drag.is_some();
+        if had_drag {
+            self.active_drag = None;
+            self.tone_curve_drag = None;
+            self.crop_drag_kind = None;
+            self.crop_drag_start = None;
+            self.layer_canvas_dragging = false;
+            self.layer_drag_start = None;
+            self.speed_edit_drag = None;
+            self.finish_edit_drag(window, cx);
+        }
+    }
+
     pub(super) fn open_in_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.photos.get(index).cloned() else {
             return;
@@ -71,6 +91,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        self.flush_active_develop_drag(window, cx);
         self.exit_loupe_fullscreen_if_needed(window);
         if self.mode == ViewMode::Edit {
             if self.editing_path.as_ref() != Some(&entry.path) {
@@ -1127,10 +1148,11 @@ impl PhotoApp {
             || self.show_clipping_overlay
             || self.gamut_proof_target != GamutProofTarget::Off;
 
+        let overlay_spec = overlay_id.map(|id| (id, self.mask_overlay_style));
         let (w, h, mut bgra, edited_linear_opt) = if use_linear_hdr_pipeline {
-            let (w, h, mut bgra, lin) = source_lin.render_with_linear_output(
+            let (w, h, mut bgra, lin) = source_lin.render_with_linear_output_styled(
                 &settings,
-                overlay_id,
+                overlay_spec,
                 self.show_clipping_overlay && !self.show_before,
                 apply_crop,
                 self.hdr_visualize_headroom && !self.show_before,
@@ -1168,19 +1190,15 @@ impl PhotoApp {
                 });
                 (bw, bh, base_bgra)
             };
-            apply_post_layers_bgra(&mut b, bw, bh, &settings, overlay_id);
+            apply_post_layers_bgra_styled(&mut b, bw, bh, &settings, overlay_spec);
             (bw, bh, b, None)
         };
 
-        // Split-screen Before / After wipe compositing (left side = Original, right side = Edited)
+        // Split-screen Before / After wipe compositing (left side = Original with privacy redactions preserved, right side = Edited)
         if self.show_before_split && !self.show_before {
-            let mut geom_only = EditSettings::default();
-            geom_only.rotation_quarter_turns = settings.rotation_quarter_turns;
-            geom_only.straighten_degrees = settings.straighten_degrees;
-            geom_only.flip_horizontal = settings.flip_horizontal;
-            geom_only.flip_vertical = settings.flip_vertical;
-            if apply_crop {
-                geom_only.crop = settings.crop;
+            let mut geom_only = cur_raw.with_edits_muted_keeping_crop_and_redactions();
+            if !apply_crop {
+                geom_only.crop = CropRect::default();
             }
             let (bw, bh, orig_bgra) = source_lin.render_bgra8_full_options(
                 &geom_only,

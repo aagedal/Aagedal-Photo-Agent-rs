@@ -152,6 +152,7 @@ impl PhotoApp {
                     .cursor_pointer()
                     .tooltip(make_tooltip("Global Adjustments — affects entire image"))
                     .on_click(cx.listener(|app, _, window, cx| {
+                        app.flush_active_develop_drag(window, cx);
                         app.selected_layer_id = None;
                         app.brush_painting = false;
                         app.show_mask_overlay = false;
@@ -245,6 +246,7 @@ impl PhotoApp {
                     .cursor_pointer()
                     .tooltip(make_tooltip(layer_tooltip))
                     .on_click(cx.listener(move |app, _, window, cx| {
+                        app.flush_active_develop_drag(window, cx);
                         app.selected_layer_id = Some(lid);
                         app.brush_painting = kind == MaskKind::Brush;
                         app.reprocess_preview(window, cx);
@@ -2644,6 +2646,22 @@ impl PhotoApp {
                     let anon_on = layer.anonymizer_enabled;
                     let anon_blur = layer.anon_blur;
                     let anon_mosaic = layer.anon_mosaic;
+                    let anon_blackout = layer.anon_blackout;
+                    let anon_mosaic_shape = layer.anon_mosaic_shape;
+                    let overlay_tip: &'static str = match self.mask_overlay_style {
+                        MaskOverlayStyle::RubyRed => {
+                            "Toggle Mask Overlay (O) • Style: Ruby Red (Shift+O to cycle)"
+                        }
+                        MaskOverlayStyle::Green => {
+                            "Toggle Mask Overlay (O) • Style: Green (Shift+O to cycle)"
+                        }
+                        MaskOverlayStyle::White => {
+                            "Toggle Mask Overlay (O) • Style: White (Shift+O to cycle)"
+                        }
+                        MaskOverlayStyle::AlphaMatte => {
+                            "Toggle Mask Overlay (O) • Style: B&W Matte (Shift+O to cycle)"
+                        }
+                    };
 
                     div()
                         .flex()
@@ -2696,7 +2714,7 @@ impl PhotoApp {
                                         .child(hdr_icon(
                                             "lyr-toggle-overlay",
                                             icons::MASK_OVERLAY,
-                                            "Toggle Red Mask Overlay",
+                                            overlay_tip,
                                             self.show_mask_overlay,
                                             cx,
                                             Box::new(|app, window, cx| {
@@ -3018,6 +3036,7 @@ impl PhotoApp {
                                                                             .find(|l| l.id == lid)
                                                                         {
                                                                             l.ai_points.clear();
+                                                                            l.ai_mask = None;
                                                                         }
                                                                     },
                                                                     true,
@@ -3030,11 +3049,109 @@ impl PhotoApp {
                                                 )
                                             }),
                                     )
+                                    .when(refine_on, |col| {
+                                        col.child(
+                                            div()
+                                                .mt(px(3.0))
+                                                .pt(px(3.0))
+                                                .border_t_1()
+                                                .border_color(rgb(0x2f2f38))
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(3.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.0))
+                                                        .child(
+                                                            div()
+                                                                .id("btn-ai-brush-add")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .cursor_pointer()
+                                                                .bg(if !self.brush_erase {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x2d2d35)
+                                                                })
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(0xffffff))
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    app.brush_erase = false;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("+ Add"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id("btn-ai-brush-erase")
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .cursor_pointer()
+                                                                .bg(if self.brush_erase {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x2d2d35)
+                                                                })
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(0xffffff))
+                                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                                    app.brush_erase = true;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child("− Erase"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id("btn-ai-brush-clear-dabs")
+                                                                .ml_auto()
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .cursor_pointer()
+                                                                .bg(rgb(0x2c2428))
+                                                                .text_size(px(9.5))
+                                                                .text_color(rgb(0xfca5a5))
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, window, cx| {
+                                                                        app.update_current_edits(
+                                                                            |s| {
+                                                                                if let Some(l) = s
+                                                                                    .layers
+                                                                                    .iter_mut()
+                                                                                    .find(|l| l.id == lid)
+                                                                                {
+                                                                                    l.dabs.clear();
+                                                                                }
+                                                                            },
+                                                                            true,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child("Clear Strokes"),
+                                                        ),
+                                                )
+                                                .child(self.render_slider(SliderParam::BrushSize, cx))
+                                                .child(
+                                                    self.render_slider(SliderParam::BrushHardness, cx),
+                                                )
+                                                .child(self.render_slider(SliderParam::BrushFlow, cx)),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .text_size(px(9.5))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Canvas: Left-click (+) include · Right-click (−) remove"),
+                                            .child(if refine_on {
+                                                "Brush Refine ON: Drag to paint/erase (X flips Add/Erase)"
+                                            } else {
+                                                "Canvas: Left-click (+) include · Right-click (−) remove"
+                                            }),
                                     )
                                 })
                                 .when(layer.kind == MaskKind::Lut, |card| {
@@ -3752,12 +3869,127 @@ impl PhotoApp {
                                                             .text_color(rgb(TEXT_PRIMARY))
                                                             .child("Mosaic"),
                                                     ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("lyr-anon-blackout")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(l) = s
+                                                                        .layers
+                                                                        .iter_mut()
+                                                                        .find(|l| l.id == lid)
+                                                                    {
+                                                                        l.anon_blackout =
+                                                                            !l.anon_blackout;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .size(px(12.0))
+                                                            .rounded_sm()
+                                                            .bg(if anon_blackout {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x2e2e36)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .when(anon_blackout, |b| {
+                                                                b.child(icons::icon(
+                                                                    icons::CHECK,
+                                                                    8.5,
+                                                                    0xffffff,
+                                                                ))
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child("Blackout"),
+                                                    ),
                                             ),
                                     )
-                                    .when(anon_blur, |c| {
+                                    .when(anon_mosaic && !anon_blackout, |c| {
+                                        c.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_size(px(9.5))
+                                                .child(
+                                                    div()
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child("Cell:"),
+                                                )
+                                                .children(
+                                                    [
+                                                        (MosaicShape::Square, "Square"),
+                                                        (MosaicShape::Hexagon, "Hex"),
+                                                        (MosaicShape::Triangle, "Tri"),
+                                                    ]
+                                                    .into_iter()
+                                                    .map(|(shape, label)| {
+                                                        let active = anon_mosaic_shape == shape;
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("lyr-anon-shape-{label}"),
+                                                            )))
+                                                            .px_1p5()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .cursor_pointer()
+                                                            .bg(if active {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x26262e)
+                                                            })
+                                                            .text_color(if active {
+                                                                rgb(0xffffff)
+                                                            } else {
+                                                                rgb(TEXT_MUTED)
+                                                            })
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.update_current_edits(
+                                                                        |s| {
+                                                                            if let Some(l) = s
+                                                                                .layers
+                                                                                .iter_mut()
+                                                                                .find(|l| l.id == lid)
+                                                                            {
+                                                                                l.anon_mosaic_shape =
+                                                                                    shape;
+                                                                            }
+                                                                        },
+                                                                        true,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(label)
+                                                    }),
+                                                ),
+                                        )
+                                    })
+                                    .when(anon_blur && !anon_blackout, |c| {
                                         c.child(self.render_slider(SliderParam::AnonBlurRadius, cx))
                                     })
-                                    .when(anon_mosaic, |c| {
+                                    .when(anon_mosaic && !anon_blackout, |c| {
                                         c.child(self.render_slider(SliderParam::AnonMosaicSize, cx))
                                     })
                                 }),

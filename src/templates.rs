@@ -2080,19 +2080,36 @@ impl DevelopTemplate {
         let keep_flip_v = target.flip_vertical;
         let keep_redactions = target.redactions.clone();
         let keep_versions = target.versions.clone();
+        let keep_default_version_id = target.default_version_id;
         let keep_anon_layers: Vec<_> = target
             .layers
             .iter()
-            .filter(|l| l.anonymizer_enabled)
-            .cloned()
+            .filter(|l| l.is_active_anonymizer())
+            .map(|l| {
+                let mut m = l.clone();
+                m.materialize_from_source(&target.layers);
+                m
+            })
             .collect();
 
         *target = self.settings.clone();
         target.redactions = keep_redactions;
         target.versions = keep_versions;
+        target.default_version_id = keep_default_version_id;
         if !keep_anon_layers.is_empty() {
-            for al in keep_anon_layers {
-                if !target.layers.iter().any(|l| l.id == al.id) {
+            let mut next_id = target.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+            for mut al in keep_anon_layers {
+                if !target.layers.iter().any(|l| {
+                    l.is_active_anonymizer()
+                        && l.kind == al.kind
+                        && (l.cx - al.cx).abs() < 1e-3
+                        && (l.cy - al.cy).abs() < 1e-3
+                        && l.dabs.len() == al.dabs.len()
+                }) {
+                    if target.layers.iter().any(|l| l.id == al.id) {
+                        al.id = next_id;
+                        next_id += 1;
+                    }
                     target.layers.push(al);
                 }
             }

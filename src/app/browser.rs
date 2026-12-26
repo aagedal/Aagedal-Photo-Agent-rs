@@ -741,7 +741,97 @@ impl PhotoApp {
         }
     }
 
-    /// Reveal an Organize tab's folder in the left sidebar, expanding and highlighting it (PR #156).
+    /// Normalize a directory path key to avoid trailing-slash mismatches in sidebar caches (`7b76fd6d`).
+    pub(super) fn normalize_dir_key(path: &Path) -> PathBuf {
+        let s = path.to_string_lossy();
+        let trimmed = s.trim_end_matches('/');
+        if trimmed.is_empty() {
+            PathBuf::from("/")
+        } else {
+            PathBuf::from(trimmed)
+        }
+    }
+
+    pub(super) fn sidebar_dir_matches(a: &Path, b: &Path) -> bool {
+        Self::normalize_dir_key(a) == Self::normalize_dir_key(b)
+    }
+
+    pub(super) fn is_sidebar_dir_expanded(&self, dir: &Path) -> bool {
+        let key = Self::normalize_dir_key(dir);
+        self.sidebar_expanded_dirs.contains(&key)
+    }
+
+    pub(super) fn toggle_sidebar_dir_expanded(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        let key = Self::normalize_dir_key(dir);
+        if self.sidebar_expanded_dirs.contains(&key) {
+            self.sidebar_expanded_dirs.remove(&key);
+        } else {
+            let children = list_subdirectories(&key);
+            self.sidebar_children_cache.insert(key.clone(), children);
+            self.sidebar_expanded_dirs.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Expand all ancestor directories from any matching Favorite or Location down to `target`
+    /// (re-listing each parent on cache miss so newly created subfolders appear immediately).
+    pub(super) fn expand_sidebar_to_dir(&mut self, target: &Path) {
+        let norm_target = Self::normalize_dir_key(target);
+        let mut roots: Vec<PathBuf> = self
+            .favorites
+            .iter()
+            .map(|p| Self::normalize_dir_key(p))
+            .collect();
+        for loc in &self.locations {
+            roots.push(Self::normalize_dir_key(&loc.path));
+        }
+        for root in roots {
+            if norm_target == root || norm_target.starts_with(&root) {
+                let mut cursor = root.clone();
+                self.sidebar_expanded_dirs.insert(cursor.clone());
+                self.sidebar_children_cache
+                    .insert(cursor.clone(), list_subdirectories(&cursor));
+                if let Ok(rel) = norm_target.strip_prefix(&root) {
+                    for comp in rel.components() {
+                        cursor = cursor.join(comp);
+                        if cursor != norm_target {
+                            self.sidebar_expanded_dirs.insert(cursor.clone());
+                            self.sidebar_children_cache
+                                .insert(cursor.clone(), list_subdirectories(&cursor));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(parent) = norm_target.parent() {
+            let pkey = Self::normalize_dir_key(parent);
+            self.sidebar_children_cache
+                .insert(pkey, list_subdirectories(parent));
+        }
+    }
+
+    pub(super) fn refresh_sidebar_tree(&mut self, cx: &mut Context<Self>) {
+        self.locations = list_system_locations();
+        if let Some(cur) = self.current_dir.clone() {
+            self.subfolders = list_subdirectories(&cur);
+            self.sidebar_children_cache
+                .insert(Self::normalize_dir_key(&cur), self.subfolders.clone());
+        }
+        let expanded: Vec<PathBuf> = self.sidebar_expanded_dirs.iter().cloned().collect();
+        for dir in expanded {
+            if dir.is_dir() {
+                self.sidebar_children_cache
+                    .insert(dir.clone(), list_subdirectories(&dir));
+            } else {
+                self.sidebar_expanded_dirs.remove(&dir);
+                self.sidebar_children_cache.remove(&dir);
+            }
+        }
+        self.status_message = "Refreshed sidebar folders & mounted volumes".to_string();
+        cx.notify();
+    }
+
+    /// Reveal an Organize tab's folder in the left sidebar, expanding and highlighting it (PR #156 & `7b76fd6d`).
     pub(super) fn show_tab_in_sidebar(
         &mut self,
         idx: usize,
@@ -752,15 +842,17 @@ impl PhotoApp {
         let Some(dir) = self.browser_tabs.get(idx).cloned() else {
             return;
         };
+        let norm = Self::normalize_dir_key(&dir);
         self.show_sidebar = true;
-        self.sidebar_highlighted_dir = Some(dir.clone());
+        self.expand_sidebar_to_dir(&norm);
+        self.sidebar_highlighted_dir = Some(norm.clone());
         if self.current_dir.as_ref() != Some(&dir) && dir.is_dir() {
             self.active_tab_index = idx;
             self.load_directory(dir.clone(), window, cx);
         }
         self.status_message = format!(
             "Highlighted {} in sidebar",
-            dir.file_name()
+            norm.file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("folder")
         );
@@ -1077,14 +1169,14 @@ impl PhotoApp {
                     RequiredMetadataFilter::Complete => {
                         let empty = EMPTY_META.get_or_init(PhotoMetadata::default);
                         let m = meta.unwrap_or(empty);
-                        if !Self::missing_required_fields_for(m).is_empty() {
+                        if !self.missing_required_fields_for_configured(m).is_empty() {
                             return false;
                         }
                     }
                     RequiredMetadataFilter::Incomplete => {
                         let empty = EMPTY_META.get_or_init(PhotoMetadata::default);
                         let m = meta.unwrap_or(empty);
-                        if Self::missing_required_fields_for(m).is_empty() {
+                        if self.missing_required_fields_for_configured(m).is_empty() {
                             return false;
                         }
                     }

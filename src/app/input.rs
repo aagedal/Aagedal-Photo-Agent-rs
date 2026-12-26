@@ -29,6 +29,8 @@ impl PhotoApp {
             InputFieldId::CreatorJobTitle => &mut self.form.creator_job_title,
             InputFieldId::OrganisationInImage => &mut self.form.organisation_in_image,
             InputFieldId::DigitalImageGuid => &mut self.form.digital_image_guid,
+            InputFieldId::ImageSupplierName => &mut self.form.image_supplier_name,
+            InputFieldId::ImageSupplierId => &mut self.form.image_supplier_id,
             InputFieldId::ImageSupplierImageId => &mut self.form.image_supplier_image_id,
             InputFieldId::ContactEmail => &mut self.form.contact_email,
             InputFieldId::ContactPhone => &mut self.form.contact_phone,
@@ -1112,6 +1114,32 @@ impl PhotoApp {
                 TextKeyAction::Changed => {
                     if Self::is_metadata_form_field(field_id) {
                         self.form.mark_touched(field_id);
+                        // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter
+                        if matches!(
+                            field_id,
+                            InputFieldId::Headline
+                                | InputFieldId::Title
+                                | InputFieldId::Description
+                                | InputFieldId::ExtendedDescription
+                                | InputFieldId::Instructions
+                                | InputFieldId::AddKeyword
+                                | InputFieldId::AddPerson
+                        ) && key_char == Some("\\")
+                            && (!self.code_replacements.is_empty()
+                                || !self.team_store.teams.is_empty())
+                        {
+                            let codes = self.code_replacements.clone();
+                            let teams = self.team_store.clone();
+                            if let Some(buf) = self.input_buffer_mut(field_id) {
+                                let step1 = crate::templates::expand_code_replacements(
+                                    &buf.value, &codes, "\\",
+                                );
+                                let expanded = teams.expand_inline_codes(&step1);
+                                if expanded != buf.value {
+                                    buf.set_value(expanded);
+                                }
+                            }
+                        }
                     } else if field_id == InputFieldId::QuickTemplateFilter {
                         self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {

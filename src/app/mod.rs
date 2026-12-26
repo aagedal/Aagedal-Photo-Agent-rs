@@ -288,6 +288,9 @@ pub struct PhotoApp {
     pub(crate) process_variables_before_upload: bool,
     tab_context_menu: Option<(usize, Point<Pixels>)>,
     sidebar_highlighted_dir: Option<PathBuf>,
+    sidebar_expanded_dirs: HashSet<PathBuf>,
+    sidebar_children_cache: HashMap<PathBuf, Vec<PathBuf>>,
+    pub(crate) code_replacements: BTreeMap<String, String>,
     /// Transient hold-`D` (mute develop, keep crop/redactions) and hold-`M` (uncropped original)
     /// preview state shared by Full Screen/Loupe and Develop (PR #147 & #148).
     hold_mute_edits: bool,
@@ -972,6 +975,9 @@ impl PhotoApp {
             process_variables_before_upload: ws.process_variables_before_upload,
             tab_context_menu: None,
             sidebar_highlighted_dir: None,
+            sidebar_expanded_dirs: HashSet::new(),
+            sidebar_children_cache: HashMap::new(),
+            code_replacements: crate::templates::load_code_replacements(),
             hold_mute_edits: false,
             hold_show_original_uncropped: false,
             gps_coord_format: 0,

@@ -1807,6 +1807,144 @@ impl MetadataFieldId {
         }
         result
     }
+
+    pub fn is_missing_in(self, meta: &PhotoMetadata) -> bool {
+        match self {
+            Self::Headline => meta.headline.trim().is_empty(),
+            Self::Description => meta.description.trim().is_empty(),
+            Self::Keywords => meta.keywords.is_empty(),
+            Self::PersonShown => meta.person_shown.is_empty(),
+            Self::Creator => meta.creators.iter().all(|c| c.trim().is_empty()),
+            Self::Copyright => meta.copyright.trim().is_empty(),
+            Self::Credit => meta.credit.trim().is_empty(),
+            Self::Source => meta.source.trim().is_empty(),
+            Self::City => meta.location_created.city.trim().is_empty(),
+            Self::Country => meta.location_created.country.trim().is_empty(),
+            Self::Sublocation => meta.location_created.sublocation.trim().is_empty(),
+            Self::Event => meta.event.trim().is_empty(),
+            Self::Instructions => meta.instructions.trim().is_empty(),
+            Self::JobId => meta.job_id.trim().is_empty(),
+        }
+    }
+}
+
+/// Evaluate missing/under-length required metadata fields honoring the user's configured
+/// `metadata_field_requirements`, `headline_min_len`, and `description_min_len` from Settings.
+/// When no custom requirements are configured, falls back to the 4 core editorial fields
+/// (`Headline`, `Description`, `Creator`, `Copyright`) plus any configured min lengths.
+pub fn evaluate_configured_required_fields(
+    meta: &PhotoMetadata,
+    requirements: &BTreeMap<String, MetadataRequirementLevel>,
+    headline_min_len: usize,
+    description_min_len: usize,
+) -> Vec<&'static str> {
+    let mut issues = Vec::new();
+    let has_custom_required = requirements
+        .values()
+        .any(|&lvl| lvl == MetadataRequirementLevel::Required);
+
+    if has_custom_required {
+        for field in MetadataFieldId::DEFAULT_ORDER {
+            let key = format!("{field:?}");
+            if requirements.get(&key) == Some(&MetadataRequirementLevel::Required)
+                && field.is_missing_in(meta)
+            {
+                issues.push(field.display_name());
+            }
+        }
+    } else {
+        for field in [
+            MetadataFieldId::Headline,
+            MetadataFieldId::Description,
+            MetadataFieldId::Creator,
+            MetadataFieldId::Copyright,
+        ] {
+            if field.is_missing_in(meta) {
+                issues.push(field.display_name());
+            }
+        }
+    }
+
+    if headline_min_len > 0
+        && !meta.headline.trim().is_empty()
+        && meta.headline.trim().chars().count() < headline_min_len
+        && !issues.contains(&"Headline")
+    {
+        issues.push("Headline (too short)");
+    }
+    if description_min_len > 0
+        && !meta.description.trim().is_empty()
+        && meta.description.trim().chars().count() < description_min_len
+        && !issues.contains(&"Description")
+    {
+        issues.push("Description (too short)");
+    }
+    issues
+}
+
+/// Expand Photo Mechanic-style delimited Code Replacements (default `\code\`) using `codes`.
+/// Unknown codes are left untouched so normal backslash sequences or team codes aren't damaged.
+pub fn expand_code_replacements(
+    text: &str,
+    codes: &BTreeMap<String, String>,
+    delimiter: &str,
+) -> String {
+    if codes.is_empty() || delimiter.is_empty() || !text.contains(delimiter) {
+        return text.to_string();
+    }
+    let dlen = delimiter.len();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < text.len() {
+        if text[i..].starts_with(delimiter) {
+            let start = i + dlen;
+            if let Some(rel_end) = text[start..].find(delimiter) {
+                let code = &text[start..start + rel_end];
+                if !code.is_empty() && !code.contains('\n') && code.len() <= 64 {
+                    let matched = codes.get(code).or_else(|| {
+                        let lower = code.to_ascii_lowercase();
+                        codes
+                            .iter()
+                            .find(|(k, _)| k.to_ascii_lowercase() == lower)
+                            .map(|(_, v)| v)
+                    });
+                    if let Some(replacement) = matched {
+                        out.push_str(replacement);
+                        i = start + rel_end + dlen;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub fn code_replacements_path() -> PathBuf {
+    app_config_dir().join("code_replacements.json")
+}
+
+pub fn load_code_replacements() -> BTreeMap<String, String> {
+    std::fs::read(code_replacements_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_code_replacements(codes: &BTreeMap<String, String>) {
+    let path = code_replacements_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(codes) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -2565,5 +2703,35 @@ mod tests {
         assert_eq!(resolve_variables("{gps:city}, {gps:country}", &ctx), "Oslo, Norway");
         assert_eq!(resolve_variables("{field:city}", &ctx), "Oslo");
         assert!(resolve_variables("{gps:lat}", &ctx).starts_with("59.9139"));
+    }
+
+    #[test]
+    fn configured_required_fields_and_code_replacements_work() {
+        let mut meta = PhotoMetadata::default();
+        meta.headline = "Hi".to_string();
+        meta.description = "Short".to_string();
+        meta.creators = vec!["Truls".to_string()];
+        meta.copyright = "© 2026".to_string();
+
+        // Default fallback + min-length enforcement
+        let issues = evaluate_configured_required_fields(&meta, &BTreeMap::new(), 10, 20);
+        assert_eq!(issues, vec!["Headline (too short)", "Description (too short)"]);
+
+        // Custom requirement profile (City + Keywords required)
+        let mut reqs = BTreeMap::new();
+        reqs.insert("City".to_string(), MetadataRequirementLevel::Required);
+        reqs.insert("Keywords".to_string(), MetadataRequirementLevel::Required);
+        reqs.insert("Headline".to_string(), MetadataRequirementLevel::Optional);
+        let custom_issues = evaluate_configured_required_fields(&meta, &reqs, 0, 0);
+        assert_eq!(custom_issues, vec!["Keywords", "City"]);
+
+        // Photo Mechanic `\code\` replacements (case-insensitive, preserves unknown codes)
+        let mut codes = BTreeMap::new();
+        codes.insert("haaland".to_string(), "Erling Braut Haaland".to_string());
+        codes.insert("oslo".to_string(), "Oslo, Norway".to_string());
+        assert_eq!(
+            expand_code_replacements("\\HAALAND\\ scores in \\oslo\\ (\\unknown\\)", &codes, "\\"),
+            "Erling Braut Haaland scores in Oslo, Norway (\\unknown\\)"
+        );
     }
 }

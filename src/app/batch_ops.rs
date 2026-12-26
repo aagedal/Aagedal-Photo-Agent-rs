@@ -557,6 +557,26 @@ impl PhotoApp {
                         seq + 1,
                         vm_text,
                     );
+                    meta.headline = crate::templates::expand_code_replacements(
+                        &meta.headline,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.description = crate::templates::expand_code_replacements(
+                        &meta.description,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.extended_description = crate::templates::expand_code_replacements(
+                        &meta.extended_description,
+                        &self.code_replacements,
+                        "\\",
+                    );
+                    meta.instructions = crate::templates::expand_code_replacements(
+                        &meta.instructions,
+                        &self.code_replacements,
+                        "\\",
+                    );
                     meta.headline = self.team_store.expand_inline_codes(&meta.headline);
                     meta.description = self.team_store.expand_inline_codes(&meta.description);
                 }
@@ -1395,7 +1415,8 @@ impl PhotoApp {
         }
         if let Some(sub) = created_subfolder {
             self.subfolders = list_subdirectories(&cur_dir);
-            self.sidebar_highlighted_dir = Some(sub);
+            self.expand_sidebar_to_dir(&sub);
+            self.sidebar_highlighted_dir = Some(Self::normalize_dir_key(&sub));
             cx.notify();
         }
     }

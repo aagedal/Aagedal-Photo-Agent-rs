@@ -2008,6 +2008,20 @@ impl PhotoApp {
                             cx,
                         ))
                         .child(self.render_text_box(
+                            InputFieldId::ImageSupplierName,
+                            &self.form.image_supplier_name,
+                            "Image Supplier Name (PLUS)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
+                            InputFieldId::ImageSupplierId,
+                            &self.form.image_supplier_id,
+                            "Image Supplier ID (PLUS)",
+                            false,
+                            cx,
+                        ))
+                        .child(self.render_text_box(
                             InputFieldId::ImageSupplierImageId,
                             &self.form.image_supplier_image_id,
                             "Image Supplier Image ID (PLUS)",

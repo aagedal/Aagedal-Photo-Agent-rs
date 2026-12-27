@@ -856,6 +856,9 @@ impl SettingsWindow {
                 MetadataSettingsSubtab::Fields => {
                     self.render_metadata_fields_subtab(cx).into_any_element()
                 }
+                MetadataSettingsSubtab::Variables => {
+                    self.render_metadata_variables_subtab(cx).into_any_element()
+                }
             })
     }
 
@@ -1560,6 +1563,452 @@ impl SettingsWindow {
                                 })),
                         ),
                 ),
+            )
+    }
+
+    fn render_metadata_variables_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (seps, affix_rules) = {
+            let a = self.app.read(cx);
+            (
+                a.variable_list_separators.clone(),
+                a.variable_affix_rules.clone(),
+            )
+        };
+        let fallback_on = seps.person_title_after_fallback_to_person_separator;
+
+        let mut sample_titles = std::collections::HashMap::new();
+        sample_titles.insert(
+            crate::structured_import::canonical_keyword_key("Jonas Gahr Støre"),
+            "statsminister".to_string(),
+        );
+        sample_titles.insert(
+            crate::structured_import::canonical_keyword_key("Jørgen Oksvold"),
+            "innsatsleder".to_string(),
+        );
+        let sample_people = vec![
+            "Jonas Gahr Støre".to_string(),
+            "Jørgen Oksvold".to_string(),
+        ];
+        let sample_keywords = vec![
+            "oslo".to_string(),
+            "politikk".to_string(),
+            "presse".to_string(),
+        ];
+        let ex_persons = seps.format_persons(&sample_people);
+        let ex_title_first = seps.format_persons_title_first(&sample_people, &sample_titles);
+        let ex_title_after = seps.format_persons_title_after(&sample_people, &sample_titles);
+        let ex_keywords = seps.format_keywords(&sample_keywords);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            // 1. Photographer Initials (`{initials}`)
+            .child(
+                self.render_group_card("Photographer Initials ({initials})")
+                    .child(
+                        Self::card_body()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Used whenever {initials} is expanded in templates or captions (falls back to Creator initials when blank)."),
+                            )
+                            .child(
+                                div().w(px(180.0)).child(self.render_input(
+                                    SettingsInputId::UserInitials,
+                                    &self.user_initials_buf,
+                                    "e.g. TA",
+                                    false,
+                                    cx,
+                                )),
+                            ),
+                    ),
+            )
+            // 2. List Variable Separators (PR #163 & #164)
+            .child(
+                self.render_group_card("List Variable Separators ({persons}, {persons:title*}, {keywords})")
+                    .child(
+                        Self::card_body()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Spaces are preserved literally (e.g. \", \", \"; \", \" og \", \" and \"). Comma-delimited list fields always use default separators."),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-var-sep-reset")
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                let def = crate::variable_provenance::VariableListSeparatorSettings::default();
+                                                win.var_sep_person_buf.set_value(def.person_separator.clone());
+                                                win.var_sep_person_final_buf.set_value(def.person_final_separator.clone());
+                                                win.var_sep_title_after_buf.set_value(def.person_title_after_separator.clone());
+                                                win.var_sep_title_after_final_buf.set_value(def.person_title_after_final_separator.clone());
+                                                win.var_sep_keyword_buf.set_value(def.keyword_separator.clone());
+                                                win.var_sep_keyword_final_buf.set_value(def.keyword_final_separator.clone());
+                                                win.app.update(cx, |a, cx| {
+                                                    a.variable_list_separators = def;
+                                                    crate::variable_provenance::save_variable_list_separators(&a.variable_list_separators);
+                                                    cx.notify();
+                                                });
+                                                win.set_banner(true, "Reset list variable separators to defaults");
+                                                cx.notify();
+                                            }))
+                                            .child("Reset Defaults"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("People separator"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepPerson,
+                                                &self.var_sep_person_buf,
+                                                ", ",
+                                                false,
+                                                cx,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("People final separator (optional)"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepPersonFinal,
+                                                &self.var_sep_person_final_buf,
+                                                " og  or  and ",
+                                                false,
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("{persons:titleAfter} separator"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepTitleAfter,
+                                                &self.var_sep_title_after_buf,
+                                                "; ",
+                                                false,
+                                                cx,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("{persons:titleAfter} final separator"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepTitleAfterFinal,
+                                                &self.var_sep_title_after_final_buf,
+                                                "optional",
+                                                false,
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                            .child(self.render_toggle_row(
+                                "set-var-sep-fallback",
+                                "Fallback {persons:titleAfter} to People Separator When Untitled",
+                                "When no person on the photo has a Structured Person Shown @title, join using the standard people separator",
+                                fallback_on,
+                                |win, cx| {
+                                    win.app.update(cx, |a, cx| {
+                                        a.variable_list_separators
+                                            .person_title_after_fallback_to_person_separator =
+                                            !a.variable_list_separators
+                                                .person_title_after_fallback_to_person_separator;
+                                        crate::variable_provenance::save_variable_list_separators(
+                                            &a.variable_list_separators,
+                                        );
+                                        cx.notify();
+                                    });
+                                },
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Keywords separator"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepKeyword,
+                                                &self.var_sep_keyword_buf,
+                                                ", ",
+                                                false,
+                                                cx,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.0))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Keywords final separator (optional)"))
+                                            .child(self.render_input(
+                                                SettingsInputId::VarSepKeywordFinal,
+                                                &self.var_sep_keyword_final_buf,
+                                                "optional",
+                                                false,
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                            // Live Preview box
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x161c26))
+                                    .border_1()
+                                    .border_color(rgb(0x283a54))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x93c5fd)).child("Live Preview"))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons}}: {ex_persons}")))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleFirst}}: {ex_title_first}")))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleAfter}}: {ex_title_after}")))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{keywords}}: {ex_keywords}"))),
+                            ),
+                    ),
+            )
+            // 3. Conditional Non-Empty Prefixes & Suffixes (PR #162 & #165)
+            .child(
+                self.render_group_card("Conditional Prefixes & Suffixes (Description & Extended Description)")
+                    .child(
+                        Self::card_body()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Affixes are emitted ONLY when the variable resolves non-empty, and are tracked atomically so clearing data never leaves orphaned punctuation or labels."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(
+                                        crate::variable_provenance::SUGGESTED_AFFIX_TOKENS
+                                            .iter()
+                                            .take(12)
+                                            .enumerate()
+                                            .map(|(i, tok)| {
+                                                let tok_s = (*tok).to_string();
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "affix-sug-{i}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.var_affix_token_buf.set_value(tok_s.clone());
+                                                        cx.notify();
+                                                    }))
+                                                    .child(*tok)
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(div().w(px(165.0)).child(self.render_input(
+                                        SettingsInputId::VarAffixToken,
+                                        &self.var_affix_token_buf,
+                                        "{variable}",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::VarAffixPrefix,
+                                        &self.var_affix_prefix_buf,
+                                        "Prefix (e.g. \"Her sees \")",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().flex_1().child(self.render_input(
+                                        SettingsInputId::VarAffixSuffix,
+                                        &self.var_affix_suffix_buf,
+                                        "Suffix (e.g. \", \")",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(
+                                        div()
+                                            .id("btn-add-affix-rule")
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .text_xs()
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.handle_submit(SettingsInputId::VarAffixToken, cx);
+                                                cx.notify();
+                                            }))
+                                            .child("+ Add Rule"),
+                                    ),
+                            )
+                            .when(affix_rules.is_empty(), |col| {
+                                col.child(
+                                    div()
+                                        .py_2()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("No conditional affix rules configured yet."),
+                                )
+                            })
+                            .children(affix_rules.into_iter().enumerate().map(|(ri, rule)| {
+                                let rid_tog = rule.id.clone();
+                                let rid_del = rule.id.clone();
+                                div()
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(if rule.is_enabled {
+                                        rgb(0x324666)
+                                    } else {
+                                        rgb(BORDER_HAIRLINE)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "affix-tog-{ri}"
+                                                    ))))
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(if rule.is_enabled {
+                                                        rgb(0x163222)
+                                                    } else {
+                                                        rgb(0x2a2a30)
+                                                    })
+                                                    .text_size(px(10.0))
+                                                    .text_color(if rule.is_enabled {
+                                                        rgb(0x86efac)
+                                                    } else {
+                                                        rgb(TEXT_MUTED)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.app.update(cx, |a, cx| {
+                                                            if let Some(r) = a
+                                                                .variable_affix_rules
+                                                                .iter_mut()
+                                                                .find(|x| x.id == rid_tog)
+                                                            {
+                                                                r.is_enabled = !r.is_enabled;
+                                                                crate::variable_provenance::save_variable_affix_rules(&a.variable_affix_rules);
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    }))
+                                                    .child(if rule.is_enabled { "ON" } else { "OFF" }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0x93c5fd))
+                                                    .child(rule.variable_token),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!(
+                                                        "prefix: {:?} · suffix: {:?}",
+                                                        rule.prefix, rule.suffix
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "affix-del-{ri}"
+                                            ))))
+                                            .px_1p5()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| s.text_color(rgb(ACCENT_RED)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |win, _, _, cx| {
+                                                win.app.update(cx, |a, cx| {
+                                                    a.variable_affix_rules
+                                                        .retain(|x| x.id != rid_del);
+                                                    crate::variable_provenance::save_variable_affix_rules(&a.variable_affix_rules);
+                                                    cx.notify();
+                                                });
+                                            }))
+                                            .child("×"),
+                                    )
+                            })),
+                    ),
             )
     }
 

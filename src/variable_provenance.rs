@@ -1,0 +1,1746 @@
+//! Tracked metadata variable provenance, conditional non-empty affixes, configurable list
+//! variable separators, and single-pass span-tracking variable resolution.
+//!
+//! Mirrors SwiftUI PRs #162, #163, #164, and #165 (`VariableProvenance`,
+//! `VariableListSeparatorSettings`, `VariableAffixSettingsStore`, and `VariableSpanResolver`).
+//!
+//! Provenance is persisted strictly in `<folder>/.photo_metadata/<filename>.meta.json` and is
+//! never written into embedded IPTC or `.xmp` files.
+
+use crate::metadata::{PhotoMetadata, TechnicalMeta};
+use crate::structured_import::canonical_keyword_key;
+use crate::templates::{
+    VariableContext, VariableResolutionOptions, app_config_dir, resolve_variables_with_options,
+};
+use chrono::Utc;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_uid(prefix: &str) -> String {
+    let seq = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
+    let secs = Utc::now().timestamp();
+    format!("{prefix}-{secs}-{seq}")
+}
+
+// ---------------------------------------------------------------------------
+// 1. Configurable List Variable Separators (PR #163 & #164)
+// ---------------------------------------------------------------------------
+
+/// Configures how list-based metadata variables (`{persons}`, `{persons:title}`,
+/// `{persons:titleFirst}`, `{persons:titleAfter}`, and `{keywords}`) join multiple values.
+/// Spaces are preserved literally in all separator fields so users can write `", "`, `"; "`,
+/// `" og "`, `" and "`, etc.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VariableListSeparatorSettings {
+    /// Separator between items for `{persons}`, `{persons:title}`, and `{persons:titleFirst}`.
+    pub person_separator: String,
+    /// Optional separator between the second-to-last and last item for people lists (e.g. `" og "` or `" and "`).
+    pub person_final_separator: String,
+    /// Separator between items for `{persons:titleAfter}` (defaults to `"; "` because each titled item contains a comma).
+    pub person_title_after_separator: String,
+    /// Optional final separator for `{persons:titleAfter}`.
+    pub person_title_after_final_separator: String,
+    /// When true (default), `{persons:titleAfter}` falls back to `person_separator` / `person_final_separator`
+    /// if none of the people on the photo have a title in Structured Person Shown.
+    pub person_title_after_fallback_to_person_separator: bool,
+    /// Separator between items for `{keywords}`.
+    pub keyword_separator: String,
+    /// Optional final separator for `{keywords}`.
+    pub keyword_final_separator: String,
+}
+
+impl Default for VariableListSeparatorSettings {
+    fn default() -> Self {
+        Self {
+            person_separator: ", ".to_string(),
+            person_final_separator: String::new(),
+            person_title_after_separator: "; ".to_string(),
+            person_title_after_final_separator: String::new(),
+            person_title_after_fallback_to_person_separator: true,
+            keyword_separator: ", ".to_string(),
+            keyword_final_separator: String::new(),
+        }
+    }
+}
+
+impl VariableListSeparatorSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn join(&self, items: &[String], separator: &str, final_separator: &str) -> String {
+        match items.len() {
+            0 => String::new(),
+            1 => items[0].clone(),
+            2 => {
+                let last = if final_separator.is_empty() {
+                    separator
+                } else {
+                    final_separator
+                };
+                format!("{}{last}{}", items[0], items[1])
+            }
+            n => {
+                let last = if final_separator.is_empty() {
+                    separator
+                } else {
+                    final_separator
+                };
+                let head = items[..n - 1].join(separator);
+                format!("{head}{last}{}", items[n - 1])
+            }
+        }
+    }
+
+    pub fn format_persons(&self, names: &[String]) -> String {
+        self.join(names, &self.person_separator, &self.person_final_separator)
+    }
+
+    pub fn format_person_titles(
+        &self,
+        names: &[String],
+        titles_by_canonical_name: &HashMap<String, String>,
+    ) -> String {
+        let titles: Vec<String> = names
+            .iter()
+            .filter_map(|n| lookup_title(n, titles_by_canonical_name))
+            .collect();
+        self.join(
+            &titles,
+            &self.person_separator,
+            &self.person_final_separator,
+        )
+    }
+
+    pub fn format_persons_title_first(
+        &self,
+        names: &[String],
+        titles_by_canonical_name: &HashMap<String, String>,
+    ) -> String {
+        let formatted: Vec<String> = names
+            .iter()
+            .map(|name| {
+                if let Some(title) = lookup_title(name, titles_by_canonical_name) {
+                    format!("{title} {name}")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
+        self.join(
+            &formatted,
+            &self.person_separator,
+            &self.person_final_separator,
+        )
+    }
+
+    pub fn format_persons_title_after(
+        &self,
+        names: &[String],
+        titles_by_canonical_name: &HashMap<String, String>,
+    ) -> String {
+        let mut any_had_title = false;
+        let formatted: Vec<String> = names
+            .iter()
+            .map(|name| {
+                if let Some(title) = lookup_title(name, titles_by_canonical_name) {
+                    any_had_title = true;
+                    format!("{name}, {title}")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
+        if any_had_title || !self.person_title_after_fallback_to_person_separator {
+            self.join(
+                &formatted,
+                &self.person_title_after_separator,
+                &self.person_title_after_final_separator,
+            )
+        } else {
+            self.join(
+                &formatted,
+                &self.person_separator,
+                &self.person_final_separator,
+            )
+        }
+    }
+
+    pub fn format_keywords(&self, keywords: &[String]) -> String {
+        self.join(
+            keywords,
+            &self.keyword_separator,
+            &self.keyword_final_separator,
+        )
+    }
+}
+
+fn lookup_title(name: &str, map: &HashMap<String, String>) -> Option<String> {
+    let key = canonical_keyword_key(name);
+    if key.is_empty() {
+        return None;
+    }
+    let raw = map.get(&key)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn load_variable_list_separators() -> VariableListSeparatorSettings {
+    let path = app_config_dir().join("variable_list_separators.json");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_variable_list_separators(settings: &VariableListSeparatorSettings) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("variable_list_separators.json");
+    if settings.is_default() {
+        let _ = std::fs::remove_file(&path);
+    } else if let Ok(json) = serde_json::to_string_pretty(settings) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Conditional Non-Empty Variable Prefixes & Suffixes (PR #162 & #165)
+// ---------------------------------------------------------------------------
+
+/// Common variable tokens offered in Settings -> Metadata -> Variables quick pickers.
+pub const SUGGESTED_AFFIX_TOKENS: &[&str] = &[
+    "{persons}",
+    "{persons:title}",
+    "{persons:titleFirst}",
+    "{persons:titleAfter}",
+    "{field:city}",
+    "{field:country}",
+    "{field:sublocation}",
+    "{field:provinceState}",
+    "{field:event}",
+    "{field:headline}",
+    "{gps:city}",
+    "{gps:country}",
+    "{gps}",
+    "{voiceMemoTranscript}",
+    "(number)",
+    "{keywords}",
+    "{date}",
+    "{dateCreated}",
+    "{dateCaptured}",
+    "{filename}",
+    "{initials}",
+];
+
+/// A conditional non-empty prefix and/or suffix attached to a metadata variable token.
+/// Affixes are emitted ONLY when the variable resolves to a non-empty value, and apply to
+/// prose fields (`description` and `extended_description`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VariableAffixRule {
+    pub id: String,
+    pub variable_token: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub is_enabled: bool,
+}
+
+impl Default for VariableAffixRule {
+    fn default() -> Self {
+        Self {
+            id: next_uid("affix"),
+            variable_token: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+            is_enabled: true,
+        }
+    }
+}
+
+impl VariableAffixRule {
+    pub fn new(
+        variable_token: impl Into<String>,
+        prefix: impl Into<String>,
+        suffix: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: next_uid("affix"),
+            variable_token: variable_token.into(),
+            prefix: prefix.into(),
+            suffix: suffix.into(),
+            is_enabled: true,
+        }
+    }
+
+    /// Normalizes a variable token so case/formatting variants (e.g. `{field:City}` vs `{field:city}`,
+    /// `{number}` vs `(number)`) resolve to the same affix rule.
+    pub fn canonical_token(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed == "{number}" || trimmed == "(number)" {
+            return "(number)".to_string();
+        }
+        if let Some(inner) = trimmed
+            .strip_prefix("{field:")
+            .and_then(|s| s.strip_suffix('}'))
+        {
+            let norm: String = inner
+                .chars()
+                .filter(|c| !matches!(c, ' ' | '-' | '_'))
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            return format!("{{field:{norm}}}");
+        }
+        trimmed.to_string()
+    }
+
+    pub fn canonical_key(&self) -> String {
+        Self::canonical_token(&self.variable_token)
+    }
+
+    #[allow(dead_code)]
+    pub fn has_any_affix(&self) -> bool {
+        !self.prefix.is_empty() || !self.suffix.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EffectiveAffix {
+    pub prefix: String,
+    pub suffix: String,
+    pub is_custom: bool,
+}
+
+/// Resolves the effective conditional prefix/suffix for a token.
+/// Per-field/template overrides take precedence over global Settings rules, including when
+/// an override is disabled (which explicitly suppresses a global rule for that field).
+pub fn effective_affixes(
+    token: &str,
+    overrides: Option<&[VariableAffixRule]>,
+    global_rules: &[VariableAffixRule],
+) -> EffectiveAffix {
+    let canonical = VariableAffixRule::canonical_token(token);
+    if let Some(ov) = overrides
+        && let Some(m) = ov.iter().find(|r| r.canonical_key() == canonical)
+    {
+        if m.is_enabled {
+            return EffectiveAffix {
+                prefix: m.prefix.clone(),
+                suffix: m.suffix.clone(),
+                is_custom: true,
+            };
+        } else {
+            return EffectiveAffix {
+                prefix: String::new(),
+                suffix: String::new(),
+                is_custom: true,
+            };
+        }
+    }
+    if let Some(m) = global_rules
+        .iter()
+        .find(|r| r.is_enabled && r.canonical_key() == canonical)
+    {
+        return EffectiveAffix {
+            prefix: m.prefix.clone(),
+            suffix: m.suffix.clone(),
+            is_custom: false,
+        };
+    }
+    EffectiveAffix::default()
+}
+
+pub fn load_variable_affix_rules() -> Vec<VariableAffixRule> {
+    let path = app_config_dir().join("variable_affix_rules.json");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_variable_affix_rules(rules: &[VariableAffixRule]) {
+    let dir = app_config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("variable_affix_rules.json");
+    if rules.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else if let Ok(json) = serde_json::to_string_pretty(rules) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Tracked Variable Provenance Model (PR #162 & #165)
+// ---------------------------------------------------------------------------
+
+/// Snapshot of GPS coordinates at the time `{gps:city}` / `{gps:country}` was resolved so
+/// staleness can be detected instantly without issuing network geocode requests.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VariableProvenanceCoordinate {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl VariableProvenanceCoordinate {
+    pub fn matches(&self, other: Option<Self>, tolerance: f64) -> bool {
+        let Some(other) = other else { return false };
+        (self.latitude - other.latitude).abs() <= tolerance
+            && (self.longitude - other.longitude).abs() <= tolerance
+    }
+}
+
+/// Tracks one resolved variable occurrence inside a metadata field.
+/// `location` and `length` are UTF-8 byte offsets in the field's clean text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VariableProvenanceSpan {
+    pub id: String,
+    pub location: usize,
+    pub length: usize,
+    pub variable_token: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub has_custom_affixes: bool,
+    pub resolved_value: String,
+    pub rendered_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_coordinate: Option<VariableProvenanceCoordinate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_name: Option<String>,
+    pub resolved_at_unix: i64,
+}
+
+impl Default for VariableProvenanceSpan {
+    fn default() -> Self {
+        Self {
+            id: next_uid("span"),
+            location: 0,
+            length: 0,
+            variable_token: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+            has_custom_affixes: false,
+            resolved_value: String::new(),
+            rendered_text: String::new(),
+            source_coordinate: None,
+            template_name: None,
+            resolved_at_unix: Utc::now().timestamp(),
+        }
+    }
+}
+
+impl VariableProvenanceSpan {
+    pub fn end_location(&self) -> usize {
+        self.location.saturating_add(self.length)
+    }
+
+    pub fn is_empty_anchor(&self) -> bool {
+        self.length == 0
+    }
+}
+
+/// Live variable provenance state for one tracked field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FieldVariableProvenance {
+    pub last_resolved_text: String,
+    pub spans: Vec<VariableProvenanceSpan>,
+}
+
+impl FieldVariableProvenance {
+    pub fn new(last_resolved_text: String, mut spans: Vec<VariableProvenanceSpan>) -> Self {
+        spans.sort_by_key(|s| (s.location, s.length));
+        Self {
+            last_resolved_text,
+            spans,
+        }
+    }
+
+    /// True when `current_text` matches `last_resolved_text` and every span slices cleanly
+    /// and matches `rendered_text`.
+    pub fn is_valid(&self, current_text: &str) -> bool {
+        if current_text != self.last_resolved_text {
+            return false;
+        }
+        let len = current_text.len();
+        let mut prev_end = 0usize;
+        for span in &self.spans {
+            let end = span.end_location();
+            if span.location < prev_end
+                || end > len
+                || !current_text.is_char_boundary(span.location)
+                || !current_text.is_char_boundary(end)
+            {
+                return false;
+            }
+            if &current_text[span.location..end] != span.rendered_text {
+                return false;
+            }
+            prev_end = end;
+        }
+        true
+    }
+
+    /// Aligns provenance to `current_text`, tolerating leading/trailing whitespace normalization
+    /// performed by EXIF/XMP serializers without mistaking it for an external edit.
+    /// Returns `None` if any non-whitespace content differs (genuine external edit).
+    pub fn normalized_for_authoritative_text(&self, current_text: &str) -> Option<Self> {
+        if self.is_valid(current_text) {
+            return Some(self.clone());
+        }
+
+        if current_text.is_empty() {
+            if !self.last_resolved_text.chars().all(char::is_whitespace) {
+                return None;
+            }
+            let adjusted: Vec<VariableProvenanceSpan> = self
+                .spans
+                .iter()
+                .filter_map(|span| {
+                    if span.is_empty_anchor() || span.rendered_text.chars().all(char::is_whitespace)
+                    {
+                        let mut copy = span.clone();
+                        copy.location = 0;
+                        copy.length = 0;
+                        copy.rendered_text.clear();
+                        Some(copy)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if adjusted.is_empty() {
+                return None;
+            }
+            let cand = Self::new(String::new(), adjusted);
+            return cand.is_valid("").then_some(cand);
+        }
+
+        let match_start = self.last_resolved_text.find(current_text)?;
+        let match_end = match_start + current_text.len();
+        let leading = &self.last_resolved_text[..match_start];
+        let trailing = &self.last_resolved_text[match_end..];
+        if !leading.chars().all(char::is_whitespace) || !trailing.chars().all(char::is_whitespace) {
+            return None;
+        }
+
+        let lead_shift = match_start as isize;
+        let new_len = current_text.len() as isize;
+        let mut adjusted = Vec::with_capacity(self.spans.len());
+
+        for span in &self.spans {
+            let mut copy = span.clone();
+            if copy.is_empty_anchor() {
+                let shifted = (copy.location as isize - lead_shift).clamp(0, new_len) as usize;
+                if !current_text.is_char_boundary(shifted) {
+                    return None;
+                }
+                copy.location = shifted;
+                adjusted.push(copy);
+            } else {
+                let raw_start = copy.location as isize - lead_shift;
+                let raw_end = copy.end_location() as isize - lead_shift;
+                let clamped_start = raw_start.clamp(0, new_len);
+                let clamped_end = raw_end.clamp(clamped_start, new_len);
+                let trimmed_prefix = (clamped_start - raw_start) as usize;
+                let trimmed_suffix = (raw_end - clamped_end) as usize;
+
+                if trimmed_prefix > 0 {
+                    if !copy.rendered_text.is_char_boundary(trimmed_prefix.min(copy.rendered_text.len())) {
+                        return None;
+                    }
+                    let cut = &copy.rendered_text[..trimmed_prefix.min(copy.rendered_text.len())];
+                    if !cut.chars().all(char::is_whitespace) {
+                        return None;
+                    }
+                }
+                if trimmed_suffix > 0 {
+                    let cut_start = copy.rendered_text.len().saturating_sub(trimmed_suffix);
+                    if !copy.rendered_text.is_char_boundary(cut_start) {
+                        return None;
+                    }
+                    let cut = &copy.rendered_text[cut_start..];
+                    if !cut.chars().all(char::is_whitespace) {
+                        return None;
+                    }
+                }
+
+                let cs = clamped_start as usize;
+                let ce = clamped_end as usize;
+                if !current_text.is_char_boundary(cs) || !current_text.is_char_boundary(ce) {
+                    return None;
+                }
+                copy.location = cs;
+                copy.length = ce - cs;
+                copy.rendered_text = current_text[cs..ce].to_string();
+                adjusted.push(copy);
+            }
+        }
+
+        let cand = Self::new(current_text.to_string(), adjusted);
+        cand.is_valid(current_text).then_some(cand)
+    }
+
+    /// Updates spans for an exact in-app text edit (`old_text` -> `new_text`):
+    /// - Edits strictly outside a span shift its range cleanly.
+    /// - Edits touching inside a non-empty span detach that span (manual edits are never overwritten).
+    /// - Deleting across a span or empty anchor drops its binding.
+    pub fn apply_text_change(&mut self, old_text: &str, new_text: &str) {
+        if old_text == new_text {
+            return;
+        }
+        if !self.is_valid(old_text) {
+            self.spans.clear();
+            self.last_resolved_text = new_text.to_string();
+            return;
+        }
+
+        // Compute minimal single char-boundary UTF-8 diff range between old_text and new_text.
+        let mut prefix = 0usize;
+        for (a, b) in old_text.chars().zip(new_text.chars()) {
+            if a == b {
+                prefix += a.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let old_rem = &old_text[prefix..];
+        let new_rem = &new_text[prefix..];
+        let mut suffix = 0usize;
+        for (a, b) in old_rem.chars().rev().zip(new_rem.chars().rev()) {
+            if a == b {
+                suffix += a.len_utf8();
+            } else {
+                break;
+            }
+        }
+
+        let edit_start = prefix;
+        let edit_end = old_text.len() - suffix;
+        let edit_len = edit_end - edit_start;
+        let repl_len = new_text.len() - prefix - suffix;
+        let delta = repl_len as isize - edit_len as isize;
+
+        let mut updated = Vec::with_capacity(self.spans.len());
+        for span in &self.spans {
+            let mut copy = span.clone();
+            if copy.is_empty_anchor() {
+                let anchor = copy.location;
+                if edit_len > 0 && edit_start < anchor && edit_end > anchor {
+                    // Deleted across anchor — drop binding.
+                    continue;
+                } else if edit_end <= anchor {
+                    copy.location = (anchor as isize + delta).max(0) as usize;
+                    updated.push(copy);
+                } else {
+                    updated.push(copy);
+                }
+            } else {
+                let start = copy.location;
+                let end = copy.end_location();
+                if edit_end <= start {
+                    copy.location = (start as isize + delta).max(0) as usize;
+                    updated.push(copy);
+                } else if edit_start >= end {
+                    updated.push(copy);
+                } else {
+                    // Overlap with manual edit — detach binding so manual edits are protected.
+                    continue;
+                }
+            }
+        }
+
+        self.spans = updated
+            .into_iter()
+            .filter(|s| {
+                let e = s.end_location();
+                e <= new_text.len()
+                    && new_text.is_char_boundary(s.location)
+                    && new_text.is_char_boundary(e)
+                    && &new_text[s.location..e] == s.rendered_text
+            })
+            .collect();
+        self.last_resolved_text = new_text.to_string();
+    }
+
+    pub fn detach_span(&mut self, id: &str) -> bool {
+        let before = self.spans.len();
+        self.spans.retain(|s| s.id != id);
+        self.spans.len() != before
+    }
+}
+
+/// Snapshot retained in sidecar history when a tracked field is overwritten externally.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VariableProvenanceHistoryEntry {
+    pub id: String,
+    pub timestamp_unix: i64,
+    pub reason: String,
+    pub field_key: String,
+    pub previous_text: String,
+    pub previous_provenance: FieldVariableProvenance,
+}
+
+impl Default for VariableProvenanceHistoryEntry {
+    fn default() -> Self {
+        Self {
+            id: next_uid("hist"),
+            timestamp_unix: Utc::now().timestamp(),
+            reason: String::new(),
+            field_key: String::new(),
+            previous_text: String::new(),
+            previous_provenance: FieldVariableProvenance::default(),
+        }
+    }
+}
+
+/// App-sidecar container for tracked variable provenance on one photo.
+/// Stored ONLY in `<folder>/.photo_metadata/<filename>.meta.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetadataVariableProvenance {
+    pub schema_version: u32,
+    pub fields: BTreeMap<String, FieldVariableProvenance>,
+    pub history_snapshots: Vec<VariableProvenanceHistoryEntry>,
+}
+
+impl Default for MetadataVariableProvenance {
+    fn default() -> Self {
+        Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            fields: BTreeMap::new(),
+            history_snapshots: Vec::new(),
+        }
+    }
+}
+
+impl MetadataVariableProvenance {
+    pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+    pub const HISTORY_SNAPSHOT_LIMIT: usize = 20;
+
+    /// Prose fields that receive conditional non-empty prefixes and suffixes.
+    pub const AFFIX_FIELD_KEYS: &'static [&'static str] = &["description", "extended_description"];
+
+    /// Non-prose tracked fields resolved BEFORE `description` / `extended_description`.
+    /// Source fields (date, location, event, job_id) come BEFORE `headline` so `{field:city}`
+    /// or `{field:event}` in Headline always sees freshly resolved values (PR #165).
+    pub const NON_PROSE_TRACKED_FIELD_KEYS: &'static [&'static str] = &[
+        "date_created",
+        "city",
+        "sublocation",
+        "state",
+        "country",
+        "event",
+        "job_id",
+        "creator_job_title",
+        "caption_writer",
+        "credit",
+        "copyright",
+        "rights_usage_terms",
+        "instructions",
+        "source",
+        "headline",
+    ];
+
+    pub const TRACKED_FIELD_KEYS: &'static [&'static str] = &[
+        "date_created",
+        "city",
+        "sublocation",
+        "state",
+        "country",
+        "event",
+        "job_id",
+        "creator_job_title",
+        "caption_writer",
+        "credit",
+        "copyright",
+        "rights_usage_terms",
+        "instructions",
+        "source",
+        "headline",
+        "description",
+        "extended_description",
+    ];
+
+    pub fn is_affix_field(field_key: &str) -> bool {
+        Self::AFFIX_FIELD_KEYS.contains(&field_key)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fields.values().all(|f| f.spans.is_empty()) && self.history_snapshots.is_empty()
+    }
+
+    pub fn has_any_live_spans(&self) -> bool {
+        self.fields.values().any(|f| !f.spans.is_empty())
+    }
+
+    pub fn field_provenance(&self, field_key: &str) -> Option<&FieldVariableProvenance> {
+        self.fields.get(field_key).filter(|p| !p.spans.is_empty())
+    }
+
+    pub fn set_field_provenance(
+        &mut self,
+        field_key: &str,
+        provenance: Option<FieldVariableProvenance>,
+    ) {
+        if let Some(p) = provenance
+            && !p.spans.is_empty()
+        {
+            self.fields.insert(field_key.to_string(), p);
+        } else {
+            self.fields.remove(field_key);
+        }
+    }
+
+    pub fn archive_snapshot(
+        &mut self,
+        field_key: &str,
+        previous_text: String,
+        previous_provenance: FieldVariableProvenance,
+        reason: &str,
+    ) {
+        if previous_provenance.spans.is_empty() {
+            return;
+        }
+        self.history_snapshots.push(VariableProvenanceHistoryEntry {
+            id: next_uid("hist"),
+            timestamp_unix: Utc::now().timestamp(),
+            reason: reason.to_string(),
+            field_key: field_key.to_string(),
+            previous_text,
+            previous_provenance,
+        });
+        if self.history_snapshots.len() > Self::HISTORY_SNAPSHOT_LIMIT {
+            let drop_count = self.history_snapshots.len() - Self::HISTORY_SNAPSHOT_LIMIT;
+            self.history_snapshots.drain(0..drop_count);
+        }
+    }
+
+    /// Reconciles cached provenance against authoritative metadata loaded from file/XMP.
+    /// External edits always win: modified fields have previous anchors archived into history.
+    pub fn reconciling(&self, metadata: &PhotoMetadata) -> (Self, Vec<String>) {
+        let mut copy = self.clone();
+        let mut externally_modified = Vec::new();
+        let keys: Vec<String> = copy.fields.keys().cloned().collect();
+        for key in keys {
+            let Some(field_prov) = copy.fields.get(&key).cloned() else {
+                continue;
+            };
+            let authoritative = Self::field_text(&key, metadata);
+            if let Some(aligned) = field_prov.normalized_for_authoritative_text(authoritative) {
+                copy.fields.insert(key, aligned);
+            } else {
+                copy.archive_snapshot(
+                    &key,
+                    field_prov.last_resolved_text.clone(),
+                    field_prov,
+                    "External edit detected",
+                );
+                copy.fields.remove(&key);
+                externally_modified.push(key);
+            }
+        }
+        externally_modified.sort();
+        (copy, externally_modified)
+    }
+
+    pub fn field_text<'a>(field_key: &str, metadata: &'a PhotoMetadata) -> &'a str {
+        match field_key {
+            "headline" => &metadata.headline,
+            "description" => &metadata.description,
+            "extended_description" => &metadata.extended_description,
+            "creator_job_title" => &metadata.creator_job_title,
+            "caption_writer" => &metadata.caption_writer,
+            "credit" => &metadata.credit,
+            "copyright" => &metadata.copyright,
+            "rights_usage_terms" => &metadata.rights_usage_terms,
+            "job_id" => &metadata.job_id,
+            "date_created" => metadata.date_created.as_deref().unwrap_or(""),
+            "city" => &metadata.location_created.city,
+            "sublocation" => &metadata.location_created.sublocation,
+            "state" => &metadata.location_created.state,
+            "country" => &metadata.location_created.country,
+            "event" => &metadata.event,
+            "instructions" => &metadata.instructions,
+            "source" => &metadata.source,
+            _ => "",
+        }
+    }
+
+    pub fn set_field_text(field_key: &str, text: String, metadata: &mut PhotoMetadata) {
+        match field_key {
+            "headline" => metadata.headline = text,
+            "description" => metadata.description = text,
+            "extended_description" => metadata.extended_description = text,
+            "creator_job_title" => metadata.creator_job_title = text,
+            "caption_writer" => metadata.caption_writer = text,
+            "credit" => metadata.credit = text,
+            "copyright" => metadata.copyright = text,
+            "rights_usage_terms" => metadata.rights_usage_terms = text,
+            "job_id" => metadata.job_id = text,
+            "date_created" => {
+                metadata.date_created = if text.is_empty() { None } else { Some(text) };
+            }
+            "city" => metadata.location_created.city = text,
+            "sublocation" => metadata.location_created.sublocation = text,
+            "state" => metadata.location_created.state = text,
+            "country" => metadata.location_created.country = text,
+            "event" => metadata.event = text,
+            "instructions" => metadata.instructions = text,
+            "source" => metadata.source = text,
+            _ => {}
+        }
+    }
+
+    pub fn field_display_name(field_key: &str) -> &'static str {
+        match field_key {
+            "headline" => "Headline",
+            "description" => "Description",
+            "extended_description" => "Extended Description",
+            "creator_job_title" => "Creator Job Title",
+            "caption_writer" => "Caption Writer",
+            "credit" => "Credit",
+            "copyright" => "Copyright",
+            "rights_usage_terms" => "Usage Terms",
+            "job_id" => "Job ID",
+            "date_created" => "Date Created",
+            "city" => "City",
+            "sublocation" => "Sublocation",
+            "state" => "State / Province",
+            "country" => "Country",
+            "event" => "Event",
+            "instructions" => "Instructions",
+            "source" => "Source",
+            _ => "Field",
+        }
+    }
+
+    pub fn normalized_for_persistence(&self) -> Option<Self> {
+        let fields: BTreeMap<String, FieldVariableProvenance> = self
+            .fields
+            .iter()
+            .filter(|(_, v)| !v.spans.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if fields.is_empty() && self.history_snapshots.is_empty() {
+            return None;
+        }
+        let start = self
+            .history_snapshots
+            .len()
+            .saturating_sub(Self::HISTORY_SNAPSHOT_LIMIT);
+        Some(Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            fields,
+            history_snapshots: self.history_snapshots[start..].to_vec(),
+        })
+    }
+
+    /// Merges field-scoped provenance updates onto existing sidecar provenance (PR #165):
+    /// when `incoming` is `None` and `modified_field_keys` is non-empty, clears live spans on
+    /// every modified tracked field so detached/cleared anchors are never resurrected.
+    pub fn merged(
+        existing: Option<&Self>,
+        incoming: Option<&Self>,
+        modified_field_keys: &HashSet<String>,
+        resulting_metadata: Option<&PhotoMetadata>,
+    ) -> Option<Self> {
+        if existing.is_none() && incoming.is_none() {
+            return None;
+        }
+        let mut result = existing.cloned().unwrap_or_default();
+        if let Some(inc) = incoming {
+            if modified_field_keys.is_empty() {
+                result.fields = inc.fields.clone();
+            } else {
+                for &key in Self::TRACKED_FIELD_KEYS {
+                    if modified_field_keys.contains(key) {
+                        result.set_field_provenance(key, inc.fields.get(key).cloned());
+                    } else if let Some(inc_field) = inc.fields.get(key)
+                        && let Some(meta) = resulting_metadata
+                        && inc_field.is_valid(Self::field_text(key, meta))
+                    {
+                        result.set_field_provenance(key, Some(inc_field.clone()));
+                    }
+                }
+            }
+            let mut seen_ids: HashSet<String> = result
+                .history_snapshots
+                .iter()
+                .map(|h| h.id.clone())
+                .collect();
+            for entry in &inc.history_snapshots {
+                if seen_ids.insert(entry.id.clone()) {
+                    result.history_snapshots.push(entry.clone());
+                }
+            }
+            result
+                .history_snapshots
+                .sort_by_key(|h| h.timestamp_unix);
+            if result.history_snapshots.len() > Self::HISTORY_SNAPSHOT_LIMIT {
+                let drop_count = result.history_snapshots.len() - Self::HISTORY_SNAPSHOT_LIMIT;
+                result.history_snapshots.drain(0..drop_count);
+            }
+        } else if !modified_field_keys.is_empty() {
+            for &key in Self::TRACKED_FIELD_KEYS {
+                if modified_field_keys.contains(key) {
+                    result.set_field_provenance(key, None);
+                }
+            }
+        }
+        result.normalized_for_persistence()
+    }
+}
+
+/// Freshness of one tracked variable span relative to current photo metadata & settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VariableSpanStaleness {
+    Fresh,
+    Stale {
+        new_raw_value: String,
+        new_rendered_text: String,
+    },
+    StaleNeedsAsyncLookup,
+}
+
+impl VariableSpanStaleness {
+    pub fn is_stale(&self) -> bool {
+        !matches!(self, Self::Fresh)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Single-Pass Span-Tracking Variable Resolver (PR #162, #163, #164, #165)
+// ---------------------------------------------------------------------------
+
+pub struct VariableSpanResolutionContext<'a> {
+    pub photo_path: &'a Path,
+    pub metadata: &'a PhotoMetadata,
+    pub technical: &'a TechnicalMeta,
+    pub custom_vars: &'a BTreeMap<String, String>,
+    pub sequence_index: usize,
+    pub initials: &'a str,
+    pub voice_memo_transcript: Option<&'a str>,
+    pub person_titles: &'a HashMap<String, String>,
+    pub list_separators: &'a VariableListSeparatorSettings,
+    pub global_affixes: &'a [VariableAffixRule],
+    pub field_affix_overrides: Option<&'a [VariableAffixRule]>,
+    pub apply_affixes: bool,
+    pub template_name: Option<&'a str>,
+    pub recompute_point_in_time_tokens: bool,
+}
+
+fn token_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\{[a-zA-Z0-9_]+(?::[^}]+)?(?:\|[^}]+)?\}|\(number\)")
+            .expect("valid variable token regex")
+    })
+}
+
+pub struct VariableSpanResolver;
+
+impl VariableSpanResolver {
+    pub fn is_point_in_time_token(token: &str) -> bool {
+        let lower = token.to_ascii_lowercase();
+        lower == "{date}"
+            || lower == "{today}"
+            || lower.starts_with("{date:")
+            || lower.starts_with("{today:")
+            || lower == "{seq}"
+            || lower.starts_with("{seq:")
+            || lower == "{sequence}"
+            || lower.starts_with("{sequence:")
+    }
+
+    /// Resolves all variable tokens in `template` left-to-right, returning clean plain text
+    /// and exact UTF-8 byte-offset `FieldVariableProvenance` spans.
+    pub fn resolve_template(
+        template: &str,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> (String, FieldVariableProvenance) {
+        let mut output = String::with_capacity(template.len() + 32);
+        let mut spans = Vec::new();
+        let mut cursor = 0usize;
+        let now_unix = Utc::now().timestamp();
+
+        for m in token_regex().find_iter(template) {
+            if cursor < m.start() {
+                output.push_str(&template[cursor..m.start()]);
+            }
+            let token = m.as_str();
+            if let Some((raw_value, coord)) = Self::resolve_token(token, ctx) {
+                let affix = if ctx.apply_affixes {
+                    effective_affixes(token, ctx.field_affix_overrides, ctx.global_affixes)
+                } else {
+                    EffectiveAffix::default()
+                };
+                let rendered = if raw_value.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}{raw_value}{}", affix.prefix, affix.suffix)
+                };
+                let start = output.len();
+                let length = rendered.len();
+                output.push_str(&rendered);
+                spans.push(VariableProvenanceSpan {
+                    id: next_uid("span"),
+                    location: start,
+                    length,
+                    variable_token: token.to_string(),
+                    prefix: affix.prefix,
+                    suffix: affix.suffix,
+                    has_custom_affixes: affix.is_custom,
+                    resolved_value: raw_value,
+                    rendered_text: rendered,
+                    source_coordinate: coord,
+                    template_name: ctx.template_name.map(str::to_string),
+                    resolved_at_unix: now_unix,
+                });
+            } else {
+                // Unknown token — preserve literally.
+                output.push_str(token);
+            }
+            cursor = m.end();
+        }
+        if cursor < template.len() {
+            output.push_str(&template[cursor..]);
+        }
+
+        let prov = FieldVariableProvenance::new(output.clone(), spans);
+        (output, prov)
+    }
+
+    /// Re-processes existing tracked spans in place AND expands any newly typed literal `{variable}`
+    /// tokens in surrounding segments, leaving manual text outside spans untouched.
+    pub fn reprocess(
+        text: &str,
+        provenance: Option<&FieldVariableProvenance>,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> (String, FieldVariableProvenance) {
+        let Some(aligned) = provenance
+            .and_then(|p| p.normalized_for_authoritative_text(text))
+            .filter(|p| !p.spans.is_empty())
+        else {
+            return Self::resolve_template(text, ctx);
+        };
+
+        let mut output = String::with_capacity(text.len() + 32);
+        let mut new_spans = Vec::new();
+        let mut cursor = 0usize;
+
+        for span in &aligned.spans {
+            if cursor < span.location {
+                let seg = &text[cursor..span.location];
+                let (seg_text, seg_prov) = Self::resolve_template(seg, ctx);
+                let base_offset = output.len();
+                output.push_str(&seg_text);
+                for mut s in seg_prov.spans {
+                    s.location += base_offset;
+                    new_spans.push(s);
+                }
+            }
+            let updated = Self::reevaluate_span(span, output.len(), ctx);
+            output.push_str(&updated.rendered_text);
+            new_spans.push(updated);
+            cursor = span.end_location();
+        }
+
+        if cursor < text.len() {
+            let tail = &text[cursor..];
+            let (tail_text, tail_prov) = Self::resolve_template(tail, ctx);
+            let base_offset = output.len();
+            output.push_str(&tail_text);
+            for mut s in tail_prov.spans {
+                s.location += base_offset;
+                new_spans.push(s);
+            }
+        }
+
+        let prov = FieldVariableProvenance::new(output.clone(), new_spans);
+        (output, prov)
+    }
+
+    /// Re-evaluates and splices a single tracked span in `text`, shifting subsequent spans cleanly.
+    pub fn reprocess_single_span(
+        span_id: &str,
+        text: &str,
+        provenance: &FieldVariableProvenance,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> Option<(String, FieldVariableProvenance)> {
+        let aligned = provenance.normalized_for_authoritative_text(text)?;
+        let idx = aligned.spans.iter().position(|s| s.id == span_id)?;
+        let target = &aligned.spans[idx];
+        let updated = Self::reevaluate_span(target, target.location, ctx);
+
+        let mut new_text = String::with_capacity(text.len() + updated.length);
+        new_text.push_str(&text[..target.location]);
+        new_text.push_str(&updated.rendered_text);
+        new_text.push_str(&text[target.end_location()..]);
+
+        let delta = updated.length as isize - target.length as isize;
+        let mut spans = aligned.spans;
+        spans[idx] = updated;
+        if delta != 0 {
+            for s in &mut spans[idx + 1..] {
+                s.location = (s.location as isize + delta).max(0) as usize;
+            }
+        }
+        Some((
+            new_text.clone(),
+            FieldVariableProvenance::new(new_text, spans),
+        ))
+    }
+
+    /// Evaluates whether one tracked span is fresh or stale relative to current metadata & settings.
+    /// Tolerates EXIF/XMP outer-whitespace trimming on boundary spans (PR #165).
+    pub fn evaluate_staleness(
+        span: &VariableProvenanceSpan,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> VariableSpanStaleness {
+        let token = span.variable_token.as_str();
+        if Self::is_point_in_time_token(token) {
+            return VariableSpanStaleness::Fresh;
+        }
+
+        let affix = Self::effective_affix_for_existing_span(span, ctx);
+
+        if token.eq_ignore_ascii_case("{gps:city}") || token.eq_ignore_ascii_case("{gps:country}") {
+            let cur_coord = match (ctx.metadata.gps_latitude, ctx.metadata.gps_longitude) {
+                (Some(lat), Some(lon)) => Some(VariableProvenanceCoordinate {
+                    latitude: lat,
+                    longitude: lon,
+                }),
+                _ => None,
+            };
+            if let Some(coord) = cur_coord {
+                if !coord.matches(span.source_coordinate, 1e-6) {
+                    return VariableSpanStaleness::StaleNeedsAsyncLookup;
+                }
+                let new_rendered = if span.resolved_value.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}{}{}", affix.prefix, span.resolved_value, affix.suffix)
+                };
+                if !Self::rendered_matches_existing_span(
+                    &span.resolved_value,
+                    &new_rendered,
+                    span,
+                    &affix,
+                ) {
+                    return VariableSpanStaleness::Stale {
+                        new_raw_value: span.resolved_value.clone(),
+                        new_rendered_text: new_rendered,
+                    };
+                }
+                return VariableSpanStaleness::Fresh;
+            } else if span.resolved_value.is_empty() && span.rendered_text.is_empty() {
+                return VariableSpanStaleness::Fresh;
+            }
+        }
+
+        let Some((raw_value, _)) = Self::resolve_token(token, ctx) else {
+            return VariableSpanStaleness::Fresh;
+        };
+        let new_rendered = if raw_value.is_empty() {
+            String::new()
+        } else {
+            format!("{}{raw_value}{}", affix.prefix, affix.suffix)
+        };
+        if Self::rendered_matches_existing_span(&raw_value, &new_rendered, span, &affix) {
+            VariableSpanStaleness::Fresh
+        } else {
+            VariableSpanStaleness::Stale {
+                new_raw_value: raw_value,
+                new_rendered_text: new_rendered,
+            }
+        }
+    }
+
+    /// Re-process all tracked scalar fields in dependency order (`location/date/event/jobId`
+    /// before `headline`, and all non-prose fields before `description` / `extended_description`)
+    /// so `{field:city}` in Headline or Description always sees freshly resolved values (PR #165).
+    pub fn reprocess_metadata_with_provenance(
+        metadata: &mut PhotoMetadata,
+        provenance: &mut MetadataVariableProvenance,
+        photo_path: &Path,
+        technical: &TechnicalMeta,
+        custom_vars: &BTreeMap<String, String>,
+        sequence_index: usize,
+        initials: &str,
+        voice_memo_transcript: Option<&str>,
+        person_titles: &HashMap<String, String>,
+        list_separators: &VariableListSeparatorSettings,
+        global_affixes: &[VariableAffixRule],
+        template_name: Option<&str>,
+    ) {
+        let mut working = metadata.clone();
+        // 1) Non-prose tracked fields (location/date/event/jobId first, then headline)
+        for &key in MetadataVariableProvenance::NON_PROSE_TRACKED_FIELD_KEYS {
+            let current_text = MetadataVariableProvenance::field_text(key, &working).to_string();
+            let existing_prov = provenance.field_provenance(key).cloned();
+            if existing_prov.is_none() && !current_text.contains('{') && !current_text.contains("(number)") {
+                continue;
+            }
+            let ctx = VariableSpanResolutionContext {
+                photo_path,
+                metadata: &working,
+                technical,
+                custom_vars,
+                sequence_index,
+                initials,
+                voice_memo_transcript,
+                person_titles,
+                list_separators,
+                global_affixes,
+                field_affix_overrides: None,
+                apply_affixes: false,
+                template_name,
+                recompute_point_in_time_tokens: false,
+            };
+            let (new_text, new_prov) = Self::reprocess(&current_text, existing_prov.as_ref(), &ctx);
+            MetadataVariableProvenance::set_field_text(key, new_text.clone(), &mut working);
+            MetadataVariableProvenance::set_field_text(key, new_text, metadata);
+            provenance.set_field_provenance(key, Some(new_prov));
+        }
+
+        // 2) Prose fields (description, extended_description) with conditional affixes
+        for &key in MetadataVariableProvenance::AFFIX_FIELD_KEYS {
+            let current_text = MetadataVariableProvenance::field_text(key, &working).to_string();
+            let existing_prov = provenance.field_provenance(key).cloned();
+            if existing_prov.is_none() && !current_text.contains('{') && !current_text.contains("(number)") {
+                continue;
+            }
+            let ctx = VariableSpanResolutionContext {
+                photo_path,
+                metadata: &working,
+                technical,
+                custom_vars,
+                sequence_index,
+                initials,
+                voice_memo_transcript,
+                person_titles,
+                list_separators,
+                global_affixes,
+                field_affix_overrides: None,
+                apply_affixes: true,
+                template_name,
+                recompute_point_in_time_tokens: false,
+            };
+            let (new_text, new_prov) = Self::reprocess(&current_text, existing_prov.as_ref(), &ctx);
+            MetadataVariableProvenance::set_field_text(key, new_text.clone(), &mut working);
+            MetadataVariableProvenance::set_field_text(key, new_text, metadata);
+            provenance.set_field_provenance(key, Some(new_prov));
+        }
+    }
+
+    fn effective_affix_for_existing_span(
+        span: &VariableProvenanceSpan,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> EffectiveAffix {
+        if !ctx.apply_affixes {
+            return EffectiveAffix::default();
+        }
+        if span.has_custom_affixes {
+            return EffectiveAffix {
+                prefix: span.prefix.clone(),
+                suffix: span.suffix.clone(),
+                is_custom: true,
+            };
+        }
+        effective_affixes(
+            &span.variable_token,
+            ctx.field_affix_overrides,
+            ctx.global_affixes,
+        )
+    }
+
+    fn rendered_matches_existing_span(
+        new_raw_value: &str,
+        new_rendered: &str,
+        span: &VariableProvenanceSpan,
+        affix: &EffectiveAffix,
+    ) -> bool {
+        if new_rendered == span.rendered_text {
+            return true;
+        }
+        if new_raw_value != span.resolved_value
+            || affix.prefix != span.prefix
+            || affix.suffix != span.suffix
+        {
+            return false;
+        }
+        new_rendered.trim() == span.rendered_text.trim()
+    }
+
+    fn reevaluate_span(
+        span: &VariableProvenanceSpan,
+        offset: usize,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> VariableProvenanceSpan {
+        let affix = Self::effective_affix_for_existing_span(span, ctx);
+        if Self::is_point_in_time_token(&span.variable_token) && !ctx.recompute_point_in_time_tokens
+        {
+            let rendered = if span.resolved_value.is_empty() {
+                String::new()
+            } else {
+                format!("{}{}{}", affix.prefix, span.resolved_value, affix.suffix)
+            };
+            return VariableProvenanceSpan {
+                id: span.id.clone(),
+                location: offset,
+                length: rendered.len(),
+                variable_token: span.variable_token.clone(),
+                prefix: affix.prefix,
+                suffix: affix.suffix,
+                has_custom_affixes: affix.is_custom,
+                resolved_value: span.resolved_value.clone(),
+                rendered_text: rendered,
+                source_coordinate: span.source_coordinate,
+                template_name: span.template_name.clone(),
+                resolved_at_unix: span.resolved_at_unix,
+            };
+        }
+
+        let Some((raw_value, coord)) = Self::resolve_token(&span.variable_token, ctx) else {
+            return VariableProvenanceSpan {
+                location: offset,
+                ..span.clone()
+            };
+        };
+        let rendered = if raw_value.is_empty() {
+            String::new()
+        } else {
+            format!("{}{raw_value}{}", affix.prefix, affix.suffix)
+        };
+        VariableProvenanceSpan {
+            id: span.id.clone(),
+            location: offset,
+            length: rendered.len(),
+            variable_token: span.variable_token.clone(),
+            prefix: affix.prefix,
+            suffix: affix.suffix,
+            has_custom_affixes: affix.is_custom,
+            resolved_value: raw_value,
+            rendered_text: rendered,
+            source_coordinate: coord.or(span.source_coordinate),
+            template_name: span.template_name.clone(),
+            resolved_at_unix: Utc::now().timestamp(),
+        }
+    }
+
+    fn resolve_token(
+        token: &str,
+        ctx: &VariableSpanResolutionContext<'_>,
+    ) -> Option<(String, Option<VariableProvenanceCoordinate>)> {
+        if token == "(number)" || token == "{number}" {
+            let val = ctx
+                .custom_vars
+                .get("number")
+                .cloned()
+                .unwrap_or_default();
+            return Some((val, None));
+        }
+
+        let vctx = VariableContext {
+            photo_path: ctx.photo_path,
+            metadata: ctx.metadata,
+            technical: ctx.technical,
+            custom_vars: ctx.custom_vars,
+            sequence_index: ctx.sequence_index,
+        };
+        let opts = VariableResolutionOptions {
+            voice_memo_transcript: ctx.voice_memo_transcript,
+            replace_missing_voice_memo_with_empty: true,
+            person_titles: Some(ctx.person_titles),
+            list_separators: Some(ctx.list_separators),
+            user_initials: if ctx.initials.trim().is_empty() {
+                None
+            } else {
+                Some(ctx.initials.trim())
+            },
+        };
+        let resolved = resolve_variables_with_options(token, &vctx, &opts);
+        // If resolve_variables left an unrecognized `{...}` untouched, signal unknown token.
+        if resolved == token && token.starts_with('{') && token.ends_with('}') {
+            return None;
+        }
+        let coord = if token.eq_ignore_ascii_case("{gps:city}")
+            || token.eq_ignore_ascii_case("{gps:country}")
+        {
+            match (ctx.metadata.gps_latitude, ctx.metadata.gps_longitude) {
+                (Some(latitude), Some(longitude)) => {
+                    Some(VariableProvenanceCoordinate { latitude, longitude })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        Some((resolved, coord))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Sidecar Persistence in `.photo_metadata/<filename>.meta.json` (PR #162)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PhotoMetaSidecarEnvelope {
+    pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable_provenance: Option<MetadataVariableProvenance>,
+}
+
+pub fn photo_provenance_sidecar_path(photo_path: &Path) -> Option<PathBuf> {
+    let parent = photo_path.parent()?;
+    let fname = photo_path.file_name()?.to_str()?;
+    Some(
+        parent
+            .join(".photo_metadata")
+            .join(format!("{fname}.meta.json")),
+    )
+}
+
+pub fn load_photo_provenance(photo_path: &Path) -> Option<MetadataVariableProvenance> {
+    let path = photo_provenance_sidecar_path(photo_path)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let env: PhotoMetaSidecarEnvelope = serde_json::from_str(&text).ok()?;
+    env.variable_provenance
+        .and_then(|p| p.normalized_for_persistence())
+}
+
+pub fn save_photo_provenance(photo_path: &Path, provenance: Option<&MetadataVariableProvenance>) {
+    let Some(path) = photo_provenance_sidecar_path(photo_path) else {
+        return;
+    };
+    let normalized = provenance.and_then(|p| p.normalized_for_persistence());
+    if normalized.is_none() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let env = PhotoMetaSidecarEnvelope {
+        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION,
+        variable_provenance: normalized,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&env) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_separator_settings_format_people_titles_and_fallbacks() {
+        let mut titles = HashMap::new();
+        titles.insert(
+            canonical_keyword_key("Jonas Gahr Støre"),
+            "statsminister".to_string(),
+        );
+        titles.insert(
+            canonical_keyword_key("Jørgen Oksvold"),
+            "innsatsleder".to_string(),
+        );
+
+        let sep = VariableListSeparatorSettings {
+            person_separator: ", ".to_string(),
+            person_final_separator: " og ".to_string(),
+            person_title_after_separator: "; ".to_string(),
+            person_title_after_final_separator: String::new(),
+            person_title_after_fallback_to_person_separator: true,
+            keyword_separator: ", ".to_string(),
+            keyword_final_separator: " and ".to_string(),
+        };
+
+        let people = vec![
+            "Jonas Gahr Støre".to_string(),
+            "Jørgen Oksvold".to_string(),
+        ];
+        assert_eq!(
+            sep.format_persons(&people),
+            "Jonas Gahr Støre og Jørgen Oksvold"
+        );
+        assert_eq!(
+            sep.format_person_titles(&people, &titles),
+            "statsminister og innsatsleder"
+        );
+        assert_eq!(
+            sep.format_persons_title_first(&people, &titles),
+            "statsminister Jonas Gahr Støre og innsatsleder Jørgen Oksvold"
+        );
+        assert_eq!(
+            sep.format_persons_title_after(&people, &titles),
+            "Jonas Gahr Støre, statsminister; Jørgen Oksvold, innsatsleder"
+        );
+
+        // When no person has a title, fallback uses person_separator / person_final_separator
+        let untitled = vec!["Anna Berg".to_string(), "Ola Nordmann".to_string()];
+        assert_eq!(
+            sep.format_persons_title_after(&untitled, &titles),
+            "Anna Berg og Ola Nordmann"
+        );
+
+        let kws = vec!["oslo".into(), "politikk".into(), "presse".into()];
+        assert_eq!(sep.format_keywords(&kws), "oslo, politikk and presse");
+    }
+
+    #[test]
+    fn conditional_affixes_suppress_empty_and_shift_or_detach_on_edits() {
+        let mut meta = PhotoMetadata::default();
+        meta.location_created.city = "Oslo".to_string();
+        meta.person_shown = vec!["Jonas Gahr Støre".to_string()];
+        let tech = TechnicalMeta::default();
+        let custom = BTreeMap::new();
+        let mut titles = HashMap::new();
+        titles.insert(
+            canonical_keyword_key("Jonas Gahr Støre"),
+            "statsminister".to_string(),
+        );
+        let seps = VariableListSeparatorSettings::default();
+        let rules = vec![
+            VariableAffixRule::new("{field:city}", "", ": "),
+            VariableAffixRule::new("{persons:titleFirst}", "Her sees ", "."),
+        ];
+
+        let ctx = VariableSpanResolutionContext {
+            photo_path: Path::new("/tmp/IMG_001.CR3"),
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &custom,
+            sequence_index: 1,
+            initials: "TA",
+            voice_memo_transcript: None,
+            person_titles: &titles,
+            list_separators: &seps,
+            global_affixes: &rules,
+            field_affix_overrides: None,
+            apply_affixes: true,
+            template_name: Some("Press"),
+            recompute_point_in_time_tokens: false,
+        };
+
+        let (text, mut prov) = VariableSpanResolver::resolve_template(
+            "{field:city}{persons:titleFirst}",
+            &ctx,
+        );
+        assert_eq!(text, "Oslo: Her sees statsminister Jonas Gahr Støre.");
+        assert_eq!(prov.spans.len(), 2);
+        assert!(prov.is_valid(&text));
+
+        // Edit strictly before first span shifts both spans
+        let shifted = format!("NORGE: {text}");
+        prov.apply_text_change(&text, &shifted);
+        assert_eq!(prov.spans.len(), 2);
+        assert!(prov.is_valid(&shifted));
+
+        // Edit inside second span detaches only the second span
+        let edited = shifted.replace("Jonas", "J.");
+        prov.apply_text_change(&shifted, &edited);
+        assert_eq!(prov.spans.len(), 1);
+        assert_eq!(prov.spans[0].variable_token, "{field:city}");
+
+        // Clearing city leaves empty rendered text without orphaned ": "
+        meta.location_created.city.clear();
+        let ctx2 = VariableSpanResolutionContext {
+            photo_path: Path::new("/tmp/IMG_001.CR3"),
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &custom,
+            sequence_index: 1,
+            initials: "TA",
+            voice_memo_transcript: None,
+            person_titles: &titles,
+            list_separators: &seps,
+            global_affixes: &rules,
+            field_affix_overrides: None,
+            apply_affixes: true,
+            template_name: Some("Press"),
+            recompute_point_in_time_tokens: false,
+        };
+        let (reproc, prov2) = VariableSpanResolver::reprocess(&edited, Some(&prov), &ctx2);
+        assert_eq!(
+            reproc,
+            "NORGE: Her sees statsminister J. Gahr Støre."
+        );
+        assert!(prov2.spans[0].is_empty_anchor());
+    }
+
+    #[test]
+    fn staleness_tolerates_xmp_boundary_whitespace_trimming() {
+        let mut meta = PhotoMetadata::default();
+        meta.location_created.city = "Oslo".to_string();
+        let tech = TechnicalMeta::default();
+        let custom = BTreeMap::new();
+        let titles = HashMap::new();
+        let seps = VariableListSeparatorSettings::default();
+        let rules = vec![VariableAffixRule::new("{field:city}", "", ", ")];
+
+        let ctx = VariableSpanResolutionContext {
+            photo_path: Path::new("/tmp/IMG_001.CR3"),
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &custom,
+            sequence_index: 1,
+            initials: "TA",
+            voice_memo_transcript: None,
+            person_titles: &titles,
+            list_separators: &seps,
+            global_affixes: &rules,
+            field_affix_overrides: None,
+            apply_affixes: true,
+            template_name: None,
+            recompute_point_in_time_tokens: false,
+        };
+        let (text, prov) = VariableSpanResolver::resolve_template("{field:city}", &ctx);
+        assert_eq!(text, "Oslo, ");
+        // Simulate XMP serializer trimming trailing space -> "Oslo,"
+        let aligned = prov
+            .normalized_for_authoritative_text("Oslo,")
+            .expect("should tolerate trailing whitespace trim");
+        assert_eq!(
+            VariableSpanResolver::evaluate_staleness(&aligned.spans[0], &ctx),
+            VariableSpanStaleness::Fresh
+        );
+    }
+
+    #[test]
+    fn merged_provenance_clears_modified_fields_when_incoming_is_none() {
+        let mut existing = MetadataVariableProvenance::default();
+        let span = VariableProvenanceSpan {
+            location: 0,
+            length: 4,
+            variable_token: "{city}".to_string(),
+            resolved_value: "Oslo".to_string(),
+            rendered_text: "Oslo".to_string(),
+            ..Default::default()
+        };
+        existing.set_field_provenance(
+            "description",
+            Some(FieldVariableProvenance::new("Oslo".to_string(), vec![span])),
+        );
+        let modified: HashSet<String> = ["description".to_string()].into_iter().collect();
+        let merged = MetadataVariableProvenance::merged(Some(&existing), None, &modified, None);
+        assert!(merged.is_none());
+    }
+}

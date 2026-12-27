@@ -1391,11 +1391,14 @@ impl PhotoApp {
         }
         let cur_offset = self.browser_scroll_handle.offset();
         let cur_scroll_y = -f32::from(cur_offset.y);
+        // Bottom overlay clearance (36px, PR #160/#161) so star ratings & labels stay completely clear of bottom controls.
+        let bottom_clearance = 36.0;
+        let usable_h = (viewport_h - bottom_clearance).max(row_h);
         if target_top < cur_scroll_y {
             self.browser_scroll_handle
                 .set_offset(point(px(0.0), px(-target_top.max(0.0))));
-        } else if target_bot > cur_scroll_y + viewport_h {
-            let new_y = (target_bot - viewport_h + 16.0).max(0.0);
+        } else if target_bot > cur_scroll_y + usable_h {
+            let new_y = (target_bot - usable_h + 12.0).max(0.0);
             self.browser_scroll_handle
                 .set_offset(point(px(0.0), px(-new_y)));
         }

@@ -261,7 +261,11 @@ impl SettingsWindow {
             "{country}",
             "{sublocation}",
             "{persons}",
+            "{persons:title}",
+            "{persons:titleFirst}",
+            "{persons:titleAfter}",
             "{personsLeftToRight}",
+            "{initials}",
             "{creator}",
             "{agency}",
             "{event}",
@@ -649,16 +653,33 @@ impl SettingsWindow {
             // RIGHT DETAIL TEMPLATE EDITOR
             .child(if let Some(tpl) = active_tpl {
                 let assigned_slot = tpl.shortcut_slot;
+                let process_instantly = tpl.process_instantly;
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    // Template Header Bar (Name + Duplicate/Delete + Apply)
+                    // Template Header Bar (Name + Process Instantly + Duplicate/Delete + Apply)
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .child(self.render_toggle_row(
+                                "tpl-process-instantly",
+                                "Process Variables Instantly (Track Provenance)",
+                                "Resolve {variables} on apply and track spans in .photo_metadata/ (clean text written to IPTC/XMP)",
+                                process_instantly,
+                                move |win, cx| {
+                                    win.app.update(cx, |a, cx| {
+                                        if let Some(t) = a.templates.get_mut(active_idx) {
+                                            t.process_instantly = !t.process_instantly;
+                                            save_templates(&a.templates);
+                                            cx.notify();
+                                        }
+                                    });
+                                },
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .flex()

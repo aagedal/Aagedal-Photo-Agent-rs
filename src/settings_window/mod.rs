@@ -62,15 +62,17 @@ use self::templates::TemplateEditorBuffers;
 pub enum MetadataSettingsSubtab {
     General,
     Fields,
+    Variables,
 }
 
 impl MetadataSettingsSubtab {
-    pub const ALL: [Self; 2] = [Self::General, Self::Fields];
+    pub const ALL: [Self; 3] = [Self::General, Self::Fields, Self::Variables];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Fields => "Metadata Fields",
+            Self::Variables => "Variables",
         }
     }
 }
@@ -198,6 +200,22 @@ impl SettingsTab {
         "Digital Source Type",
     ];
 
+    const METADATA_VARIABLES_SUBTAB_TERMS: &'static [&'static str] = &[
+        "Variables",
+        "Initials",
+        "List Variable Separators",
+        "Separators",
+        "Final separator",
+        "Conditional Prefixes & Suffixes",
+        "Conditional Prefixes",
+        "Affixes",
+        "Prefix",
+        "Suffix",
+        "persons:title",
+        "persons:titleFirst",
+        "persons:titleAfter",
+    ];
+
     const STRUCTURED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
         "Structured Keywords",
         "Structured Keyword Lists",
@@ -248,6 +266,7 @@ impl SettingsTab {
                     "Reverse Geocoding",
                 ];
                 terms.extend_from_slice(Self::METADATA_FIELDS_SUBTAB_TERMS);
+                terms.extend_from_slice(Self::METADATA_VARIABLES_SUBTAB_TERMS);
                 terms
             }
             Self::Templates => vec!["Templates", "Metadata Templates", "Presets", "Variables"],
@@ -337,6 +356,14 @@ impl SettingsTab {
         let tokens = Self::normalized_query_tokens(query, &["metadata"]);
         if tokens.is_empty() {
             return MetadataSettingsSubtab::General;
+        }
+        let matches_vars = tokens.iter().all(|tok| {
+            Self::METADATA_VARIABLES_SUBTAB_TERMS
+                .iter()
+                .any(|term| term.to_lowercase().contains(tok.as_str()))
+        });
+        if matches_vars {
+            return MetadataSettingsSubtab::Variables;
         }
         let matches_fields = tokens.iter().all(|tok| {
             Self::METADATA_FIELDS_SUBTAB_TERMS
@@ -458,8 +485,20 @@ enum SettingsInputId {
     // Structured Person Shown
     PersonNewCategory,
     PersonNewName,
+    PersonNewTitle,
     PersonRelatedKw,
     PersonSearch,
+    // Metadata -> Variables (Initials, List Separators, Conditional Affixes)
+    UserInitials,
+    VarSepPerson,
+    VarSepPersonFinal,
+    VarSepTitleAfter,
+    VarSepTitleAfterFinal,
+    VarSepKeyword,
+    VarSepKeywordFinal,
+    VarAffixToken,
+    VarAffixPrefix,
+    VarAffixSuffix,
     // Faces / Known People
     KnownPeopleSearch,
     RenameKnownPerson(u64),
@@ -521,9 +560,26 @@ pub struct SettingsWindow {
     // Structured Person Shown inline editor state
     person_new_cat_buf: TextFieldBuffer,
     person_new_name_buf: TextFieldBuffer,
+    person_new_title_buf: TextFieldBuffer,
     person_related_kw_buf: TextFieldBuffer,
     person_search_buf: TextFieldBuffer,
     pending_sps_import_path: Option<PathBuf>,
+
+    // Metadata -> Variables subtab buffers (Initials, List Separators, Conditional Affixes)
+    user_initials_buf: TextFieldBuffer,
+    var_sep_person_buf: TextFieldBuffer,
+    var_sep_person_final_buf: TextFieldBuffer,
+    var_sep_title_after_buf: TextFieldBuffer,
+    var_sep_title_after_final_buf: TextFieldBuffer,
+    var_sep_keyword_buf: TextFieldBuffer,
+    var_sep_keyword_final_buf: TextFieldBuffer,
+    var_affix_token_buf: TextFieldBuffer,
+    var_affix_prefix_buf: TextFieldBuffer,
+    var_affix_suffix_buf: TextFieldBuffer,
+
+    // Read-only sibling-app discovered Whisper & Description models (PR #165)
+    discovered_whisper_models: Vec<crate::voice_memo::DiscoveredWhisperModel>,
+    discovered_desc_models: Vec<crate::ai_assist::DiscoveredDescriptionModel>,
 
     // Faces / Known People state
     known_search_buf: TextFieldBuffer,
@@ -593,13 +649,21 @@ impl SettingsWindow {
             cx.notify();
         });
 
-        let (defaults, sel_tpl_idx, active_tpl) = {
+        let (defaults, sel_tpl_idx, active_tpl, user_initials, var_seps) = {
             let a = app.read(cx);
             let idx = initial_template_index
                 .unwrap_or(0)
                 .min(a.templates.len().saturating_sub(1));
-            (a.export_workspace_settings(), idx, a.templates.get(idx).cloned())
+            (
+                a.export_workspace_settings(),
+                idx,
+                a.templates.get(idx).cloned(),
+                a.user_initials.clone(),
+                a.variable_list_separators.clone(),
+            )
         };
+        let discovered_whisper_models = crate::voice_memo::discover_shared_whisper_models();
+        let discovered_desc_models = crate::ai_assist::discover_shared_description_models();
 
         let mut tpl_buf = TemplateEditorBuffers::default();
         if let Some(ref t) = active_tpl {
@@ -645,9 +709,28 @@ impl SettingsWindow {
             approved_kw_add_buf: TextFieldBuffer::single_line(""),
             person_new_cat_buf: TextFieldBuffer::single_line(""),
             person_new_name_buf: TextFieldBuffer::single_line(""),
+            person_new_title_buf: TextFieldBuffer::single_line(""),
             person_related_kw_buf: TextFieldBuffer::single_line(""),
             person_search_buf: TextFieldBuffer::single_line(""),
             pending_sps_import_path: None,
+            user_initials_buf: TextFieldBuffer::single_line(user_initials),
+            var_sep_person_buf: TextFieldBuffer::single_line(var_seps.person_separator),
+            var_sep_person_final_buf: TextFieldBuffer::single_line(var_seps.person_final_separator),
+            var_sep_title_after_buf: TextFieldBuffer::single_line(
+                var_seps.person_title_after_separator,
+            ),
+            var_sep_title_after_final_buf: TextFieldBuffer::single_line(
+                var_seps.person_title_after_final_separator,
+            ),
+            var_sep_keyword_buf: TextFieldBuffer::single_line(var_seps.keyword_separator),
+            var_sep_keyword_final_buf: TextFieldBuffer::single_line(
+                var_seps.keyword_final_separator,
+            ),
+            var_affix_token_buf: TextFieldBuffer::single_line("{persons:titleFirst}"),
+            var_affix_prefix_buf: TextFieldBuffer::single_line(""),
+            var_affix_suffix_buf: TextFieldBuffer::single_line(""),
+            discovered_whisper_models,
+            discovered_desc_models,
             known_search_buf: TextFieldBuffer::single_line(""),
             known_rename_buf: TextFieldBuffer::single_line(""),
             neural_face_status: NeuralFaceStatus::probe(),
@@ -871,6 +954,7 @@ impl SettingsWindow {
         let source = self.default_source_buf.value.clone();
         let rights = self.default_rights_buf.value.clone();
         let writer = self.default_caption_writer_buf.value.clone();
+        let initials = self.user_initials_buf.value.clone();
         self.app.update(cx, |app, cx| {
             app.default_creator = creator;
             app.default_copyright = copyright;
@@ -878,9 +962,43 @@ impl SettingsWindow {
             app.default_source = source;
             app.default_rights_usage_terms = rights;
             app.default_caption_writer = writer;
+            app.user_initials = initials;
             app.save_workspace_settings();
             cx.notify();
         });
+    }
+
+    fn commit_variable_list_separators(&mut self, cx: &mut Context<Self>) {
+        let p_sep = self.var_sep_person_buf.value.clone();
+        let p_fin = self.var_sep_person_final_buf.value.clone();
+        let ta_sep = self.var_sep_title_after_buf.value.clone();
+        let ta_fin = self.var_sep_title_after_final_buf.value.clone();
+        let kw_sep = self.var_sep_keyword_buf.value.clone();
+        let kw_fin = self.var_sep_keyword_final_buf.value.clone();
+        self.app.update(cx, |app, cx| {
+            app.variable_list_separators.person_separator = p_sep;
+            app.variable_list_separators.person_final_separator = p_fin;
+            app.variable_list_separators.person_title_after_separator = ta_sep;
+            app.variable_list_separators.person_title_after_final_separator = ta_fin;
+            app.variable_list_separators.keyword_separator = kw_sep;
+            app.variable_list_separators.keyword_final_separator = kw_fin;
+            crate::variable_provenance::save_variable_list_separators(
+                &app.variable_list_separators,
+            );
+            cx.notify();
+        });
+    }
+
+    fn is_var_sep_field(id: SettingsInputId) -> bool {
+        matches!(
+            id,
+            SettingsInputId::VarSepPerson
+                | SettingsInputId::VarSepPersonFinal
+                | SettingsInputId::VarSepTitleAfter
+                | SettingsInputId::VarSepTitleAfterFinal
+                | SettingsInputId::VarSepKeyword
+                | SettingsInputId::VarSepKeywordFinal
+        )
     }
 
     fn refresh_import_preview(&mut self, cx: &Context<Self>) {
@@ -947,8 +1065,19 @@ impl SettingsWindow {
             SettingsInputId::ApprovedKwAdd => Some(&mut self.approved_kw_add_buf),
             SettingsInputId::PersonNewCategory => Some(&mut self.person_new_cat_buf),
             SettingsInputId::PersonNewName => Some(&mut self.person_new_name_buf),
+            SettingsInputId::PersonNewTitle => Some(&mut self.person_new_title_buf),
             SettingsInputId::PersonRelatedKw => Some(&mut self.person_related_kw_buf),
             SettingsInputId::PersonSearch => Some(&mut self.person_search_buf),
+            SettingsInputId::UserInitials => Some(&mut self.user_initials_buf),
+            SettingsInputId::VarSepPerson => Some(&mut self.var_sep_person_buf),
+            SettingsInputId::VarSepPersonFinal => Some(&mut self.var_sep_person_final_buf),
+            SettingsInputId::VarSepTitleAfter => Some(&mut self.var_sep_title_after_buf),
+            SettingsInputId::VarSepTitleAfterFinal => Some(&mut self.var_sep_title_after_final_buf),
+            SettingsInputId::VarSepKeyword => Some(&mut self.var_sep_keyword_buf),
+            SettingsInputId::VarSepKeywordFinal => Some(&mut self.var_sep_keyword_final_buf),
+            SettingsInputId::VarAffixToken => Some(&mut self.var_affix_token_buf),
+            SettingsInputId::VarAffixPrefix => Some(&mut self.var_affix_prefix_buf),
+            SettingsInputId::VarAffixSuffix => Some(&mut self.var_affix_suffix_buf),
             SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
             SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
@@ -1007,6 +1136,7 @@ impl SettingsWindow {
                 | SettingsInputId::DefaultSource
                 | SettingsInputId::DefaultRights
                 | SettingsInputId::DefaultCaptionWriter
+                | SettingsInputId::UserInitials
         )
     }
 
@@ -1102,6 +1232,8 @@ impl SettingsWindow {
                         self.commit_template_buffers(cx);
                     } else if Self::is_default_meta_field(field) {
                         self.commit_metadata_defaults(cx);
+                    } else if Self::is_var_sep_field(field) {
+                        self.commit_variable_list_separators(cx);
                     }
                     cx.notify();
                 }
@@ -1251,10 +1383,7 @@ impl SettingsWindow {
                                 } else {
                                     let mut node = StructuredKeywordNode {
                                         name: cat_name.clone(),
-                                        non_exportable: false,
-                                        synonyms: Vec::new(),
-                                        related_keywords: Vec::new(),
-                                        children: Vec::new(),
+                                        ..Default::default()
                                     };
                                     if !tag_name.is_empty() {
                                         node.children.push(StructuredKeywordNode {
@@ -1304,9 +1433,13 @@ impl SettingsWindow {
             }
             SettingsInputId::PersonNewCategory
             | SettingsInputId::PersonNewName
+            | SettingsInputId::PersonNewTitle
             | SettingsInputId::PersonRelatedKw => {
                 let cat_name = self.person_new_cat_buf.value.trim().to_string();
                 let person_name = self.person_new_name_buf.value.trim().to_string();
+                let person_title = crate::structured_import::sanitized_structured_title(Some(
+                    &self.person_new_title_buf.value,
+                ));
                 let rel_kw = self.person_related_kw_buf.value.trim().to_string();
                 if !cat_name.is_empty() || !person_name.is_empty() {
                     self.app.update(cx, |app, cx| {
@@ -1326,8 +1459,16 @@ impl SettingsWindow {
                                     if let Some(existing) = cat_node
                                         .children
                                         .iter_mut()
-                                        .find(|c| c.name.eq_ignore_ascii_case(&person_name))
+                                        .find(|c| {
+                                            crate::structured_import::canonical_keyword_key(&c.name)
+                                                == crate::structured_import::canonical_keyword_key(
+                                                    &person_name,
+                                                )
+                                        })
                                     {
+                                        if person_title.is_some() {
+                                            existing.title = person_title.clone();
+                                        }
                                         for rk in &related {
                                             if !existing
                                                 .related_keywords
@@ -1340,10 +1481,9 @@ impl SettingsWindow {
                                     } else {
                                         cat_node.children.push(StructuredKeywordNode {
                                             name: person_name.clone(),
-                                            non_exportable: false,
-                                            synonyms: Vec::new(),
+                                            title: person_title.clone(),
                                             related_keywords: related,
-                                            children: Vec::new(),
+                                            ..Default::default()
                                         });
                                     }
                                 }
@@ -1351,36 +1491,66 @@ impl SettingsWindow {
                                 let mut cat_node = StructuredKeywordNode {
                                     name: cat_name.clone(),
                                     non_exportable: true,
-                                    synonyms: Vec::new(),
-                                    related_keywords: Vec::new(),
-                                    children: Vec::new(),
+                                    ..Default::default()
                                 };
                                 if !person_name.is_empty() {
                                     cat_node.children.push(StructuredKeywordNode {
                                         name: person_name.clone(),
-                                        non_exportable: false,
-                                        synonyms: Vec::new(),
+                                        title: person_title.clone(),
                                         related_keywords: related,
-                                        children: Vec::new(),
+                                        ..Default::default()
                                     });
                                 }
                                 list.nodes.push(cat_node);
                             }
                         } else if !person_name.is_empty() {
-                            list.nodes.push(StructuredKeywordNode {
-                                name: person_name.clone(),
-                                non_exportable: false,
-                                synonyms: Vec::new(),
-                                related_keywords: related,
-                                children: Vec::new(),
-                            });
+                            if !list.set_title_for_person(&person_name, person_title.as_deref()) {
+                                list.nodes.push(StructuredKeywordNode {
+                                    name: person_name.clone(),
+                                    title: person_title.clone(),
+                                    related_keywords: related,
+                                    ..Default::default()
+                                });
+                            }
                         }
                         save_structured_person_shown(list);
                         cx.notify();
                     });
                     self.person_new_name_buf.clear();
+                    self.person_new_title_buf.clear();
                     self.person_related_kw_buf.clear();
                     self.set_banner(true, "Updated Structured Person Shown tree");
+                }
+            }
+            SettingsInputId::VarAffixToken
+            | SettingsInputId::VarAffixPrefix
+            | SettingsInputId::VarAffixSuffix => {
+                let tok = self.var_affix_token_buf.value.trim().to_string();
+                let pfx = self.var_affix_prefix_buf.value.clone();
+                let sfx = self.var_affix_suffix_buf.value.clone();
+                if !tok.is_empty() {
+                    let rule = crate::variable_provenance::VariableAffixRule::new(tok, pfx, sfx);
+                    let canon = rule.canonical_key();
+                    self.app.update(cx, |app, cx| {
+                        if let Some(ex) = app
+                            .variable_affix_rules
+                            .iter_mut()
+                            .find(|r| r.canonical_key() == canon)
+                        {
+                            ex.prefix = rule.prefix;
+                            ex.suffix = rule.suffix;
+                            ex.is_enabled = true;
+                        } else {
+                            app.variable_affix_rules.push(rule);
+                        }
+                        crate::variable_provenance::save_variable_affix_rules(
+                            &app.variable_affix_rules,
+                        );
+                        cx.notify();
+                    });
+                    self.var_affix_prefix_buf.clear();
+                    self.var_affix_suffix_buf.clear();
+                    self.set_banner(true, "Saved conditional variable affix rule");
                 }
             }
             SettingsInputId::RenameKnownPerson(pid) => {
@@ -2412,6 +2582,19 @@ mod tests {
         assert_eq!(
             SettingsTab::recommended_metadata_subtab("place-name language"),
             MetadataSettingsSubtab::General
+        );
+        // PR #165: Settings search routes List Variable Separators & Conditional Prefixes to Metadata -> Variables
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("List Variable Separators"),
+            MetadataSettingsSubtab::Variables
+        );
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("Conditional Prefixes"),
+            MetadataSettingsSubtab::Variables
+        );
+        assert_eq!(
+            SettingsTab::recommended_metadata_subtab("Initials"),
+            MetadataSettingsSubtab::Variables
         );
     }
 }

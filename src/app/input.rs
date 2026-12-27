@@ -345,6 +345,26 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
+        // Release Spacebar clip repositioning during Planning drag-creation (PR #160):
+        // re-anchor start_x to the stationary edge so duration adjustment resumes smoothly.
+        if key == "space"
+            && let Some(ref mut create) = self.planning_create_drag
+            && create.space_held
+        {
+            create.space_held = false;
+            let min_m = self.planning_hours_mode.start_minute();
+            let max_m = self.planning_hours_mode.end_minute();
+            let total_m = (max_m - min_m).max(60) as f32;
+            let anchor_min = if create.drag_from_left {
+                create.start_minute
+            } else {
+                create.end_minute
+            };
+            let anchor_frac = ((anchor_min - min_m) as f32 / total_m).clamp(0.0, 1.0);
+            create.start_x = create.origin_x + anchor_frac * create.track_width;
+            cx.notify();
+            return;
+        }
         // Release transient D (mute develop, keep crop/redactions) and M (uncropped before) holds (PR #147/#148)
         if key == "d" && self.hold_mute_edits {
             self.hold_mute_edits = false;
@@ -1095,8 +1115,115 @@ impl PhotoApp {
             }
         }
 
+        // Planning Spacebar repositioning during clip drag-creation (PR #160) & 350ms post-drag grace window (PR #161).
+        // Only bare Space (no Cmd/Ctrl/Alt modifiers) when no text input is focused.
+        if key == "space"
+            && self.active_input.is_none()
+            && !mods.primary
+            && !mods.alt
+            && !event.keystroke.modifiers.control
+        {
+            if let Some(ref mut create) = self.planning_create_drag {
+                if !create.space_held {
+                    create.space_held = true;
+                    create.move_origin_x = create.last_x;
+                    create.move_origin_start_minute = create.start_minute;
+                    create.move_duration_minutes =
+                        (create.end_minute - create.start_minute).max(15);
+                    create.active = true;
+                    cx.notify();
+                }
+                return;
+            }
+            if let Some(until) = self.planning_post_drag_space_suppress_until {
+                if Instant::now() <= until {
+                    return;
+                }
+                self.planning_post_drag_space_suppress_until = None;
+            }
+        }
+
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Inline `@person` / `#keyword` suggestion keyboard navigation (PR #163–#165)
+            if !mods.primary
+                && !mods.alt
+                && !event.keystroke.modifiers.control
+                && let Some((mention_field, mention_query, mention_matches)) =
+                    self.active_inline_mention_state()
+                && mention_field == field_id
+            {
+                let count = mention_matches.len();
+                let clamped_idx = self.inline_mention_cursor.min(count.saturating_sub(1));
+                match key {
+                    "down" => {
+                        self.inline_mention_cursor = (clamped_idx + 1) % count;
+                        self.inline_mention_moved = true;
+                        cx.notify();
+                        return;
+                    }
+                    "up" => {
+                        self.inline_mention_cursor = if clamped_idx == 0 {
+                            count - 1
+                        } else {
+                            clamped_idx - 1
+                        };
+                        self.inline_mention_moved = true;
+                        cx.notify();
+                        return;
+                    }
+                    "right" | "escape" => {
+                        self.inline_mention_dismissed_key =
+                            Some((field_id, mention_query.start_byte, mention_query.query));
+                        self.inline_mention_cursor = 0;
+                        self.inline_mention_moved = false;
+                        cx.notify();
+                        return;
+                    }
+                    "space" => {
+                        // Bare `@` or `#` stays untouched on Space unless user moved selection.
+                        if !mention_query.query.is_empty() || self.inline_mention_moved {
+                            let picked = mention_matches[clamped_idx].clone();
+                            self.apply_inline_mention(
+                                field_id,
+                                &mention_query,
+                                &picked,
+                                InlineMentionConfirmAction::Space,
+                                cx,
+                            );
+                            return;
+                        }
+                    }
+                    "enter" if !mods.shift => {
+                        let picked = mention_matches[clamped_idx].clone();
+                        self.apply_inline_mention(
+                            field_id,
+                            &mention_query,
+                            &picked,
+                            InlineMentionConfirmAction::Enter,
+                            cx,
+                        );
+                        return;
+                    }
+                    "tab" if !mods.shift => {
+                        let picked = mention_matches[clamped_idx].clone();
+                        self.apply_inline_mention(
+                            field_id,
+                            &mention_query,
+                            &picked,
+                            InlineMentionConfirmAction::Tab,
+                            cx,
+                        );
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+
+            let old_text = self
+                .input_buffer_mut(field_id)
+                .map(|b| b.value.clone())
+                .unwrap_or_default();
             let clip = cx.read_from_clipboard().and_then(|c| c.text());
             let mut to_write_clip = None;
             let action = if let Some(buf) = self.input_buffer_mut(field_id) {
@@ -1114,6 +1241,19 @@ impl PhotoApp {
                 TextKeyAction::Changed => {
                     if Self::is_metadata_form_field(field_id) {
                         self.form.mark_touched(field_id);
+                        let new_text = self
+                            .input_buffer_mut(field_id)
+                            .map(|b| b.value.clone())
+                            .unwrap_or_default();
+                        self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
+                        if matches!(
+                            field_id,
+                            InputFieldId::Description | InputFieldId::ExtendedDescription
+                        ) {
+                            self.inline_mention_cursor = 0;
+                            self.inline_mention_moved = false;
+                            self.inline_mention_dismissed_key = None;
+                        }
                         // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter
                         if matches!(
                             field_id,

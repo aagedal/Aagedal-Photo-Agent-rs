@@ -531,6 +531,12 @@ impl PhotoApp {
             vec![None; preflight_targets.len()]
         };
 
+        let person_titles = self.person_titles_map();
+        let all_raw = base_targets
+            .iter()
+            .filter_map(|&idx| self.photos.get(idx))
+            .all(|e| crate::decoder::is_raw_path(&e.path));
+
         let mut target_cursor = 0usize;
         for (seq, idx) in base_targets.iter().enumerate() {
             let group = self.expand_with_paired_siblings(&[*idx]);
@@ -546,9 +552,30 @@ impl PhotoApp {
 
                 let path = entry.path.clone();
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+                let existing_prov = self
+                    .variable_provenance_map
+                    .get(&path)
+                    .cloned()
+                    .or_else(|| load_photo_provenance(&path));
                 let meta = self.metadata_map.entry(path.clone()).or_default();
+                let prev_meta = meta.clone();
                 self.form.write_into(meta, batch_mode);
                 if expand_vars {
+                    let mut prov = existing_prov.unwrap_or_default();
+                    VariableSpanResolver::reprocess_metadata_with_provenance(
+                        meta,
+                        &mut prov,
+                        &path,
+                        &tech,
+                        &self.custom_vars,
+                        seq + 1,
+                        &self.user_initials,
+                        vm_text,
+                        &person_titles,
+                        &self.variable_list_separators,
+                        &self.variable_affix_rules,
+                        None,
+                    );
                     let _ = crate::templates::resolve_metadata_in_place_with_voice_memo(
                         meta,
                         &path,
@@ -579,6 +606,37 @@ impl PhotoApp {
                     );
                     meta.headline = self.team_store.expand_inline_codes(&meta.headline);
                     meta.description = self.team_store.expand_inline_codes(&meta.description);
+                    let norm = prov.normalized_for_persistence();
+                    save_photo_provenance(&path, norm.as_ref());
+                    if let Some(p) = norm {
+                        self.variable_provenance_map.insert(path.clone(), p);
+                    } else {
+                        self.variable_provenance_map.remove(&path);
+                    }
+                } else if let Some(prev_prov) = existing_prov {
+                    // Reconcile tracked provenance spans against any modified fields (PR #165:
+                    // preserve untouched spans, clear detached/edited fields).
+                    let mut modified_keys = HashSet::new();
+                    for &k in MetadataVariableProvenance::TRACKED_FIELD_KEYS {
+                        if MetadataVariableProvenance::field_text(k, &prev_meta)
+                            != MetadataVariableProvenance::field_text(k, meta)
+                        {
+                            modified_keys.insert(k.to_string());
+                        }
+                    }
+                    let incoming_opt = self.variable_provenance_map.get(&path).cloned();
+                    let merged = MetadataVariableProvenance::merged(
+                        Some(&prev_prov),
+                        incoming_opt.as_ref(),
+                        &modified_keys,
+                        Some(meta),
+                    );
+                    save_photo_provenance(&path, merged.as_ref());
+                    if let Some(p) = merged {
+                        self.variable_provenance_map.insert(path.clone(), p);
+                    } else {
+                        self.variable_provenance_map.remove(&path);
+                    }
                 }
                 meta.has_saved_metadata = meta.has_descriptive_content();
                 let meta_clone = meta.clone();
@@ -594,6 +652,12 @@ impl PhotoApp {
 
         self.form.dirty = false;
         self.sync_form_from_selection();
+        let dest_label = if all_raw {
+            "Saved to XMP sidecar"
+        } else {
+            "Saved to image"
+        };
+        self.record_metadata_save_confirmation(dest_label, cx);
         self.status_message = if count == 1 {
             format!(
                 "Saved IPTC/XMP metadata{}",
@@ -649,6 +713,7 @@ impl PhotoApp {
             }
         };
 
+        let person_titles = self.person_titles_map();
         let mut cursor = 0usize;
         for (seq, idx) in base_targets.iter().enumerate() {
             let group = self.expand_with_paired_siblings(&[*idx]);
@@ -664,18 +729,31 @@ impl PhotoApp {
 
                 let path = entry.path.clone();
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+                let existing_prov = self
+                    .variable_provenance_map
+                    .get(&path)
+                    .cloned()
+                    .or_else(|| load_photo_provenance(&path));
                 let meta = self.metadata_map.entry(path.clone()).or_default();
-                tpl.apply_to(meta, &path, &tech, &self.custom_vars, seq + 1);
-                if crate::templates::VoiceMemoTranscriptPolicy::requires_voice_memo_transcript(meta)
-                {
-                    let _ = crate::templates::resolve_metadata_in_place_with_voice_memo(
-                        meta,
-                        &path,
-                        &tech,
-                        &self.custom_vars,
-                        seq + 1,
-                        vm_text,
-                    );
+                let updated_prov = tpl.apply_to_with_provenance(
+                    meta,
+                    &path,
+                    &tech,
+                    &self.custom_vars,
+                    seq + 1,
+                    &self.user_initials,
+                    vm_text,
+                    &person_titles,
+                    &self.variable_list_separators,
+                    &self.variable_affix_rules,
+                    existing_prov.as_ref(),
+                );
+                let norm_prov = updated_prov.normalized_for_persistence();
+                save_photo_provenance(&path, norm_prov.as_ref());
+                if let Some(p) = norm_prov {
+                    self.variable_provenance_map.insert(path.clone(), p);
+                } else {
+                    self.variable_provenance_map.remove(&path);
                 }
                 let meta_clone = meta.clone();
                 let ed = self.edits.get(&path).cloned();
@@ -689,6 +767,7 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
+        self.record_metadata_save_confirmation(format!("Applied template '{}'", tpl.name), cx);
         let hk_suffix = tpl
             .shortcut_slot
             .map(|s| format!(" (⌃{s})"))

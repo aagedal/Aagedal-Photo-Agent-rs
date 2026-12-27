@@ -166,6 +166,121 @@ impl SettingsWindow {
                         "~/.config/aagedal-photo-agent/models/ggml-base.bin",
                         cx,
                     ))
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x161b24))
+                            .border_1()
+                            .border_color(rgb(0x273549))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x93c5fd))
+                                            .child(format!(
+                                                "Shared Whisper Models (Read-Only Discovery · {} found)",
+                                                self.discovered_whisper_models.len()
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-rescan-whisper-models")
+                                            .px_2()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|win, _, _, cx| {
+                                                win.discovered_whisper_models =
+                                                    crate::voice_memo::discover_shared_whisper_models();
+                                                win.discovered_desc_models =
+                                                    crate::ai_assist::discover_shared_description_models();
+                                                win.set_banner(
+                                                    true,
+                                                    format!(
+                                                        "Found {} Whisper and {} GGUF/MLX local models",
+                                                        win.discovered_whisper_models.len(),
+                                                        win.discovered_desc_models.len()
+                                                    ),
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child("Rescan"),
+                                    ),
+                            )
+                            .when(self.discovered_whisper_models.is_empty(), |box_el| {
+                                box_el.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Scans Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp without copying or modifying files."),
+                                )
+                            })
+                            .children(self.discovered_whisper_models.iter().take(6).enumerate().map(
+                                |(mi, m)| {
+                                    let p_str = m.path.to_string_lossy().to_string();
+                                    let title = m.display_title();
+                                    let active = self.tx_whisper_model_buf.value.trim() == p_str;
+                                    div()
+                                        .px_2()
+                                        .py(px(3.0))
+                                        .rounded_sm()
+                                        .bg(if active { rgb(0x1b2d4a) } else { rgb(BG_CARD) })
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "use-whisper-model-{mi}"
+                                                ))))
+                                                .px_2()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(if active {
+                                                    rgb(ACCENT_GREEN)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                })
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |win, _, _, cx| {
+                                                    win.tx_whisper_model_buf.set_value(p_str.clone());
+                                                    win.tx_settings.whisper_model_path = p_str.clone();
+                                                    let _ = save_transcription_settings(&win.tx_settings);
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.whisper_model_path = p_str.clone();
+                                                        a.save_workspace_settings();
+                                                        cx.notify();
+                                                    });
+                                                    win.set_banner(true, "Selected shared Whisper model");
+                                                    cx.notify();
+                                                }))
+                                                .child(if active { "Active" } else { "Use" }),
+                                        )
+                                },
+                            )),
+                    )
                     .child(self.render_text_input(
                         SettingsInputId::TxVadModel,
                         "Silero VAD Model Path (.bin)",
@@ -411,6 +526,153 @@ impl SettingsWindow {
                                     }))
                                     .child(st.label())
                             })),
+                    )
+                    // Modern Recommended Description Models & Read-Only Sibling Discovery (PR #165)
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x161b24))
+                            .border_1()
+                            .border_color(rgb(0x273549))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x93c5fd))
+                                    .child("Recommended Local Description Models (GGUF)"),
+                            )
+                            .children(
+                                crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(ri, rec)| {
+                                        let repo_use = rec.repo.to_string();
+                                        div()
+                                            .px_2()
+                                            .py(px(3.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(format!(
+                                                                "{} ({} GB RAM)",
+                                                                rec.title, rec.recommended_ram_gb
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!("{} — {}", rec.repo, rec.purpose)),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(format!(
+                                                        "rec-desc-model-{ri}"
+                                                    ))))
+                                                    .px_2()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x253858))
+                                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                                    .text_size(px(10.0))
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.vlm_model_buf.set_value(repo_use.clone());
+                                                        win.vlm_settings.model_name = repo_use.clone();
+                                                        let _ = save_vlm_settings(&win.vlm_settings);
+                                                        win.set_banner(
+                                                            true,
+                                                            format!("Selected model {repo_use}"),
+                                                        );
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Use"),
+                                            )
+                                    }),
+                            )
+                            .when(!self.discovered_desc_models.is_empty(), |box_el| {
+                                box_el
+                                    .child(
+                                        div()
+                                            .mt_1()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0x86efac))
+                                            .child(format!(
+                                                "Discovered Local GGUF / MLX Models ({})",
+                                                self.discovered_desc_models.len()
+                                            )),
+                                    )
+                                    .children(self.discovered_desc_models.iter().take(6).enumerate().map(
+                                        |(di, m)| {
+                                            let use_name = m.name.clone();
+                                            let title = m.display_title();
+                                            div()
+                                                .px_2()
+                                                .py(px(2.5))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1a2622))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!(
+                                                            "use-disc-desc-{di}"
+                                                        ))))
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(ACCENT_BLUE))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0xffffff))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                                            win.vlm_model_buf
+                                                                .set_value(use_name.clone());
+                                                            win.vlm_settings.model_name =
+                                                                use_name.clone();
+                                                            let _ = save_vlm_settings(
+                                                                &win.vlm_settings,
+                                                            );
+                                                            win.set_banner(
+                                                                true,
+                                                                format!(
+                                                                    "Using discovered model {use_name}"
+                                                                ),
+                                                            );
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Use"),
+                                                )
+                                        },
+                                    ))
+                            }),
                     ),
             )
             // 3. On-Demand ONNX Vision Models

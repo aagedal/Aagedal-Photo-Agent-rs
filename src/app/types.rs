@@ -756,11 +756,20 @@ pub(super) struct PlanningCreateDrag {
     pub(super) day: chrono::NaiveDate,
     pub(super) origin_x: f32,
     pub(super) start_x: f32,
+    pub(super) last_x: f32,
     pub(super) track_width: f32,
     pub(super) neighbor_edges: Vec<i32>,
     pub(super) start_minute: i32,
     pub(super) end_minute: i32,
     pub(super) active: bool,
+    /// Holding Space while dragging shifts the clip in time keeping its duration fixed (PR #160).
+    pub(super) space_held: bool,
+    pub(super) move_origin_x: f32,
+    pub(super) move_origin_start_minute: i32,
+    pub(super) move_duration_minutes: i32,
+    /// Remembers whether the drag was extending rightward (`true`) or leftward (`false`) before
+    /// entering Spacebar move mode so releasing Space resumes duration adjustment cleanly.
+    pub(super) drag_from_left: bool,
 }
 
 #[derive(Debug, Clone)]

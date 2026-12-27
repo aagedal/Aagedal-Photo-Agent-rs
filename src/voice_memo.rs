@@ -505,6 +505,151 @@ pub fn spawn_voice_memo_playback(wav_path: &Path) -> Result<std::process::Child>
     }
 }
 
+/// Discovered local Whisper GGML model already downloaded by this app or a sibling app
+/// (Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio,
+/// or whisper.cpp). Read-only discovery: never copies, modifies, or deletes another app's files (PR #165).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredWhisperModel {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub source: String,
+    pub byte_count: u64,
+}
+
+impl DiscoveredWhisperModel {
+    pub fn display_title(&self) -> String {
+        let mb = self.byte_count as f64 / (1024.0 * 1024.0);
+        format!("{} ({:.0} MB) · {}", self.file_name, mb, self.source)
+    }
+}
+
+/// Standard shared Whisper GGML model cache locations (matching SwiftUI `WhisperModelDiscovery`).
+pub fn shared_whisper_model_locations(home: &Path) -> Vec<(PathBuf, &'static str)> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"));
+    let hf = std::env::var_os("HF_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.join("huggingface"));
+    let hf_hub = std::env::var_os("HF_HUB_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| hf.join("hub"));
+    let app_support = home.join("Library/Application Support");
+    vec![
+        (app_config_dir().join("models"), "Aagedal Photo Agent"),
+        (
+            app_support.join("AagedalMediaConverter/whisper-models"),
+            "Aagedal Media Converter",
+        ),
+        (
+            app_support.join("me.aagedal.AgentSuperviser/speech/models"),
+            "Aagedal Agent Superviser",
+        ),
+        (app_support.join("com.pais.handy/models"), "Handy"),
+        (hf_hub, "Hugging Face"),
+        (home.join(".cache/huggingface/hub"), "Hugging Face"),
+        (home.join(".unsloth/studio/models"), "Unsloth Studio"),
+        (cache.join("unsloth"), "Unsloth Studio"),
+        (home.join("Library/Caches/whisper.cpp"), "whisper.cpp"),
+        (cache.join("whisper.cpp"), "whisper.cpp"),
+    ]
+}
+
+/// Scan shared local app caches read-only for Whisper GGML `.bin` model files.
+pub fn discover_shared_whisper_models() -> Vec<DiscoveredWhisperModel> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    discover_shared_whisper_models_in(&shared_whisper_model_locations(&home), 10 * 1024 * 1024)
+}
+
+pub fn discover_shared_whisper_models_in(
+    locations: &[(PathBuf, &str)],
+    min_bytes: u64,
+) -> Vec<DiscoveredWhisperModel> {
+    let mut found = Vec::new();
+    let mut seen_physical = std::collections::HashSet::new();
+    let mut seen_roots = std::collections::HashSet::new();
+
+    for (root, source) in locations {
+        if !root.is_dir() {
+            continue;
+        }
+        let norm_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        if !seen_roots.insert(norm_root) {
+            continue;
+        }
+        let mut stack = vec![(root.clone(), 0usize)];
+        let mut visited = 0usize;
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 6 || visited > 5_000 {
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                visited += 1;
+                if visited > 5_000 {
+                    break;
+                }
+                let p = entry.path();
+                let name = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                if name.starts_with('.') {
+                    continue;
+                }
+                if p.is_dir() {
+                    if !matches!(name, "blobs" | "refs" | ".git" | "word-aligners") {
+                        stack.push((p, depth + 1));
+                    }
+                    continue;
+                }
+                let is_bin = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+                if !is_bin {
+                    continue;
+                }
+                // Skip Silero VAD models so only Whisper models are listed
+                if name.to_ascii_lowercase().contains("silero") {
+                    continue;
+                }
+                let Ok(physical) = std::fs::canonicalize(&p) else {
+                    continue;
+                };
+                let Ok(meta) = std::fs::metadata(&physical) else {
+                    continue;
+                };
+                if !meta.is_file() || meta.len() < min_bytes {
+                    continue;
+                }
+                if seen_physical.insert(physical.clone()) {
+                    found.push(DiscoveredWhisperModel {
+                        path: physical,
+                        file_name: name.to_string(),
+                        source: (*source).to_string(),
+                        byte_count: meta.len(),
+                    });
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        a.file_name
+            .to_ascii_lowercase()
+            .cmp(&b.file_name.to_ascii_lowercase())
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +702,18 @@ mod tests {
         let discovered = discover_folder_voice_memos(&tmp);
         assert_eq!(discovered.len(), 1);
         assert_eq!(discovered[0].wav_path, wav);
+
+        // Shared Whisper model discovery finds .bin models and skips Silero VAD & hidden files (PR #165)
+        let models_dir = tmp.join("shared_models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        std::fs::write(models_dir.join("ggml-large-v3-turbo.bin"), vec![1u8; 64]).unwrap();
+        std::fs::write(models_dir.join("ggml-silero-v5.1.2.bin"), vec![1u8; 64]).unwrap();
+        std::fs::write(models_dir.join(".hidden.bin"), vec![1u8; 64]).unwrap();
+        let found_models =
+            discover_shared_whisper_models_in(&[(models_dir.clone(), "Aagedal Media Converter")], 16);
+        assert_eq!(found_models.len(), 1);
+        assert_eq!(found_models[0].file_name, "ggml-large-v3-turbo.bin");
+        assert_eq!(found_models[0].source, "Aagedal Media Converter");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

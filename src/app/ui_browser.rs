@@ -1539,7 +1539,10 @@ impl PhotoApp {
             .w_full()
             .overflow_y_scroll()
             .relative()
-            .p_3p5()
+            .pt_3p5()
+            .px_3p5()
+            // Bottom overlay clearance (PR #160/#161) so last row stars & labels stay above bottom controls
+            .pb(px(44.0))
             .bg(rgb(0x1b1b1d))
             .child(
                 canvas(

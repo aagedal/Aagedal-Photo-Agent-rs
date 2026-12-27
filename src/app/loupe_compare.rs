@@ -13,8 +13,17 @@ impl PhotoApp {
 
     pub(super) fn exit_loupe_to_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.exit_loupe_fullscreen_if_needed(window);
+        // PR #161: Reconcile selection so the last viewed photo stays selected and active,
+        // and scroll the active photo cleanly into view when returning to Browser.
+        if let Some(idx) = self.primary_index
+            && idx < self.photos.len()
+        {
+            self.selected_indices.clear();
+            self.selected_indices.insert(idx);
+        }
         self.set_main_view_mode(ViewMode::Browser);
         self.reset_zoom_pan();
+        self.scroll_selected_into_view();
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -218,7 +227,19 @@ impl PhotoApp {
             custom_vars: &self.custom_vars,
             sequence_index: idx + 1,
         };
-        resolve_variables(input, &ctx)
+        let person_titles = self.person_titles_map();
+        let vm = crate::templates::load_voice_memo_transcript_for_photo(&entry.path)
+            .ok()
+            .map(|c| c.reviewed_text);
+        let opts = crate::templates::VariableResolutionOptions {
+            voice_memo_transcript: vm.as_deref(),
+            replace_missing_voice_memo_with_empty: false,
+            person_titles: Some(&person_titles),
+            list_separators: Some(&self.variable_list_separators),
+            user_initials: (!self.user_initials.trim().is_empty())
+                .then_some(self.user_initials.trim()),
+        };
+        crate::templates::resolve_variables_with_options(input, &ctx, &opts)
     }
 
     pub(super) fn first_missing_input_for(meta: &PhotoMetadata) -> Option<(InputFieldId, &'static str)> {

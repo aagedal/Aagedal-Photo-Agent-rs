@@ -62,6 +62,11 @@ use crate::ingest::{
     resolve_ingest_dest_dir_for_photo, resolve_ingest_filename, run_ingest_batch_with_mission,
     scan_ingest_sources, sha256_file,
 };
+use crate::inline_mentions::{
+    InlineMentionCandidate, InlineMentionConfirmAction, InlineMentionMatch,
+    InlineMentionMemoryStore, InlineMentionQuery, InlineMentionTriggerKind,
+    active_inline_mention_query, rank_inline_mentions,
+};
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
 use crate::metadata::{
@@ -125,6 +130,12 @@ use crate::upload::{
     UploadDestination, UploadProtocol, UploadRenderMode, UploadedTracker,
     evaluate_upload_render_decision, load_upload_destinations, save_upload_destinations,
     test_upload_destination, upload_file_to_destination_cancellable,
+};
+use crate::variable_provenance::{
+    MetadataVariableProvenance, VariableAffixRule, VariableListSeparatorSettings,
+    VariableSpanResolutionContext, VariableSpanResolver, VariableSpanStaleness,
+    load_photo_provenance, load_variable_affix_rules, load_variable_list_separators,
+    save_photo_provenance,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -238,6 +249,29 @@ pub struct PhotoApp {
     pub(crate) whisper_model_path: String,
     pub(crate) whisper_language: String,
     pub(crate) whisper_auto_associate_wav: bool,
+    pub(crate) user_initials: String,
+    /// Configurable list variable separators & conditional non-empty affixes (PR #162–#165).
+    pub(crate) variable_list_separators: VariableListSeparatorSettings,
+    pub(crate) variable_affix_rules: Vec<VariableAffixRule>,
+    /// Per-photo tracked variable provenance stored strictly in `.photo_metadata/<filename>.meta.json`.
+    pub(crate) variable_provenance_map: HashMap<PathBuf, MetadataVariableProvenance>,
+    /// Display-only `{ } Variables` provenance overlay toggle in Metadata Inspector (OFF by default).
+    pub(crate) show_variable_provenance_overlay: bool,
+    /// Inline `@person` / `#keyword` mention state & persisted prefix-pick memory (PR #163–#165).
+    pub(crate) inline_mention_memory: InlineMentionMemoryStore,
+    pub(crate) inline_mention_cursor: usize,
+    pub(crate) inline_mention_moved: bool,
+    pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
+    /// Photo Mechanic–style save confirmation indicator (PR #161).
+    pub(crate) metadata_save_confirm_count: u64,
+    pub(crate) metadata_save_confirm_until: Option<Instant>,
+    pub(crate) last_saved_destination: String,
+    /// C2PA orange force-embed confirmation popover (PR #161).
+    pub(crate) show_c2pa_force_embed_popover: bool,
+    /// Active keyword/person chip action popover `(is_person, chip_index)` (PR #163).
+    pub(crate) active_chip_popover: Option<(bool, usize)>,
+    /// 350 ms post-drag Spacebar grace window for Planning clip drag-creation (PR #161).
+    pub(crate) planning_post_drag_space_suppress_until: Option<Instant>,
     detached_scope_windows: HashMap<DetachedScopeWindowId, WindowHandle<DetachedScopeWindow>>,
     detached_scope_images: HashMap<DetachedScopeWindowId, Arc<RenderImage>>,
     last_develop_scope_bgra: Option<(Vec<u8>, u32, u32)>,
@@ -925,6 +959,21 @@ impl PhotoApp {
             whisper_model_path: ws.whisper_model_path.clone(),
             whisper_language: ws.whisper_language.clone(),
             whisper_auto_associate_wav: ws.whisper_auto_associate_wav,
+            user_initials: ws.user_initials.clone(),
+            variable_list_separators: load_variable_list_separators(),
+            variable_affix_rules: load_variable_affix_rules(),
+            variable_provenance_map: HashMap::new(),
+            show_variable_provenance_overlay: false,
+            inline_mention_memory: InlineMentionMemoryStore::load(),
+            inline_mention_cursor: 0,
+            inline_mention_moved: false,
+            inline_mention_dismissed_key: None,
+            metadata_save_confirm_count: 0,
+            metadata_save_confirm_until: None,
+            last_saved_destination: String::new(),
+            show_c2pa_force_embed_popover: false,
+            active_chip_popover: None,
+            planning_post_drag_space_suppress_until: None,
             detached_scope_windows: HashMap::new(),
             detached_scope_images: HashMap::new(),
             last_develop_scope_bgra: None,
@@ -1563,6 +1612,7 @@ impl PhotoApp {
             whisper_model_path: self.whisper_model_path.clone(),
             whisper_language: self.whisper_language.clone(),
             whisper_auto_associate_wav: self.whisper_auto_associate_wav,
+            user_initials: self.user_initials.clone(),
         }
     }
 
@@ -1582,6 +1632,36 @@ impl PhotoApp {
             Some(MetadataSettingsSubtab::Fields),
             cx,
         );
+    }
+
+    pub(crate) fn open_settings_variables(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_window_inner(
+            SettingsTab::Metadata,
+            None,
+            Some(MetadataSettingsSubtab::Variables),
+            cx,
+        );
+    }
+
+    pub(crate) fn open_settings_structured_list(
+        &mut self,
+        is_person: bool,
+        focus_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = if is_person {
+            SettingsTab::StructuredPersonShown
+        } else {
+            SettingsTab::Keywords
+        };
+        if let Some(ref name) = focus_name {
+            self.status_message = if is_person {
+                format!("Opened Structured Person Shown for '{name}'")
+            } else {
+                format!("Opened Structured Keywords for '{name}'")
+            };
+        }
+        self.open_settings_window_inner(tab, None, None, cx);
     }
 
     pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
@@ -2054,6 +2134,25 @@ impl PhotoApp {
         origin: ConflictOrigin,
         force_overwrite_baseline: bool,
     ) {
+        self.enqueue_metadata_write_full(
+            path,
+            metadata,
+            edits,
+            origin,
+            force_overwrite_baseline,
+            false,
+        );
+    }
+
+    fn enqueue_metadata_write_full(
+        &self,
+        path: PathBuf,
+        metadata: PhotoMetadata,
+        edits: Option<EditSettings>,
+        origin: ConflictOrigin,
+        force_overwrite_baseline: bool,
+        force_embed_c2pa: bool,
+    ) {
         let _ = self
             .meta_writer_tx
             .send(MetadataWriterMsg::Write(Box::new(MetadataWriteJob {
@@ -2062,7 +2161,582 @@ impl PhotoApp {
                 edits,
                 origin,
                 force_overwrite_baseline,
+                force_embed_c2pa,
             })));
+    }
+
+    pub(super) fn primary_photo_path(&self) -> Option<PathBuf> {
+        self.primary_index
+            .and_then(|i| self.photos.get(i))
+            .map(|e| e.path.clone())
+    }
+
+    /// Record a clean metadata save confirmation (Photo Mechanic–style green checkmark that
+    /// fades out cleanly after ~2.2 seconds, PR #161).
+    pub(super) fn record_metadata_save_confirmation(
+        &mut self,
+        destination: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.metadata_save_confirm_count = self.metadata_save_confirm_count.wrapping_add(1);
+        let confirm_gen = self.metadata_save_confirm_count;
+        self.last_saved_destination = destination.into();
+        self.metadata_save_confirm_until =
+            Some(Instant::now() + std::time::Duration::from_millis(2200));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(2250))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.metadata_save_confirm_count == confirm_gen {
+                    app.metadata_save_confirm_until = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Canonical person-name -> title map from Structured Person Shown (`@title`).
+    pub(super) fn person_titles_map(&self) -> HashMap<String, String> {
+        self.structured_person_shown.person_titles_map()
+    }
+
+    /// Load & reconcile tracked variable provenance for the primary photo from `.photo_metadata/`.
+    pub(super) fn ensure_primary_provenance_loaded(&mut self) {
+        let Some(path) = self.primary_photo_path() else {
+            return;
+        };
+        if self.variable_provenance_map.contains_key(&path) {
+            return;
+        }
+        if let Some(loaded) = load_photo_provenance(&path) {
+            let meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+            let (reconciled, modified) = loaded.reconciling(&meta);
+            if !modified.is_empty() {
+                save_photo_provenance(&path, Some(&reconciled));
+            }
+            if !reconciled.is_empty() {
+                self.variable_provenance_map.insert(path, reconciled);
+            }
+        }
+    }
+
+    /// Update live provenance spans for a text field after an in-app edit (PR #162 & #165):
+    /// shifts outside spans, detaches edited spans, and drops deleted bindings.
+    pub(super) fn track_provenance_for_form_edit(
+        &mut self,
+        field_id: InputFieldId,
+        old_text: &str,
+        new_text: &str,
+    ) {
+        if old_text == new_text || self.selected_indices.len() != 1 {
+            return;
+        }
+        let Some(field_key) = Self::provenance_field_key(field_id) else {
+            return;
+        };
+        let Some(path) = self.primary_photo_path() else {
+            return;
+        };
+        if let Some(prov) = self.variable_provenance_map.get_mut(&path)
+            && let Some(fp) = prov.fields.get_mut(field_key)
+        {
+            fp.apply_text_change(old_text, new_text);
+            if fp.spans.is_empty() {
+                prov.fields.remove(field_key);
+            }
+        }
+    }
+
+    pub(super) fn provenance_field_key(field_id: InputFieldId) -> Option<&'static str> {
+        match field_id {
+            InputFieldId::Headline => Some("headline"),
+            InputFieldId::Description => Some("description"),
+            InputFieldId::ExtendedDescription => Some("extended_description"),
+            InputFieldId::CreatorJobTitle => Some("creator_job_title"),
+            InputFieldId::CaptionWriter => Some("caption_writer"),
+            InputFieldId::Credit => Some("credit"),
+            InputFieldId::Copyright => Some("copyright"),
+            InputFieldId::RightsUsageTerms => Some("rights_usage_terms"),
+            InputFieldId::JobId => Some("job_id"),
+            InputFieldId::DateCreated => Some("date_created"),
+            InputFieldId::LocCreatedCity => Some("city"),
+            InputFieldId::LocCreatedSublocation => Some("sublocation"),
+            InputFieldId::LocCreatedState => Some("state"),
+            InputFieldId::LocCreatedCountry => Some("country"),
+            InputFieldId::Event => Some("event"),
+            InputFieldId::Instructions => Some("instructions"),
+            InputFieldId::Source => Some("source"),
+            _ => None,
+        }
+    }
+
+    /// Evaluate live staleness of all tracked spans on the primary photo (synchronous, network-free).
+    pub(super) fn primary_provenance_spans_with_staleness(
+        &self,
+    ) -> Vec<(
+        String,
+        crate::variable_provenance::VariableProvenanceSpan,
+        VariableSpanStaleness,
+    )> {
+        let Some(path) = self.primary_photo_path() else {
+            return Vec::new();
+        };
+        let Some(prov) = self.variable_provenance_map.get(&path) else {
+            return Vec::new();
+        };
+        let mut live_meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+        self.form.write_into(&mut live_meta, false);
+        let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+        let person_titles = self.person_titles_map();
+        let vm_text = crate::templates::load_voice_memo_transcript_for_photo(&path)
+            .ok()
+            .map(|c| c.reviewed_text);
+
+        let mut out = Vec::new();
+        for (field_key, fp) in &prov.fields {
+            let current_text = MetadataVariableProvenance::field_text(field_key, &live_meta);
+            let aligned = fp
+                .normalized_for_authoritative_text(current_text)
+                .unwrap_or_else(|| fp.clone());
+            let ctx = VariableSpanResolutionContext {
+                photo_path: &path,
+                metadata: &live_meta,
+                technical: &tech,
+                custom_vars: &self.custom_vars,
+                sequence_index: 1,
+                initials: &self.user_initials,
+                voice_memo_transcript: vm_text.as_deref(),
+                person_titles: &person_titles,
+                list_separators: &self.variable_list_separators,
+                global_affixes: &self.variable_affix_rules,
+                field_affix_overrides: None,
+                apply_affixes: MetadataVariableProvenance::is_affix_field(field_key),
+                template_name: None,
+                recompute_point_in_time_tokens: false,
+            };
+            for span in aligned.spans {
+                let staleness = VariableSpanResolver::evaluate_staleness(&span, &ctx);
+                out.push((field_key.clone(), span, staleness));
+            }
+        }
+        out
+    }
+
+    /// Re-process a single tracked provenance span on the primary photo (PR #162 & #164:
+    /// honors current person titles, list separators, and conditional affixes).
+    pub(super) fn reprocess_single_provenance_span(
+        &mut self,
+        field_key: &str,
+        span_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.primary_photo_path() else {
+            return;
+        };
+        let Some(mut prov) = self.variable_provenance_map.get(&path).cloned() else {
+            return;
+        };
+        let Some(fp) = prov.field_provenance(field_key).cloned() else {
+            return;
+        };
+
+        let mut meta = self.metadata_map.get(&path).cloned().unwrap_or_default();
+        self.form.write_into(&mut meta, false);
+        let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
+        let person_titles = self.person_titles_map();
+        let vm_text = crate::templates::load_voice_memo_transcript_for_photo(&path)
+            .ok()
+            .map(|c| c.reviewed_text);
+
+        let ctx = VariableSpanResolutionContext {
+            photo_path: &path,
+            metadata: &meta,
+            technical: &tech,
+            custom_vars: &self.custom_vars,
+            sequence_index: 1,
+            initials: &self.user_initials,
+            voice_memo_transcript: vm_text.as_deref(),
+            person_titles: &person_titles,
+            list_separators: &self.variable_list_separators,
+            global_affixes: &self.variable_affix_rules,
+            field_affix_overrides: None,
+            apply_affixes: MetadataVariableProvenance::is_affix_field(field_key),
+            template_name: None,
+            recompute_point_in_time_tokens: false,
+        };
+        let current_text = MetadataVariableProvenance::field_text(field_key, &meta).to_string();
+        if let Some((new_text, new_fp)) =
+            VariableSpanResolver::reprocess_single_span(span_id, &current_text, &fp, &ctx)
+        {
+            MetadataVariableProvenance::set_field_text(field_key, new_text, &mut meta);
+            prov.set_field_provenance(field_key, Some(new_fp));
+            save_photo_provenance(&path, Some(&prov));
+            self.variable_provenance_map.insert(path.clone(), prov);
+            meta.has_saved_metadata = meta.has_descriptive_content();
+            let ed = self.edits.get(&path).cloned();
+            self.metadata_map.insert(path.clone(), meta.clone());
+            self.enqueue_metadata_write_with_origin(
+                path,
+                meta,
+                ed,
+                ConflictOrigin::VariableProcessing,
+                false,
+            );
+            self.sync_form_from_selection();
+            self.record_metadata_save_confirmation("Updated tracked variable", cx);
+            self.status_message = format!(
+                "Updated tracked variable in {}",
+                MetadataVariableProvenance::field_display_name(field_key)
+            );
+            cx.notify();
+        }
+    }
+
+    /// Detach a single tracked provenance span (keeps rendered text, stops tracking future updates).
+    pub(super) fn detach_single_provenance_span(
+        &mut self,
+        field_key: &str,
+        span_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.primary_photo_path() else {
+            return;
+        };
+        if let Some(prov) = self.variable_provenance_map.get_mut(&path) {
+            if let Some(fp) = prov.fields.get_mut(field_key) {
+                fp.detach_span(span_id);
+                if fp.spans.is_empty() {
+                    prov.fields.remove(field_key);
+                }
+            }
+            let norm = prov.normalized_for_persistence();
+            save_photo_provenance(&path, norm.as_ref());
+            if norm.is_none() {
+                self.variable_provenance_map.remove(&path);
+            }
+            self.status_message = "Detached variable binding (text kept as plain text)".to_string();
+            cx.notify();
+        }
+    }
+
+    /// Force-embed metadata directly into C2PA-signed non-RAW selected photos after explicit confirmation.
+    pub(super) fn force_embed_c2pa_for_selection(&mut self, cx: &mut Context<Self>) {
+        self.form.commit_pending_chip_inputs();
+        self.show_c2pa_force_embed_popover = false;
+        let base_targets = self.selected_indices_in_display_order();
+        if base_targets.is_empty() {
+            return;
+        }
+        let batch_mode = base_targets.len() > 1;
+        let mut embedded = 0usize;
+        for idx in base_targets {
+            let group = self.expand_with_paired_siblings(&[idx]);
+            for gidx in group {
+                let Some(entry) = self.photos.get(gidx) else {
+                    continue;
+                };
+                let path = entry.path.clone();
+                let meta = self.metadata_map.entry(path.clone()).or_default();
+                self.form.write_into(meta, batch_mode);
+                meta.has_saved_metadata = meta.has_descriptive_content();
+                let meta_clone = meta.clone();
+                let ed = self.edits.get(&path).cloned();
+                self.enqueue_metadata_write_full(
+                    path,
+                    meta_clone,
+                    ed,
+                    ConflictOrigin::CaptionMetadata,
+                    false,
+                    true,
+                );
+                embedded += 1;
+            }
+        }
+        self.form.dirty = false;
+        self.sync_form_from_selection();
+        self.record_metadata_save_confirmation("Force-embedded into image", cx);
+        self.status_message = format!(
+            "Force-embedded metadata into {embedded} file(s) (C2PA credentials overwritten)"
+        );
+        cx.notify();
+    }
+
+    /// Build ranked inline `@person` / `#keyword` suggestions when editing Description or
+    /// Extended Description (PR #163, #164, #165).
+    pub(super) fn active_inline_mention_state(
+        &self,
+    ) -> Option<(InputFieldId, InlineMentionQuery, Vec<InlineMentionMatch>)> {
+        let field_id = self.active_input?;
+        if !matches!(
+            field_id,
+            InputFieldId::Description | InputFieldId::ExtendedDescription
+        ) {
+            return None;
+        }
+        let buf = match field_id {
+            InputFieldId::Description => &self.form.description,
+            InputFieldId::ExtendedDescription => &self.form.extended_description,
+            _ => return None,
+        };
+        let query = active_inline_mention_query(&buf.value, buf.cursor)?;
+        if let Some((df, ds, ref dq)) = self.inline_mention_dismissed_key
+            && df == field_id
+            && ds == query.start_byte
+            && dq == &query.query
+        {
+            return None;
+        }
+
+        let mut candidates = Vec::new();
+        let mut order = 0usize;
+        match query.kind {
+            InlineMentionTriggerKind::Person => {
+                let titles = self.person_titles_map();
+                // 0: On photo
+                for name in &self.form.person_shown {
+                    let t = titles
+                        .get(&crate::structured_import::canonical_keyword_key(name))
+                        .cloned();
+                    candidates.push(InlineMentionCandidate::person(
+                        name.clone(),
+                        t,
+                        0,
+                        "On photo",
+                        order,
+                    ));
+                    order += 1;
+                }
+                // 1: Mission / Roster prioritized people
+                for (mp, src) in self.prioritized_folder_people() {
+                    let t = titles
+                        .get(&crate::structured_import::canonical_keyword_key(&mp.name))
+                        .cloned();
+                    candidates.push(InlineMentionCandidate::person(
+                        mp.name, t, 1, src, order,
+                    ));
+                    order += 1;
+                }
+                // 2: Structured Person Shown
+                for entry in self.structured_person_shown.flatten() {
+                    if entry.non_exportable {
+                        continue;
+                    }
+                    let mut c = InlineMentionCandidate::person(
+                        entry.name.clone(),
+                        entry.title.clone(),
+                        2,
+                        "Structured",
+                        order,
+                    );
+                    c.synonyms = entry.synonyms.clone();
+                    c.related_keywords = entry.related_keywords.clone();
+                    if !entry.path.is_empty() {
+                        c.context_path = Some(entry.path.join(" › "));
+                        c.category_keywords = entry.path.clone();
+                    }
+                    candidates.push(c);
+                    order += 1;
+                }
+                // 3: Known People + Folder people
+                for kp in &self.known_people.people {
+                    let t = titles
+                        .get(&crate::structured_import::canonical_keyword_key(&kp.name))
+                        .cloned();
+                    candidates.push(InlineMentionCandidate::person(
+                        kp.name.clone(),
+                        t,
+                        4,
+                        "Known People",
+                        order,
+                    ));
+                    order += 1;
+                }
+                let (_, folder_persons) = self.folder_autocomplete_lists();
+                for fp in folder_persons {
+                    let t = titles
+                        .get(&crate::structured_import::canonical_keyword_key(&fp))
+                        .cloned();
+                    candidates.push(InlineMentionCandidate::person(
+                        fp, t, 3, "Folder", order,
+                    ));
+                    order += 1;
+                }
+            }
+            InlineMentionTriggerKind::Keyword => {
+                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                let approved_set: HashSet<String> = self
+                    .approved_keywords
+                    .iter()
+                    .map(|k| crate::structured_import::canonical_keyword_key(k))
+                    .collect();
+
+                // 0: Approved Keywords
+                for kw in &self.approved_keywords {
+                    candidates.push(InlineMentionCandidate::keyword(
+                        kw.clone(),
+                        0,
+                        "Approved",
+                        order,
+                    ));
+                    order += 1;
+                }
+                // 1: Structured Keywords
+                for list in self.structured_keyword_lists.iter().filter(|l| l.enabled) {
+                    for entry in list.flatten() {
+                        if entry.non_exportable {
+                            continue;
+                        }
+                        if strict_approved
+                            && !approved_set.contains(
+                                &crate::structured_import::canonical_keyword_key(&entry.name),
+                            )
+                        {
+                            continue;
+                        }
+                        let mut c = InlineMentionCandidate::keyword(
+                            entry.name.clone(),
+                            1,
+                            "Structured",
+                            order,
+                        );
+                        c.synonyms = entry.synonyms.clone();
+                        c.related_keywords = entry.related_keywords.clone();
+                        if !entry.path.is_empty() {
+                            c.context_path = Some(entry.path.join(" › "));
+                        }
+                        c.expansion_values = Some(entry.resolved_tags(
+                            self.include_parent_keyword,
+                            self.include_keyword_synonyms,
+                        ));
+                        candidates.push(c);
+                        order += 1;
+                    }
+                }
+                // 2: Unsaved current-photo keywords + Folder keywords (non-strict only, PR #164)
+                if !strict_approved {
+                    for kw in &self.form.keywords {
+                        candidates.push(InlineMentionCandidate::keyword(
+                            kw.clone(),
+                            2,
+                            "On photo",
+                            order,
+                        ));
+                        order += 1;
+                    }
+                    let (folder_kws, _) = self.folder_autocomplete_lists();
+                    for fkw in folder_kws {
+                        candidates.push(InlineMentionCandidate::keyword(
+                            fkw, 3, "Folder", order,
+                        ));
+                        order += 1;
+                    }
+                }
+            }
+        }
+
+        let memory_scores = self.inline_mention_memory.scores(query.kind, &query.query);
+        let matches = rank_inline_mentions(query.kind, &query.query, &candidates, &memory_scores, 8);
+        if matches.is_empty() {
+            return None;
+        }
+        Some((field_id, query, matches))
+    }
+
+    /// Apply a chosen inline `@person` / `#keyword` mention with PR #163/#164 exact semantics.
+    pub(super) fn apply_inline_mention(
+        &mut self,
+        field_id: InputFieldId,
+        query: &InlineMentionQuery,
+        matched: &InlineMentionMatch,
+        action: InlineMentionConfirmAction,
+        cx: &mut Context<Self>,
+    ) {
+        let insertion = matched.insertion_text(action);
+        let old_text;
+        let new_text;
+        {
+            let Some(buf) = self.input_buffer_mut(field_id) else {
+                return;
+            };
+            if query.end_byte > buf.value.len()
+                || !buf.value.is_char_boundary(query.start_byte)
+                || !buf.value.is_char_boundary(query.end_byte)
+            {
+                return;
+            }
+            old_text = buf.value.clone();
+            let mut replaced = String::with_capacity(buf.value.len() + insertion.len());
+            replaced.push_str(&buf.value[..query.start_byte]);
+            replaced.push_str(&insertion);
+            let new_cursor = replaced.len();
+            replaced.push_str(&buf.value[query.end_byte..]);
+            buf.value = replaced;
+            buf.cursor = new_cursor;
+            buf.anchor = None;
+            new_text = buf.value.clone();
+        }
+
+        self.form.mark_touched(field_id);
+        self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
+
+        if !query.query.is_empty() {
+            self.inline_mention_memory
+                .record_selection(matched.kind, &query.query, &matched.memory_key());
+            self.inline_mention_memory.save();
+        }
+
+        if matched.adds_to_metadata(action) {
+            match matched.kind {
+                InlineMentionTriggerKind::Person => {
+                    self.form.add_person_in_form(&matched.canonical_value);
+                    for rk in &matched.related_keywords {
+                        self.form.add_keyword_in_form(rk);
+                    }
+                    if self.structured_person_shown_categories_as_keywords {
+                        for ck in &matched.category_keywords {
+                            self.form.add_keyword_in_form(ck);
+                        }
+                    }
+                }
+                InlineMentionTriggerKind::Keyword => {
+                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                    let approved_set: HashSet<String> = self
+                        .approved_keywords
+                        .iter()
+                        .map(|k| crate::structured_import::canonical_keyword_key(k))
+                        .collect();
+                    let to_add: Vec<String> = matched
+                        .expansion_values
+                        .clone()
+                        .unwrap_or_else(|| vec![matched.canonical_value.clone()]);
+                    for kw in to_add {
+                        if !strict
+                            || approved_set.contains(
+                                &crate::structured_import::canonical_keyword_key(&kw),
+                            )
+                        {
+                            self.form.add_keyword_in_form(&kw);
+                        }
+                    }
+                    for rk in &matched.related_keywords {
+                        if !strict
+                            || approved_set.contains(
+                                &crate::structured_import::canonical_keyword_key(rk),
+                            )
+                        {
+                            self.form.add_keyword_in_form(rk);
+                        }
+                    }
+                }
+            }
+        }
+
+        self.inline_mention_cursor = 0;
+        self.inline_mention_moved = false;
+        self.inline_mention_dismissed_key = None;
+        cx.notify();
     }
 
     /// Pull any newly retained write conflicts from the background writer inbox into the UI store.
@@ -3112,7 +3786,32 @@ impl Render for PhotoApp {
                 } else if let Some(mut create) = app.planning_create_drag.clone() {
                     if ev.dragging() && create.track_width > 20.0 {
                         let mx: f32 = ev.position.x.into();
-                        if let Some((s, e)) = compute_drag_create_range(
+                        create.last_x = mx;
+                        if create.space_held {
+                            // Spacebar held: shift the clip in time while preserving duration,
+                            // magnetically snapping to neighbor edges and clamping to timeline bounds (PR #160).
+                            let min_m = app.planning_hours_mode.start_minute();
+                            let max_m = app.planning_hours_mode.end_minute();
+                            let total_m = (max_m - min_m).max(60) as f32;
+                            let step = app.planning_snap_interval.minutes().max(15);
+                            let delta_min =
+                                (((mx - create.move_origin_x) / create.track_width) * total_m)
+                                    .round() as i32;
+                            let dur = create.move_duration_minutes.max(step);
+                            let raw_start = create.move_origin_start_minute + delta_min;
+                            let ns = snap_clip_move_magnetic(
+                                raw_start,
+                                dur,
+                                &create.neighbor_edges,
+                                step,
+                                min_m,
+                                max_m,
+                            );
+                            let ne = (ns + dur).min(max_m);
+                            create.start_minute = ns;
+                            create.end_minute = ne;
+                            create.active = true;
+                        } else if let Some((s, e)) = compute_drag_create_range(
                             create.start_x,
                             mx,
                             create.origin_x,
@@ -3123,6 +3822,7 @@ impl Render for PhotoApp {
                         ) {
                             create.start_minute = s;
                             create.end_minute = e;
+                            create.drag_from_left = mx >= create.start_x;
                             create.active = true;
                         } else {
                             create.active = false;
@@ -3131,6 +3831,10 @@ impl Render for PhotoApp {
                         cx.notify();
                     } else {
                         app.planning_create_drag = None;
+                        if create.space_held {
+                            app.planning_post_drag_space_suppress_until =
+                                Some(Instant::now() + std::time::Duration::from_millis(350));
+                        }
                         if create.active {
                             let color = MissionColorPreset::ALL
                                 [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
@@ -3324,6 +4028,10 @@ impl Render for PhotoApp {
                         cx.notify();
                     }
                     if let Some(create) = app.planning_create_drag.take() {
+                        if create.space_held {
+                            app.planning_post_drag_space_suppress_until =
+                                Some(Instant::now() + std::time::Duration::from_millis(350));
+                        }
                         if create.active {
                             let color = MissionColorPreset::ALL
                                 [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];

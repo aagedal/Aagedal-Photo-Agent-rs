@@ -477,7 +477,7 @@ impl PhotoApp {
                             .planning_create_drag
                             .as_ref()
                             .filter(|draft| draft.active && draft.day == d)
-                            .map(|draft| (draft.start_minute, draft.end_minute));
+                            .map(|draft| (draft.start_minute, draft.end_minute, draft.space_held));
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "plan-track-lane-{day_off}"
@@ -537,11 +537,17 @@ impl PhotoApp {
                                             day: d,
                                             origin_x: ox,
                                             start_x: mx,
+                                            last_x: mx,
                                             track_width: bw,
                                             neighbor_edges: day_all_edges.clone(),
                                             start_minute: anchor,
                                             end_minute: (anchor + step).min(max_m),
                                             active: false,
+                                            space_held: false,
+                                            move_origin_x: mx,
+                                            move_origin_start_minute: anchor,
+                                            move_duration_minutes: step,
+                                            drag_from_left: true,
                                         });
                                         cx.notify();
                                     }
@@ -569,17 +575,22 @@ impl PhotoApp {
                                     .w(px(1.0))
                                     .bg(rgb(0x212128))
                             }))
-                            // Live ghost preview while drag-creating a new mission range
-                            .when_some(create_preview, |track, (ps, pe)| {
+                            // Live ghost preview while drag-creating a new mission range (supports holding Space to move, PR #160)
+                            .when_some(create_preview, |track, (ps, pe, is_moving)| {
                                 let vis_start = (ps - start_min).max(0) as f32;
                                 let vis_end =
                                     (pe - start_min).clamp(vis_start as i32 + 15, total_min as i32) as f32;
                                 let left_f = (vis_start / total_min).clamp(0.0, 0.96);
                                 let width_f = ((vis_end - vis_start) / total_min).clamp(0.03, 1.0 - left_f);
                                 let range_lbl = format!(
-                                    "{}–{}",
+                                    "{}–{} · {}",
                                     format_minutes_hhmm(ps),
-                                    format_minutes_hhmm(pe)
+                                    format_minutes_hhmm(pe),
+                                    if is_moving {
+                                        "Release Space to resize"
+                                    } else {
+                                        "Hold Space to move"
+                                    }
                                 );
                                 track.child(
                                     div()
@@ -589,9 +600,17 @@ impl PhotoApp {
                                         .w(relative(width_f))
                                         .h(px(38.0))
                                         .rounded_sm()
-                                        .bg(rgba(0x2563eb66))
+                                        .bg(if is_moving {
+                                            rgba(0x2563ebcc)
+                                        } else {
+                                            rgba(0x2563eb66)
+                                        })
                                         .border_2()
-                                        .border_color(rgb(0x60a5fa))
+                                        .border_color(if is_moving {
+                                            rgb(0xfbbf24)
+                                        } else {
+                                            rgb(0x60a5fa)
+                                        })
                                         .px_1p5()
                                         .flex()
                                         .flex_col()
@@ -608,7 +627,11 @@ impl PhotoApp {
                                                 .line_height(px(13.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(0xffffff))
-                                                .child("New Mission"),
+                                                .child(if is_moving {
+                                                    "Moving New Mission"
+                                                } else {
+                                                    "New Mission"
+                                                }),
                                         )
                                         .child(
                                             div()

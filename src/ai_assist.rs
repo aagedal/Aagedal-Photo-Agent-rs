@@ -559,6 +559,319 @@ pub fn request_vlm_description_draft(
     parse_vlm_description_json(&reply)
 }
 
+/// Curated recommended local Description / caption models (updated in SwiftUI PR #165:
+/// Inkling-2-Mini & Muse Glimmer 1.5 30B replace legacy Ministral 3 14B & Gemma 4 26B).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct RecommendedDescriptionModel {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub repo: &'static str,
+    pub file_name: &'static str,
+    pub recommended_ram_gb: u32,
+    pub purpose: &'static str,
+}
+
+pub const RECOMMENDED_DESCRIPTION_MODELS: &[RecommendedDescriptionModel] = &[
+    RecommendedDescriptionModel {
+        id: "gemma-4-12b-it-q4-k-m",
+        title: "Gemma 4 12B — Recommended",
+        repo: "unsloth/gemma-4-12B-it-GGUF",
+        file_name: "gemma-4-12b-it-Q4_K_M.gguf",
+        recommended_ram_gb: 24,
+        purpose: "Recommended balance of multilingual writing quality and memory use.",
+    },
+    RecommendedDescriptionModel {
+        id: "gemma-4-e4b-it-q4-k-m",
+        title: "Gemma 4 E4B — Lightweight",
+        repo: "unsloth/gemma-4-E4B-it-GGUF",
+        file_name: "gemma-4-E4B-it-Q4_K_M.gguf",
+        recommended_ram_gb: 16,
+        purpose: "Lighter Gemma 4 option for machines with less memory.",
+    },
+    RecommendedDescriptionModel {
+        id: "qwen-3-5-9b-q4-k-m",
+        title: "Qwen3.5 9B",
+        repo: "unsloth/Qwen3.5-9B-GGUF",
+        file_name: "Qwen3.5-9B-Q4_K_M.gguf",
+        recommended_ram_gb: 16,
+        purpose: "Smaller multilingual alternative for grammar and wording assistance.",
+    },
+    RecommendedDescriptionModel {
+        id: "inkling-2-mini-ud-q4-k-m",
+        title: "Inkling-2-Mini — Fast MoE",
+        repo: "unsloth/Inkling-2-Mini-GGUF",
+        file_name: "Inkling-2-Mini-UD-Q4_K_M.gguf",
+        recommended_ram_gb: 32,
+        purpose: "Fast 26.4B mixture-of-experts model (3.4B active params/token). Needs 32 GB RAM.",
+    },
+    RecommendedDescriptionModel {
+        id: "muse-glimmer-1-5-30b-ud-q4-k-xl",
+        title: "Muse Glimmer 1.5 30B — High quality",
+        repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        file_name: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+        recommended_ram_gb: 32,
+        purpose: "High-quality 30B dense model for polished writing and reasoning.",
+    },
+];
+
+/// Local GGUF or MLX description model discovered read-only in shared caches (PR #165).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredDescriptionModel {
+    pub path: PathBuf,
+    pub name: String,
+    pub source: String,
+    pub format: String,
+}
+
+impl DiscoveredDescriptionModel {
+    pub fn display_title(&self) -> String {
+        format!("{} · {} · {}", self.name, self.format, self.source)
+    }
+}
+
+pub fn is_gguf_file(path: &Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    use std::io::Read;
+    f.read_exact(&mut magic).is_ok() && &magic == b"GGUF"
+}
+
+pub fn is_mlx_model_dir(dir: &Path) -> bool {
+    let cfg = dir.join("config.json");
+    let tok_cfg = dir.join("tokenizer_config.json");
+    if !cfg.is_file() || !tok_cfg.is_file() {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut has_safetensors = false;
+    let mut has_tokenizer = false;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        if p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("safetensors"))
+        {
+            has_safetensors = true;
+        }
+        if let Some(n) = p.file_name().and_then(|s| s.to_str())
+            && matches!(n, "tokenizer.json" | "tokenizer.model")
+        {
+            has_tokenizer = true;
+        }
+    }
+    has_safetensors && has_tokenizer
+}
+
+pub fn shared_description_model_locations(home: &Path) -> Vec<(PathBuf, &'static str, bool)> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"));
+    let hf = std::env::var_os("HF_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.join("huggingface"));
+    let hf_hub = std::env::var_os("HF_HUB_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| hf.join("hub"));
+    let llama_cache = std::env::var_os("LLAMA_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("Library/Caches/llama.cpp"));
+    let ollama_models = std::env::var_os("OLLAMA_MODELS")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".ollama/models"));
+    let app_support = home.join("Library/Application Support");
+    vec![
+        (hf_hub, "Hugging Face", false),
+        (home.join(".cache/huggingface/hub"), "Hugging Face", false),
+        (llama_cache, "llama.cpp", false),
+        (cache.join("llama.cpp"), "llama.cpp", false),
+        (ollama_models, "Ollama", true),
+        (
+            app_support.join("me.aagedal.AgentSuperviser/models"),
+            "Aagedal Agent Superviser",
+            false,
+        ),
+        (
+            app_support.join("me.aagedal.AgentSuperviser/judge"),
+            "Aagedal Agent Superviser",
+            false,
+        ),
+        (
+            app_support.join("AagedalMediaConverter/models"),
+            "Aagedal Media Converter",
+            false,
+        ),
+        (app_support.join("com.pais.handy/models"), "Handy", false),
+        (home.join(".unsloth/studio/models"), "Unsloth Studio", false),
+        (cache.join("unsloth"), "Unsloth Studio", false),
+        (home.join(".lmstudio/models"), "LM Studio", false),
+    ]
+}
+
+/// Read-only scan of shared local AI model caches (Hugging Face, llama.cpp, Ollama,
+/// Aagedal Agent Superviser, Aagedal Media Converter, Handy, Unsloth Studio, LM Studio).
+pub fn discover_shared_description_models() -> Vec<DiscoveredDescriptionModel> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    discover_shared_description_models_in(&shared_description_model_locations(&home))
+}
+
+pub fn discover_shared_description_models_in(
+    locations: &[(PathBuf, &str, bool)],
+) -> Vec<DiscoveredDescriptionModel> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut seen_roots = std::collections::HashSet::new();
+
+    for (base, source, is_ollama) in locations {
+        let root = if *is_ollama {
+            base.join("manifests")
+        } else {
+            base.clone()
+        };
+        if !root.is_dir() {
+            continue;
+        }
+        let norm_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        if !seen_roots.insert(norm_root) {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        let mut visited = 0usize;
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 8 || visited > 10_000 {
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                visited += 1;
+                if visited > 10_000 {
+                    break;
+                }
+                let p = entry.path();
+                let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if fname.starts_with('.') {
+                    continue;
+                }
+                if p.is_dir() {
+                    if matches!(fname, "blobs" | "refs" | ".git") {
+                        continue;
+                    }
+                    if !*is_ollama && is_mlx_model_dir(&p) {
+                        let phys = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+                        if seen.insert(phys.clone()) {
+                            let display_name = p
+                                .components()
+                                .filter_map(|c| c.as_os_str().to_str())
+                                .find(|s| s.starts_with("models--"))
+                                .map(|s| s[8..].replace("--", "/"))
+                                .unwrap_or_else(|| fname.to_string());
+                            found.push(DiscoveredDescriptionModel {
+                                path: phys,
+                                name: display_name,
+                                source: (*source).to_string(),
+                                format: "MLX".to_string(),
+                            });
+                        }
+                        continue;
+                    }
+                    stack.push((p, depth + 1));
+                    continue;
+                }
+                if *is_ollama {
+                    if let Ok(txt) = std::fs::read_to_string(&p)
+                        && let Ok(val) = serde_json::from_str::<Value>(&txt)
+                        && let Some(layers) = val.get("layers").and_then(|v| v.as_array())
+                    {
+                        let has_adapter = layers.iter().any(|l| {
+                            l.get("mediaType").and_then(|m| m.as_str())
+                                == Some("application/vnd.ollama.image.adapter")
+                        });
+                        if has_adapter {
+                            continue;
+                        }
+                        let model_layers: Vec<&Value> = layers
+                            .iter()
+                            .filter(|l| {
+                                l.get("mediaType").and_then(|m| m.as_str())
+                                    == Some("application/vnd.ollama.image.model")
+                            })
+                            .collect();
+                        if model_layers.len() == 1
+                            && let Some(digest) =
+                                model_layers[0].get("digest").and_then(|d| d.as_str())
+                            && digest.starts_with("sha256:")
+                            && digest.len() == 71
+                            && digest[7..].chars().all(|c| c.is_ascii_hexdigit())
+                        {
+                            let blob = base.join("blobs").join(digest.replace(':', "-"));
+                            if is_gguf_file(&blob) {
+                                let phys =
+                                    std::fs::canonicalize(&blob).unwrap_or_else(|_| blob.clone());
+                                if seen.insert(phys.clone()) {
+                                    let parent_name = p
+                                        .parent()
+                                        .and_then(|pp| pp.file_name())
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("model");
+                                    found.push(DiscoveredDescriptionModel {
+                                        path: phys,
+                                        name: format!("{parent_name}:{fname}"),
+                                        source: (*source).to_string(),
+                                        format: "GGUF".to_string(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                } else if p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+                    && !fname.contains("-of-")
+                    && is_gguf_file(&p)
+                {
+                    let phys = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+                    if seen.insert(phys.clone()) {
+                        let stem = p
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(fname)
+                            .to_string();
+                        found.push(DiscoveredDescriptionModel {
+                            path: phys,
+                            name: stem,
+                            source: (*source).to_string(),
+                            format: "GGUF".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        a.display_title()
+            .to_ascii_lowercase()
+            .cmp(&b.display_title().to_ascii_lowercase())
+    });
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,5 +903,38 @@ mod tests {
         assert_eq!(extract_vlm_reply_text(&openai_resp).unwrap(), "ok-openai");
         let ollama_resp = json!({ "message": { "content": "ok-ollama" } });
         assert_eq!(extract_vlm_reply_text(&ollama_resp).unwrap(), "ok-ollama");
+    }
+
+    #[test]
+    fn recommended_and_shared_description_model_discovery_works() {
+        // Modern catalog includes Inkling-2-Mini and Muse Glimmer 1.5 30B (PR #165)
+        assert!(RECOMMENDED_DESCRIPTION_MODELS
+            .iter()
+            .any(|m| m.repo == "unsloth/Inkling-2-Mini-GGUF"));
+        assert!(RECOMMENDED_DESCRIPTION_MODELS
+            .iter()
+            .any(|m| m.repo == "unsloth/Muse-Glimmer-1.5-30B-GGUF"));
+
+        let tmp = std::env::temp_dir().join("apa_desc_discovery_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Valid GGUF, fake GGUF, split shard GGUF, and MLX dir
+        std::fs::write(tmp.join("Inkling-2-Mini.gguf"), b"GGUF\x03\x00\x00\x00").unwrap();
+        std::fs::write(tmp.join("corrupt.gguf"), b"NOTG\x00\x00").unwrap();
+        std::fs::write(tmp.join("model-00001-of-00002.gguf"), b"GGUF\x03\x00\x00\x00").unwrap();
+        let mlx = tmp.join("models--mlx-community--gemma-4");
+        std::fs::create_dir_all(&mlx).unwrap();
+        std::fs::write(mlx.join("config.json"), b"{\"model_type\":\"gemma\"}").unwrap();
+        std::fs::write(mlx.join("tokenizer_config.json"), b"{}").unwrap();
+        std::fs::write(mlx.join("tokenizer.json"), b"{}").unwrap();
+        std::fs::write(mlx.join("model.safetensors"), b"weights").unwrap();
+
+        let discovered = discover_shared_description_models_in(&[(tmp.clone(), "Unsloth Studio", false)]);
+        assert_eq!(discovered.len(), 2);
+        assert!(discovered.iter().any(|m| m.name == "Inkling-2-Mini" && m.format == "GGUF"));
+        assert!(discovered.iter().any(|m| m.name == "mlx-community/gemma-4" && m.format == "MLX"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

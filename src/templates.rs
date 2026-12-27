@@ -1,10 +1,14 @@
 use crate::metadata::{
     ColorLabel, CreatorContactInfo, DigitalSourceType, LocationInfo, PhotoMetadata, TechnicalMeta,
 };
+use crate::variable_provenance::{
+    MetadataVariableProvenance, VariableAffixRule, VariableListSeparatorSettings,
+    VariableSpanResolutionContext, VariableSpanResolver,
+};
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -67,10 +71,34 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         example: "Anna Berg, Jonathan Holm",
     },
     VariableDoc {
+        token: "{persons:title}",
+        label: "Person Titles Only",
+        category: "People",
+        example: "statsminister, innsatsleder",
+    },
+    VariableDoc {
+        token: "{persons:titleFirst}",
+        label: "Persons (Title First)",
+        category: "People",
+        example: "statsminister Jonas Gahr Støre",
+    },
+    VariableDoc {
+        token: "{persons:titleAfter}",
+        label: "Persons (Title After)",
+        category: "People",
+        example: "Jonas Gahr Støre, statsminister; Jørgen Oksvold, innsatsleder",
+    },
+    VariableDoc {
         token: "{personsLeftToRight}",
         label: "Persons (from left)",
         category: "People",
         example: "From left: Anna Berg and Jonathan Holm",
+    },
+    VariableDoc {
+        token: "{initials}",
+        label: "Photographer Initials",
+        category: "IPTC",
+        example: "TA",
     },
     VariableDoc {
         token: "{city}",
@@ -480,11 +508,22 @@ pub struct VariableContext<'a> {
     pub sequence_index: usize,
 }
 
+/// Optional settings passed to variable expansion (person titles, custom list separators,
+/// configured user initials, and voice memo transcript).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VariableResolutionOptions<'a> {
+    pub voice_memo_transcript: Option<&'a str>,
+    pub replace_missing_voice_memo_with_empty: bool,
+    pub person_titles: Option<&'a HashMap<String, String>>,
+    pub list_separators: Option<&'a VariableListSeparatorSettings>,
+    pub user_initials: Option<&'a str>,
+}
+
 /// Resolve all `{variable}`, `{variable:format}`, and `{variable|fallback}` tokens in `input`.
 /// By default, `{voiceMemoTranscript}` remains unresolved unless a transcript context or
 /// `replace_missing_voice_memo_with_empty = true` is supplied via `resolve_variables_with_voice_memo`.
 pub fn resolve_variables(input: &str, ctx: &VariableContext<'_>) -> String {
-    resolve_variables_with_voice_memo(input, ctx, None, false)
+    resolve_variables_with_options(input, ctx, &VariableResolutionOptions::default())
 }
 
 /// Resolve all `{variable}` tokens with optional `{voiceMemoTranscript}` context and PR #146
@@ -494,6 +533,25 @@ pub fn resolve_variables_with_voice_memo(
     ctx: &VariableContext<'_>,
     voice_memo_transcript: Option<&str>,
     replace_missing_voice_memo_with_empty: bool,
+) -> String {
+    resolve_variables_with_options(
+        input,
+        ctx,
+        &VariableResolutionOptions {
+            voice_memo_transcript,
+            replace_missing_voice_memo_with_empty,
+            ..Default::default()
+        },
+    )
+}
+
+/// Full-featured variable resolver honoring Structured Person Shown titles (`{persons:title}`,
+/// `{persons:titleFirst}`, `{persons:titleAfter}`), configurable `VariableListSeparatorSettings`,
+/// user-configured `{initials}`, and `{voiceMemoTranscript}`.
+pub fn resolve_variables_with_options(
+    input: &str,
+    ctx: &VariableContext<'_>,
+    opts: &VariableResolutionOptions<'_>,
 ) -> String {
     if !input.contains('{') {
         return input.to_string();
@@ -509,18 +567,18 @@ pub fn resolve_variables_with_voice_memo(
         let fallback = caps.get(3).map(|m| m.as_str());
 
         if name.eq_ignore_ascii_case("voicememotranscript") {
-            if let Some(text) = voice_memo_transcript {
+            if let Some(text) = opts.voice_memo_transcript {
                 return text.to_string();
             } else if let Some(fb) = fallback {
                 return fb.to_string();
-            } else if replace_missing_voice_memo_with_empty {
+            } else if opts.replace_missing_voice_memo_with_empty {
                 return String::new();
             } else {
                 return caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string();
             }
         }
 
-        if let Some(val) = eval_variable(name, fmt, ctx) {
+        if let Some(val) = eval_variable(name, fmt, ctx, opts) {
             if val.trim().is_empty()
                 && let Some(fb) = fallback
             {
@@ -538,7 +596,12 @@ pub fn resolve_variables_with_voice_memo(
     .into_owned()
 }
 
-fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Option<String> {
+fn eval_variable(
+    name: &str,
+    fmt: Option<&str>,
+    ctx: &VariableContext<'_>,
+    opts: &VariableResolutionOptions<'_>,
+) -> Option<String> {
     // Check photo metadata event before custom_vars only if non-empty; custom_vars overrides defaults
     if name.eq_ignore_ascii_case("event") && !ctx.metadata.event.trim().is_empty() {
         return Some(ctx.metadata.event.clone());
@@ -677,7 +740,22 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
                 Some(String::new())
             }
         }
-        "persons" | "personshown" => Some(ctx.metadata.person_shown.join(", ")),
+        "persons" | "personshown" => {
+            let default_sep = VariableListSeparatorSettings::default();
+            let sep = opts.list_separators.unwrap_or(&default_sep);
+            let empty_titles = HashMap::new();
+            let titles = opts.person_titles.unwrap_or(&empty_titles);
+            match fmt.map(|f| f.trim().to_ascii_lowercase()).as_deref() {
+                Some("title") => Some(sep.format_person_titles(&ctx.metadata.person_shown, titles)),
+                Some("titlefirst") => {
+                    Some(sep.format_persons_title_first(&ctx.metadata.person_shown, titles))
+                }
+                Some("titleafter") => {
+                    Some(sep.format_persons_title_after(&ctx.metadata.person_shown, titles))
+                }
+                _ => Some(sep.format_persons(&ctx.metadata.person_shown)),
+            }
+        }
         "personslefttoright" => Some(format_persons_sentence(&ctx.metadata.person_shown)),
         "personscount" => Some(ctx.metadata.person_shown.len().to_string()),
         "city" => Some(ctx.metadata.location_created.city.clone()),
@@ -689,6 +767,9 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "description" | "caption" => Some(ctx.metadata.description.clone()),
         "creator" => Some(ctx.metadata.creators_semicolon()),
         "initials" => {
+            if let Some(u) = opts.user_initials.map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(u.to_string());
+            }
             let creator = ctx.metadata.creators_semicolon();
             let init: String = creator
                 .split(|c: char| c.is_whitespace() || c == ';' || c == ',')
@@ -726,17 +807,22 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "field" => match fmt.map(|f| f.trim().to_ascii_lowercase()).as_deref() {
             Some("headline") => Some(ctx.metadata.headline.clone()),
             Some("title") => Some(ctx.metadata.title.clone()),
+            Some("extendeddescription") => Some(ctx.metadata.extended_description.clone()),
             Some("description" | "caption") => Some(ctx.metadata.description.clone()),
             Some("city") => Some(ctx.metadata.location_created.city.clone()),
             Some("country") => Some(ctx.metadata.location_created.country.clone()),
-            Some("sublocation") => Some(ctx.metadata.location_created.sublocation.clone()),
+            Some("sublocation" | "location") => Some(ctx.metadata.location_created.sublocation.clone()),
             Some("state" | "provincestate") => Some(ctx.metadata.location_created.state.clone()),
             Some("event") => Some(ctx.metadata.event.clone()),
             Some("credit") => Some(ctx.metadata.credit.clone()),
             Some("source") => Some(ctx.metadata.source.clone()),
-            Some("creator") => Some(ctx.metadata.creators_semicolon()),
+            Some("creator" | "creators") => Some(ctx.metadata.creators_semicolon()),
             Some("copyright") => Some(ctx.metadata.copyright.clone()),
             Some("jobid") => Some(ctx.metadata.job_id.clone()),
+            Some("instructions") => Some(ctx.metadata.instructions.clone()),
+            Some("captionwriter" | "descriptionwriter") => Some(ctx.metadata.caption_writer.clone()),
+            Some("creatorjobtitle") => Some(ctx.metadata.creator_job_title.clone()),
+            Some("rightsusageterms" | "usageterms") => Some(ctx.metadata.rights_usage_terms.clone()),
             _ => None,
         },
         "copyright" => Some(ctx.metadata.copyright.clone()),
@@ -746,7 +832,11 @@ fn eval_variable(name: &str, fmt: Option<&str>, ctx: &VariableContext<'_>) -> Op
         "instructions" => Some(ctx.metadata.instructions.clone()),
         "jobid" => Some(ctx.metadata.job_id.clone()),
         "captionwriter" => Some(ctx.metadata.caption_writer.clone()),
-        "keywords" => Some(ctx.metadata.keywords.join(", ")),
+        "keywords" => {
+            let default_sep = VariableListSeparatorSettings::default();
+            let sep = opts.list_separators.unwrap_or(&default_sep);
+            Some(sep.format_keywords(&ctx.metadata.keywords))
+        }
         "rating" => Some(ctx.metadata.rating.to_string()),
         "label" | "colorlabel" => Some(
             ctx.metadata
@@ -901,8 +991,12 @@ impl FieldApplyMode {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Reusable IPTC/XMP metadata template supporting `{variable}` interpolation across all IPTC fields.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataTemplate {
     pub name: String,
@@ -937,6 +1031,51 @@ pub struct MetadataTemplate {
     /// Optional assigned keyboard shortcut slot (`1..=9`), triggered globally via `Control + 1..9`.
     #[serde(default)]
     pub shortcut_slot: Option<u8>,
+    /// When true (default for newly created templates, PR #162), applying the template resolves
+    /// variables immediately and records tracked variable provenance in `.photo_metadata/`.
+    #[serde(default = "default_true")]
+    pub process_instantly: bool,
+    /// Optional per-field conditional prefix/suffix overrides (keyed by `"description"`,
+    /// `"extended_description"`), preserved even when `process_instantly == false` (PR #165).
+    #[serde(default)]
+    pub field_affix_overrides: BTreeMap<String, Vec<VariableAffixRule>>,
+}
+
+impl Default for MetadataTemplate {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            headline: String::new(),
+            headline_mode: FieldApplyMode::Replace,
+            description: String::new(),
+            description_mode: FieldApplyMode::Replace,
+            keywords: Vec::new(),
+            append_keywords: false,
+            person_shown: Vec::new(),
+            append_persons: false,
+            creators: Vec::new(),
+            copyright: String::new(),
+            rights_usage_terms: String::new(),
+            credit: String::new(),
+            source: String::new(),
+            event: String::new(),
+            instructions: String::new(),
+            job_id: String::new(),
+            caption_writer: String::new(),
+            creator_job_title: String::new(),
+            location_created: LocationInfo::default(),
+            location_shown: LocationInfo::default(),
+            gps_latitude: None,
+            gps_longitude: None,
+            contact: CreatorContactInfo::default(),
+            digital_source_type: DigitalSourceType::None,
+            rating: None,
+            color_label: None,
+            shortcut_slot: None,
+            process_instantly: true,
+            field_affix_overrides: BTreeMap::new(),
+        }
+    }
 }
 
 impl MetadataTemplate {
@@ -974,10 +1113,37 @@ impl MetadataTemplate {
                 None
             },
             shortcut_slot: None,
+            process_instantly: true,
+            field_affix_overrides: BTreeMap::new(),
         }
     }
 
-    /// Apply this template onto `target`, expanding all `{variables}` using the photo's context.
+    /// True if any template field contains an unexpanded `{variable}` or `(number)` token.
+    pub fn has_unresolved_variables(&self) -> bool {
+        let has = |s: &str| (s.contains('{') && s.contains('}')) || s.contains("(number)");
+        has(&self.headline)
+            || has(&self.description)
+            || has(&self.copyright)
+            || has(&self.rights_usage_terms)
+            || has(&self.credit)
+            || has(&self.source)
+            || has(&self.event)
+            || has(&self.instructions)
+            || has(&self.job_id)
+            || has(&self.caption_writer)
+            || has(&self.creator_job_title)
+            || has(&self.location_created.city)
+            || has(&self.location_created.state)
+            || has(&self.location_created.country)
+            || has(&self.location_created.sublocation)
+            || has(&self.location_shown.city)
+            || has(&self.location_shown.country)
+            || self.keywords.iter().any(|k| has(k))
+            || self.person_shown.iter().any(|p| has(p))
+            || self.creators.iter().any(|c| has(c))
+    }
+
+    /// Apply this template onto `target`, expanding all `{variables}` using default options.
     pub fn apply_to(
         &self,
         target: &mut PhotoMetadata,
@@ -986,106 +1152,387 @@ impl MetadataTemplate {
         custom_vars: &BTreeMap<String, String>,
         sequence_index: usize,
     ) {
-        let snapshot = target.clone();
+        let empty_titles = HashMap::new();
+        let default_seps = VariableListSeparatorSettings::default();
+        let _ = self.apply_to_with_provenance(
+            target,
+            photo_path,
+            technical,
+            custom_vars,
+            sequence_index,
+            "",
+            None,
+            &empty_titles,
+            &default_seps,
+            &[],
+            None,
+        );
+    }
+
+    /// Apply this template onto `target` with full PR #162–#165 semantics:
+    /// - Resolves location, event, jobId, and list fields FIRST (seeding `working_reference`)
+    ///   so `{field:city}` in Headline or Description always sees freshly resolved values.
+    /// - Comma-delimited list fields (`keywords`, `person_shown`) use default list separators so
+    ///   custom prose final separators like `" og "` never merge list tags (PR #164).
+    /// - Prose fields (`description`) honor conditional non-empty affixes + per-field template overrides.
+    /// - Returns updated `MetadataVariableProvenance` tracking every resolved variable span.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_to_with_provenance(
+        &self,
+        target: &mut PhotoMetadata,
+        photo_path: &Path,
+        technical: &TechnicalMeta,
+        custom_vars: &BTreeMap<String, String>,
+        sequence_index: usize,
+        initials: &str,
+        voice_memo_transcript: Option<&str>,
+        person_titles: &HashMap<String, String>,
+        list_separators: &VariableListSeparatorSettings,
+        global_affixes: &[VariableAffixRule],
+        existing_provenance: Option<&MetadataVariableProvenance>,
+    ) -> MetadataVariableProvenance {
+        let mut prov = existing_provenance.cloned().unwrap_or_default();
+        let default_seps = VariableListSeparatorSettings::default();
+        let resolve_now = self.process_instantly || !self.has_unresolved_variables();
+
+        // Seed working_reference from target before resolving fields in dependency order (PR #165).
+        let mut working = target.clone();
+
+        // 1) Location, GPS, list fields, and non-prose scalar fields first
+        if let (Some(lat), Some(lon)) = (self.gps_latitude, self.gps_longitude) {
+            target.gps_latitude = Some(lat);
+            target.gps_longitude = Some(lon);
+            working.gps_latitude = Some(lat);
+            working.gps_longitude = Some(lon);
+        }
+
+        let resolve_scalar = |raw: &str,
+                              field_key: &str,
+                              working_ref: &PhotoMetadata,
+                              prov_out: &mut MetadataVariableProvenance,
+                              apply_affixes: bool|
+         -> String {
+            if !resolve_now {
+                prov_out.set_field_provenance(field_key, None);
+                return raw.to_string();
+            }
+            let overrides = self.field_affix_overrides.get(field_key).map(|v| v.as_slice());
+            let span_ctx = VariableSpanResolutionContext {
+                photo_path,
+                metadata: working_ref,
+                technical,
+                custom_vars,
+                sequence_index,
+                initials,
+                voice_memo_transcript,
+                person_titles,
+                list_separators,
+                global_affixes,
+                field_affix_overrides: overrides,
+                apply_affixes,
+                template_name: (!self.name.trim().is_empty()).then_some(self.name.as_str()),
+                recompute_point_in_time_tokens: true,
+            };
+            let (text, field_prov) = VariableSpanResolver::resolve_template(raw, &span_ctx);
+            prov_out.set_field_provenance(field_key, Some(field_prov));
+            text
+        };
+
+        // Location Created (tracked fields)
+        if !self.location_created.sublocation.trim().is_empty() {
+            let v = resolve_scalar(&self.location_created.sublocation, "sublocation", &working, &mut prov, false);
+            target.location_created.sublocation = v.clone();
+            working.location_created.sublocation = v;
+        }
+        if !self.location_created.city.trim().is_empty() {
+            let v = resolve_scalar(&self.location_created.city, "city", &working, &mut prov, false);
+            target.location_created.city = v.clone();
+            working.location_created.city = v;
+        }
+        if !self.location_created.state.trim().is_empty() {
+            let v = resolve_scalar(&self.location_created.state, "state", &working, &mut prov, false);
+            target.location_created.state = v.clone();
+            working.location_created.state = v;
+        }
+        if !self.location_created.country.trim().is_empty() {
+            let v = resolve_scalar(&self.location_created.country, "country", &working, &mut prov, false);
+            target.location_created.country = v.clone();
+            working.location_created.country = v;
+        }
+        if !self.location_created.country_code.trim().is_empty() {
+            let vctx = VariableContext {
+                photo_path,
+                metadata: &working,
+                technical,
+                custom_vars,
+                sequence_index,
+            };
+            let v = if resolve_now {
+                resolve_variables(&self.location_created.country_code, &vctx)
+            } else {
+                self.location_created.country_code.clone()
+            };
+            target.location_created.country_code = v.clone();
+            working.location_created.country_code = v;
+        }
+
+        // Location Shown
+        {
+            let vctx = VariableContext {
+                photo_path,
+                metadata: &working,
+                technical,
+                custom_vars,
+                sequence_index,
+            };
+            if resolve_now {
+                apply_location(&mut target.location_shown, &self.location_shown, &vctx);
+            } else {
+                if !self.location_shown.sublocation.trim().is_empty() {
+                    target.location_shown.sublocation = self.location_shown.sublocation.clone();
+                }
+                if !self.location_shown.city.trim().is_empty() {
+                    target.location_shown.city = self.location_shown.city.clone();
+                }
+                if !self.location_shown.state.trim().is_empty() {
+                    target.location_shown.state = self.location_shown.state.clone();
+                }
+                if !self.location_shown.country.trim().is_empty() {
+                    target.location_shown.country = self.location_shown.country.clone();
+                }
+                if !self.location_shown.country_code.trim().is_empty() {
+                    target.location_shown.country_code = self.location_shown.country_code.clone();
+                }
+            }
+            working.location_shown = target.location_shown.clone();
+        }
+
+        // Comma-delimited list fields use `.default` list separators (PR #164)
+        {
+            let working_snap = working.clone();
+            let vctx = VariableContext {
+                photo_path,
+                metadata: &working_snap,
+                technical,
+                custom_vars,
+                sequence_index,
+            };
+            let list_opts = VariableResolutionOptions {
+                voice_memo_transcript,
+                replace_missing_voice_memo_with_empty: false,
+                person_titles: Some(person_titles),
+                list_separators: Some(&default_seps),
+                user_initials: (!initials.trim().is_empty()).then_some(initials.trim()),
+            };
+            if !self.keywords.is_empty() {
+                if !self.append_keywords {
+                    target.keywords.clear();
+                }
+                for kw in &self.keywords {
+                    let resolved = if resolve_now {
+                        resolve_variables_with_options(kw, &vctx, &list_opts)
+                    } else {
+                        kw.clone()
+                    };
+                    target.add_keyword(&resolved);
+                }
+                working.keywords = target.keywords.clone();
+            }
+            if !self.person_shown.is_empty() {
+                if !self.append_persons {
+                    target.person_shown.clear();
+                }
+                for p in &self.person_shown {
+                    let resolved = if resolve_now {
+                        resolve_variables_with_options(p, &vctx, &list_opts)
+                    } else {
+                        p.clone()
+                    };
+                    target.add_person(&resolved);
+                }
+                working.person_shown = target.person_shown.clone();
+            }
+            if !self.creators.is_empty() {
+                target.creators = self
+                    .creators
+                    .iter()
+                    .map(|c| {
+                        if resolve_now {
+                            resolve_variables_with_options(c, &vctx, &list_opts)
+                        } else {
+                            c.clone()
+                        }
+                    })
+                    .filter(|c| !c.trim().is_empty())
+                    .collect();
+                working.creators = target.creators.clone();
+            }
+        }
+
+        if !self.event.trim().is_empty() {
+            let v = resolve_scalar(&self.event, "event", &working, &mut prov, false);
+            target.event = v.clone();
+            working.event = v;
+        }
+        if !self.job_id.trim().is_empty() {
+            let v = resolve_scalar(&self.job_id, "job_id", &working, &mut prov, false);
+            target.job_id = v.clone();
+            working.job_id = v;
+        }
+        if !self.copyright.trim().is_empty() {
+            let v = resolve_scalar(&self.copyright, "copyright", &working, &mut prov, false);
+            target.copyright = v.clone();
+            working.copyright = v;
+        }
+        if !self.rights_usage_terms.trim().is_empty() {
+            let v = resolve_scalar(&self.rights_usage_terms, "rights_usage_terms", &working, &mut prov, false);
+            target.rights_usage_terms = v.clone();
+            working.rights_usage_terms = v;
+        }
+        if !self.credit.trim().is_empty() {
+            let v = resolve_scalar(&self.credit, "credit", &working, &mut prov, false);
+            target.credit = v.clone();
+            working.credit = v;
+        }
+        if !self.source.trim().is_empty() {
+            let v = resolve_scalar(&self.source, "source", &working, &mut prov, false);
+            target.source = v.clone();
+            working.source = v;
+        }
+        if !self.instructions.trim().is_empty() {
+            let v = resolve_scalar(&self.instructions, "instructions", &working, &mut prov, false);
+            target.instructions = v.clone();
+            working.instructions = v;
+        }
+        if !self.caption_writer.trim().is_empty() {
+            let v = resolve_scalar(&self.caption_writer, "caption_writer", &working, &mut prov, false);
+            target.caption_writer = v.clone();
+            working.caption_writer = v;
+        }
+        if !self.creator_job_title.trim().is_empty() {
+            let v = resolve_scalar(&self.creator_job_title, "creator_job_title", &working, &mut prov, false);
+            target.creator_job_title = v.clone();
+            working.creator_job_title = v;
+        }
+
+        // 2) Headline (after location/event/jobId so `{field:city}` sees fresh values)
+        if !self.headline.trim().is_empty() {
+            let before = target.headline.clone();
+            let resolved = resolve_scalar(&self.headline, "headline", &working, &mut prov, false);
+            apply_text_field(&mut target.headline, resolved, self.headline_mode);
+            if self.headline_mode == FieldApplyMode::SkipIfEmpty && !before.trim().is_empty() {
+                // Existing text kept; keep existing provenance.
+                prov.set_field_provenance(
+                    "headline",
+                    existing_provenance.and_then(|p| p.field_provenance("headline").cloned()),
+                );
+            } else if self.headline_mode == FieldApplyMode::Append && !before.trim().is_empty() {
+                // Shift newly resolved headline spans by the appended prefix length (`before.trim() + " "`)
+                let shift = before.trim().len() + 1;
+                if let Some(mut fp) = prov.field_provenance("headline").cloned() {
+                    for s in &mut fp.spans {
+                        s.location += shift;
+                    }
+                    fp.last_resolved_text = target.headline.clone();
+                    // Also preserve any existing spans in `before`
+                    if let Some(prev_fp) = existing_provenance
+                        .and_then(|p| p.field_provenance("headline"))
+                        .and_then(|p| p.normalized_for_authoritative_text(before.trim()))
+                    {
+                        let mut combined = prev_fp.spans;
+                        combined.extend(fp.spans);
+                        prov.set_field_provenance(
+                            "headline",
+                            Some(crate::variable_provenance::FieldVariableProvenance::new(
+                                target.headline.clone(),
+                                combined,
+                            )),
+                        );
+                    } else {
+                        prov.set_field_provenance("headline", Some(fp));
+                    }
+                }
+            }
+            working.headline = target.headline.clone();
+        }
+
+        // 3) Description (prose field with conditional affixes + per-field overrides)
+        if !self.description.trim().is_empty() {
+            let before = target.description.clone();
+            let resolved = resolve_scalar(&self.description, "description", &working, &mut prov, true);
+            apply_text_field(&mut target.description, resolved, self.description_mode);
+            if self.description_mode == FieldApplyMode::SkipIfEmpty && !before.trim().is_empty() {
+                prov.set_field_provenance(
+                    "description",
+                    existing_provenance.and_then(|p| p.field_provenance("description").cloned()),
+                );
+            } else if self.description_mode == FieldApplyMode::Append && !before.trim().is_empty() {
+                let shift = before.trim().len() + 1;
+                if let Some(mut fp) = prov.field_provenance("description").cloned() {
+                    for s in &mut fp.spans {
+                        s.location += shift;
+                    }
+                    fp.last_resolved_text = target.description.clone();
+                    if let Some(prev_fp) = existing_provenance
+                        .and_then(|p| p.field_provenance("description"))
+                        .and_then(|p| p.normalized_for_authoritative_text(before.trim()))
+                    {
+                        let mut combined = prev_fp.spans;
+                        combined.extend(fp.spans);
+                        prov.set_field_provenance(
+                            "description",
+                            Some(crate::variable_provenance::FieldVariableProvenance::new(
+                                target.description.clone(),
+                                combined,
+                            )),
+                        );
+                    } else {
+                        prov.set_field_provenance("description", Some(fp));
+                    }
+                }
+            }
+            working.description = target.description.clone();
+        }
+
+        // Contact block
         let ctx = VariableContext {
             photo_path,
-            metadata: &snapshot,
+            metadata: &working,
             technical,
             custom_vars,
             sequence_index,
         };
-
-        if !self.headline.trim().is_empty() {
-            let resolved = resolve_variables(&self.headline, &ctx);
-            apply_text_field(&mut target.headline, resolved, self.headline_mode);
-        }
-        if !self.description.trim().is_empty() {
-            let resolved = resolve_variables(&self.description, &ctx);
-            apply_text_field(&mut target.description, resolved, self.description_mode);
-        }
-        if !self.keywords.is_empty() {
-            if !self.append_keywords {
-                target.keywords.clear();
-            }
-            for kw in &self.keywords {
-                let resolved = resolve_variables(kw, &ctx);
-                target.add_keyword(&resolved);
-            }
-        }
-        if !self.person_shown.is_empty() {
-            if !self.append_persons {
-                target.person_shown.clear();
-            }
-            for p in &self.person_shown {
-                let resolved = resolve_variables(p, &ctx);
-                target.add_person(&resolved);
-            }
-        }
-        if !self.creators.is_empty() {
-            target.creators = self
-                .creators
-                .iter()
-                .map(|c| resolve_variables(c, &ctx))
-                .filter(|c| !c.trim().is_empty())
-                .collect();
-        }
-        if !self.copyright.trim().is_empty() {
-            target.copyright = resolve_variables(&self.copyright, &ctx);
-        }
-        if !self.rights_usage_terms.trim().is_empty() {
-            target.rights_usage_terms = resolve_variables(&self.rights_usage_terms, &ctx);
-        }
-        if !self.credit.trim().is_empty() {
-            target.credit = resolve_variables(&self.credit, &ctx);
-        }
-        if !self.source.trim().is_empty() {
-            target.source = resolve_variables(&self.source, &ctx);
-        }
-        if !self.event.trim().is_empty() {
-            target.event = resolve_variables(&self.event, &ctx);
-        }
-        if !self.instructions.trim().is_empty() {
-            target.instructions = resolve_variables(&self.instructions, &ctx);
-        }
-        if !self.job_id.trim().is_empty() {
-            target.job_id = resolve_variables(&self.job_id, &ctx);
-        }
-        if !self.caption_writer.trim().is_empty() {
-            target.caption_writer = resolve_variables(&self.caption_writer, &ctx);
-        }
-        if !self.creator_job_title.trim().is_empty() {
-            target.creator_job_title = resolve_variables(&self.creator_job_title, &ctx);
-        }
-        apply_location(&mut target.location_created, &self.location_created, &ctx);
-        apply_location(&mut target.location_shown, &self.location_shown, &ctx);
-        if let (Some(lat), Some(lon)) = (self.gps_latitude, self.gps_longitude) {
-            target.gps_latitude = Some(lat);
-            target.gps_longitude = Some(lon);
-        }
         if !self.contact.is_empty() {
+            let res_c = |s: &str| {
+                if resolve_now {
+                    resolve_variables(s, &ctx)
+                } else {
+                    s.to_string()
+                }
+            };
             if !self.contact.address.trim().is_empty() {
-                target.contact.address = resolve_variables(&self.contact.address, &ctx);
+                target.contact.address = res_c(&self.contact.address);
             }
             if !self.contact.city.trim().is_empty() {
-                target.contact.city = resolve_variables(&self.contact.city, &ctx);
+                target.contact.city = res_c(&self.contact.city);
             }
             if !self.contact.region.trim().is_empty() {
-                target.contact.region = resolve_variables(&self.contact.region, &ctx);
+                target.contact.region = res_c(&self.contact.region);
             }
             if !self.contact.postal_code.trim().is_empty() {
-                target.contact.postal_code = resolve_variables(&self.contact.postal_code, &ctx);
+                target.contact.postal_code = res_c(&self.contact.postal_code);
             }
             if !self.contact.country.trim().is_empty() {
-                target.contact.country = resolve_variables(&self.contact.country, &ctx);
+                target.contact.country = res_c(&self.contact.country);
             }
             if !self.contact.email.trim().is_empty() {
-                target.contact.email = resolve_variables(&self.contact.email, &ctx);
+                target.contact.email = res_c(&self.contact.email);
             }
             if !self.contact.phone.trim().is_empty() {
-                target.contact.phone = resolve_variables(&self.contact.phone, &ctx);
+                target.contact.phone = res_c(&self.contact.phone);
             }
             if !self.contact.website.trim().is_empty() {
-                target.contact.website = resolve_variables(&self.contact.website, &ctx);
+                target.contact.website = res_c(&self.contact.website);
             }
         }
         if self.digital_source_type != DigitalSourceType::None {
@@ -1098,6 +1545,7 @@ impl MetadataTemplate {
             target.color_label = lbl;
         }
         target.has_saved_metadata = target.has_descriptive_content();
+        prov
     }
 }
 
@@ -2090,6 +2538,8 @@ pub struct WorkspaceSettings {
     pub whisper_model_path: String,
     pub whisper_language: String,
     pub whisper_auto_associate_wav: bool,
+    // Photographer initials for `{initials}` variable (Settings -> Metadata -> Variables)
+    pub user_initials: String,
 }
 
 impl Default for WorkspaceSettings {
@@ -2157,6 +2607,7 @@ impl Default for WorkspaceSettings {
             whisper_model_path: String::new(),
             whisper_language: "auto".to_string(),
             whisper_auto_associate_wav: true,
+            user_initials: String::new(),
         }
     }
 }
@@ -2733,5 +3184,63 @@ mod tests {
             expand_code_replacements("\\HAALAND\\ scores in \\oslo\\ (\\unknown\\)", &codes, "\\"),
             "Erling Braut Haaland scores in Oslo, Norway (\\unknown\\)"
         );
+    }
+
+    #[test]
+    fn template_apply_with_provenance_resolves_location_before_headline_and_honors_affixes() {
+        let mut target = PhotoMetadata::default();
+        target.person_shown = vec![
+            "Jonas Gahr Støre".to_string(),
+            "Jørgen Oksvold".to_string(),
+        ];
+        let mut tpl = MetadataTemplate::default();
+        tpl.name = "Press".to_string();
+        tpl.location_created.city = "Oslo".to_string();
+        tpl.headline = "Briefing in {field:city}".to_string();
+        tpl.description = "{field:city}{persons:titleFirst} ({initials})".to_string();
+        tpl.keywords = vec!["{persons}".to_string()];
+
+        let mut titles = HashMap::new();
+        titles.insert(
+            crate::structured_import::canonical_keyword_key("Jonas Gahr Støre"),
+            "statsminister".to_string(),
+        );
+        let seps = VariableListSeparatorSettings {
+            person_separator: ", ".to_string(),
+            person_final_separator: " og ".to_string(),
+            ..Default::default()
+        };
+        let affixes = vec![VariableAffixRule::new("{field:city}", "", ": ")];
+        let tech = TechnicalMeta::default();
+        let custom = BTreeMap::new();
+
+        let prov = tpl.apply_to_with_provenance(
+            &mut target,
+            Path::new("/tmp/IMG_1.CR3"),
+            &tech,
+            &custom,
+            1,
+            "TA",
+            None,
+            &titles,
+            &seps,
+            &affixes,
+            None,
+        );
+
+        // Headline sees freshly resolved location_created.city (PR #165)
+        assert_eq!(target.headline, "Briefing in Oslo");
+        // Description uses custom final separator " og ", person titles, conditional affix ": ", and user initials
+        assert_eq!(
+            target.description,
+            "Oslo: statsminister Jonas Gahr Støre og Jørgen Oksvold (TA)"
+        );
+        // Comma-delimited list fields use default separator ", " (not " og ", PR #164)
+        assert_eq!(
+            target.keywords,
+            vec!["Jonas Gahr Støre, Jørgen Oksvold".to_string()]
+        );
+        assert!(prov.has_any_live_spans());
+        assert_eq!(prov.field_provenance("description").unwrap().spans.len(), 3);
     }
 }

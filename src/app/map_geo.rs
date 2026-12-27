@@ -3,6 +3,11 @@ use super::*;
 impl PhotoApp {
 
     pub(super) fn sync_form_from_selection(&mut self) {
+        self.active_chip_popover = None;
+        self.show_c2pa_force_embed_popover = false;
+        self.inline_mention_cursor = 0;
+        self.inline_mention_moved = false;
+        self.inline_mention_dismissed_key = None;
         if self.selected_indices.is_empty() {
             let Some(idx) = self.primary_index else {
                 self.form = MetadataForm::default();
@@ -16,6 +21,7 @@ impl PhotoApp {
                     .unwrap_or_default();
                 self.form.load_from(&meta);
             }
+            self.ensure_primary_provenance_loaded();
             return;
         }
         if self.selected_indices.len() == 1 {
@@ -28,6 +34,7 @@ impl PhotoApp {
                     .unwrap_or_default();
                 self.form.load_from(&meta);
             }
+            self.ensure_primary_provenance_loaded();
         } else {
             let metas: Vec<PhotoMetadata> = self
                 .selected_indices

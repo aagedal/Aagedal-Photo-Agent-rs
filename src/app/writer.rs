@@ -15,6 +15,7 @@ pub(super) struct MetadataWriteJob {
     pub(super) edits: Option<EditSettings>,
     pub(super) origin: ConflictOrigin,
     pub(super) force_overwrite_baseline: bool,
+    pub(super) force_embed_c2pa: bool,
 }
 
 pub(super) enum MetadataWriterMsg {
@@ -41,9 +42,10 @@ pub(super) fn spawn_metadata_writer_thread(
                     MetadataWriterMsg::Write(job) => {
                         let mut job = *job;
                         if let Some(prev) = latest_by_path.get(&job.path) {
-                            // Preserve explicit force-overwrite retries and pending edit payloads
+                            // Preserve explicit force-overwrite retries, force-embed flags, and pending edit payloads
                             // across coalesced bursts for the same path.
                             job.force_overwrite_baseline |= prev.force_overwrite_baseline;
+                            job.force_embed_c2pa |= prev.force_embed_c2pa;
                             if job.edits.is_none() {
                                 job.edits = prev.edits.clone();
                             }
@@ -99,7 +101,16 @@ pub(super) fn spawn_metadata_writer_thread(
                             continue;
                         }
 
-                        match write_metadata(&job.path, &job.metadata, job.edits.as_ref()) {
+                        let write_res = if job.force_embed_c2pa {
+                            crate::metadata::write_metadata_force_embed(
+                                &job.path,
+                                &job.metadata,
+                                job.edits.as_ref(),
+                            )
+                        } else {
+                            write_metadata(&job.path, &job.metadata, job.edits.as_ref())
+                        };
+                        match write_res {
                             Ok(_) => {
                                 let updated_rev = sidecar_xmp_revision(&job.path);
                                 if let Ok(mut map) = xmp_baselines.lock() {

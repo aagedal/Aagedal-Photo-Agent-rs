@@ -271,6 +271,45 @@ impl PhotoApp {
         let tools_pop = self.toolbar_popover == ToolbarPopover::InspectorTools;
         let tools_bounds = self.inspector_tools_btn_bounds.clone();
 
+        // PR #161: Explicit write button label (XMP sidecar only for all-RAW selections),
+        // C2PA force-embed availability (non-RAW C2PA images), and save confirmation badge.
+        let selected_paths: Vec<PathBuf> = self
+            .selected_indices_in_display_order()
+            .into_iter()
+            .filter_map(|i| self.photos.get(i).map(|e| e.path.clone()))
+            .collect();
+        let all_selected_raw = !selected_paths.is_empty()
+            && selected_paths
+                .iter()
+                .all(|p| crate::decoder::is_raw_path(p));
+        let can_force_embed_c2pa = selected_paths.iter().any(|p| {
+            !crate::decoder::is_raw_path(p)
+                && self
+                    .technical_map
+                    .get(p)
+                    .is_some_and(|t| t.has_c2pa)
+        });
+        let show_save_confirmed = self
+            .metadata_save_confirm_until
+            .is_some_and(|until| Instant::now() < until);
+        let save_confirm_tip = if self.last_saved_destination.is_empty() {
+            "Metadata saved".to_string()
+        } else {
+            self.last_saved_destination.clone()
+        };
+
+        // PR #162–#165: Tracked variable provenance spans & live staleness
+        let prov_spans = self.primary_provenance_spans_with_staleness();
+        let stale_span_count = prov_spans.iter().filter(|(_, _, s)| s.is_stale()).count();
+        let has_tracked_spans = !prov_spans.is_empty();
+        let person_titles = self.person_titles_map();
+        let active_mention = self.active_inline_mention_state();
+        let tx_lang_cur = if self.whisper_language.trim().is_empty() {
+            "auto".to_string()
+        } else {
+            self.whisper_language.clone()
+        };
+
         div()
             .id("metadata-inspector")
             .w(px(panel_width))
@@ -379,6 +418,41 @@ impl PhotoApp {
                                                 );
                                             }))
                                             .child("Whisper"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-vm-lang")
+                                            .px_1p5()
+                                            .py(px(1.5))
+                                            .rounded_sm()
+                                            .bg(rgb(0x272730))
+                                            .hover(|s| s.bg(rgb(0x343440)))
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(
+                                                "Cycle transcription language (synced with Settings → Transcription)",
+                                            ))
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                const LANGS: &[&str] =
+                                                    &["auto", "en", "no", "sv", "da", "de", "fr"];
+                                                let cur = app.whisper_language.trim();
+                                                let pos = LANGS
+                                                    .iter()
+                                                    .position(|l| l.eq_ignore_ascii_case(cur))
+                                                    .unwrap_or(0);
+                                                let next = LANGS[(pos + 1) % LANGS.len()];
+                                                app.whisper_language = next.to_string();
+                                                let mut tx =
+                                                    crate::voice_memo::load_transcription_settings();
+                                                tx.language = next.to_string();
+                                                let _ = crate::voice_memo::save_transcription_settings(&tx);
+                                                app.save_workspace_settings();
+                                                app.status_message =
+                                                    format!("Transcription language: {next}");
+                                                cx.notify();
+                                            }))
+                                            .child(tx_lang_cur.clone()),
                                     )
                                     .child(
                                         div()
@@ -632,10 +706,17 @@ impl PhotoApp {
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(if sel_count > 1 {
                                     format!(
-                                        "Batch mode ({sel_count} photos): only edited fields & added/removed tags apply to all selected (⌘S)"
+                                        "Batch mode ({sel_count} photos): {} (⌘S)",
+                                        if all_selected_raw {
+                                            "Write metadata to XMP sidecar"
+                                        } else {
+                                            "Write metadata to image"
+                                        }
                                     )
+                                } else if all_selected_raw {
+                                    "Write metadata to XMP sidecar (⌘S)".to_string()
                                 } else {
-                                    "Save IPTC / XMP metadata (⌘S)".to_string()
+                                    "Write metadata to image (⌘S)".to_string()
                                 }))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.apply_form_to_selection(false, cx);
@@ -648,6 +729,51 @@ impl PhotoApp {
                                 } else {
                                     "Save".to_string()
                                 }),
+                        )
+                    })
+                    .when(show_save_confirmed, |row| {
+                        row.child(
+                            div()
+                                .id("insp-save-confirmed")
+                                .size(px(24.0))
+                                .rounded_full()
+                                .bg(rgb(0x14532d))
+                                .border_1()
+                                .border_color(rgb(ACCENT_GREEN))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(make_tooltip(save_confirm_tip.clone()))
+                                .child(icons::icon(icons::CHECK, 11.5, 0x86efac)),
+                        )
+                    })
+                    .when(can_force_embed_c2pa, |row| {
+                        row.child(
+                            div()
+                                .id("btn-c2pa-force-embed")
+                                .size(px(26.0))
+                                .rounded_sm()
+                                .bg(if self.show_c2pa_force_embed_popover {
+                                    rgb(0x7c2d12)
+                                } else {
+                                    rgb(0x3a2410)
+                                })
+                                .border_1()
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .hover(|s| s.bg(rgb(0x5c3416)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(
+                                    "C2PA protected: Force-embed metadata directly into image (invalidates Content Credentials)",
+                                ))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_c2pa_force_embed_popover =
+                                        !app.show_c2pa_force_embed_popover;
+                                    cx.notify();
+                                }))
+                                .child(icons::icon(icons::INGEST, 12.5, ACCENT_ORANGE)),
                         )
                     })
                     .when(review_mode, |row| {
@@ -722,11 +848,72 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Expand {variables} & Save (⇧⌘S)"))
+                            .tooltip(make_tooltip("Process & Expand {variables} directly to file/XMP (⇧⌘S)"))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_form_to_selection(true, cx);
                             }))
                             .child(icons::icon(icons::VARIABLES, 13.0, TEXT_PRIMARY)),
+                    )
+                    .child(
+                        div()
+                            .id("btn-toggle-prov-overlay")
+                            .h(px(26.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(if self.show_variable_provenance_overlay {
+                                rgb(0x253858)
+                            } else if stale_span_count > 0 {
+                                rgb(0x3a2a12)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .border_1()
+                            .border_color(if stale_span_count > 0 {
+                                rgb(ACCENT_ORANGE)
+                            } else if self.show_variable_provenance_overlay {
+                                rgb(ACCENT_BLUE)
+                            } else {
+                                rgb(BORDER_SUBTLE)
+                            })
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .text_size(px(10.0))
+                            .text_color(if stale_span_count > 0 {
+                                rgb(0xfdba74)
+                            } else if self.show_variable_provenance_overlay {
+                                rgb(0xbfdbfe)
+                            } else {
+                                rgb(TEXT_SECONDARY)
+                            })
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(if stale_span_count > 0 {
+                                format!(
+                                    "Toggle {{ }} Variables provenance overlay ({stale_span_count} stale variable(s) ready to update)"
+                                )
+                            } else if has_tracked_spans {
+                                format!(
+                                    "Toggle {{ }} Variables provenance overlay ({} tracked variable(s))",
+                                    prov_spans.len()
+                                )
+                            } else {
+                                "Toggle { } Variables provenance overlay (tracks resolved template variables)".to_string()
+                            }))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_variable_provenance_overlay =
+                                    !app.show_variable_provenance_overlay;
+                                cx.notify();
+                            }))
+                            .child("{ }")
+                            .when(stale_span_count > 0, |r| {
+                                r.child(
+                                    div()
+                                        .size(px(6.0))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT_ORANGE)),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -844,6 +1031,303 @@ impl PhotoApp {
                             .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
                     ),
             )
+            // C2PA Force-Embed Warning Confirmation Popover (PR #161)
+            .when(self.show_c2pa_force_embed_popover && can_force_embed_c2pa, |col| {
+                col.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .bg(rgb(0x2d1b10))
+                        .border_1()
+                        .border_color(rgb(ACCENT_ORANGE))
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xfdba74))
+                                .child("Embed into C2PA-signed image?"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child("Writing metadata directly into this file invalidates its cryptographic Content Credentials signature. Normal Save preserves C2PA by writing an XMP sidecar."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("btn-c2pa-embed-cancel")
+                                        .px_2()
+                                        .py(px(3.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_CARD))
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.show_c2pa_force_embed_popover = false;
+                                            cx.notify();
+                                        }))
+                                        .child("Cancel"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-c2pa-embed-confirm")
+                                        .px_2()
+                                        .py(px(3.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0xc2410c))
+                                        .hover(|s| s.bg(rgb(0xea580c)))
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.force_embed_c2pa_for_selection(cx);
+                                        }))
+                                        .child("Force Embed"),
+                                ),
+                        ),
+                )
+            })
+            // Display-only Tracked Variable Provenance Overlay (PR #162, #164, #165)
+            .when(self.show_variable_provenance_overlay, |col| {
+                col.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .bg(rgb(0x181c26))
+                        .border_1()
+                        .border_color(if stale_span_count > 0 {
+                            rgb(ACCENT_ORANGE)
+                        } else {
+                            rgb(0x2b3e5c)
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(if stale_span_count > 0 {
+                                            rgb(0xfdba74)
+                                        } else {
+                                            rgb(0x93c5fd)
+                                        })
+                                        .child(if prov_spans.is_empty() {
+                                            "{ } Tracked Variables (none)".to_string()
+                                        } else if stale_span_count > 0 {
+                                            format!(
+                                                "{{ }} Tracked Variables ({} · {stale_span_count} stale)",
+                                                prov_spans.len()
+                                            )
+                                        } else {
+                                            format!(
+                                                "{{ }} Tracked Variables ({} · up to date)",
+                                                prov_spans.len()
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when(stale_span_count > 0, |r| {
+                                            r.child(
+                                                div()
+                                                    .id("btn-prov-update-all")
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x9a3412))
+                                                    .hover(|s| s.bg(rgb(0xc2410c)))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.apply_form_to_selection(true, cx);
+                                                    }))
+                                                    .child("Update All"),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .id("btn-prov-open-settings")
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "Open Settings → Metadata → Variables (Affixes & List Separators)",
+                                                ))
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.open_settings_variables(cx);
+                                                }))
+                                                .child("Rules…"),
+                                        ),
+                                ),
+                        )
+                        .when(prov_spans.is_empty(), |box_el| {
+                            box_el.child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Apply a template with Process Instantly or press ⇧⌘S to track variable spans in .photo_metadata/."),
+                            )
+                        })
+                        .children(prov_spans.iter().enumerate().map(|(si, (fk, span, stale))| {
+                            let is_stale = stale.is_stale();
+                            let field_lbl = MetadataVariableProvenance::field_display_name(fk);
+                            let fk_upd = fk.clone();
+                            let sid_upd = span.id.clone();
+                            let fk_det = fk.clone();
+                            let sid_det = span.id.clone();
+                            let current_preview = if span.rendered_text.is_empty() {
+                                "(empty anchor)".to_string()
+                            } else {
+                                span.rendered_text.clone()
+                            };
+                            let diff_preview = match stale {
+                                VariableSpanStaleness::Stale {
+                                    new_rendered_text, ..
+                                } => Some(if new_rendered_text.is_empty() {
+                                    "→ (empty)".to_string()
+                                } else {
+                                    format!("→ {new_rendered_text}")
+                                }),
+                                VariableSpanStaleness::StaleNeedsAsyncLookup => {
+                                    Some("→ GPS changed (re-process)".to_string())
+                                }
+                                VariableSpanStaleness::Fresh => None,
+                            };
+                            div()
+                                .px_1p5()
+                                .py(px(3.0))
+                                .rounded_sm()
+                                .bg(if is_stale {
+                                    rgb(0x2b2012)
+                                } else {
+                                    rgb(0x1f2533)
+                                })
+                                .border_1()
+                                .border_color(if is_stale {
+                                    rgb(ACCENT_ORANGE)
+                                } else {
+                                    rgb(0x324666)
+                                })
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(if is_stale {
+                                                    rgb(0xfdba74)
+                                                } else {
+                                                    rgb(0x93c5fd)
+                                                })
+                                                .child(format!("{} · {field_lbl}", span.variable_token)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .when(is_stale, |r| {
+                                                    r.child(
+                                                        div()
+                                                            .id(ElementId::Name(SharedString::from(
+                                                                format!("prov-upd-{si}"),
+                                                            )))
+                                                            .px_1p5()
+                                                            .py(px(1.0))
+                                                            .rounded_sm()
+                                                            .bg(rgb(ACCENT_BLUE))
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(0xffffff))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, _, cx| {
+                                                                    app.reprocess_single_provenance_span(
+                                                                        &fk_upd, &sid_upd, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("Update"),
+                                                    )
+                                                })
+                                                .child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("prov-det-{si}"),
+                                                        )))
+                                                        .px_1()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip(
+                                                            "Detach variable (keep current plain text)",
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.detach_single_provenance_span(
+                                                                    &fk_det, &sid_det, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child("Detach"),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(current_preview),
+                                )
+                                .when_some(diff_preview, |c, dp| {
+                                    c.child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xfdba74))
+                                            .child(dp),
+                                    )
+                                })
+                        })),
+                )
+            })
             // Faces-in-Selected-Image strip (L→R; click to tag into Person Shown or name)
             .when(!active_photo_faces.is_empty(), |col| {
                 col.child(
@@ -1011,10 +1495,19 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::Description,
                 &self.form.description,
-                "{dateCaptured:YYYY-MM-DD}, {city}: {personsLeftToRight}",
+                "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (type @person or #keyword)",
                 true,
                 cx,
             ))
+            .when_some(
+                active_mention
+                    .as_ref()
+                    .filter(|(fid, _, _)| *fid == InputFieldId::Description)
+                    .cloned(),
+                |col, (fid, q, matches)| {
+                    col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                },
+            )
             .when_some(live_desc_preview, |col, resolved| {
                 col.child(
                     div()
@@ -1029,9 +1522,13 @@ impl PhotoApp {
                         .child(format!("Preview: {resolved}")),
                 )
             })
-            // Keywords chips + add input
+            // Keywords chips + compact action popover (Copy / Show in List or Add to List / Remove, PR #163)
             .child(field_header("Keywords", None, cx))
             .when(!self.form.keywords.is_empty(), |col| {
+                let active_kw_pop = self
+                    .active_chip_popover
+                    .and_then(|(is_p, idx)| (!is_p).then_some(idx))
+                    .and_then(|idx| self.form.keywords.get(idx).map(|kw| (idx, kw.clone())));
                 col.child(
                     div()
                         .w_full()
@@ -1041,20 +1538,44 @@ impl PhotoApp {
                         .gap_1()
                         .children(self.form.keywords.iter().enumerate().map(|(i, kw)| {
                             let kw_rm = kw.clone();
+                            let selected_chip = self.active_chip_popover == Some((false, i));
                             div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "kw-chip-{i}"
+                                ))))
                                 .max_w_full()
                                 .min_w_0()
                                 .px_2()
                                 .py(px(2.0))
                                 .rounded_full()
-                                .bg(rgb(BG_CARD))
+                                .bg(if selected_chip {
+                                    rgb(0x253858)
+                                } else {
+                                    rgb(BG_CARD)
+                                })
                                 .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
+                                .border_color(if selected_chip {
+                                    rgb(ACCENT_BLUE)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .hover(|s| s.border_color(rgb(0x60a5fa)))
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip("Click for Copy / Structured List actions"))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.active_chip_popover =
+                                        if app.active_chip_popover == Some((false, i)) {
+                                            None
+                                        } else {
+                                            Some((false, i))
+                                        };
+                                    cx.notify();
+                                }))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1073,6 +1594,8 @@ impl PhotoApp {
                                         .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |app, _, _, cx| {
+                                            cx.stop_propagation();
+                                            app.active_chip_popover = None;
                                             app.form.remove_keyword_in_form(&kw_rm);
                                             cx.notify();
                                         }))
@@ -1080,6 +1603,127 @@ impl PhotoApp {
                                 )
                         })),
                 )
+                .when_some(active_kw_pop, |c, (_, kw_text)| {
+                    let in_list = self
+                        .structured_keyword_lists
+                        .iter()
+                        .any(|l| l.contains_canonical_name(&kw_text));
+                    let kw_copy = kw_text.clone();
+                    let kw_list = kw_text.clone();
+                    let kw_del = kw_text.clone();
+                    c.child(
+                        div()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(rgb(0x1a202c))
+                            .border_1()
+                            .border_color(rgb(0x36507a))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xbfdbfe))
+                                    .child(kw_text),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("kw-pop-copy")
+                                            .size(px(22.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Copy keyword"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    kw_copy.clone(),
+                                                ));
+                                                app.active_chip_popover = None;
+                                                app.status_message =
+                                                    format!("Copied '{kw_copy}'");
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::COPY, 11.5, TEXT_PRIMARY)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("kw-pop-list")
+                                            .h(px(22.0))
+                                            .px_1p5()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0x93c5fd))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if in_list {
+                                                "Show in Structured Keywords"
+                                            } else {
+                                                "Add to Structured Keywords"
+                                            }))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if !in_list {
+                                                    if let Some(first) =
+                                                        app.structured_keyword_lists.first_mut()
+                                                    {
+                                                        first.add_root_entry(&kw_list, None);
+                                                        save_structured_keyword_lists(
+                                                            &app.structured_keyword_lists,
+                                                        );
+                                                    }
+                                                }
+                                                app.active_chip_popover = None;
+                                                app.open_settings_structured_list(
+                                                    false,
+                                                    Some(kw_list.clone()),
+                                                    cx,
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child(if in_list { "Show" } else { "+ List" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("kw-pop-rm")
+                                            .size(px(22.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x3a1d20))
+                                            .hover(|s| s.bg(rgb(0x5c2328)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Remove keyword"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.form.remove_keyword_in_form(&kw_del);
+                                                app.active_chip_popover = None;
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::TRASH, 11.0, 0xfca5a5)),
+                                    ),
+                            ),
+                    )
+                })
             })
             // Multi-select partial keywords (present on some selected photos — click to promote to all)
             .when(self.form.is_multi && !self.form.partial_keywords.is_empty(), |col| {
@@ -1588,6 +2232,10 @@ impl PhotoApp {
                 )
             })
             .when(!self.form.person_shown.is_empty(), |col| {
+                let active_per_pop = self
+                    .active_chip_popover
+                    .and_then(|(is_p, idx)| is_p.then_some(idx))
+                    .and_then(|idx| self.form.person_shown.get(idx).map(|p| (idx, p.clone())));
                 col.child(
                     div()
                         .w_full()
@@ -1597,20 +2245,51 @@ impl PhotoApp {
                         .gap_1()
                         .children(self.form.person_shown.iter().enumerate().map(|(i, person)| {
                             let person_rm = person.clone();
+                            let p_title = person_titles
+                                .get(&crate::structured_import::canonical_keyword_key(person))
+                                .cloned();
+                            let selected_chip = self.active_chip_popover == Some((true, i));
                             div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "per-chip-{i}"
+                                ))))
                                 .max_w_full()
                                 .min_w_0()
                                 .px_2()
                                 .py(px(2.0))
                                 .rounded_full()
-                                .bg(rgb(0x28233a))
+                                .bg(if selected_chip {
+                                    rgb(0x3a2d5c)
+                                } else {
+                                    rgb(0x28233a)
+                                })
                                 .border_1()
-                                .border_color(rgb(0x5b4699))
+                                .border_color(if selected_chip {
+                                    rgb(0xa78bfa)
+                                } else {
+                                    rgb(0x5b4699)
+                                })
+                                .hover(|s| s.border_color(rgb(0xc4b5fd)))
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .tooltip(make_tooltip(if let Some(ref t) = p_title {
+                                    format!("{person} ({t}) — click for Copy / Structured List actions")
+                                } else {
+                                    "Click for Copy / Structured List actions".to_string()
+                                }))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.active_chip_popover =
+                                        if app.active_chip_popover == Some((true, i)) {
+                                            None
+                                        } else {
+                                            Some((true, i))
+                                        };
+                                    cx.notify();
+                                }))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1619,6 +2298,15 @@ impl PhotoApp {
                                         .text_ellipsis()
                                         .child(person.clone()),
                                 )
+                                .when_some(p_title, |chip, t| {
+                                    chip.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xc4b5fd))
+                                            .child(format!("· {t}")),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
@@ -1629,6 +2317,8 @@ impl PhotoApp {
                                         .hover(|s| s.text_color(rgb(0xe5484d)))
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |app, _, _, cx| {
+                                            cx.stop_propagation();
+                                            app.active_chip_popover = None;
                                             app.form.remove_person_in_form(&person_rm);
                                             cx.notify();
                                         }))
@@ -1636,6 +2326,130 @@ impl PhotoApp {
                                 )
                         })),
                 )
+                .when_some(active_per_pop, |c, (_, person_text)| {
+                    let in_list = self
+                        .structured_person_shown
+                        .contains_canonical_name(&person_text);
+                    let p_title = person_titles
+                        .get(&crate::structured_import::canonical_keyword_key(&person_text))
+                        .cloned();
+                    let p_copy = person_text.clone();
+                    let p_list = person_text.clone();
+                    let p_del = person_text.clone();
+                    c.child(
+                        div()
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(rgb(0x211b30))
+                            .border_1()
+                            .border_color(rgb(0x6d55b8))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(0xe9d5ff))
+                                    .child(if let Some(t) = p_title {
+                                        format!("{person_text} — {t}")
+                                    } else {
+                                        person_text
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("per-pop-copy")
+                                            .size(px(22.0))
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Copy person name"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    p_copy.clone(),
+                                                ));
+                                                app.active_chip_popover = None;
+                                                app.status_message =
+                                                    format!("Copied '{p_copy}'");
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::COPY, 11.5, TEXT_PRIMARY)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("per-pop-list")
+                                            .h(px(22.0))
+                                            .px_1p5()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_CARD))
+                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xc4b5fd))
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip(if in_list {
+                                                "Show in Structured Person Shown"
+                                            } else {
+                                                "Add to Structured Person Shown"
+                                            }))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                if !in_list {
+                                                    app.structured_person_shown
+                                                        .add_root_entry(&p_list, None);
+                                                    crate::structured_import::save_structured_person_shown(
+                                                        &app.structured_person_shown,
+                                                    );
+                                                }
+                                                app.active_chip_popover = None;
+                                                app.open_settings_structured_list(
+                                                    true,
+                                                    Some(p_list.clone()),
+                                                    cx,
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child(if in_list { "Show" } else { "+ List" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("per-pop-rm")
+                                            .size(px(22.0))
+                                            .rounded_sm()
+                                            .bg(rgb(0x3a1d20))
+                                            .hover(|s| s.bg(rgb(0x5c2328)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .tooltip(make_tooltip("Remove person"))
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.form.remove_person_in_form(&p_del);
+                                                app.active_chip_popover = None;
+                                                cx.notify();
+                                            }))
+                                            .child(icons::icon(icons::TRASH, 11.0, 0xfca5a5)),
+                                    ),
+                            ),
+                    )
+                })
             })
             // Multi-select partial Person Shown tags (click to promote to all selected)
             .when(self.form.is_multi && !self.form.partial_persons.is_empty(), |col| {
@@ -1933,10 +2747,19 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::ExtendedDescription,
                             &self.form.extended_description,
-                            "Extended Description / Accessibility Alt Text",
+                            "Extended Description / Accessibility Alt Text (@person or #keyword)",
                             true,
                             cx,
                         ))
+                        .when_some(
+                            active_mention
+                                .as_ref()
+                                .filter(|(fid, _, _)| *fid == InputFieldId::ExtendedDescription)
+                                .cloned(),
+                            |col, (fid, q, matches)| {
+                                col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                            },
+                        )
                         .child(self.render_text_box(
                             InputFieldId::DateCreated,
                             &self.form.date_created,
@@ -2654,5 +3477,147 @@ impl PhotoApp {
             .into_any_element()
     }
 
+    /// Caret-anchored inline `@person` / `#keyword` suggestion popover rendered beneath
+    /// Description & Extended Description (PR #163–#165).
+    fn render_inline_mention_popover(
+        &self,
+        field_id: InputFieldId,
+        query: InlineMentionQuery,
+        matches: Vec<InlineMentionMatch>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected_idx = self
+            .inline_mention_cursor
+            .min(matches.len().saturating_sub(1));
+        let trigger_char = query.kind.trigger_char();
+        let header_title = match query.kind {
+            InlineMentionTriggerKind::Person => "People Suggestions (@)",
+            InlineMentionTriggerKind::Keyword => "Keyword Suggestions (#)",
+        };
+        let footer_hint = match query.kind {
+            InlineMentionTriggerKind::Person => {
+                "↵ insert & tag · Space name · Tab title · →/Esc keep"
+            }
+            InlineMentionTriggerKind::Keyword => {
+                "↵ insert & tag · Space text · Tab insert · →/Esc keep"
+            }
+        };
 
+        div()
+            .mt(px(2.0))
+            .p_1p5()
+            .rounded_md()
+            .bg(rgb(0x161922))
+            .border_1()
+            .border_color(rgb(0x36507a))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .px_1()
+                    .pb(px(2.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(9.5))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(header_title)
+                    .child(format!("{trigger_char}{}", query.query)),
+            )
+            .children(matches.into_iter().enumerate().map(|(i, m)| {
+                let is_sel = i == selected_idx;
+                let q_click = query.clone();
+                let m_click = m.clone();
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "inline-mention-{field_id:?}-{i}"
+                    ))))
+                    .px_1p5()
+                    .py(px(3.0))
+                    .rounded_sm()
+                    .bg(if is_sel {
+                        rgb(0x253858)
+                    } else {
+                        rgb(0x1b1f2a)
+                    })
+                    .hover(|s| s.bg(rgb(0x2a3f63)))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.apply_inline_mention(
+                            field_id,
+                            &q_click,
+                            &m_click,
+                            InlineMentionConfirmAction::Enter,
+                            cx,
+                        );
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(m.canonical_value.clone()),
+                                    )
+                                    .when_some(m.title.clone(), |r, t| {
+                                        r.child(
+                                            div()
+                                                .px_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0x2b2342))
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(0xc4b5fd))
+                                                .child(t),
+                                        )
+                                    }),
+                            )
+                            .when_some(m.context_path.clone(), |c, path| {
+                                c.child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(path),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(9.5))
+                            .text_color(rgb(0x93c5fd))
+                            .child(m.source_label.clone()),
+                    )
+            }))
+            .child(
+                div()
+                    .pt(px(2.0))
+                    .px_1()
+                    .border_t_1()
+                    .border_color(rgb(0x272d3d))
+                    .text_size(px(9.0))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(footer_hint),
+            )
+    }
 }

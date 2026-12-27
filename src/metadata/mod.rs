@@ -215,7 +215,38 @@ pub fn write_metadata(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits))
+    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, false))
+}
+
+/// Explicitly embed metadata directly into a non-RAW image file even if it carries C2PA Content
+/// Credentials (matching SwiftUI PR #161 C2PA orange force-embed confirmation action).
+/// Still refuses to mutate proprietary RAW files or view-only PSD/PSB files.
+pub fn write_metadata_force_embed(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, true))
+}
+
+/// Normalize a description string for XMP vs IPTC-IIM conflict detection (PR #161):
+/// converts `\r\n` and `\r` line endings to `\n` and trims leading/trailing whitespace so
+/// Photo Mechanic multi-line captions never trigger false conflict banners while real text or
+/// paragraph-count differences are still detected.
+pub fn normalize_description_for_conflict(raw: &str) -> String {
+    raw.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
+}
+
+/// Returns `true` when non-empty XMP and IPTC-IIM descriptions genuinely differ after
+/// line-ending and outer-whitespace normalization (PR #161).
+#[allow(dead_code)]
+pub fn descriptions_conflict(xmp_desc: Option<&str>, iptc_desc: Option<&str>) -> bool {
+    let x = normalize_description_for_conflict(xmp_desc.unwrap_or(""));
+    let i = normalize_description_for_conflict(iptc_desc.unwrap_or(""));
+    !x.is_empty() && !i.is_empty() && x != i
 }
 
 /// Check whether an embeddable image container (JPEG, PNG, TIFF, WebP) currently carries
@@ -248,6 +279,7 @@ fn write_metadata_unlocked(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
+    force_embed_c2pa: bool,
 ) -> Result<String> {
     // Hard safety boundary: view-only PSD/PSB files are never written or mutated
     if is_view_only_path(path) {
@@ -264,8 +296,9 @@ fn write_metadata_unlocked(
     }
 
     // C2PA Content Credentials safety boundary: rewriting embedded JPEG/PNG/TIFF/WebP segments
-    // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar.
-    if file_has_embedded_c2pa(path) {
+    // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar
+    // unless the user explicitly confirmed Force Embed in the C2PA warning popover (PR #161).
+    if !force_embed_c2pa && file_has_embedded_c2pa(path) {
         write_sidecar_verified(path, meta, edits)?;
         return Ok("Wrote XMP sidecar (C2PA signature preserved)".to_string());
     }
@@ -586,7 +619,10 @@ pub fn verify_written_metadata(expected: &PhotoMetadata, actual: &PhotoMetadata)
         let (Some(alat), Some(alon)) = (actual.gps_latitude, actual.gps_longitude) else {
             return Err(anyhow!("read-back lost GPS coordinates"));
         };
-        if (elat - alat).abs() > 1e-4 || (elon - alon).abs() > 1e-4 {
+        // Match IEEE round-half-to-even %.6f XMP formatting (PR #160)
+        let lat_eq = format!("{elat:.6}") == format!("{alat:.6}") || (elat - alat).abs() <= 1e-4;
+        let lon_eq = format!("{elon:.6}") == format!("{alon:.6}") || (elon - alon).abs() <= 1e-4;
+        if !lat_eq || !lon_eq {
             return Err(anyhow!("read-back GPS coordinate drift"));
         }
     }
@@ -1675,5 +1711,27 @@ mod tests {
         assert_eq!(parse_xmp_gps_coord("185.0", false), None);
         assert_eq!(parse_xmp_gps_coord("59,61N", true), None);
         assert_eq!(parse_xmp_gps_coord("10,20E", true), None);
+    }
+
+    #[test]
+    fn description_conflict_normalizes_crlf_cr_and_outer_whitespace() {
+        // Photo Mechanic often writes CR or CRLF line endings while XMP uses LF (PR #161)
+        assert!(!descriptions_conflict(
+            Some("Line one\n\nLine two"),
+            Some("  Line one\r\n\r\nLine two  "),
+        ));
+        assert!(!descriptions_conflict(
+            Some("Line one\nLine two"),
+            Some("Line one\rLine two"),
+        ));
+        // Real text or paragraph-count differences are still flagged
+        assert!(descriptions_conflict(
+            Some("Line one\nLine two"),
+            Some("Line one\n\nLine two"),
+        ));
+        assert!(descriptions_conflict(
+            Some("Caption A"),
+            Some("Caption B"),
+        ));
     }
 }

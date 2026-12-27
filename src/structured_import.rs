@@ -23,10 +23,29 @@ use std::path::{Path, PathBuf};
 pub struct StructuredKeywordNode {
     pub name: String,
     pub non_exportable: bool,
+    /// Optional role/title attached to a Structured Person Shown entry (`@title` line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub synonyms: Vec<String>,
     /// Optional `#keyword` side payloads (used by Structured Person Shown trees).
     pub related_keywords: Vec<String>,
     pub children: Vec<StructuredKeywordNode>,
+}
+
+/// Sanitize a person title before storage or serialization: replace embedded line breaks with
+/// spaces, collapse surrounding whitespace, and return `None` when empty.
+pub fn sanitized_structured_title(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let flattened: String = raw
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect();
+    let trimmed = flattened.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 /// Descendant entry produced by activating a category (`[Container]`) node.
@@ -89,7 +108,9 @@ pub struct FlattenedKeywordEntry {
     pub exportable_ancestors: Vec<String>,
     pub name: String,
     pub non_exportable: bool,
+    pub title: Option<String>,
     pub synonyms: Vec<String>,
+    pub related_keywords: Vec<String>,
     pub depth: usize,
 }
 
@@ -132,9 +153,9 @@ impl FlattenedKeywordEntry {
 }
 
 /// Canonical Unicode + case-insensitive key for structured keyword/category lookup.
-/// Handles common Latin NFC/NFD combining diacritic sequences (e.g. `e\u{0301}` == `é`)
-/// so macOS NFD paths/inputs and NFC strings match identically without external crates.
-fn canonical_keyword_key(raw: &str) -> String {
+/// Diacritic-preserving (so `"mål"` != `"mal"` and `"Pål"` != `"Pal"`) while normalizing common
+/// Latin NFD combining diacritic sequences to NFC so macOS NFD paths/inputs match NFC strings.
+pub fn canonical_keyword_key(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -156,6 +177,34 @@ fn canonical_keyword_key(raw: &str) -> String {
         }
     }
     composed
+}
+
+/// Diacritic-insensitive search folding key used for typed query matching (e.g. `@store` finds
+/// `"Jonas Gahr Støre"`, `#al` finds `"Ål"`), kept distinct from `canonical_keyword_key` so
+/// deduplication and identity lookups never merge distinct words.
+pub fn search_fold_key(raw: &str) -> String {
+    let canonical = canonical_keyword_key(raw);
+    let mut out = String::with_capacity(canonical.len());
+    for ch in canonical.chars() {
+        match ch {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => out.push('a'),
+            'æ' => out.push_str("ae"),
+            'ç' | 'ć' | 'č' => out.push('c'),
+            'é' | 'è' | 'ë' | 'ê' => out.push('e'),
+            'í' | 'ì' | 'ï' | 'î' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'ø' => out.push('o'),
+            'š' => out.push('s'),
+            'ú' | 'ù' | 'ü' | 'û' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'ž' => out.push('z'),
+            'ß' => out.push_str("ss"),
+            // Skip stray combining marks if an uncommon NFD sequence survived composition.
+            '\u{0300}'..='\u{036f}' => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn compose_latin_diacritic(base: char, comb: char) -> Option<char> {
@@ -530,14 +579,121 @@ impl StructuredKeywordList {
         find_rec(&self.nodes, &mut cats, &needle)
     }
 
-    /// All non-container leaf names in tree order, deduplicated case-insensitively.
+    /// Build a lookup map of `canonical_keyword_key(name or synonym) -> sanitized title`
+    /// for all exportable entries in this tree (used by `{persons:title}`, `{persons:titleFirst}`,
+    /// `{persons:titleAfter}`, inline `@person` mentions, and Person Shown chip badges).
+    pub fn person_titles_map(&self) -> HashMap<String, String> {
+        fn walk(nodes: &[StructuredKeywordNode], map: &mut HashMap<String, String>) {
+            for node in nodes {
+                if !node.non_exportable
+                    && let Some(title) = sanitized_structured_title(node.title.as_deref())
+                {
+                    let key = canonical_keyword_key(&node.name);
+                    if !key.is_empty() {
+                        map.entry(key).or_insert_with(|| title.clone());
+                    }
+                    for syn in &node.synonyms {
+                        let skey = canonical_keyword_key(syn);
+                        if !skey.is_empty() {
+                            map.entry(skey).or_insert_with(|| title.clone());
+                        }
+                    }
+                }
+                walk(&node.children, map);
+            }
+        }
+        let mut map = HashMap::new();
+        walk(&self.nodes, &mut map);
+        map
+    }
+
+    /// Look up the sanitized title for a person name (or synonym) using canonical Unicode matching.
+    pub fn title_for_person(&self, name: &str) -> Option<String> {
+        let needle = canonical_keyword_key(name);
+        if needle.is_empty() {
+            return None;
+        }
+        self.person_titles_map().remove(&needle)
+    }
+
+    /// Update the title on the first matching exportable node by canonical name. Returns `true` if found.
+    pub fn set_title_for_person(&mut self, name: &str, title: Option<&str>) -> bool {
+        let needle = canonical_keyword_key(name);
+        if needle.is_empty() {
+            return false;
+        }
+        let clean_title = sanitized_structured_title(title);
+        fn update_rec(
+            nodes: &mut [StructuredKeywordNode],
+            needle: &str,
+            clean_title: &Option<String>,
+        ) -> bool {
+            for node in nodes {
+                if !node.non_exportable && canonical_keyword_key(&node.name) == needle {
+                    node.title = clean_title.clone();
+                    return true;
+                }
+                if update_rec(&mut node.children, needle, clean_title) {
+                    return true;
+                }
+            }
+            false
+        }
+        update_rec(&mut self.nodes, &needle, &clean_title)
+    }
+
+    /// True if any exportable node (or synonym) matches `name` via canonical Unicode lookup.
+    pub fn contains_canonical_name(&self, name: &str) -> bool {
+        let needle = canonical_keyword_key(name);
+        if needle.is_empty() {
+            return false;
+        }
+        fn has_rec(nodes: &[StructuredKeywordNode], needle: &str) -> bool {
+            for node in nodes {
+                if !node.non_exportable
+                    && (canonical_keyword_key(&node.name) == needle
+                        || node
+                            .synonyms
+                            .iter()
+                            .any(|s| canonical_keyword_key(s) == needle))
+                {
+                    return true;
+                }
+                if has_rec(&node.children, needle) {
+                    return true;
+                }
+            }
+            false
+        }
+        has_rec(&self.nodes, &needle)
+    }
+
+    /// Add a top-level exportable entry if not already present by canonical name. Returns `true` if added.
+    pub fn add_root_entry(&mut self, name: &str, title: Option<&str>) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.contains_canonical_name(trimmed) {
+            return false;
+        }
+        self.nodes.push(StructuredKeywordNode {
+            name: trimmed.to_string(),
+            non_exportable: false,
+            title: sanitized_structured_title(title),
+            synonyms: Vec::new(),
+            related_keywords: Vec::new(),
+            children: Vec::new(),
+        });
+        true
+    }
+
+    /// All non-container leaf names in tree order, deduplicated by canonical Unicode key.
     pub fn all_searchable_names(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for entry in self.flatten() {
             if !entry.non_exportable {
                 let t = entry.name.trim();
-                if !t.is_empty() && seen.insert(t.to_lowercase()) {
+                let key = canonical_keyword_key(t);
+                if !key.is_empty() && seen.insert(key) {
                     out.push(t.to_string());
                 }
             }
@@ -554,7 +710,7 @@ impl StructuredKeywordList {
         limit: usize,
         include_containers: bool,
     ) -> Vec<FlattenedKeywordEntry> {
-        let q = query.trim().to_lowercase();
+        let q = search_fold_key(query);
         if q.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -565,13 +721,29 @@ impl StructuredKeywordList {
                 .indexed_categories()
                 .into_iter()
                 .map(|(_, anc, act)| {
-                    format!("{}::{}", anc.join(">"), act.category_name.to_lowercase())
+                    format!(
+                        "{}::{}",
+                        anc.iter()
+                            .map(|a| canonical_keyword_key(a))
+                            .collect::<Vec<_>>()
+                            .join(">"),
+                        canonical_keyword_key(&act.category_name)
+                    )
                 })
                 .collect();
             for entry in &flat {
                 if entry.non_exportable {
-                    let key = format!("{}::{}", entry.path.join(">"), entry.name.to_lowercase());
-                    if non_empty_cats.contains(&key) && entry.name.to_lowercase().contains(&q) {
+                    let key = format!(
+                        "{}::{}",
+                        entry
+                            .path
+                            .iter()
+                            .map(|a| canonical_keyword_key(a))
+                            .collect::<Vec<_>>()
+                            .join(">"),
+                        canonical_keyword_key(&entry.name)
+                    );
+                    if non_empty_cats.contains(&key) && search_fold_key(&entry.name).contains(&q) {
                         results.push(entry.clone());
                         if results.len() >= limit {
                             return results;
@@ -584,8 +756,15 @@ impl StructuredKeywordList {
             if entry.non_exportable {
                 continue;
             }
-            let matched = entry.name.to_lowercase().contains(&q)
-                || entry.synonyms.iter().any(|s| s.to_lowercase().contains(&q));
+            let matched = search_fold_key(&entry.name).contains(&q)
+                || entry
+                    .title
+                    .as_deref()
+                    .is_some_and(|t| search_fold_key(t).contains(&q))
+                || entry
+                    .synonyms
+                    .iter()
+                    .any(|s| search_fold_key(s).contains(&q));
             if matched {
                 results.push(entry);
                 if results.len() >= limit {
@@ -614,7 +793,13 @@ impl StructuredKeywordList {
                     exportable_ancestors: exp_ancestors.clone(),
                     name: node.name.clone(),
                     non_exportable: node.non_exportable,
+                    title: if node.non_exportable {
+                        None
+                    } else {
+                        sanitized_structured_title(node.title.as_deref())
+                    },
                     synonyms: node.synonyms.clone(),
+                    related_keywords: node.related_keywords.clone(),
                     depth,
                 });
                 if !node.children.is_empty() {
@@ -674,8 +859,22 @@ pub fn toggle_structured_entry(
 ///   to the parent node.
 /// - `term {syn1} {syn2}` inline synonym syntax is also supported.
 /// - Lines starting with `#` or `//` are ignored as comments.
+const ESCAPABLE_LEADING_MARKERS: [char; 5] = ['#', '{', '[', '@', '\\'];
+
+fn escape_structured_keyword_name(name: &str) -> String {
+    if name
+        .chars()
+        .next()
+        .is_some_and(|c| ESCAPABLE_LEADING_MARKERS.contains(&c))
+    {
+        format!("\\{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> StructuredKeywordList {
-    let clean_text = text.trim_start_matches('\u{feff}');
+    let clean_text = text.replace('\u{feff}', "").replace('\u{00a0}', " ");
     let mut roots: Vec<StructuredKeywordNode> = Vec::new();
     // Stack of (depth, path_of_indices_from_roots)
     let mut stack: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -685,15 +884,83 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
         if trimmed_end.trim().is_empty() {
             continue;
         }
-        let leading_tabs = trimmed_end.chars().take_while(|&c| c == '\t').count();
-        let (depth, rest) = if leading_tabs > 0 {
-            (leading_tabs, trimmed_end[leading_tabs..].trim())
-        } else {
-            let leading_spaces = trimmed_end.chars().take_while(|&c| c == ' ').count();
-            (leading_spaces / 4, trimmed_end.trim())
-        };
+        // Count leading tabs + runs of 4 spaces as soft indent (capped at depth 64).
+        let mut depth = 0usize;
+        let mut pending_spaces = 0usize;
+        let mut rest_byte = 0usize;
+        for (idx, ch) in trimmed_end.char_indices() {
+            if ch == '\t' {
+                depth += 1;
+                pending_spaces = 0;
+                rest_byte = idx + ch.len_utf8();
+            } else if ch == ' ' {
+                pending_spaces += 1;
+                if pending_spaces == 4 {
+                    depth += 1;
+                    pending_spaces = 0;
+                }
+                rest_byte = idx + ch.len_utf8();
+            } else {
+                rest_byte = idx;
+                break;
+            }
+        }
+        depth = depth.min(64);
+        let rest = trimmed_end[rest_byte..].trim();
 
         if rest.is_empty() || rest.starts_with("//") {
+            continue;
+        }
+
+        // Backslash-escaped literal keyword starting with a line marker (`\#`, `\{`, `\[`, `\@`, `\\`).
+        if let Some(after_slash) = rest.strip_prefix('\\')
+            && after_slash
+                .chars()
+                .next()
+                .is_some_and(|c| ESCAPABLE_LEADING_MARKERS.contains(&c))
+        {
+            while stack.last().map(|(d, _)| *d >= depth).unwrap_or(false) {
+                stack.pop();
+            }
+            let node = StructuredKeywordNode {
+                name: after_slash.to_string(),
+                non_exportable: false,
+                title: None,
+                synonyms: Vec::new(),
+                related_keywords: Vec::new(),
+                children: Vec::new(),
+            };
+            if let Some((_, parent_indices)) = stack.last() {
+                let mut next_indices = parent_indices.clone();
+                if let Some(parent) = get_node_mut(&mut roots, parent_indices) {
+                    let child_idx = parent.children.len();
+                    parent.children.push(node);
+                    next_indices.push(child_idx);
+                    stack.push((depth, next_indices));
+                }
+            } else {
+                let root_idx = roots.len();
+                roots.push(node);
+                stack.push((depth, vec![root_idx]));
+            }
+            continue;
+        }
+
+        // Indented `@title` attaches an optional title to the parent exportable node (Structured Person Shown).
+        if let Some(title_raw) = rest.strip_prefix('@') {
+            if depth > 0
+                && let Some(clean_title) = sanitized_structured_title(Some(title_raw))
+            {
+                while stack.len() > 1 && stack.last().map(|(d, _)| *d >= depth).unwrap_or(false) {
+                    stack.pop();
+                }
+                if let Some((_, indices)) = stack.last()
+                    && let Some(parent) = get_node_mut(&mut roots, indices)
+                    && !parent.non_exportable
+                {
+                    parent.title = Some(clean_title);
+                }
+            }
             continue;
         }
 
@@ -710,7 +977,7 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
                     && !parent
                         .related_keywords
                         .iter()
-                        .any(|e| e.eq_ignore_ascii_case(rk))
+                        .any(|e| canonical_keyword_key(e) == canonical_keyword_key(rk))
                 {
                     parent.related_keywords.push(rk.to_string());
                 }
@@ -722,7 +989,6 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
         if rest.starts_with('{') && rest.ends_with('}') && !rest.contains('[') {
             let syns = extract_brace_synonyms(rest);
             if !syns.is_empty() {
-                // Attach to the parent node (depth - 1 or top of stack)
                 while stack.len() > 1 && stack.last().map(|(d, _)| *d >= depth).unwrap_or(false) {
                     stack.pop();
                 }
@@ -733,7 +999,7 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
                         if !parent
                             .synonyms
                             .iter()
-                            .any(|e| e.eq_ignore_ascii_case(&s))
+                            .any(|e| canonical_keyword_key(e) == canonical_keyword_key(&s))
                         {
                             parent.synonyms.push(s);
                         }
@@ -767,6 +1033,7 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
         let node = StructuredKeywordNode {
             name,
             non_exportable,
+            title: None,
             synonyms: inline_syns,
             related_keywords: Vec::new(),
             children: Vec::new(),
@@ -813,21 +1080,39 @@ pub fn parse_structured_keywords_text(list_name: &str, text: &str) -> Structured
 }
 
 /// Export a `StructuredKeywordList` back to Photo Mechanic / Lightroom tab-indented `.txt` format.
+/// Preserves `@title`, `{synonym}`, `#relatedKeyword`, escapes leading line markers (`\#`, `\{`, `\[`, `\@`, `\\`),
+/// skips `@title` on containers, and lifts children of empty-named parent nodes instead of emitting `[]`.
 pub fn export_structured_keywords_text(list: &StructuredKeywordList) -> String {
     let mut out = String::new();
     fn write_nodes(nodes: &[StructuredKeywordNode], depth: usize, out: &mut String) {
         let indent = "\t".repeat(depth);
         for node in nodes {
+            let trimmed_name = node.name.trim();
+            if trimmed_name.is_empty() {
+                // Never emit a bare `[]` or blank line; lift children up to the current depth.
+                write_nodes(&node.children, depth, out);
+                continue;
+            }
             if node.non_exportable {
-                out.push_str(&format!("{indent}[{}]\n", node.name));
+                out.push_str(&format!("{indent}[{trimmed_name}]\n"));
             } else {
-                out.push_str(&format!("{indent}{}\n", node.name));
+                let escaped = escape_structured_keyword_name(trimmed_name);
+                out.push_str(&format!("{indent}{escaped}\n"));
+                if let Some(title) = sanitized_structured_title(node.title.as_deref()) {
+                    out.push_str(&format!("{indent}\t@{title}\n"));
+                }
             }
             for syn in &node.synonyms {
-                out.push_str(&format!("{indent}\t{{{syn}}}\n"));
+                let s = syn.trim();
+                if !s.is_empty() {
+                    out.push_str(&format!("{indent}\t{{{s}}}\n"));
+                }
             }
             for rk in &node.related_keywords {
-                out.push_str(&format!("{indent}\t#{rk}\n"));
+                let r = rk.trim();
+                if !r.is_empty() {
+                    out.push_str(&format!("{indent}\t#{r}\n"));
+                }
             }
             write_nodes(&node.children, depth + 1, out);
         }
@@ -877,6 +1162,7 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
             .map(|cat| StructuredKeywordNode {
                 name: cat.name.clone(),
                 non_exportable: false,
+                title: None,
                 synonyms: Vec::new(),
                 related_keywords: Vec::new(),
                 children: cat
@@ -885,6 +1171,7 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
                     .map(|t| StructuredKeywordNode {
                         name: t.clone(),
                         non_exportable: false,
+                        title: None,
                         synonyms: Vec::new(),
                         related_keywords: Vec::new(),
                         children: Vec::new(),
@@ -1003,7 +1290,7 @@ pub fn search_structured_keywords(
     query: &str,
     limit: usize,
 ) -> Vec<FlattenedKeywordEntry> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = search_fold_key(query);
     let mut hits = Vec::new();
     for list in lists.iter().filter(|l| l.enabled) {
         for entry in list.flatten() {
@@ -1013,15 +1300,19 @@ pub fn search_structured_keywords(
             let matched = if q.is_empty() {
                 true
             } else {
-                entry.name.to_ascii_lowercase().contains(&q)
+                search_fold_key(&entry.name).contains(&q)
+                    || entry
+                        .title
+                        .as_deref()
+                        .is_some_and(|t| search_fold_key(t).contains(&q))
                     || entry
                         .synonyms
                         .iter()
-                        .any(|s| s.to_ascii_lowercase().contains(&q))
+                        .any(|s| search_fold_key(s).contains(&q))
                     || entry
                         .path
                         .iter()
-                        .any(|p| p.to_ascii_lowercase().contains(&q))
+                        .any(|p| search_fold_key(p).contains(&q))
             };
             if matched {
                 hits.push(entry);
@@ -2036,5 +2327,68 @@ MISSING_999.JPG,Other,Ignored,misc,,Oslo,1,Red
             second.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             vec!["Bob"]
         );
+    }
+
+    #[test]
+    fn structured_person_titles_escaping_and_empty_parent_lifting_round_trip() {
+        let raw = "\
+[Politics]
+\tJonas Gahr Støre
+\t\t@statsminister
+\t\t{Støre}
+\t\t#regjeringen
+\t\\@handle
+\t\\#MeToo
+";
+        let list = parse_structured_keywords_text("People", raw);
+        assert_eq!(
+            list.title_for_person("Jonas Gahr Støre").as_deref(),
+            Some("statsminister")
+        );
+        // Synonym lookup also resolves title
+        assert_eq!(
+            list.title_for_person("Støre").as_deref(),
+            Some("statsminister")
+        );
+        // Diacritic-preserving canonical key keeps Pål != Pal while search_fold matches both
+        assert_ne!(canonical_keyword_key("Pål"), canonical_keyword_key("Pal"));
+        assert_eq!(search_fold_key("Pål"), search_fold_key("Pal"));
+        assert_eq!(search_fold_key("Støre"), "store");
+
+        // Export and re-parse preserves @title and escaped leading markers
+        let exported = export_structured_keywords_text(&list);
+        assert!(exported.contains("\t\t@statsminister\n"));
+        assert!(exported.contains("\t\\@handle\n"));
+        assert!(exported.contains("\t\\#MeToo\n"));
+        let reparsed = parse_structured_keywords_text("People", &exported);
+        assert_eq!(
+            reparsed.title_for_person("Jonas Gahr Støre").as_deref(),
+            Some("statsminister")
+        );
+        assert!(reparsed.contains_canonical_name("@handle"));
+        assert!(reparsed.contains_canonical_name("#MeToo"));
+
+        // Empty-named parent node lifts children instead of emitting `[]` (PR #165)
+        let bad = StructuredKeywordList {
+            id: "test".into(),
+            name: "Test".into(),
+            enabled: true,
+            source_format: "test".into(),
+            nodes: vec![StructuredKeywordNode {
+                name: "   ".into(),
+                non_exportable: true,
+                title: Some("should-not-emit".into()),
+                children: vec![StructuredKeywordNode {
+                    name: "Child".into(),
+                    title: Some("line1\nline2".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let ser = export_structured_keywords_text(&bad);
+        assert!(!ser.contains("[]"));
+        assert!(!ser.contains("should-not-emit"));
+        assert!(ser.contains("Child\n\t@line1 line2\n"));
     }
 }

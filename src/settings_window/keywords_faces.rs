@@ -510,21 +510,28 @@ impl SettingsWindow {
                                 div()
                                     .flex()
                                     .gap_1p5()
-                                    .child(div().w(px(150.0)).child(self.render_input(
+                                    .child(div().w(px(130.0)).child(self.render_input(
                                         SettingsInputId::PersonNewCategory,
                                         &self.person_new_cat_buf,
-                                        "[Category] (e.g. Politics)",
+                                        "[Category]",
                                         false,
                                         cx,
                                     )))
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::PersonNewName,
                                         &self.person_new_name_buf,
-                                        "Person name (Enter to add)",
+                                        "Person name (Enter)",
                                         false,
                                         cx,
                                     )))
-                                    .child(div().w(px(150.0)).child(self.render_input(
+                                    .child(div().w(px(135.0)).child(self.render_input(
+                                        SettingsInputId::PersonNewTitle,
+                                        &self.person_new_title_buf,
+                                        "@title (optional)",
+                                        false,
+                                        cx,
+                                    )))
+                                    .child(div().w(px(130.0)).child(self.render_input(
                                         SettingsInputId::PersonRelatedKw,
                                         &self.person_related_kw_buf,
                                         "#related keywords",
@@ -612,6 +619,18 @@ impl SettingsWindow {
                                                                 entry.name
                                                             }),
                                                     )
+                                                    .when_some(entry.title.clone(), |r, t| {
+                                                        r.child(
+                                                            div()
+                                                                .px_1p5()
+                                                                .py(px(0.5))
+                                                                .rounded_sm()
+                                                                .bg(rgb(0x2b2342))
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(0xc4b5fd))
+                                                                .child(format!("@{t}")),
+                                                        )
+                                                    })
                                                     .when(!entry.synonyms.is_empty(), |r| {
                                                         r.child(
                                                             div()
@@ -1012,6 +1031,18 @@ impl SettingsWindow {
                                                                 entry.name
                                                             }),
                                                     )
+                                                    .when_some(entry.title.clone(), |r, t| {
+                                                        r.child(
+                                                            div()
+                                                                .px_1p5()
+                                                                .py(px(0.5))
+                                                                .rounded_sm()
+                                                                .bg(rgb(0x2b2342))
+                                                                .text_size(px(10.0))
+                                                                .text_color(rgb(0xc4b5fd))
+                                                                .child(format!("@{t}")),
+                                                        )
+                                                    })
                                                     .when(!entry.synonyms.is_empty(), |r| {
                                                         r.child(
                                                             div()

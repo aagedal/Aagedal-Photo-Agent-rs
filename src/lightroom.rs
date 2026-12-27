@@ -1582,6 +1582,7 @@ pub fn build_structured_keyword_list(catalog: &LightroomCatalog) -> Option<Struc
             out.push(StructuredKeywordNode {
                 name: node.name.clone(),
                 non_exportable: !node.include_on_export,
+                title: None,
                 synonyms: node.synonyms.clone(),
                 related_keywords: Vec::new(),
                 children,

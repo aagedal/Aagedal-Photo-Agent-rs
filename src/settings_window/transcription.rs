@@ -8,7 +8,9 @@
 
 use super::*;
 use crate::ai_assist::{DescriptionStyle, VlmProviderKind, save_vlm_settings};
-use crate::ai_masking::VisionModelStatus;
+use crate::ai_masking::{
+    AI_MASK_MODEL_SPECS, AiMaskModelKind, AiMaskModelStatus, VisionModelStatus,
+};
 use crate::c2pa_signing::{
     C2paSigningAlg, c2pa_credentials_dir, import_pkcs12_credential, probe_c2pa_toolchain,
     save_c2pa_settings, validate_certificate_chain,
@@ -74,6 +76,14 @@ impl SettingsWindow {
     pub(super) fn render_transcription_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let probe = probe_ffmpeg_whisper(&self.tx_settings);
         let vision = VisionModelStatus::probe();
+        let ai_models = AiMaskModelStatus::probe();
+        let (downloading_ai_models, ai_dl_status) = {
+            let a = self.app.read(cx);
+            (
+                a.is_downloading_ai_mask_models,
+                a.ai_mask_model_download_status.clone(),
+            )
+        };
         let vad_on = self.tx_settings.enable_silero_vad;
         let cur_lang = self.tx_settings.language.clone();
         let cur_provider = self.vlm_settings.provider;
@@ -685,29 +695,282 @@ impl SettingsWindow {
                     .border_color(rgb(BORDER_HAIRLINE))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child("Vision ONNX Models (SAM2 AI Masking, Jersey OCR, Clothing ReID)"),
-                    )
+                    .gap_3()
                     .child(
                         div()
                             .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("AI Masking Models (ONNX Runtime · SHA-256 Verified)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(
+                                                "Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime.",
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(downloading_ai_models, |row| {
+                                        row.child(
+                                            div()
+                                                .id("ai-mask-models-cancel")
+                                                .px_2p5()
+                                                .py(px(4.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x4a2026))
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(0xfca5a5))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, _, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.cancel_ai_mask_model_download(cx);
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                    })
+                                    .when(!downloading_ai_models && !ai_models.all_installed(), |row| {
+                                        let missing_mb = ai_models.missing_approx_mb();
+                                        row.child(
+                                            div()
+                                                .id("ai-mask-models-download-all")
+                                                .px_2p5()
+                                                .py(px(4.0))
+                                                .rounded_sm()
+                                                .bg(rgb(ACCENT_BLUE))
+                                                .text_size(px(11.0))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, window, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.download_ai_mask_models(None, window, cx);
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("Download All (~{missing_mb} MB)")),
+                                        )
+                                    })
+                                    .when(!downloading_ai_models && ai_models.any_installed(), |row| {
+                                        row.child(
+                                            div()
+                                                .id("ai-mask-models-remove-all")
+                                                .px_2()
+                                                .py(px(4.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(0x452227)))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|win, _, _, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.remove_ai_mask_model_ui(None, cx);
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child("Remove All"),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when_some(ai_dl_status, |card, msg| {
+                        card.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgb(BG_INPUT))
+                                .text_size(px(11.0))
+                                .text_color(rgb(0x93c5fd))
+                                .child(msg),
+                        )
+                    })
+                    .children(AI_MASK_MODEL_SPECS.iter().map(|spec| {
+                        let kind = spec.kind;
+                        let installed = ai_models.is_installed(kind);
+                        let id_prefix = match kind {
+                            AiMaskModelKind::Subject => "aimask-subject",
+                            AiMaskModelKind::Sky => "aimask-sky",
+                            AiMaskModelKind::Object => "aimask-object",
+                        };
+                        div()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(format!(
+                                                        "{} — {}",
+                                                        spec.title, spec.model_title
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(BG_CARD))
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!(
+                                                        "{} · ~{} MB · {}",
+                                                        spec.license_name,
+                                                        spec.approx_mb(),
+                                                        spec.repository
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.0))
+                                                    .rounded_sm()
+                                                    .bg(if installed {
+                                                        rgb(0x163826)
+                                                    } else {
+                                                        rgb(0x3a2a16)
+                                                    })
+                                                    .text_size(px(10.0))
+                                                    .text_color(if installed {
+                                                        rgb(0x86efac)
+                                                    } else {
+                                                        rgb(0xfcd34d)
+                                                    })
+                                                    .child(if installed {
+                                                        "Installed ✓"
+                                                    } else {
+                                                        "Not Installed"
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(spec.detail),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(!installed, |row| {
+                                        row.child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "{id_prefix}-dl"
+                                                ))))
+                                                .px_2p5()
+                                                .py(px(4.0))
+                                                .rounded_sm()
+                                                .bg(if downloading_ai_models {
+                                                    rgb(BG_CARD)
+                                                } else {
+                                                    rgb(ACCENT_BLUE)
+                                                })
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(0xffffff))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |win, _, window, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.download_ai_mask_models(
+                                                            Some(kind),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child("Download"),
+                                        )
+                                    })
+                                    .when(installed, |row| {
+                                        row.child(
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "{id_prefix}-rm"
+                                                ))))
+                                                .px_2()
+                                                .py(px(4.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .hover(|s| s.bg(rgb(0x452227)))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |win, _, _, cx| {
+                                                    win.app.update(cx, |a, cx| {
+                                                        a.remove_ai_mask_model_ui(Some(kind), cx);
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child("Remove"),
+                                        )
+                                    }),
+                            )
+                    }))
+                    .child(
+                        div()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .flex()
                             .flex_wrap()
+                            .items_center()
                             .gap_1p5()
-                            .child(badge(vision.sam2_installed, "SAM2 Hiera-Tiny ONNX"))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Sports Vision ONNX:"),
+                            )
                             .child(badge(vision.jersey_ocr_installed, "Jersey/Bib OCR ONNX"))
                             .child(badge(vision.clothing_reid_installed, "OSNet Clothing ReID ONNX")),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
                             .child(format!(
-                                "Models directory: {} · Built-in fast fallbacks remain active automatically when optional ONNX weights are not installed.",
+                                "Models folder: {} · Built-in Oklab-refined fallbacks stay active automatically when optional ONNX weights are not installed.",
                                 models_dir().display()
                             )),
                     ),

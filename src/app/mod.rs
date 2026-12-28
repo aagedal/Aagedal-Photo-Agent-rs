@@ -565,6 +565,9 @@ pub struct PhotoApp {
     pub(crate) is_downloading_face_models: bool,
     pub(crate) face_model_download_status: Option<String>,
     face_model_download_cancel: Arc<AtomicBool>,
+    pub(crate) is_downloading_ai_mask_models: bool,
+    pub(crate) ai_mask_model_download_status: Option<String>,
+    ai_mask_model_download_cancel: Arc<AtomicBool>,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
@@ -811,6 +814,12 @@ pub struct PhotoApp {
     brush_flow: f32,
     layer_canvas_dragging: bool,
     layer_drag_start: Option<(f32, f32)>,
+    pub(crate) ai_mask_busy: bool,
+    pub(crate) ai_mask_request_seq: u64,
+    pub(crate) ai_mask_point_subtract_mode: bool,
+    pub(crate) ai_box_drag_start: Option<(f32, f32)>,
+    pub(crate) ai_box_drag_start_px: Option<(f32, f32)>,
+    pub(crate) ai_box_drag_curr: Option<(f32, f32)>,
     edit_cursor_local: Option<(f32, f32)>,
     edit_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
 
@@ -1248,6 +1257,9 @@ impl PhotoApp {
             is_downloading_face_models: false,
             face_model_download_status: None,
             face_model_download_cancel: Arc::new(AtomicBool::new(false)),
+            is_downloading_ai_mask_models: false,
+            ai_mask_model_download_status: None,
+            ai_mask_model_download_cancel: Arc::new(AtomicBool::new(false)),
             face_avatars: HashMap::new(),
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
@@ -1469,6 +1481,12 @@ impl PhotoApp {
             brush_flow: 100.0,
             layer_canvas_dragging: false,
             layer_drag_start: None,
+            ai_mask_busy: false,
+            ai_mask_request_seq: 0,
+            ai_mask_point_subtract_mode: false,
+            ai_box_drag_start: None,
+            ai_box_drag_start_px: None,
+            ai_box_drag_curr: None,
             edit_cursor_local: None,
             edit_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
             slider_bounds,
@@ -3581,6 +3599,19 @@ impl Render for PhotoApp {
                         app.crop_drag_start = None;
                         app.finish_edit_drag(window, cx);
                     }
+                } else if app.ai_box_drag_start.is_some() {
+                    if ev.dragging() {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        if let Some(pt) = app.map_edit_viewport_point(mx, my) {
+                            app.ai_box_drag_curr = Some(pt);
+                            cx.notify();
+                        }
+                    } else {
+                        let mx: f32 = ev.position.x.into();
+                        let my: f32 = ev.position.y.into();
+                        app.finish_ai_box_or_click_drag(mx, my, window, cx);
+                    }
                 } else if app.layer_canvas_dragging {
                     if ev.dragging() {
                         let mx: f32 = ev.position.x.into();
@@ -3978,6 +4009,11 @@ impl Render for PhotoApp {
                     app.pan_drag_start = None;
                     app.pan_drag_is_candidate = false;
                     app.compare_wipe_dragging = false;
+                    if app.ai_box_drag_start.is_some() {
+                        let mx: f32 = _ev.position.x.into();
+                        let my: f32 = _ev.position.y.into();
+                        app.finish_ai_box_or_click_drag(mx, my, window, cx);
+                    }
                     if app.layer_canvas_dragging {
                         app.layer_canvas_dragging = false;
                         app.layer_drag_start = None;

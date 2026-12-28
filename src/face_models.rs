@@ -317,7 +317,7 @@ fn ort_environment() -> Result<&'static Environment> {
     }
 }
 
-fn build_ort_session(path: &Path) -> Result<Session> {
+pub(crate) fn build_ort_session(path: &Path) -> Result<Session> {
     let env = ort_environment()?;
     let threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 4))

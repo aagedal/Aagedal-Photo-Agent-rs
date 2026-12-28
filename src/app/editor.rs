@@ -74,6 +74,9 @@ impl PhotoApp {
             self.crop_drag_start = None;
             self.layer_canvas_dragging = false;
             self.layer_drag_start = None;
+            self.ai_box_drag_start = None;
+            self.ai_box_drag_start_px = None;
+            self.ai_box_drag_curr = None;
             self.speed_edit_drag = None;
             self.finish_edit_drag(window, cx);
         }
@@ -117,6 +120,11 @@ impl PhotoApp {
         self.brush_painting = false;
         self.layer_canvas_dragging = false;
         self.layer_drag_start = None;
+        self.ai_box_drag_start = None;
+        self.ai_box_drag_start_px = None;
+        self.ai_box_drag_curr = None;
+        self.ai_mask_request_seq = self.ai_mask_request_seq.wrapping_add(1);
+        self.ai_mask_busy = false;
         self.edit_cursor_local = None;
 
         if self.editing_path.as_ref() == Some(&entry.path) && self.working.is_some() {

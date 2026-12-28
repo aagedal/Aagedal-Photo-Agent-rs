@@ -12,9 +12,10 @@ use crate::ai_assist::{
     request_vlm_auto_draft_advice, request_vlm_description_draft,
 };
 use crate::ai_masking::{
-    AiMaskPoint, AiMaskTarget, JerseyScanCandidate, clothing_cosine_similarity,
-    detect_jersey_contrast_score, extract_clothing_signature, generate_ai_mask,
-    match_jersey_against_rosters, parse_jersey_digits,
+    AiMaskModelKind, AiMaskPoint, AiMaskPromptBox, AiMaskSelectionSize, AiMaskTarget,
+    JerseyScanCandidate, clothing_cosine_similarity, detect_jersey_contrast_score,
+    download_and_verify_ai_mask_model, extract_clothing_signature, generate_ai_mask_with_options,
+    match_jersey_against_rosters, parse_jersey_digits, remove_ai_mask_model,
 };
 use crate::video_tools::{
     VideoStillFormat, extract_video_frame_bgra, format_timecode, probe_video_metadata,
@@ -56,11 +57,161 @@ impl PhotoApp {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 1. SAM2 AI Masking (Subject / Sky / Person / Point Prompt + AI+Brush)
+    // 1. On-Demand AI Mask Models & Photo-Editor AI Masking
     // ─────────────────────────────────────────────────────────────────────────
 
+    pub(crate) fn download_ai_mask_models(
+        &mut self,
+        which: Option<AiMaskModelKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_downloading_ai_mask_models {
+            return;
+        }
+        let kinds: Vec<AiMaskModelKind> = match which {
+            Some(k) => vec![k],
+            None => AiMaskModelKind::ALL
+                .into_iter()
+                .filter(|&k| !crate::ai_masking::is_ai_mask_model_installed(k))
+                .collect(),
+        };
+        if kinds.is_empty() {
+            self.ai_mask_model_download_status =
+                Some("All AI masking models are already installed.".to_string());
+            cx.notify();
+            return;
+        }
+
+        self.is_downloading_ai_mask_models = true;
+        self.ai_mask_model_download_cancel
+            .store(false, Ordering::Relaxed);
+        let cancel = Arc::clone(&self.ai_mask_model_download_cancel);
+        let total_mb: u64 = kinds.iter().map(|k| k.spec().approx_mb()).sum();
+        let label = if kinds.len() > 1 {
+            format!(
+                "Downloading {} AI masking models (~{total_mb} MB, SHA-256 verified)...",
+                kinds.len()
+            )
+        } else {
+            let spec = kinds[0].spec();
+            format!(
+                "Downloading {} (~{} MB, SHA-256 verified)...",
+                spec.model_title,
+                spec.approx_mb()
+            )
+        };
+        self.ai_mask_model_download_status = Some(label.clone());
+        self.activity_text = label.clone();
+        self.status_message = label.clone();
+        self.log_activity(label, false);
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut installed_names: Vec<&'static str> = Vec::new();
+            let mut first_err: Option<String> = None;
+
+            for kind in kinds {
+                if cancel.load(Ordering::Relaxed) {
+                    first_err = Some("Download cancelled".to_string());
+                    break;
+                }
+                let spec = kind.spec();
+                let _ = this.update_in(cx, |app, _, cx| {
+                    app.ai_mask_model_download_status = Some(format!(
+                        "Downloading & verifying {} ({}, ~{} MB)...",
+                        spec.model_title,
+                        spec.license_name,
+                        spec.approx_mb()
+                    ));
+                    cx.notify();
+                });
+                let cancel_bg = Arc::clone(&cancel);
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { download_and_verify_ai_mask_model(kind, &cancel_bg) })
+                    .await;
+                match res {
+                    Ok(_) => installed_names.push(spec.model_title),
+                    Err(e) => {
+                        first_err = Some(format!("{}: {e}", spec.model_title));
+                        break;
+                    }
+                }
+            }
+
+            let _ = this.update_in(cx, |app, _, cx| {
+                app.is_downloading_ai_mask_models = false;
+                app.activity_text = "Idle".to_string();
+                if let Some(err) = first_err {
+                    app.ai_mask_model_download_status = Some(format!("Stopped: {err}"));
+                    app.status_message = format!("AI mask model download: {err}");
+                    app.log_activity(app.status_message.clone(), true);
+                } else {
+                    let msg = format!(
+                        "Installed & SHA-256 verified: {}",
+                        installed_names.join(", ")
+                    );
+                    app.ai_mask_model_download_status = Some(msg.clone());
+                    app.status_message = msg.clone();
+                    app.log_activity(msg, false);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn cancel_ai_mask_model_download(&mut self, cx: &mut Context<Self>) {
+        self.ai_mask_model_download_cancel
+            .store(true, Ordering::Relaxed);
+        self.ai_mask_model_download_status = Some("Cancelling AI mask model download...".to_string());
+        cx.notify();
+    }
+
+    pub(crate) fn remove_ai_mask_model_ui(
+        &mut self,
+        which: Option<AiMaskModelKind>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_downloading_ai_mask_models {
+            return;
+        }
+        let kinds: Vec<AiMaskModelKind> = match which {
+            Some(k) => vec![k],
+            None => AiMaskModelKind::ALL.to_vec(),
+        };
+        let mut removed = Vec::new();
+        for k in kinds {
+            if let Err(err) = remove_ai_mask_model(k) {
+                let msg = format!("Failed to remove {}: {err}", k.spec().model_title);
+                self.ai_mask_model_download_status = Some(msg.clone());
+                self.status_message = msg;
+                cx.notify();
+                return;
+            }
+            removed.push(k.spec().model_title);
+        }
+        let msg = if which.is_none() {
+            "Removed all optional AI mask models".to_string()
+        } else {
+            format!("Removed {}", removed.join(", "))
+        };
+        self.ai_mask_model_download_status = Some(msg.clone());
+        self.status_message = msg;
+        cx.notify();
+    }
+
     fn current_working_rgb_for_ai(&self) -> Option<RgbImage> {
-        let lin = self.working.as_ref().map(|w| &w.linear)?;
+        let base_lin = self.working.as_ref().map(|w| &w.linear)?;
+        let turns = self.current_edits().rotation_quarter_turns % 4;
+        let rotated;
+        let lin = if turns != 0 {
+            rotated = base_lin.rotated_quarter_turns(turns);
+            &rotated
+        } else {
+            base_lin
+        };
         let w = lin.width;
         let h = lin.height;
         if w == 0 || h == 0 {
@@ -84,19 +235,17 @@ impl PhotoApp {
         RgbImage::from_raw(w, h, raw)
     }
 
-    pub(crate) fn add_ai_mask_layer(
-        &mut self,
-        target: AiMaskTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rgb) = self.current_working_rgb_for_ai() else {
-            self.status_message = "Open a photo in Develop before creating an AI Mask".to_string();
-            cx.notify();
-            return;
-        };
-        let face_boxes: Vec<crate::faces::FaceBox> = self
-            .editing_path
+    /// Map a viewport crop-relative point `(vx, vy)` into full rotated image coordinates `(0..=1)`.
+    pub(crate) fn ai_viewport_point_to_full(&self, vx: f32, vy: f32) -> (f32, f32) {
+        let c = self.current_edits().crop.sanitized();
+        (
+            (c.x + vx.clamp(0.0, 1.0) * c.w).clamp(0.0, 1.0),
+            (c.y + vy.clamp(0.0, 1.0) * c.h).clamp(0.0, 1.0),
+        )
+    }
+
+    fn current_face_boxes_for_ai(&self) -> Vec<crate::faces::FaceBox> {
+        self.editing_path
             .as_ref()
             .and_then(|p| p.file_name().and_then(|s| s.to_str()))
             .map(|fname| {
@@ -107,9 +256,133 @@ impl PhotoApp {
                     .map(|d| d.bbox)
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
 
-        let alpha = generate_ai_mask(&rgb, target, &[], &face_boxes);
+    fn is_default_ai_layer_name(name: &str) -> bool {
+        matches!(
+            name,
+            "Subject Mask"
+                | "Background Mask"
+                | "Sky Mask"
+                | "Object Mask"
+                | "Person Mask"
+                | "AI Subject"
+                | "AI Background"
+                | "AI Sky"
+                | "AI Object"
+                | "AI Person"
+                | "AI Point Prompt"
+        )
+    }
+
+    /// Spawn off-thread AI mask generation for `layer_id` so heavy ONNX models (BiRefNet,
+    /// SkySeg, SAM 2.1 Large) never block the GPUI event loop.
+    pub(crate) fn regenerate_ai_mask_layer(
+        &mut self,
+        layer_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editing_path) = self.editing_path.clone() else {
+            return;
+        };
+        let Some(rgb) = self.current_working_rgb_for_ai() else {
+            return;
+        };
+        let Some((target, points, prompt_box, selection_size)) = self
+            .current_edits()
+            .layers
+            .iter()
+            .find(|l| l.id == layer_id && l.kind == MaskKind::AiMask)
+            .map(|l| {
+                (
+                    l.ai_target.unwrap_or(AiMaskTarget::Object),
+                    l.ai_points.clone(),
+                    l.ai_box,
+                    l.ai_selection_size,
+                )
+            })
+        else {
+            return;
+        };
+
+        let face_boxes = self.current_face_boxes_for_ai();
+        self.ai_mask_request_seq = self.ai_mask_request_seq.wrapping_add(1);
+        let req_seq = self.ai_mask_request_seq;
+        self.ai_mask_busy = true;
+        self.status_message = format!("Generating {}…", target.default_layer_name());
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let output = cx
+                .background_executor()
+                .spawn(async move {
+                    generate_ai_mask_with_options(
+                        &rgb,
+                        target,
+                        &points,
+                        prompt_box,
+                        selection_size,
+                        &face_boxes,
+                    )
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                // Ignore stale results if another request started or the user switched photos
+                if app.ai_mask_request_seq != req_seq
+                    || app.editing_path.as_ref() != Some(&editing_path)
+                {
+                    return;
+                }
+                app.ai_mask_busy = false;
+                app.update_current_edits(
+                    |s| {
+                        if let Some(layer) = s
+                            .layers
+                            .iter_mut()
+                            .find(|l| l.id == layer_id && l.kind == MaskKind::AiMask)
+                        {
+                            layer.ai_mask = Some(output.alpha.clone());
+                        }
+                    },
+                    true,
+                    window,
+                    cx,
+                );
+                app.status_message = if output.no_sky_detected {
+                    format!("No sky was detected in this image ({})", output.backend_label)
+                } else if target.is_one_click() {
+                    format!(
+                        "{} ready ({}) — refine with levels, blur, or Brush",
+                        target.default_layer_name(),
+                        output.backend_label
+                    )
+                } else {
+                    format!(
+                        "{} updated ({}) — Click (+) or Drag Box · Right-click (−)",
+                        target.default_layer_name(),
+                        output.backend_label
+                    )
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn add_ai_mask_layer(
+        &mut self,
+        target: AiMaskTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.working.is_none() {
+            self.status_message = "Open a photo in Develop before creating an AI Mask".to_string();
+            cx.notify();
+            return;
+        }
         let mut created_id = 0u64;
         self.update_current_edits(
             |s| {
@@ -120,10 +393,9 @@ impl PhotoApp {
                 let mut layer = MaskLayer::new(
                     next_id,
                     MaskKind::AiMask,
-                    format!("AI {}", target.label()),
+                    target.default_layer_name().to_string(),
                 );
                 layer.ai_target = Some(target);
-                layer.ai_mask = Some(alpha.clone());
                 created_id = next_id;
                 s.layers.push(layer);
             },
@@ -134,13 +406,180 @@ impl PhotoApp {
         if created_id > 0 {
             self.selected_layer_id = Some(created_id);
             self.brush_painting = false;
+            self.ai_mask_point_subtract_mode = false;
             self.show_mask_overlay = true;
-            self.status_message = format!(
-                "Created AI {} mask — Left-click adds (+), Right-click removes (−), or toggle AI+Brush Refine",
-                target.label()
-            );
+            if target.is_one_click() || target == AiMaskTarget::Person {
+                self.regenerate_ai_mask_layer(created_id, window, cx);
+            } else {
+                self.status_message = format!(
+                    "Created {} — Click an object or drag a box around it (Right-click subtracts)",
+                    target.default_layer_name()
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn switch_ai_mask_target(
+        &mut self,
+        layer_id: u64,
+        target: AiMaskTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let should_generate = target.is_one_click() || target == AiMaskTarget::Person;
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.id == layer_id && l.kind == MaskKind::AiMask)
+                {
+                    if Self::is_default_ai_layer_name(&layer.name) {
+                        layer.name = target.default_layer_name().to_string();
+                    }
+                    layer.ai_target = Some(target);
+                    if target.is_one_click() {
+                        layer.ai_points.clear();
+                        layer.ai_box = None;
+                    }
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+        self.brush_painting = false;
+        self.show_mask_overlay = true;
+        if should_generate {
+            self.regenerate_ai_mask_layer(layer_id, window, cx);
+        } else {
+            // If the layer already has prompts/box, re-evaluate immediately; otherwise invite click/drag
+            let has_recipe = self
+                .current_edits()
+                .layers
+                .iter()
+                .find(|l| l.id == layer_id)
+                .is_some_and(|l| l.ai_box.is_some() || !l.ai_points.is_empty());
+            if has_recipe {
+                self.regenerate_ai_mask_layer(layer_id, window, cx);
+            } else {
+                self.status_message =
+                    "Object mode — Click an object or drag a box around it (Right-click subtracts)"
+                        .to_string();
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn set_ai_mask_selection_size(
+        &mut self,
+        layer_id: u64,
+        size: AiMaskSelectionSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.id == layer_id && l.kind == MaskKind::AiMask)
+                {
+                    layer.ai_selection_size = size;
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+        let has_recipe = self
+            .current_edits()
+            .layers
+            .iter()
+            .find(|l| l.id == layer_id)
+            .is_some_and(|l| {
+                l.ai_box.is_some()
+                    || !l.ai_points.is_empty()
+                    || l.ai_target == Some(AiMaskTarget::Person)
+            });
+        if has_recipe {
+            self.regenerate_ai_mask_layer(layer_id, window, cx);
+        } else {
             cx.notify();
         }
+    }
+
+    pub(crate) fn begin_ai_box_or_click_drag(&mut self, mx: f32, my: f32) {
+        if let Some(pt) = self.map_edit_viewport_point(mx, my) {
+            self.ai_box_drag_start = Some(pt);
+            self.ai_box_drag_start_px = Some((mx, my));
+            self.ai_box_drag_curr = None;
+        }
+    }
+
+    pub(crate) fn finish_ai_box_or_click_drag(
+        &mut self,
+        mx: f32,
+        my: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(start_norm) = self.ai_box_drag_start.take() else {
+            return;
+        };
+        let start_px = self.ai_box_drag_start_px.take().unwrap_or((mx, my));
+        let curr_norm = self
+            .ai_box_drag_curr
+            .take()
+            .or_else(|| self.map_edit_viewport_point(mx, my))
+            .unwrap_or(start_norm);
+        let drag_dist = (mx - start_px.0).hypot(my - start_px.1);
+        let full_start = self.ai_viewport_point_to_full(start_norm.0, start_norm.1);
+        let full_curr = self.ai_viewport_point_to_full(curr_norm.0, curr_norm.1);
+
+        if drag_dist >= 6.0
+            && let Some(prompt_box) = AiMaskPromptBox::from_corners(full_start, full_curr)
+        {
+            self.set_ai_mask_prompt_box(prompt_box, window, cx);
+        } else {
+            let positive = !self.ai_mask_point_subtract_mode;
+            self.add_ai_mask_point_prompt(full_start.0, full_start.1, positive, window, cx);
+        }
+    }
+
+    pub(crate) fn set_ai_mask_prompt_box(
+        &mut self,
+        prompt_box: AiMaskPromptBox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lid) = self.selected_layer_id else {
+            return;
+        };
+        self.update_current_edits(
+            |s| {
+                if let Some(layer) = s
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.id == lid && l.kind == MaskKind::AiMask)
+                {
+                    if layer.ai_target.is_none_or(|t| t.is_one_click()) {
+                        layer.ai_target = Some(AiMaskTarget::Object);
+                        if Self::is_default_ai_layer_name(&layer.name) {
+                            layer.name = AiMaskTarget::Object.default_layer_name().to_string();
+                        }
+                    }
+                    layer.ai_box = Some(prompt_box);
+                    layer.ai_points.clear();
+                }
+            },
+            true,
+            window,
+            cx,
+        );
+        self.show_mask_overlay = true;
+        self.regenerate_ai_mask_layer(lid, window, cx);
     }
 
     pub(crate) fn add_ai_mask_point_prompt(
@@ -154,23 +593,6 @@ impl PhotoApp {
         let Some(lid) = self.selected_layer_id else {
             return;
         };
-        let Some(rgb) = self.current_working_rgb_for_ai() else {
-            return;
-        };
-        let face_boxes: Vec<crate::faces::FaceBox> = self
-            .editing_path
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-            .map(|fname| {
-                self.face_db
-                    .detections
-                    .iter()
-                    .filter(|d| d.photo_name == fname)
-                    .map(|d| d.bbox)
-                    .collect()
-            })
-            .unwrap_or_default();
-
         let pt = AiMaskPoint {
             x: nx.clamp(0.0, 1.0),
             y: ny.clamp(0.0, 1.0),
@@ -183,21 +605,23 @@ impl PhotoApp {
                     .iter_mut()
                     .find(|l| l.id == lid && l.kind == MaskKind::AiMask)
                 {
-                    layer.ai_points.push(pt);
-                    let target = layer.ai_target.unwrap_or(AiMaskTarget::PointPrompt);
-                    layer.ai_mask = Some(generate_ai_mask(&rgb, target, &layer.ai_points, &face_boxes));
+                    if layer.ai_target.is_none_or(|t| t.is_one_click()) {
+                        layer.ai_target = Some(AiMaskTarget::Object);
+                        if Self::is_default_ai_layer_name(&layer.name) {
+                            layer.name = AiMaskTarget::Object.default_layer_name().to_string();
+                        }
+                    }
+                    if layer.ai_points.len() < AiMaskPoint::MAXIMUM_COUNT {
+                        layer.ai_points.push(pt);
+                    }
                 }
             },
             true,
             window,
             cx,
         );
-        self.status_message = if positive {
-            "SAM2: added positive (+) include point".to_string()
-        } else {
-            "SAM2: added negative (−) exclude point".to_string()
-        };
-        cx.notify();
+        self.show_mask_overlay = true;
+        self.regenerate_ai_mask_layer(lid, window, cx);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

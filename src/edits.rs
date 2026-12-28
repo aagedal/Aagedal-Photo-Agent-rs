@@ -835,11 +835,28 @@ pub struct MaskLayer {
     // External Adobe `.cube` 3D / 1D LUT file path (used when `kind == MaskKind::Lut`)
     pub lut_path: Option<String>,
 
-    // SAM2 / AI Masking payload & interactive point prompts (used when `kind == MaskKind::AiMask`;
+    // AI Masking payload & runtime-agnostic prompts (used when `kind == MaskKind::AiMask`;
     // painted `dabs` also apply additively/subtractively on top for AI+Brush refinement!)
+    #[serde(default)]
     pub ai_target: Option<crate::ai_masking::AiMaskTarget>,
+    #[serde(default)]
     pub ai_points: Vec<crate::ai_masking::AiMaskPoint>,
+    #[serde(default)]
+    pub ai_box: Option<crate::ai_masking::AiMaskPromptBox>,
+    #[serde(default)]
+    pub ai_selection_size: crate::ai_masking::AiMaskSelectionSize,
+    #[serde(default)]
+    pub ai_black_point: f32,
+    #[serde(default = "default_ai_white_point")]
+    pub ai_white_point: f32,
+    #[serde(default)]
+    pub ai_blur_radius: f32,
+    #[serde(default)]
     pub ai_mask: Option<crate::ai_masking::AiMaskAlpha>,
+}
+
+fn default_ai_white_point() -> f32 {
+    1.0
 }
 
 impl Default for MaskLayer {
@@ -890,6 +907,11 @@ impl Default for MaskLayer {
             lut_path: None,
             ai_target: None,
             ai_points: Vec::new(),
+            ai_box: None,
+            ai_selection_size: crate::ai_masking::AiMaskSelectionSize::Auto,
+            ai_black_point: 0.0,
+            ai_white_point: 1.0,
+            ai_blur_radius: 0.0,
             ai_mask: None,
         }
     }
@@ -969,6 +991,11 @@ impl MaskLayer {
         self.y1 = src.y1;
         self.ai_mask = src.ai_mask;
         self.ai_points = src.ai_points;
+        self.ai_box = src.ai_box;
+        self.ai_selection_size = src.ai_selection_size;
+        self.ai_black_point = src.ai_black_point;
+        self.ai_white_point = src.ai_white_point;
+        self.ai_blur_radius = src.ai_blur_radius;
         self.ai_target = src.ai_target;
         self.linked_mask_id = None;
     }
@@ -1042,6 +1069,9 @@ impl MaskLayer {
         }
         if let Some(ai) = &self.ai_mask {
             out.ai_mask = Some(ai.crop(c));
+        }
+        if let Some(b) = self.ai_box {
+            out.ai_box = b.project_into_crop(c);
         }
         for pt in &mut out.ai_points {
             pt.x = (pt.x - c.x) / c.w;
@@ -1140,6 +1170,14 @@ impl MaskLayer {
                             *slot = ai.sample(nx, ny);
                         }
                     });
+                    crate::ai_masking::apply_ai_matte_refinement(
+                        &mut mask,
+                        w,
+                        h,
+                        self.ai_black_point,
+                        self.ai_white_point,
+                        self.ai_blur_radius,
+                    );
                 }
                 if !self.dabs.is_empty() {
                     let ref_dim = wf.min(hf).max(1.0);

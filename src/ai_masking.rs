@@ -1,30 +1,298 @@
-//! ML / Vision services matching SwiftUI `SAM2Segmenter`, `NumberDetection` /
+//! ML / Vision services matching SwiftUI `AIMaskModelStore`, `AIMaskGuidedFilter`,
+//! `BiRefNetSegmenter`, `SkySegmenter`, `SAM2Segmenter`, `SAM2MatteCleanup`, `NumberDetection` /
 //! `FaceJerseyScanConfirmation`, and `ClothingFeatureService`.
 //!
-//! - Uses `ort` (ONNX Runtime with CoreML EP on macOS) when on-demand ONNX models are
-//!   downloaded into `models_dir()`.
-//! - Provides deterministic, fast pure-Rust fallback segmentation, torso clothing feature
-//!   matching, and jersey/bib ROI + roster matching so every workflow functions immediately
-//!   cross-platform even before downloading optional ONNX weights.
+//! - Uses `ort` (ONNX Runtime with CoreML EP on macOS, CPU cross-platform) for optional,
+//!   on-demand SHA-256–pinned open-license models downloaded into `models_dir()`:
+//!   - **Subject & Background:** BiRefNet Lite 1024 (`onnx-community/BiRefNet_lite-ONNX`, MIT)
+//!   - **Sky:** SkySeg U²-Net (`JianyuanWang/skyseg`, MIT) + Oklab Color Guided Filter
+//!   - **Object & Person Selection:** SAM 2.1 Hiera Large (`latolukasz/sam2.1-hiera-large-onnx`,
+//!     Apache-2.0) + tuned `sigma = 0.5` matte cleanup + Oklab Color Guided Filter
+//! - Provides deterministic, fast pure-Rust fallback segmentation (also Oklab Guided-Filter
+//!   refined), torso clothing feature matching, and jersey/bib ROI + roster matching so every
+//!   workflow functions immediately cross-platform even before downloading optional ONNX weights.
 
-use crate::face_models::models_dir;
+use crate::ai_assist::base64_encode;
+use crate::face_models::{build_ort_session, models_dir, verify_model_sha256};
 use crate::faces::FaceBox;
 use crate::teams::{MatchSetupConfig, Team};
+use anyhow::{Context, Result, anyhow};
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 use image::RgbImage;
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use ort::session::{Session, SessionInputValue};
+use ort::value::TensorRef;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. SAM2 AI Masking (Subject / Sky / Person + Interactive Point Prompts)
+// 1. On-Demand, SHA-256–Pinned ONNX AI Mask Model Registry
 // ─────────────────────────────────────────────────────────────────────────────
 
+pub const BIREFNET_LITE_FILENAME: &str = "birefnet_lite_1024.onnx";
+pub const SKYSEG_FILENAME: &str = "skyseg.onnx";
+pub const SAM2_1_LARGE_ENCODER_FILENAME: &str = "sam2_1_hiera_large_encoder.onnx";
+pub const SAM2_1_LARGE_DECODER_FILENAME: &str = "sam2_1_hiera_large_decoder.onnx";
+/// Legacy manually-placed SAM2 Hiera-Tiny filenames still recognized as fallback.
 pub const SAM2_ENCODER_FILENAME: &str = "sam2_hiera_tiny_encoder.onnx";
 pub const SAM2_DECODER_FILENAME: &str = "sam2_hiera_tiny_decoder.onnx";
 pub const JERSEY_OCR_FILENAME: &str = "jersey_ocr.onnx";
 pub const CLOTHING_REID_FILENAME: &str = "osnet_x0_25.onnx";
 
+/// Optional on-demand ONNX models that upgrade Develop's AI masking tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AiMaskModelKind {
+    Subject,
+    Sky,
+    Object,
+}
+
+impl AiMaskModelKind {
+    pub const ALL: [Self; 3] = [Self::Subject, Self::Sky, Self::Object];
+
+    pub fn spec(self) -> &'static AiMaskModelSpec {
+        match self {
+            Self::Subject => &BIREFNET_LITE_SPEC,
+            Self::Sky => &SKYSEG_SPEC,
+            Self::Object => &SAM2_1_LARGE_SPEC,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AiMaskModelArtifact {
+    #[allow(dead_code)]
+    pub title: &'static str,
+    pub filename: &'static str,
+    pub download_url: &'static str,
+    pub byte_count: u64,
+    pub sha256: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AiMaskModelSpec {
+    pub kind: AiMaskModelKind,
+    pub title: &'static str,
+    pub model_title: &'static str,
+    pub license_name: &'static str,
+    pub repository: &'static str,
+    #[allow(dead_code)]
+    pub revision: &'static str,
+    pub detail: &'static str,
+    pub artifacts: &'static [AiMaskModelArtifact],
+}
+
+impl AiMaskModelSpec {
+    pub fn total_bytes(&self) -> u64 {
+        self.artifacts.iter().map(|a| a.byte_count).sum()
+    }
+
+    pub fn approx_mb(&self) -> u64 {
+        (self.total_bytes() + 500_000) / 1_000_000
+    }
+}
+
+/// Pinned MIT ONNX conversion of `ZhengPeng7/BiRefNet_lite` (1024×1024 FP32).
+pub const BIREFNET_LITE_ARTIFACTS: &[AiMaskModelArtifact] = &[AiMaskModelArtifact {
+    title: "BiRefNet Lite 1024 ONNX",
+    filename: BIREFNET_LITE_FILENAME,
+    download_url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+    byte_count: 224_005_088,
+    sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+}];
+
+pub const BIREFNET_LITE_SPEC: AiMaskModelSpec = AiMaskModelSpec {
+    kind: AiMaskModelKind::Subject,
+    title: "Subject & Background",
+    model_title: "BiRefNet Lite 1024",
+    license_name: "MIT",
+    repository: "onnx-community/BiRefNet_lite-ONNX",
+    revision: "de15b22ba131738a16dff04aab8bdf8dc32e3ac1",
+    detail: "High-resolution 1024×1024 alpha matte for one-click Subject and Background masks, including fine hair and edges.",
+    artifacts: BIREFNET_LITE_ARTIFACTS,
+};
+
+/// Pinned MIT ONNX export of `JianyuanWang/skyseg` (U²-Net 320×320).
+pub const SKYSEG_ARTIFACTS: &[AiMaskModelArtifact] = &[AiMaskModelArtifact {
+    title: "SkySeg U²-Net ONNX",
+    filename: SKYSEG_FILENAME,
+    download_url: "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
+    byte_count: 175_997_079,
+    sha256: "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
+}];
+
+pub const SKYSEG_SPEC: AiMaskModelSpec = AiMaskModelSpec {
+    kind: AiMaskModelKind::Sky,
+    title: "Sky",
+    model_title: "SkySeg (U²-Net)",
+    license_name: "MIT",
+    repository: "JianyuanWang/skyseg",
+    revision: "3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f",
+    detail: "Dedicated sky segmentation paired with Oklab color-guided edge refinement for clean horizons, trees, and rooflines.",
+    artifacts: SKYSEG_ARTIFACTS,
+};
+
+/// Pinned Apache-2.0 ONNX export of Meta's `sam2.1_hiera_large` encoder + prompt decoder.
+pub const SAM2_1_LARGE_ARTIFACTS: &[AiMaskModelArtifact] = &[
+    AiMaskModelArtifact {
+        title: "SAM 2.1 Large Image Encoder",
+        filename: SAM2_1_LARGE_ENCODER_FILENAME,
+        download_url: "https://huggingface.co/latolukasz/sam2.1-hiera-large-onnx/resolve/ccbb4af967bbb9dcf2c40472f6d97c930e35910a/encoder.onnx",
+        byte_count: 852_451_097,
+        sha256: "f18538735868c076b715d5abbdf1a9d5fb4b0939c00be9db42d6b3808cdd3251",
+    },
+    AiMaskModelArtifact {
+        title: "SAM 2.1 Large Mask Decoder",
+        filename: SAM2_1_LARGE_DECODER_FILENAME,
+        download_url: "https://huggingface.co/latolukasz/sam2.1-hiera-large-onnx/resolve/ccbb4af967bbb9dcf2c40472f6d97c930e35910a/decoder.onnx",
+        byte_count: 16_519_627,
+        sha256: "014ac31e9037238ee027d6399d932dafe80c15ae711aee564976b94383b4ffa1",
+    },
+];
+
+pub const SAM2_1_LARGE_SPEC: AiMaskModelSpec = AiMaskModelSpec {
+    kind: AiMaskModelKind::Object,
+    title: "Object Selection",
+    model_title: "SAM 2.1 Large",
+    license_name: "Apache-2.0",
+    repository: "latolukasz/sam2.1-hiera-large-onnx",
+    revision: "ccbb4af967bbb9dcf2c40472f6d97c930e35910a",
+    detail: "Meta's Segment Anything 2.1 Large for click and drag-box selection of any object, refined with Oklab color-guided edges.",
+    artifacts: SAM2_1_LARGE_ARTIFACTS,
+};
+
+pub const AI_MASK_MODEL_SPECS: [&AiMaskModelSpec; 3] =
+    [&BIREFNET_LITE_SPEC, &SKYSEG_SPEC, &SAM2_1_LARGE_SPEC];
+
+fn file_present_min_size(path: &Path, min_bytes: u64) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() >= min_bytes)
+        .unwrap_or(false)
+}
+
+pub fn is_ai_mask_model_installed(kind: AiMaskModelKind) -> bool {
+    let dir = models_dir();
+    let spec = kind.spec();
+    let installed_pinned = spec
+        .artifacts
+        .iter()
+        .all(|art| file_present_min_size(&dir.join(art.filename), 100_000));
+    if installed_pinned {
+        return true;
+    }
+    if kind == AiMaskModelKind::Object {
+        return file_present_min_size(&dir.join(SAM2_ENCODER_FILENAME), 100_000)
+            && file_present_min_size(&dir.join(SAM2_DECODER_FILENAME), 100_000);
+    }
+    false
+}
+
+fn sam2_installed_paths() -> Option<(PathBuf, PathBuf, bool)> {
+    let dir = models_dir();
+    let large_enc = dir.join(SAM2_1_LARGE_ENCODER_FILENAME);
+    let large_dec = dir.join(SAM2_1_LARGE_DECODER_FILENAME);
+    if file_present_min_size(&large_enc, 100_000) && file_present_min_size(&large_dec, 100_000) {
+        return Some((large_enc, large_dec, true));
+    }
+    let tiny_enc = dir.join(SAM2_ENCODER_FILENAME);
+    let tiny_dec = dir.join(SAM2_DECODER_FILENAME);
+    if file_present_min_size(&tiny_enc, 100_000) && file_present_min_size(&tiny_dec, 100_000) {
+        return Some((tiny_enc, tiny_dec, false));
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiMaskModelStatus {
+    pub subject_installed: bool,
+    pub sky_installed: bool,
+    pub object_installed: bool,
+    pub object_is_large: bool,
+}
+
+impl AiMaskModelStatus {
+    pub fn probe() -> Self {
+        let sam = sam2_installed_paths();
+        Self {
+            subject_installed: is_ai_mask_model_installed(AiMaskModelKind::Subject),
+            sky_installed: is_ai_mask_model_installed(AiMaskModelKind::Sky),
+            object_installed: sam.is_some(),
+            object_is_large: sam.as_ref().is_some_and(|(_, _, is_large)| *is_large),
+        }
+    }
+
+    pub fn is_installed(self, kind: AiMaskModelKind) -> bool {
+        match kind {
+            AiMaskModelKind::Subject => self.subject_installed,
+            AiMaskModelKind::Sky => self.sky_installed,
+            AiMaskModelKind::Object => self.object_installed,
+        }
+    }
+
+    pub fn all_installed(self) -> bool {
+        self.subject_installed && self.sky_installed && self.object_installed
+    }
+
+    pub fn any_installed(self) -> bool {
+        self.subject_installed || self.sky_installed || self.object_installed
+    }
+
+    pub fn missing_approx_mb(self) -> u64 {
+        let missing_bytes: u64 = AiMaskModelKind::ALL
+            .into_iter()
+            .filter(|&k| !self.is_installed(k))
+            .map(|k| k.spec().total_bytes())
+            .sum();
+        (missing_bytes + 500_000) / 1_000_000
+    }
+
+    /// Subtle Develop-inspector caption explaining which backend runs for `target`.
+    pub fn caption_for_target(self, target: AiMaskTarget) -> &'static str {
+        match target {
+            AiMaskTarget::Subject | AiMaskTarget::Background => {
+                if self.subject_installed {
+                    "Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges."
+                } else {
+                    "Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite in Settings › Transcription & AI for finer hair & edges."
+                }
+            }
+            AiMaskTarget::Sky => {
+                if self.sky_installed {
+                    "Using SkySeg (U²-Net ONNX) with Oklab color-guided edge refinement."
+                } else {
+                    "Using built-in sky detector + Oklab Guided Filter. Download SkySeg in Settings › Transcription & AI for neural sky masking."
+                }
+            }
+            AiMaskTarget::Object | AiMaskTarget::PointPrompt => {
+                if self.object_is_large {
+                    "Using SAM 2.1 Large (ONNX) with Oklab color-guided edges. Click or drag a box around any object."
+                } else if self.object_installed {
+                    "Using SAM 2 ONNX with Oklab color-guided edges. Click or drag a box around any object."
+                } else {
+                    "Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large in Settings › Transcription & AI for neural click/box selection."
+                }
+            }
+            AiMaskTarget::Person => {
+                if self.object_is_large {
+                    "Using SAM 2.1 Large (ONNX) + detected faces. Click or drag a box around a person."
+                } else {
+                    "Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large in Settings › Transcription & AI for neural person cutouts."
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VisionModelStatus {
+    pub birefnet_installed: bool,
+    pub skyseg_installed: bool,
     pub sam2_installed: bool,
     pub jersey_ocr_installed: bool,
     pub clothing_reid_installed: bool,
@@ -33,13 +301,12 @@ pub struct VisionModelStatus {
 impl VisionModelStatus {
     pub fn probe() -> Self {
         let dir = models_dir();
-        let ok = |name: &str| {
-            std::fs::metadata(dir.join(name))
-                .map(|m| m.is_file() && m.len() > 10_000)
-                .unwrap_or(false)
-        };
+        let ok = |name: &str| file_present_min_size(&dir.join(name), 10_000);
+        let ai = AiMaskModelStatus::probe();
         Self {
-            sam2_installed: ok(SAM2_ENCODER_FILENAME) && ok(SAM2_DECODER_FILENAME),
+            birefnet_installed: ai.subject_installed,
+            skyseg_installed: ai.sky_installed,
+            sam2_installed: ai.object_installed,
             jersey_ocr_installed: ok(JERSEY_OCR_FILENAME),
             clothing_reid_installed: ok(CLOTHING_REID_FILENAME),
         }
@@ -48,39 +315,272 @@ impl VisionModelStatus {
     #[allow(dead_code)]
     pub fn sam2_backend_label(self) -> &'static str {
         if self.sam2_installed {
-            "SAM2 ONNX (ort + CoreML)"
+            "SAM 2.1 Large ONNX (ort + CoreML)"
         } else {
-            "Built-in Fast Saliency / Interactive Seed Segmenter (place SAM2 ONNX in models/ to upgrade)"
+            "Built-in Fast Segmenter + Oklab Guided Filter (download SAM 2.1 Large in Settings to upgrade)"
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Download and SHA-256–verify every artifact of an optional AI mask model into `models_dir()`.
+pub fn download_and_verify_ai_mask_model(
+    kind: AiMaskModelKind,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("Model download cancelled"));
+    }
+    let dir = models_dir();
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("create models directory {}", dir.display()))?;
+    let spec = kind.spec();
+    let mut installed = Vec::with_capacity(spec.artifacts.len());
+
+    for art in spec.artifacts {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("Model download cancelled"));
+        }
+        let final_path = dir.join(art.filename);
+        if final_path.is_file() && verify_model_sha256(&final_path, art.sha256).is_ok() {
+            installed.push(final_path);
+            continue;
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = dir.join(format!(
+            ".{}.download_{}_{nanos}.tmp",
+            art.filename,
+            std::process::id()
+        ));
+
+        let mut cmd = Command::new("curl");
+        cmd.arg("--location")
+            .arg("--fail")
+            .arg("--silent")
+            .arg("--show-error")
+            .arg("--connect-timeout")
+            .arg("20")
+            .arg("--max-time")
+            .arg("1800")
+            .arg("-o")
+            .arg(&tmp_path)
+            .arg(art.download_url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().with_context(|| "failed to invoke `curl`")?;
+        let output = loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(anyhow!("Model download cancelled"));
+            }
+            match child.try_wait() {
+                Ok(Some(_)) => break child.wait_with_output().with_context(|| "wait for `curl`")?,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
+                Err(err) => {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(err).with_context(|| "poll `curl`");
+                }
+            }
+        };
+
+        if !output.status.success() {
+            let _ = std::fs::remove_file(&tmp_path);
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(anyhow!(
+                "Failed to download {}: {}",
+                art.filename,
+                if stderr.is_empty() {
+                    format!("curl exit {}", output.status)
+                } else {
+                    stderr
+                }
+            ));
+        }
+
+        if let Err(err) = verify_model_sha256(&tmp_path, art.sha256) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+
+        std::fs::rename(&tmp_path, &final_path).with_context(|| {
+            format!(
+                "install verified model {} -> {}",
+                tmp_path.display(),
+                final_path.display()
+            )
+        })?;
+        installed.push(final_path);
+    }
+
+    unload_ai_mask_session(kind);
+    Ok(installed)
+}
+
+/// Remove an optional AI mask model from disk and unload its cached ONNX session(s).
+pub fn remove_ai_mask_model(kind: AiMaskModelKind) -> Result<()> {
+    unload_ai_mask_session(kind);
+    let dir = models_dir();
+    for art in kind.spec().artifacts {
+        let p = dir.join(art.filename);
+        if p.exists() {
+            std::fs::remove_file(&p)?;
+        }
+    }
+    if kind == AiMaskModelKind::Object {
+        for legacy in [SAM2_ENCODER_FILENAME, SAM2_DECODER_FILENAME] {
+            let p = dir.join(legacy);
+            if p.exists() {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+    Ok(())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. Runtime-Agnostic AI Mask Types & Portable XMP Codecs
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiMaskTarget {
     #[default]
     Subject,
+    Background,
     Sky,
+    Object,
     Person,
+    /// Legacy alias retained for existing sidecars; behaves as interactive click/box selection.
     PointPrompt,
 }
 
 impl AiMaskTarget {
+    pub const ONE_CLICK_CASES: [Self; 3] = [Self::Subject, Self::Sky, Self::Background];
+    pub const INTERACTIVE_CASES: [Self; 2] = [Self::Object, Self::Person];
     #[allow(dead_code)]
-    pub const ALL: [Self; 4] = [Self::Subject, Self::Sky, Self::Person, Self::PointPrompt];
+    pub const ALL: [Self; 6] = [
+        Self::Subject,
+        Self::Sky,
+        Self::Background,
+        Self::Object,
+        Self::Person,
+        Self::PointPrompt,
+    ];
+
+    pub fn is_one_click(self) -> bool {
+        matches!(self, Self::Subject | Self::Background | Self::Sky)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Subject => "Subject",
+            Self::Background => "Background",
             Self::Sky => "Sky",
+            Self::Object => "Object",
             Self::Person => "Person",
-            Self::PointPrompt => "Point Prompt",
+            Self::PointPrompt => "Object",
+        }
+    }
+
+    pub fn default_layer_name(self) -> &'static str {
+        match self {
+            Self::Subject => "Subject Mask",
+            Self::Background => "Background Mask",
+            Self::Sky => "Sky Mask",
+            Self::Object | Self::PointPrompt => "Object Mask",
+            Self::Person => "Person Mask",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn xmp_code(self) -> &'static str {
+        match self {
+            Self::Subject => "subject",
+            Self::Background => "background",
+            Self::Sky => "sky",
+            Self::Object | Self::PointPrompt => "object",
+            Self::Person => "person",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_xmp_code(code: &str) -> Option<Self> {
+        match code.trim().to_ascii_lowercase().as_str() {
+            "subject" => Some(Self::Subject),
+            "background" => Some(Self::Background),
+            "sky" => Some(Self::Sky),
+            "object" | "automatic" | "point_prompt" => Some(Self::Object),
+            "person" => Some(Self::Person),
+            _ => None,
         }
     }
 }
 
-/// Interactive SAM2 point prompt in normalized `[0..=1]` top-left coordinates.
-/// Left-click adds `positive = true` (include); right-click adds `positive = false` (exclude/remove).
+/// Which of SAM 2.1's three nested proposals (part → larger part → whole) an interactive AI mask uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiMaskSelectionSize {
+    #[default]
+    #[serde(alias = "automatic")]
+    Auto,
+    Small,
+    Medium,
+    Large,
+}
+
+impl AiMaskSelectionSize {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Small, Self::Medium, Self::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+
+    /// Index into SAM's candidates sorted by area, or `None` for the best-scoring candidate.
+    pub fn candidate_rank(self) -> Option<usize> {
+        match self {
+            Self::Auto => None,
+            Self::Small => Some(0),
+            Self::Medium => Some(1),
+            Self::Large => Some(2),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn xmp_code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_xmp_code(code: &str) -> Option<Self> {
+        match code.trim().to_ascii_lowercase().as_str() {
+            "auto" | "automatic" => Some(Self::Auto),
+            "small" => Some(Self::Small),
+            "medium" => Some(Self::Medium),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+}
+
+/// Interactive SAM 2.1 point prompt in normalized `[0..=1]` top-left coordinates.
+/// Left-click adds `positive = true` (include); right-click adds `positive = false` (exclude).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AiMaskPoint {
     pub x: f32,
@@ -88,12 +588,252 @@ pub struct AiMaskPoint {
     pub positive: bool,
 }
 
-/// Compact rasterized AI alpha matte stored on `MaskLayer` (typically 128×128..192×192),
-/// bilinearly upsampled during Develop rendering and combinable with additive/subtractive Brush dabs.
+impl AiMaskPoint {
+    /// Upper bound for persisted and replayed points, matching SwiftUI `AIMaskPromptPoint.maximumCount`.
+    pub const MAXIMUM_COUNT: usize = 64;
+
+    /// Compact XMP form matching SwiftUI `AIMaskPrompts`: `+x,y;-x,y` with six decimals.
+    pub fn encode_xmp_list(points: &[Self]) -> String {
+        points
+            .iter()
+            .take(Self::MAXIMUM_COUNT)
+            .map(|pt| {
+                let sign = if pt.positive { '+' } else { '-' };
+                format!(
+                    "{sign}{:.6},{:.6}",
+                    pt.x.clamp(0.0, 1.0),
+                    pt.y.clamp(0.0, 1.0)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    /// Lenient inverse of `encode_xmp_list`: drops malformed entries, clamps to `[0, 1]`.
+    #[allow(dead_code)]
+    pub fn decode_xmp_list(value: &str) -> Vec<Self> {
+        let mut out = Vec::new();
+        for entry in value.split(';').take(Self::MAXIMUM_COUNT) {
+            let trimmed = entry.trim();
+            let Some(first) = trimmed.chars().next() else {
+                continue;
+            };
+            if first != '+' && first != '-' {
+                continue;
+            }
+            let rest = &trimmed[1..];
+            let mut parts = rest.split(',');
+            let (Some(xs), Some(ys), None) = (parts.next(), parts.next(), parts.next()) else {
+                continue;
+            };
+            let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) else {
+                continue;
+            };
+            if !x.is_finite() || !y.is_finite() {
+                continue;
+            }
+            out.push(Self {
+                x: x.clamp(0.0, 1.0),
+                y: y.clamp(0.0, 1.0),
+                positive: first == '+',
+            });
+        }
+        out
+    }
+}
+
+/// User-drawn bounding box prompting an interactive AI mask (top-left normalized `[0..=1]`).
+/// Runtime-agnostic and XMP-compatible (`AIMaskBox = "x,y,w,h"`) with the SwiftUI macOS app.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AiMaskPromptBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl AiMaskPromptBox {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
+        if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        let min_x = x.clamp(0.0, 1.0);
+        let min_y = y.clamp(0.0, 1.0);
+        let max_x = (x + width).clamp(min_x, 1.0);
+        let max_y = (y + height).clamp(min_y, 1.0);
+        let w = max_x - min_x;
+        let h = max_y - min_y;
+        if w <= 1e-4 || h <= 1e-4 {
+            return None;
+        }
+        Some(Self {
+            x: min_x,
+            y: min_y,
+            width: w,
+            height: h,
+        })
+    }
+
+    pub fn from_corners(a: (f32, f32), b: (f32, f32)) -> Option<Self> {
+        let min_x = a.0.min(b.0).clamp(0.0, 1.0);
+        let min_y = a.1.min(b.1).clamp(0.0, 1.0);
+        let max_x = a.0.max(b.0).clamp(0.0, 1.0);
+        let max_y = a.1.max(b.1).clamp(0.0, 1.0);
+        Self::new(min_x, min_y, max_x - min_x, max_y - min_y)
+    }
+
+    pub fn min_x(self) -> f32 {
+        self.x
+    }
+
+    pub fn min_y(self) -> f32 {
+        self.y
+    }
+
+    pub fn max_x(self) -> f32 {
+        (self.x + self.width).clamp(0.0, 1.0)
+    }
+
+    pub fn max_y(self) -> f32 {
+        (self.y + self.height).clamp(0.0, 1.0)
+    }
+
+    pub fn center(self) -> (f32, f32) {
+        (self.x + self.width * 0.5, self.y + self.height * 0.5)
+    }
+
+    pub fn project_into_crop(self, c: crate::edits::CropRect) -> Option<Self> {
+        let c = c.sanitized();
+        let x0 = (self.x - c.x) / c.w;
+        let y0 = (self.y - c.y) / c.h;
+        let x1 = (self.x + self.width - c.x) / c.w;
+        let y1 = (self.y + self.height - c.y) / c.h;
+        Self::from_corners((x0, y0), (x1, y1))
+    }
+
+    /// Compact XMP form matching SwiftUI `AIMaskBox`: `x,y,w,h` with six decimals.
+    pub fn encode_xmp(self) -> String {
+        format!(
+            "{:.6},{:.6},{:.6},{:.6}",
+            self.x, self.y, self.width, self.height
+        )
+    }
+
+    #[allow(dead_code)]
+    pub fn decode_xmp(value: &str) -> Option<Self> {
+        let mut parts = value.trim().split(',');
+        let (Some(xs), Some(ys), Some(ws), Some(hs), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return None;
+        };
+        let x = xs.trim().parse::<f32>().ok()?;
+        let y = ys.trim().parse::<f32>().ok()?;
+        let w = ws.trim().parse::<f32>().ok()?;
+        let h = hs.trim().parse::<f32>().ok()?;
+        Self::new(x, y, w, h)
+    }
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = *bytes.get(i)?;
+        let b1 = *bytes.get(i + 1)?;
+        let v0 = val(b0)?;
+        let v1 = val(b1)?;
+        let b2 = bytes.get(i + 2).copied().unwrap_or(b'=');
+        let b3 = bytes.get(i + 3).copied().unwrap_or(b'=');
+        out.push((v0 << 2) | (v1 >> 4));
+        if b2 != b'=' {
+            let v2 = val(b2)?;
+            out.push((v1 << 4) | (v2 >> 2));
+            if b3 != b'=' {
+                let v3 = val(b3)?;
+                out.push((v2 << 6) | v3);
+            }
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+mod alpha_bytes_serde {
+    use super::*;
+    use serde::de::{SeqAccess, Visitor};
+
+    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+        if enc.write_all(bytes).is_ok()
+            && let Ok(compressed) = enc.finish()
+        {
+            let encoded = format!("z:{}", base64_encode(&compressed));
+            return serializer.serialize_str(&encoded);
+        }
+        bytes.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        struct AlphaVisitor;
+        impl<'de> Visitor<'de> for AlphaVisitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a zlib+base64 string or array of u8 alpha bytes")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Vec<u8>, E> {
+                let b64 = v.strip_prefix("z:").unwrap_or(v);
+                let compressed = base64_decode(b64)
+                    .ok_or_else(|| E::custom("invalid base64 in AI mask alpha"))?;
+                let mut dec = ZlibDecoder::new(compressed.as_slice());
+                let mut out = Vec::new();
+                dec.read_to_end(&mut out)
+                    .map_err(|e| E::custom(format!("zlib decode AI mask alpha: {e}")))?;
+                Ok(out)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(AlphaVisitor)
+    }
+}
+
+/// Resolution-independent AI alpha matte stored on `MaskLayer` (typically 256–512px long edge,
+/// serialized compactly via zlib+base64 in XMP and backward-compatible with legacy byte arrays).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiMaskAlpha {
     pub width: u16,
     pub height: u16,
+    #[serde(with = "alpha_bytes_serde")]
     pub alpha_u8: Vec<u8>,
 }
 
@@ -157,6 +897,1408 @@ impl AiMaskAlpha {
     }
 }
 
+/// Apply non-destructive levels (`black_point`, `white_point`) and resolution-independent Gaussian
+/// blur (`blur_radius` as a fraction of the mask's long edge, `0.0..=0.02`) to a rasterized mask.
+pub fn apply_ai_matte_refinement(
+    mask: &mut [f32],
+    w: usize,
+    h: usize,
+    black_point: f32,
+    white_point: f32,
+    blur_radius: f32,
+) {
+    if w == 0 || h == 0 || mask.len() < w * h {
+        return;
+    }
+    let bp = black_point.clamp(0.0, 0.99);
+    let wp = white_point.clamp((bp + 0.01).min(1.0), 1.0);
+    if bp > 1e-4 || wp < 0.9999 {
+        let inv_span = 1.0 / (wp - bp).max(1e-4);
+        for v in mask.iter_mut() {
+            *v = ((*v - bp) * inv_span).clamp(0.0, 1.0);
+        }
+    }
+    let blur = blur_radius.clamp(0.0, 0.02);
+    if blur > 1e-5 {
+        let sigma = (blur * w.max(h) as f32).clamp(0.4, 24.0);
+        let blurred = gaussian_blur_2d(mask, w, h, sigma);
+        mask.copy_from_slice(&blurred);
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. Oklab Color Guided Filter & Shared Tensor Resampling (He et al. 2013)
+// ─────────────────────────────────────────────────────────────────────────────
+
+fn srgb_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0.0f32; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let s = i as f32 / 255.0;
+            *slot = if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        table
+    })
+}
+
+/// Exact O(N) separable box filter with valid-window border normalization using `f64` prefix sums.
+fn box_filter_separable(
+    input: &[f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+    scratch: &mut [f32],
+    prefix: &mut [f64],
+) -> Vec<f32> {
+    // Horizontal pass into `scratch`
+    for y in 0..height {
+        let row = y * width;
+        prefix[0] = 0.0;
+        for x in 0..width {
+            prefix[x + 1] = prefix[x] + input[row + x] as f64;
+        }
+        for x in 0..width {
+            let lo = x.saturating_sub(radius);
+            let hi = (x + radius).min(width - 1);
+            scratch[row + x] = ((prefix[hi + 1] - prefix[lo]) / (hi - lo + 1) as f64) as f32;
+        }
+    }
+
+    // Vertical pass into `output`
+    let mut output = vec![0.0f32; width * height];
+    for x in 0..width {
+        prefix[0] = 0.0;
+        for y in 0..height {
+            prefix[y + 1] = prefix[y] + scratch[y * width + x] as f64;
+        }
+        for y in 0..height {
+            let lo = y.saturating_sub(radius);
+            let hi = (y + radius).min(height - 1);
+            output[y * width + x] = ((prefix[hi + 1] - prefix[lo]) / (hi - lo + 1) as f64) as f32;
+        }
+    }
+    output
+}
+
+/// 3-channel Oklab color Guided Filter operating on top-to-bottom sRGB `RGB8` guide pixels
+/// (`width * height * 3` bytes) and a `[0, 1]` mask buffer of size `width * height`.
+/// Matches SwiftUI `AIMaskGuidedFilter.refine`.
+pub fn guided_filter_oklab_refine_rgb(
+    mask: &[f32],
+    guide_rgb: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon: f32,
+) -> Vec<f32> {
+    let count = width * height;
+    if width == 0
+        || height == 0
+        || radius == 0
+        || mask.len() != count
+        || guide_rgb.len() != count * 3
+    {
+        return mask.to_vec();
+    }
+
+    let lut = srgb_to_linear_lut();
+    let mut l_ch = vec![0.0f32; count];
+    let mut a_ch = vec![0.0f32; count];
+    let mut b_ch = vec![0.0f32; count];
+
+    for i in 0..count {
+        let base = i * 3;
+        let r = lut[guide_rgb[base] as usize];
+        let g = lut[guide_rgb[base + 1] as usize];
+        let b = lut[guide_rgb[base + 2] as usize];
+
+        let lms_l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+            .max(0.0)
+            .cbrt();
+        let lms_m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+            .max(0.0)
+            .cbrt();
+        let lms_s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+            .max(0.0)
+            .cbrt();
+
+        l_ch[i] = 0.2104542553 * lms_l + 0.7936177850 * lms_m - 0.0040720468 * lms_s;
+        a_ch[i] = 1.9779984951 * lms_l - 2.4285922050 * lms_m + 0.4505937099 * lms_s;
+        b_ch[i] = 0.0259040371 * lms_l + 0.7827717662 * lms_m - 0.8086757660 * lms_s;
+    }
+
+    let mut scratch = vec![0.0f32; count];
+    let mut temp = vec![0.0f32; count];
+    let mut prefix = vec![0.0f64; width.max(height) + 1];
+
+    let mean_l = box_filter_separable(&l_ch, width, height, radius, &mut scratch, &mut prefix);
+    let mean_a = box_filter_separable(&a_ch, width, height, radius, &mut scratch, &mut prefix);
+    let mean_b = box_filter_separable(&b_ch, width, height, radius, &mut scratch, &mut prefix);
+    let mean_p = box_filter_separable(mask, width, height, radius, &mut scratch, &mut prefix);
+
+    let mut product_box = |u: &[f32], v: &[f32]| -> Vec<f32> {
+        for i in 0..count {
+            temp[i] = u[i] * v[i];
+        }
+        box_filter_separable(&temp, width, height, radius, &mut scratch, &mut prefix)
+    };
+
+    let corr_lp = product_box(&l_ch, mask);
+    let corr_ap = product_box(&a_ch, mask);
+    let corr_bp = product_box(&b_ch, mask);
+
+    let corr_ll = product_box(&l_ch, &l_ch);
+    let corr_la = product_box(&l_ch, &a_ch);
+    let corr_lb = product_box(&l_ch, &b_ch);
+    let corr_aa = product_box(&a_ch, &a_ch);
+    let corr_ab = product_box(&a_ch, &b_ch);
+    let corr_bb = product_box(&b_ch, &b_ch);
+
+    let mut coeff_l = vec![0.0f32; count];
+    let mut coeff_a = vec![0.0f32; count];
+    let mut coeff_b = vec![0.0f32; count];
+    let mut bias = vec![0.0f32; count];
+
+    let eps = epsilon.max(1e-7) as f64;
+    for i in 0..count {
+        let ml = mean_l[i] as f64;
+        let ma = mean_a[i] as f64;
+        let mb = mean_b[i] as f64;
+        let mp = mean_p[i] as f64;
+
+        let cov_lp = corr_lp[i] as f64 - ml * mp;
+        let cov_ap = corr_ap[i] as f64 - ma * mp;
+        let cov_bp = corr_bp[i] as f64 - mb * mp;
+
+        let v_ll = corr_ll[i] as f64 - ml * ml + eps;
+        let v_la = corr_la[i] as f64 - ml * ma;
+        let v_lb = corr_lb[i] as f64 - ml * mb;
+        let v_aa = corr_aa[i] as f64 - ma * ma + eps;
+        let v_ab = corr_ab[i] as f64 - ma * mb;
+        let v_bb = corr_bb[i] as f64 - mb * mb + eps;
+
+        let c00 = v_aa * v_bb - v_ab * v_ab;
+        let c01 = -(v_la * v_bb - v_ab * v_lb);
+        let c02 = v_la * v_ab - v_aa * v_lb;
+        let c11 = v_ll * v_bb - v_lb * v_lb;
+        let c12 = -(v_ll * v_ab - v_la * v_lb);
+        let c22 = v_ll * v_aa - v_la * v_la;
+
+        let det = v_ll * c00 + v_la * c01 + v_lb * c02;
+        if det > 1e-18 {
+            let inv_det = 1.0 / det;
+            let al = (c00 * cov_lp + c01 * cov_ap + c02 * cov_bp) * inv_det;
+            let aa = (c01 * cov_lp + c11 * cov_ap + c12 * cov_bp) * inv_det;
+            let ab = (c02 * cov_lp + c12 * cov_ap + c22 * cov_bp) * inv_det;
+            coeff_l[i] = al as f32;
+            coeff_a[i] = aa as f32;
+            coeff_b[i] = ab as f32;
+            bias[i] = (mp - (al * ml + aa * ma + ab * mb)) as f32;
+        } else {
+            bias[i] = mp as f32;
+        }
+    }
+
+    let mean_cl = box_filter_separable(&coeff_l, width, height, radius, &mut scratch, &mut prefix);
+    let mean_ca = box_filter_separable(&coeff_a, width, height, radius, &mut scratch, &mut prefix);
+    let mean_cb = box_filter_separable(&coeff_b, width, height, radius, &mut scratch, &mut prefix);
+    let mean_bias = box_filter_separable(&bias, width, height, radius, &mut scratch, &mut prefix);
+
+    let mut output = vec![0.0f32; count];
+    for i in 0..count {
+        let value = mean_cl[i] * l_ch[i]
+            + mean_ca[i] * a_ch[i]
+            + mean_cb[i] * b_ch[i]
+            + mean_bias[i];
+        output[i] = value.clamp(0.0, 1.0);
+    }
+    output
+}
+
+/// Resize `guide` to `width × height` and refine `mask` against its Oklab edges.
+pub fn guided_filter_oklab_refine(
+    mask: &[f32],
+    guide: &RgbImage,
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon: f32,
+) -> Vec<f32> {
+    if width == 0 || height == 0 || mask.len() != width * height {
+        return mask.to_vec();
+    }
+    let resized = if guide.width() as usize == width && guide.height() as usize == height {
+        guide.clone()
+    } else {
+        image::imageops::resize(
+            guide,
+            width as u32,
+            height as u32,
+            image::imageops::FilterType::Triangle,
+        )
+    };
+    guided_filter_oklab_refine_rgb(mask, resized.as_raw(), width, height, radius, epsilon)
+}
+
+/// Shared ImageNet-normalized NCHW float32 RGB tensor prep for BiRefNet, SkySeg, and SAM 2.1.
+pub fn prepare_imagenet_nchw(rgb: &RgbImage, side: usize) -> Vec<f32> {
+    let resized = if rgb.width() as usize == side && rgb.height() as usize == side {
+        rgb.clone()
+    } else {
+        image::imageops::resize(
+            rgb,
+            side as u32,
+            side as u32,
+            image::imageops::FilterType::Triangle,
+        )
+    };
+    let raw = resized.as_raw();
+    let plane = side * side;
+    let mut out = vec![0.0f32; 3 * plane];
+    let inv255 = 1.0f32 / 255.0;
+    let mean_r = 0.485f32;
+    let inv_std_r = 1.0f32 / 0.229;
+    let mean_g = 0.456f32;
+    let inv_std_g = 1.0f32 / 0.224;
+    let mean_b = 0.406f32;
+    let inv_std_b = 1.0f32 / 0.225;
+
+    for i in 0..plane {
+        let base = i * 3;
+        out[i] = (raw[base] as f32 * inv255 - mean_r) * inv_std_r;
+        out[plane + i] = (raw[base + 1] as f32 * inv255 - mean_g) * inv_std_g;
+        out[2 * plane + i] = (raw[base + 2] as f32 * inv255 - mean_b) * inv_std_b;
+    }
+    out
+}
+
+/// Bilinearly resamples a square `side × side` top-to-bottom `[0, 1]` plane onto `width × height`
+/// using `align_corners = false` pixel-center alignment (matching SwiftUI `AIMaskImageTensor`).
+pub fn resample_bilinear_align_false(
+    plane: &[f32],
+    side: usize,
+    width: usize,
+    height: usize,
+) -> Vec<f32> {
+    if side == 0 || width == 0 || height == 0 || plane.len() < side * side {
+        return Vec::new();
+    }
+    let taps = |count: usize| -> Vec<(usize, usize, f32)> {
+        (0..count)
+            .map(|idx| {
+                let src = ((idx as f32 + 0.5) * side as f32 / count as f32 - 0.5)
+                    .clamp(0.0, (side - 1) as f32);
+                let lo = src.floor() as usize;
+                let hi = (lo + 1).min(side - 1);
+                (lo, hi, src - lo as f32)
+            })
+            .collect()
+    };
+    let cols = taps(width);
+    let rows = taps(height);
+    let mut out = vec![0.0f32; width * height];
+    for y in 0..height {
+        let (top, bot, fy) = rows[y];
+        let top_row = top * side;
+        let bot_row = bot * side;
+        for x in 0..width {
+            let (left, right, fx) = cols[x];
+            let upper = plane[top_row + left] * (1.0 - fx) + plane[top_row + right] * fx;
+            let lower = plane[bot_row + left] * (1.0 - fx) + plane[bot_row + right] * fx;
+            out[y * width + x] = (upper * (1.0 - fy) + lower * fy).clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+/// Bilinearly upsample SAM 2.1's `side × side` logits into `[0, 1]` coverage via the `[-1, 1]`
+/// edge ramp before Oklab Guided Filter refinement.
+pub fn upsample_sam_logits_to_matte(
+    logits: &[f32],
+    side: usize,
+    width: usize,
+    height: usize,
+) -> Vec<f32> {
+    if side == 0 || width == 0 || height == 0 || logits.len() < side * side {
+        return Vec::new();
+    }
+    let taps = |count: usize| -> Vec<(usize, usize, f32)> {
+        (0..count)
+            .map(|idx| {
+                let src = ((idx as f32 + 0.5) * side as f32 / count as f32 - 0.5)
+                    .clamp(0.0, (side - 1) as f32);
+                let lo = src.floor() as usize;
+                let hi = (lo + 1).min(side - 1);
+                (lo, hi, src - lo as f32)
+            })
+            .collect()
+    };
+    let cols = taps(width);
+    let rows = taps(height);
+    let mut out = vec![0.0f32; width * height];
+    for y in 0..height {
+        let (top, bot, fy) = rows[y];
+        let top_row = top * side;
+        let bot_row = bot * side;
+        for x in 0..width {
+            let (left, right, fx) = cols[x];
+            let upper = logits[top_row + left] * (1.0 - fx) + logits[top_row + right] * fx;
+            let lower = logits[bot_row + left] * (1.0 - fx) + logits[bot_row + right] * fx;
+            let logit = upper * (1.0 - fy) + lower * fy;
+            out[y * width + x] = ((logit + 1.0) * 0.5).clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+fn gaussian_blur_2d(values: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
+    if width == 0 || height == 0 || values.len() < width * height || sigma <= 1e-4 {
+        return values.to_vec();
+    }
+    let radius = (sigma * 3.0).ceil() as isize;
+    let mut kernel = Vec::with_capacity((2 * radius + 1) as usize);
+    let denom = 2.0 * sigma * sigma;
+    let mut total = 0.0f32;
+    for offset in -radius..=radius {
+        let w = (-(offset * offset) as f32 / denom).exp();
+        kernel.push(w);
+        total += w;
+    }
+    for w in &mut kernel {
+        *w /= total.max(1e-6);
+    }
+
+    let mut horiz = vec![0.0f32; width * height];
+    for y in 0..height {
+        let row = y * width;
+        for x in 0..width {
+            let mut sum = 0.0f32;
+            for offset in -radius..=radius {
+                let xx = (x as isize + offset).clamp(0, width as isize - 1) as usize;
+                sum += values[row + xx] * kernel[(offset + radius) as usize];
+            }
+            horiz[row + x] = sum;
+        }
+    }
+
+    let mut out = vec![0.0f32; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0.0f32;
+            for offset in -radius..=radius {
+                let yy = (y as isize + offset).clamp(0, height as isize - 1) as usize;
+                sum += horiz[yy * width + x] * kernel[(offset + radius) as usize];
+            }
+            out[y * width + x] = sum;
+        }
+    }
+    out
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. SAM 2.1 Matte Cleanup & Candidate Selection (Exact SwiftUI Port)
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const SAM2_LOW_RES_SIDE: usize = 256;
+/// Gentle Gaussian sigma in logit cells (`0.5` — down from `1.0` so corners & thin edges survive).
+pub const SAM2_SMOOTHING_SIGMA: f32 = 0.5;
+/// Enclosed holes smaller than 1% of the 256×256 grid are filled.
+pub const SAM2_MAXIMUM_HOLE_FRACTION: f64 = 0.01;
+/// Settled logit magnitude written into removed islands and filled holes.
+pub const SAM2_SETTLED_LOGIT: f32 = 2.0;
+/// Candidates scoring under 50% of the best IoU prediction are skipped for Small/Medium/Large.
+pub const SAM2_PLAUSIBLE_SCORE_FRACTION: f32 = 0.5;
+
+#[derive(Debug, Clone)]
+pub struct Sam2LowResolutionMask {
+    pub logits: Vec<f32>,
+    pub score: f32,
+}
+
+impl Sam2LowResolutionMask {
+    pub fn area(&self) -> usize {
+        self.logits.iter().filter(|&&v| v > 0.0).count()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Sam2Prediction {
+    pub candidates: Vec<Sam2LowResolutionMask>,
+    pub best_index: usize,
+}
+
+impl Sam2Prediction {
+    pub fn from_unsorted(mut unsorted: Vec<Sam2LowResolutionMask>) -> Self {
+        if unsorted.is_empty() {
+            return Self {
+                candidates: Vec::new(),
+                best_index: 0,
+            };
+        }
+        let best_raw = unsorted
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.score.total_cmp(&b.score))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let mut indexed: Vec<(usize, usize, Sam2LowResolutionMask)> = unsorted
+            .drain(..)
+            .enumerate()
+            .map(|(orig_i, m)| (orig_i, m.area(), m))
+            .collect();
+        indexed.sort_by_key(|&(_, area, _)| area);
+        let best_index = indexed
+            .iter()
+            .position(|(orig_i, _, _)| *orig_i == best_raw)
+            .unwrap_or(0);
+        let candidates = indexed.into_iter().map(|(_, _, m)| m).collect();
+        Self {
+            candidates,
+            best_index,
+        }
+    }
+
+    pub fn candidate(&self, size: AiMaskSelectionSize) -> Option<&Sam2LowResolutionMask> {
+        if self.candidates.is_empty() {
+            return None;
+        }
+        let best = self.best_index.min(self.candidates.len() - 1);
+        let Some(rank) = size.candidate_rank() else {
+            return Some(&self.candidates[best]);
+        };
+        let threshold = self.candidates[best].score * SAM2_PLAUSIBLE_SCORE_FRACTION;
+        let plausible: Vec<usize> = (0..self.candidates.len())
+            .filter(|&i| i == best || self.candidates[i].score >= threshold)
+            .collect();
+        let chosen = match rank {
+            0 => plausible[0],
+            1 => plausible[plausible.len() / 2],
+            _ => plausible[plausible.len() - 1],
+        };
+        Some(&self.candidates[chosen])
+    }
+}
+
+struct ConnectedComponents {
+    labels: Vec<i32>,
+    sizes: Vec<usize>,
+    touches_edge: Vec<bool>,
+}
+
+fn connected_components_4(mask: &[bool], side: usize) -> ConnectedComponents {
+    let mut labels = vec![-1i32; mask.len()];
+    let mut sizes = Vec::new();
+    let mut touches_edge = Vec::new();
+    let mut stack = Vec::new();
+
+    for seed in 0..mask.len() {
+        if !mask[seed] || labels[seed] >= 0 {
+            continue;
+        }
+        let label = sizes.len() as i32;
+        let mut size = 0usize;
+        let mut edge = false;
+        labels[seed] = label;
+        stack.push(seed);
+        while let Some(idx) = stack.pop() {
+            size += 1;
+            let x = idx % side;
+            let y = idx / side;
+            if x == 0 || y == 0 || x + 1 == side || y + 1 == side {
+                edge = true;
+            }
+            for (dx, dy) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= side as isize || ny >= side as isize {
+                    continue;
+                }
+                let nb = ny as usize * side + nx as usize;
+                if mask[nb] && labels[nb] < 0 {
+                    labels[nb] = label;
+                    stack.push(nb);
+                }
+            }
+        }
+        sizes.push(size);
+        touches_edge.push(edge);
+    }
+    ConnectedComponents {
+        labels,
+        sizes,
+        touches_edge,
+    }
+}
+
+/// Cleans SAM 2.1's `256×256` logit grid: gentle `sigma = 0.5` Gaussian blur, keeps only
+/// islands touched by positive clicks (or overlapping the prompt box when box-only), and fills
+/// small enclosed holes (`< 1%` of the frame).
+pub fn sam2_clean_logits(
+    logits: &[f32],
+    points: &[AiMaskPoint],
+    prompt_box: Option<AiMaskPromptBox>,
+) -> Vec<f32> {
+    let side = SAM2_LOW_RES_SIDE;
+    if logits.len() != side * side {
+        return logits.to_vec();
+    }
+    let cell = |coord: f32| -> usize {
+        ((coord * side as f32).floor() as isize).clamp(0, side as isize - 1) as usize
+    };
+
+    let mut result = gaussian_blur_2d(logits, side, side, SAM2_SMOOTHING_SIGMA);
+    let mut inside: Vec<bool> = result.iter().map(|&v| v > 0.0).collect();
+
+    let islands = connected_components_4(&inside, side);
+    let mut kept = std::collections::HashSet::new();
+    for pt in points.iter().filter(|p| p.positive) {
+        let lbl = islands.labels[cell(pt.y) * side + cell(pt.x)];
+        if lbl >= 0 {
+            kept.insert(lbl);
+        }
+    }
+    if kept.is_empty()
+        && let Some(b) = prompt_box
+    {
+        let min_x = cell(b.min_x());
+        let max_x = cell(b.max_x());
+        let min_y = cell(b.min_y());
+        let max_y = cell(b.max_y());
+        for row in min_y..=max_y {
+            for col in min_x..=max_x {
+                let lbl = islands.labels[row * side + col];
+                if lbl >= 0 {
+                    kept.insert(lbl);
+                }
+            }
+        }
+    }
+    if !kept.is_empty() {
+        for idx in 0..inside.len() {
+            if inside[idx] && !kept.contains(&islands.labels[idx]) {
+                inside[idx] = false;
+                result[idx] = result[idx].min(-SAM2_SETTLED_LOGIT);
+            }
+        }
+    }
+
+    let outside: Vec<bool> = inside.iter().map(|&v| !v).collect();
+    let holes = connected_components_4(&outside, side);
+    let max_hole = ((side * side) as f64 * SAM2_MAXIMUM_HOLE_FRACTION) as usize;
+    for idx in 0..inside.len() {
+        if !inside[idx] {
+            let lbl = holes.labels[idx] as usize;
+            if !holes.touches_edge[lbl] && holes.sizes[lbl] < max_hole {
+                result[idx] = result[idx].max(SAM2_SETTLED_LOGIT);
+            }
+        }
+    }
+    result
+}
+
+/// Union (`max`) of SAM logits for an Add click, intersection (`min`) for a Subtract click.
+pub fn combine_sam_step(previous: &[f32], step: &[f32], is_positive: bool) -> Vec<f32> {
+    if previous.len() != step.len() {
+        return step.to_vec();
+    }
+    previous
+        .iter()
+        .zip(step.iter())
+        .map(|(&a, &b)| if is_positive { a.max(b) } else { a.min(b) })
+        .collect()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. SkySeg Score Normalization (with Sky-Free Peak Guard)
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const SKY_MINIMUM_PEAK_PROBABILITY: f32 = 0.35;
+
+/// Normalizes SkySeg's `side × side` `[0, 1]` score map without amplifying noise on sky-free scenes.
+/// Returns `None` if the peak sky probability stays below `SKY_MINIMUM_PEAK_PROBABILITY`.
+pub fn normalize_sky_score_map(raw: &[f32], side: usize) -> Option<Vec<f32>> {
+    let count = side * side;
+    if side == 0 || raw.len() < count {
+        return None;
+    }
+    let mut min_val = f32::INFINITY;
+    let mut max_val = f32::NEG_INFINITY;
+    for &v in &raw[..count] {
+        if !v.is_finite() {
+            return None;
+        }
+        if v < min_val {
+            min_val = v;
+        }
+        if v > max_val {
+            max_val = v;
+        }
+    }
+    if max_val < SKY_MINIMUM_PEAK_PROBABILITY {
+        return None;
+    }
+    let floor = min_val.min(0.05);
+    let span = (max_val - floor).max(1e-4);
+    let mut out = vec![0.0f32; count];
+    for i in 0..count {
+        out[i] = ((raw[i] - floor) / span).clamp(0.0, 1.0);
+    }
+    Some(out)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. Lazy ONNX Runtime Sessions & Image-Fingerprint Caches
+// ─────────────────────────────────────────────────────────────────────────────
+
+type SharedSession = Arc<Mutex<Session>>;
+
+fn image_fingerprint(rgb: &RgbImage) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(&mut hash, rgb.width() as u64);
+    mix(&mut hash, rgb.height() as u64);
+    let raw = rgb.as_raw();
+    mix(&mut hash, raw.len() as u64);
+    if !raw.is_empty() {
+        let step = (raw.len() / 128).max(1);
+        let mut i = 0;
+        while i < raw.len() {
+            mix(&mut hash, raw[i] as u64);
+            i += step;
+        }
+    }
+    hash
+}
+
+fn birefnet_session_slot() -> &'static RwLock<Option<SharedSession>> {
+    static SLOT: OnceLock<RwLock<Option<SharedSession>>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(None))
+}
+
+fn skyseg_session_slot() -> &'static RwLock<Option<SharedSession>> {
+    static SLOT: OnceLock<RwLock<Option<SharedSession>>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(None))
+}
+
+struct Sam2Sessions {
+    encoder: SharedSession,
+    decoder: SharedSession,
+    is_large: bool,
+}
+
+fn sam2_sessions_slot() -> &'static RwLock<Option<Arc<Sam2Sessions>>> {
+    static SLOT: OnceLock<RwLock<Option<Arc<Sam2Sessions>>>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(None))
+}
+
+struct CachedPlane {
+    fingerprint: u64,
+    data: Vec<f32>,
+}
+
+fn birefnet_cache_slot() -> &'static Mutex<Option<CachedPlane>> {
+    static CACHE: OnceLock<Mutex<Option<CachedPlane>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn skyseg_cache_slot() -> &'static Mutex<Option<CachedPlane>> {
+    static CACHE: OnceLock<Mutex<Option<CachedPlane>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Clone)]
+struct Sam2ImageEncoding {
+    fingerprint: u64,
+    image_embed: Vec<f32>,
+    embed_shape: Vec<usize>,
+    high_res_0: Vec<f32>,
+    hr0_shape: Vec<usize>,
+    high_res_1: Vec<f32>,
+    hr1_shape: Vec<usize>,
+}
+
+fn sam2_encoding_cache_slot() -> &'static Mutex<Option<Sam2ImageEncoding>> {
+    static CACHE: OnceLock<Mutex<Option<Sam2ImageEncoding>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct SamAccumKey {
+    fingerprint: u64,
+    points_xmp: String,
+    box_xmp: Option<String>,
+    size: AiMaskSelectionSize,
+}
+
+fn sam2_accum_cache_slot() -> &'static Mutex<VecDeque<(SamAccumKey, Vec<f32>)>> {
+    static CACHE: OnceLock<Mutex<VecDeque<(SamAccumKey, Vec<f32>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+pub fn unload_ai_mask_session(kind: AiMaskModelKind) {
+    match kind {
+        AiMaskModelKind::Subject => {
+            if let Ok(mut g) = birefnet_session_slot().write() {
+                *g = None;
+            }
+            if let Ok(mut c) = birefnet_cache_slot().lock() {
+                *c = None;
+            }
+        }
+        AiMaskModelKind::Sky => {
+            if let Ok(mut g) = skyseg_session_slot().write() {
+                *g = None;
+            }
+            if let Ok(mut c) = skyseg_cache_slot().lock() {
+                *c = None;
+            }
+        }
+        AiMaskModelKind::Object => {
+            if let Ok(mut g) = sam2_sessions_slot().write() {
+                *g = None;
+            }
+            if let Ok(mut c) = sam2_encoding_cache_slot().lock() {
+                *c = None;
+            }
+            if let Ok(mut c) = sam2_accum_cache_slot().lock() {
+                c.clear();
+            }
+        }
+    }
+}
+
+fn get_or_load_single_session(
+    slot: &'static RwLock<Option<SharedSession>>,
+    path: PathBuf,
+    label: &str,
+) -> Option<SharedSession> {
+    if let Ok(guard) = slot.read()
+        && let Some(ref s) = *guard
+    {
+        return Some(Arc::clone(s));
+    }
+    if !file_present_min_size(&path, 100_000) {
+        return None;
+    }
+    let mut guard = slot.write().ok()?;
+    if let Some(ref s) = *guard {
+        return Some(Arc::clone(s));
+    }
+    match build_ort_session(&path) {
+        Ok(session) => {
+            let shared = Arc::new(Mutex::new(session));
+            *guard = Some(Arc::clone(&shared));
+            Some(shared)
+        }
+        Err(err) => {
+            eprintln!("[apa-ai-mask] Failed to load {label} session: {err}");
+            None
+        }
+    }
+}
+
+fn get_or_load_sam2_sessions() -> Option<Arc<Sam2Sessions>> {
+    let slot = sam2_sessions_slot();
+    if let Ok(guard) = slot.read()
+        && let Some(ref s) = *guard
+    {
+        return Some(Arc::clone(s));
+    }
+    let (enc_path, dec_path, is_large) = sam2_installed_paths()?;
+    let mut guard = slot.write().ok()?;
+    if let Some(ref s) = *guard {
+        return Some(Arc::clone(s));
+    }
+    let enc = match build_ort_session(&enc_path) {
+        Ok(s) => Arc::new(Mutex::new(s)),
+        Err(err) => {
+            eprintln!("[apa-ai-mask] Failed to load SAM 2.1 encoder: {err}");
+            return None;
+        }
+    };
+    let dec = match build_ort_session(&dec_path) {
+        Ok(s) => Arc::new(Mutex::new(s)),
+        Err(err) => {
+            eprintln!("[apa-ai-mask] Failed to load SAM 2.1 decoder: {err}");
+            return None;
+        }
+    };
+    let bundle = Arc::new(Sam2Sessions {
+        encoder: enc,
+        decoder: dec,
+        is_large,
+    });
+    *guard = Some(Arc::clone(&bundle));
+    Some(bundle)
+}
+
+fn predict_birefnet_subject_alpha(rgb: &RgbImage) -> Result<Option<Vec<f32>>> {
+    const SIDE: usize = 1024;
+    let fp = image_fingerprint(rgb);
+    if let Ok(cache) = birefnet_cache_slot().lock()
+        && let Some(ref entry) = *cache
+        && entry.fingerprint == fp
+    {
+        return Ok(Some(entry.data.clone()));
+    }
+    let Some(session) = get_or_load_single_session(
+        birefnet_session_slot(),
+        models_dir().join(BIREFNET_LITE_FILENAME),
+        "BiRefNet Lite 1024",
+    ) else {
+        return Ok(None);
+    };
+
+    let input_buf = prepare_imagenet_nchw(rgb, SIDE);
+    let tensor = TensorRef::from_array_view(([1usize, 3, SIDE, SIDE], input_buf.as_slice()))
+        .map_err(|e| anyhow!("BiRefNet input tensor: {e}"))?;
+
+    let mut guard = session
+        .lock()
+        .map_err(|_| anyhow!("BiRefNet session mutex poisoned"))?;
+    let input_name = guard
+        .inputs()
+        .first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| "input_image".to_string());
+    let inputs: Vec<(String, SessionInputValue<'_>)> = vec![(input_name, tensor.into())];
+    let outputs = guard
+        .run(inputs)
+        .map_err(|e| anyhow!("BiRefNet inference failed: {e}"))?;
+    let (_, slice) = outputs[0]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| anyhow!("BiRefNet output extract: {e}"))?;
+    let count = SIDE * SIDE;
+    if slice.len() < count {
+        return Err(anyhow!("BiRefNet output shorter than 1024×1024"));
+    }
+    let alpha: Vec<f32> = slice[..count]
+        .iter()
+        .map(|&x| {
+            if x >= 0.0 {
+                let z = (-x).exp();
+                1.0 / (1.0 + z)
+            } else {
+                let z = x.exp();
+                z / (1.0 + z)
+            }
+        })
+        .collect();
+
+    if let Ok(mut cache) = birefnet_cache_slot().lock() {
+        *cache = Some(CachedPlane {
+            fingerprint: fp,
+            data: alpha.clone(),
+        });
+    }
+    Ok(Some(alpha))
+}
+
+fn predict_skyseg_probability(rgb: &RgbImage) -> Result<Option<Option<Vec<f32>>>> {
+    const SIDE: usize = 320;
+    let fp = image_fingerprint(rgb);
+    if let Ok(cache) = skyseg_cache_slot().lock()
+        && let Some(ref entry) = *cache
+        && entry.fingerprint == fp
+    {
+        return Ok(Some(Some(entry.data.clone())));
+    }
+    let Some(session) = get_or_load_single_session(
+        skyseg_session_slot(),
+        models_dir().join(SKYSEG_FILENAME),
+        "SkySeg U²-Net",
+    ) else {
+        return Ok(None);
+    };
+
+    let input_buf = prepare_imagenet_nchw(rgb, SIDE);
+    let tensor = TensorRef::from_array_view(([1usize, 3, SIDE, SIDE], input_buf.as_slice()))
+        .map_err(|e| anyhow!("SkySeg input tensor: {e}"))?;
+
+    let mut guard = session
+        .lock()
+        .map_err(|_| anyhow!("SkySeg session mutex poisoned"))?;
+    let input_name = guard
+        .inputs()
+        .first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| "input".to_string());
+    let inputs: Vec<(String, SessionInputValue<'_>)> = vec![(input_name, tensor.into())];
+    let outputs = guard
+        .run(inputs)
+        .map_err(|e| anyhow!("SkySeg inference failed: {e}"))?;
+    let (_, slice) = outputs[0]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| anyhow!("SkySeg output extract: {e}"))?;
+
+    let Some(normalized) = normalize_sky_score_map(slice, SIDE) else {
+        return Ok(Some(None)); // Model ran, confirmed no sky present
+    };
+
+    if let Ok(mut cache) = skyseg_cache_slot().lock() {
+        *cache = Some(CachedPlane {
+            fingerprint: fp,
+            data: normalized.clone(),
+        });
+    }
+    Ok(Some(Some(normalized)))
+}
+
+fn encode_sam2_image(
+    sessions: &Sam2Sessions,
+    rgb: &RgbImage,
+    fp: u64,
+) -> Result<Sam2ImageEncoding> {
+    if let Ok(cache) = sam2_encoding_cache_slot().lock()
+        && let Some(ref entry) = *cache
+        && entry.fingerprint == fp
+    {
+        return Ok(entry.clone());
+    }
+
+    const SIDE: usize = 1024;
+    let input_buf = prepare_imagenet_nchw(rgb, SIDE);
+    let tensor = TensorRef::from_array_view(([1usize, 3, SIDE, SIDE], input_buf.as_slice()))
+        .map_err(|e| anyhow!("SAM 2.1 encoder input tensor: {e}"))?;
+
+    let mut guard = sessions
+        .encoder
+        .lock()
+        .map_err(|_| anyhow!("SAM 2.1 encoder mutex poisoned"))?;
+    let input_name = guard
+        .inputs()
+        .first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| "image".to_string());
+    let inputs: Vec<(String, SessionInputValue<'_>)> = vec![(input_name, tensor.into())];
+    let outputs = guard
+        .run(inputs)
+        .map_err(|e| anyhow!("SAM 2.1 encoder inference failed: {e}"))?;
+
+    let mut image_embed: Option<(Vec<f32>, Vec<usize>)> = None;
+    let mut high_res_0: Option<(Vec<f32>, Vec<usize>)> = None;
+    let mut high_res_1: Option<(Vec<f32>, Vec<usize>)> = None;
+
+    for i in 0..outputs.len() {
+        let Ok((shape, slice)) = outputs[i].try_extract_tensor::<f32>() else {
+            continue;
+        };
+        let dims: Vec<usize> = shape.iter().map(|&d| d.max(1) as usize).collect();
+        if dims.len() == 4 {
+            match (dims[1], dims[2], dims[3]) {
+                (256, 64, 64) => image_embed = Some((slice.to_vec(), dims)),
+                (32, 256, 256) => high_res_0 = Some((slice.to_vec(), dims)),
+                (64, 128, 128) => high_res_1 = Some((slice.to_vec(), dims)),
+                _ => {}
+            }
+        }
+    }
+
+    let (image_embed, embed_shape) =
+        image_embed.ok_or_else(|| anyhow!("SAM 2.1 encoder missing [1,256,64,64] image_embed"))?;
+    let (high_res_0, hr0_shape) =
+        high_res_0.ok_or_else(|| anyhow!("SAM 2.1 encoder missing [1,32,256,256] high_res_0"))?;
+    let (high_res_1, hr1_shape) =
+        high_res_1.ok_or_else(|| anyhow!("SAM 2.1 encoder missing [1,64,128,128] high_res_1"))?;
+
+    let enc = Sam2ImageEncoding {
+        fingerprint: fp,
+        image_embed,
+        embed_shape,
+        high_res_0,
+        hr0_shape,
+        high_res_1,
+        hr1_shape,
+    };
+    if let Ok(mut cache) = sam2_encoding_cache_slot().lock() {
+        *cache = Some(enc.clone());
+    }
+    Ok(enc)
+}
+
+fn decode_sam2_prompt(
+    sessions: &Sam2Sessions,
+    enc: &Sam2ImageEncoding,
+    points: &[AiMaskPoint],
+    prompt_box: Option<AiMaskPromptBox>,
+) -> Result<Sam2Prediction> {
+    let mut coords = Vec::with_capacity((points.len() + 2) * 2);
+    let mut labels = Vec::with_capacity(points.len() + 2);
+    for pt in points {
+        coords.push(pt.x.clamp(0.0, 1.0) * 1024.0);
+        coords.push(pt.y.clamp(0.0, 1.0) * 1024.0);
+        labels.push(if pt.positive { 1.0f32 } else { 0.0f32 });
+    }
+    if let Some(b) = prompt_box {
+        coords.push(b.min_x() * 1024.0);
+        coords.push(b.min_y() * 1024.0);
+        labels.push(2.0f32);
+        coords.push(b.max_x() * 1024.0);
+        coords.push(b.max_y() * 1024.0);
+        labels.push(3.0f32);
+    }
+    let n_pts = labels.len();
+    if n_pts == 0 {
+        return Err(anyhow!("SAM 2.1 decoder requires at least one point or box"));
+    }
+
+    let mask_input = vec![0.0f32; SAM2_LOW_RES_SIDE * SAM2_LOW_RES_SIDE];
+    let has_mask_input = [0.0f32; 1];
+    let orig_im_size = [SAM2_LOW_RES_SIDE as f32, SAM2_LOW_RES_SIDE as f32];
+
+    let mut guard = sessions
+        .decoder
+        .lock()
+        .map_err(|_| anyhow!("SAM 2.1 decoder mutex poisoned"))?;
+    let input_names: Vec<String> = guard.inputs().iter().map(|o| o.name().to_string()).collect();
+
+    let mut inputs: Vec<(String, SessionInputValue<'_>)> = Vec::with_capacity(input_names.len());
+    for name in &input_names {
+        let low = name.to_ascii_lowercase();
+        let val: SessionInputValue<'_> = if low.contains("embed") {
+            TensorRef::from_array_view((enc.embed_shape.as_slice(), enc.image_embed.as_slice()))
+                .map_err(|e| anyhow!("SAM embed tensor: {e}"))?
+                .into()
+        } else if low.contains("feat") && low.contains('0') {
+            TensorRef::from_array_view((enc.hr0_shape.as_slice(), enc.high_res_0.as_slice()))
+                .map_err(|e| anyhow!("SAM hr0 tensor: {e}"))?
+                .into()
+        } else if low.contains("feat") && low.contains('1') {
+            TensorRef::from_array_view((enc.hr1_shape.as_slice(), enc.high_res_1.as_slice()))
+                .map_err(|e| anyhow!("SAM hr1 tensor: {e}"))?
+                .into()
+        } else if low.contains("coord") {
+            TensorRef::from_array_view(([1usize, n_pts, 2], coords.as_slice()))
+                .map_err(|e| anyhow!("SAM point_coords tensor: {e}"))?
+                .into()
+        } else if low.contains("label") {
+            TensorRef::from_array_view(([1usize, n_pts], labels.as_slice()))
+                .map_err(|e| anyhow!("SAM point_labels tensor: {e}"))?
+                .into()
+        } else if low.contains("has_mask") {
+            TensorRef::from_array_view(([1usize], has_mask_input.as_slice()))
+                .map_err(|e| anyhow!("SAM has_mask_input tensor: {e}"))?
+                .into()
+        } else if low.contains("mask_input") {
+            TensorRef::from_array_view((
+                [1usize, 1, SAM2_LOW_RES_SIDE, SAM2_LOW_RES_SIDE],
+                mask_input.as_slice(),
+            ))
+            .map_err(|e| anyhow!("SAM mask_input tensor: {e}"))?
+            .into()
+        } else if low.contains("orig_im_size") || low.contains("im_size") {
+            TensorRef::from_array_view(([2usize], orig_im_size.as_slice()))
+                .map_err(|e| anyhow!("SAM orig_im_size tensor: {e}"))?
+                .into()
+        } else {
+            continue;
+        };
+        inputs.push((name.clone(), val));
+    }
+
+    let outputs = guard
+        .run(inputs)
+        .map_err(|e| anyhow!("SAM 2.1 decoder inference failed: {e}"))?;
+
+    let mut mask_plane: Option<(usize, Vec<f32>)> = None;
+    let mut scores: Option<Vec<f32>> = None;
+
+    for i in 0..outputs.len() {
+        let Ok((shape, slice)) = outputs[i].try_extract_tensor::<f32>() else {
+            continue;
+        };
+        let dims: Vec<usize> = shape.iter().map(|&d| d.max(1) as usize).collect();
+        if dims.len() == 4
+            && dims[2] == SAM2_LOW_RES_SIDE
+            && dims[3] == SAM2_LOW_RES_SIDE
+            && mask_plane.is_none()
+        {
+            mask_plane = Some((dims[1], slice.to_vec()));
+        } else if dims.len() <= 2 && slice.len() <= 8 && scores.is_none() {
+            scores = Some(slice.to_vec());
+        }
+    }
+
+    let (num_masks, raw_masks) =
+        mask_plane.ok_or_else(|| anyhow!("SAM 2.1 decoder missing [1,N,256,256] mask output"))?;
+    let iou = scores.unwrap_or_else(|| vec![1.0; num_masks]);
+    let plane_len = SAM2_LOW_RES_SIDE * SAM2_LOW_RES_SIDE;
+    let count = num_masks.min(iou.len()).max(1);
+    let mut unsorted = Vec::with_capacity(count);
+    for idx in 0..count {
+        let start = idx * plane_len;
+        let end = start + plane_len;
+        if end <= raw_masks.len() {
+            unsorted.push(Sam2LowResolutionMask {
+                logits: raw_masks[start..end].to_vec(),
+                score: iou.get(idx).copied().unwrap_or(0.5),
+            });
+        }
+    }
+    Ok(Sam2Prediction::from_unsorted(unsorted))
+}
+
+fn accumulated_sam2_logits(
+    sessions: &Sam2Sessions,
+    rgb: &RgbImage,
+    points: &[AiMaskPoint],
+    prompt_box: Option<AiMaskPromptBox>,
+    size: AiMaskSelectionSize,
+) -> Result<Vec<f32>> {
+    let fp = image_fingerprint(rgb);
+    let enc = encode_sam2_image(sessions, rgb, fp)?;
+    let box_xmp = prompt_box.map(|b| b.encode_xmp());
+
+    let lookup = |prefix: &[AiMaskPoint]| -> Option<Vec<f32>> {
+        let key = SamAccumKey {
+            fingerprint: fp,
+            points_xmp: AiMaskPoint::encode_xmp_list(prefix),
+            box_xmp: box_xmp.clone(),
+            size,
+        };
+        let guard = sam2_accum_cache_slot().lock().ok()?;
+        guard
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+    };
+    let store = |prefix: &[AiMaskPoint], logits: Vec<f32>| {
+        let key = SamAccumKey {
+            fingerprint: fp,
+            points_xmp: AiMaskPoint::encode_xmp_list(prefix),
+            box_xmp: box_xmp.clone(),
+            size,
+        };
+        if let Ok(mut guard) = sam2_accum_cache_slot().lock() {
+            if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
+                guard.remove(pos);
+            }
+            guard.push_back((key, logits));
+            while guard.len() > 64 {
+                guard.pop_front();
+            }
+        }
+    };
+
+    let mut accumulated: Option<Vec<f32>> = None;
+
+    if let Some(b) = prompt_box {
+        if let Some(cached) = lookup(&[]) {
+            accumulated = Some(cached);
+        } else {
+            let pred = decode_sam2_prompt(sessions, &enc, &[], Some(b))?;
+            let cand = pred
+                .candidate(size)
+                .ok_or_else(|| anyhow!("SAM 2.1 returned no mask candidate"))?;
+            let cleaned = sam2_clean_logits(&cand.logits, &[], Some(b));
+            store(&[], cleaned.clone());
+            accumulated = Some(cleaned);
+        }
+    }
+
+    let capped_len = points.len().min(AiMaskPoint::MAXIMUM_COUNT);
+    for count in 1..=capped_len {
+        let prefix = &points[..count];
+        if let Some(cached) = lookup(prefix) {
+            accumulated = Some(cached);
+            continue;
+        }
+        let pred = decode_sam2_prompt(sessions, &enc, prefix, prompt_box)?;
+        let cand = pred
+            .candidate(size)
+            .ok_or_else(|| anyhow!("SAM 2.1 returned no mask candidate"))?;
+        let step = sam2_clean_logits(&cand.logits, prefix, prompt_box);
+        let combined = match accumulated {
+            Some(prev) => combine_sam_step(&prev, &step, prefix[count - 1].positive),
+            None => step,
+        };
+        store(prefix, combined.clone());
+        accumulated = Some(combined);
+    }
+
+    accumulated.ok_or_else(|| anyhow!("SAM 2.1 requires a prompt point or bounding box"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. High-Level AI Mask Generation (ONNX + Oklab Guided Filter + Fallback)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct AiMaskGenerationOutput {
+    pub alpha: AiMaskAlpha,
+    pub backend_label: &'static str,
+    pub no_sky_detected: bool,
+}
+
+fn target_matte_dimensions(rgb: &RgbImage, max_long_edge: usize) -> (usize, usize) {
+    let iw = rgb.width().max(1) as usize;
+    let ih = rgb.height().max(1) as usize;
+    let long = iw.max(ih);
+    if long <= max_long_edge {
+        return (iw, ih);
+    }
+    let scale = max_long_edge as f32 / long as f32;
+    let w = ((iw as f32 * scale).round() as usize).clamp(32, max_long_edge);
+    let h = ((ih as f32 * scale).round() as usize).clamp(32, max_long_edge);
+    (w, h)
+}
+
+fn floats_to_alpha(values: &[f32], w: usize, h: usize) -> AiMaskAlpha {
+    let alpha_u8 = values
+        .iter()
+        .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect();
+    AiMaskAlpha {
+        width: w as u16,
+        height: h as u16,
+        alpha_u8,
+    }
+}
+
+/// Full photo-editor AI mask generator matching SwiftUI PR #166:
+/// - **Subject / Background:** BiRefNet Lite 1024 ONNX (1 pass cached for both) → built-in fallback
+/// - **Sky:** SkySeg U²-Net ONNX + peak guard + Oklab Color Guided Filter → built-in sky fallback
+/// - **Object / Person:** SAM 2.1 Large ONNX (click + drag-box + size selection + `sigma=0.5`
+///   cleanup + accumulation) + Oklab Color Guided Filter → built-in interactive fallback
+pub fn generate_ai_mask_with_options(
+    rgb: &RgbImage,
+    target: AiMaskTarget,
+    points: &[AiMaskPoint],
+    prompt_box: Option<AiMaskPromptBox>,
+    selection_size: AiMaskSelectionSize,
+    face_boxes: &[FaceBox],
+) -> AiMaskGenerationOutput {
+    let (mw, mh) = target_matte_dimensions(rgb, 512);
+
+    match target {
+        AiMaskTarget::Subject | AiMaskTarget::Background => {
+            let invert = target == AiMaskTarget::Background;
+            if let Ok(Some(alpha_1024)) = predict_birefnet_subject_alpha(rgb) {
+                let mut resampled = resample_bilinear_align_false(&alpha_1024, 1024, mw, mh);
+                if invert {
+                    for v in &mut resampled {
+                        *v = 1.0 - *v;
+                    }
+                }
+                return AiMaskGenerationOutput {
+                    alpha: floats_to_alpha(&resampled, mw, mh),
+                    backend_label: "BiRefNet Lite 1024 (ONNX)",
+                    no_sky_detected: false,
+                };
+            }
+        }
+        AiMaskTarget::Sky => {
+            if let Ok(Some(sky_res)) = predict_skyseg_probability(rgb) {
+                match sky_res {
+                    Some(prob_320) => {
+                        let upsampled = resample_bilinear_align_false(&prob_320, 320, mw, mh);
+                        let radius = (mw.max(mh) / 76).clamp(6, 14);
+                        let refined =
+                            guided_filter_oklab_refine(&upsampled, rgb, mw, mh, radius, 1.5e-4);
+                        return AiMaskGenerationOutput {
+                            alpha: floats_to_alpha(&refined, mw, mh),
+                            backend_label: "SkySeg + Oklab Guided Filter (ONNX)",
+                            no_sky_detected: false,
+                        };
+                    }
+                    None => {
+                        return AiMaskGenerationOutput {
+                            alpha: AiMaskAlpha {
+                                width: mw as u16,
+                                height: mh as u16,
+                                alpha_u8: vec![0u8; mw * mh],
+                            },
+                            backend_label: "SkySeg (ONNX) — no sky detected",
+                            no_sky_detected: true,
+                        };
+                    }
+                }
+            }
+        }
+        AiMaskTarget::Object | AiMaskTarget::Person | AiMaskTarget::PointPrompt => {
+            // For Person mode with no user prompts yet, derive an automatic box around detected faces
+            let auto_person_box = if target == AiMaskTarget::Person
+                && points.is_empty()
+                && prompt_box.is_none()
+                && !face_boxes.is_empty()
+            {
+                let mut min_x = 1.0f32;
+                let mut min_y = 1.0f32;
+                let mut max_x = 0.0f32;
+                let mut max_y = 0.0f32;
+                for fb in face_boxes {
+                    let cx = fb.x + fb.w * 0.5;
+                    min_x = min_x.min((cx - fb.w * 1.4).clamp(0.0, 1.0));
+                    max_x = max_x.max((cx + fb.w * 1.4).clamp(0.0, 1.0));
+                    min_y = min_y.min((fb.y - fb.h * 0.4).clamp(0.0, 1.0));
+                    max_y = max_y.max((fb.y + fb.h * 3.8).clamp(0.0, 1.0));
+                }
+                AiMaskPromptBox::from_corners((min_x, min_y), (max_x, max_y))
+            } else {
+                None
+            };
+            let eff_box = prompt_box.or(auto_person_box);
+            let has_prompts = eff_box.is_some() || points.iter().any(|p| p.positive);
+            if has_prompts
+                && let Some(sessions) = get_or_load_sam2_sessions()
+                && let Ok(logits) =
+                    accumulated_sam2_logits(&sessions, rgb, points, eff_box, selection_size)
+            {
+                let coarse = upsample_sam_logits_to_matte(&logits, SAM2_LOW_RES_SIDE, mw, mh);
+                let radius = (mw.max(mh) / 110).clamp(4, 10);
+                let refined = guided_filter_oklab_refine(&coarse, rgb, mw, mh, radius, 2.0e-4);
+                return AiMaskGenerationOutput {
+                    alpha: floats_to_alpha(&refined, mw, mh),
+                    backend_label: if sessions.is_large {
+                        "SAM 2.1 Large + Oklab Guided Filter (ONNX)"
+                    } else {
+                        "SAM 2 + Oklab Guided Filter (ONNX)"
+                    },
+                    no_sky_detected: false,
+                };
+            }
+        }
+    }
+
+    // Cross-platform zero-download pure-Rust fallback (Oklab Guided-Filter refined)
+    let fallback_alpha =
+        generate_ai_mask_fallback(rgb, target, points, prompt_box, face_boxes);
+    let no_sky = target == AiMaskTarget::Sky
+        && !fallback_alpha.alpha_u8.iter().any(|&v| v >= 128);
+    AiMaskGenerationOutput {
+        alpha: fallback_alpha,
+        backend_label: "Built-in Segmenter + Oklab Guided Filter",
+        no_sky_detected: no_sky,
+    }
+}
+
+/// Backward-compatible convenience entry point using default `Auto` size and no box prompt.
+#[allow(dead_code)]
+pub fn generate_ai_mask(
+    rgb: &RgbImage,
+    target: AiMaskTarget,
+    points: &[AiMaskPoint],
+    face_boxes: &[FaceBox],
+) -> AiMaskAlpha {
+    generate_ai_mask_with_options(
+        rgb,
+        target,
+        points,
+        None,
+        AiMaskSelectionSize::Auto,
+        face_boxes,
+    )
+    .alpha
+}
+
 fn sample_rgb_norm(img: &RgbImage, nx: f32, ny: f32) -> [f32; 3] {
     let w = img.width().max(1);
     let h = img.height().max(1);
@@ -173,57 +2315,19 @@ fn rgb_dist_sq(a: [f32; 3], b: [f32; 3]) -> f32 {
     dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11
 }
 
-fn box_blur_alpha(buf: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
-    if radius == 0 || w == 0 || h == 0 {
-        return buf.to_vec();
-    }
-    let mut tmp = vec![0.0f32; w * h];
-    let mut out = vec![0.0f32; w * h];
-    let r = radius as isize;
-    for y in 0..h {
-        let row = y * w;
-        for x in 0..w {
-            let mut sum = 0.0f32;
-            let mut cnt = 0.0f32;
-            for dx in -r..=r {
-                let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                sum += buf[row + xx];
-                cnt += 1.0;
-            }
-            tmp[row + x] = sum / cnt;
-        }
-    }
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = 0.0f32;
-            let mut cnt = 0.0f32;
-            for dy in -r..=r {
-                let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                sum += tmp[yy * w + x];
-                cnt += 1.0;
-            }
-            out[y * w + x] = sum / cnt;
-        }
-    }
-    out
-}
-
-/// Run SAM2 / interactive mask segmentation for Subject, Sky, Person, or PointPrompt.
-/// Automatically incorporates any positive (left-click) and negative (right-click) prompt points
-/// as well as optional detected `face_boxes` for `AiMaskTarget::Person`.
-pub fn generate_ai_mask(
+fn generate_ai_mask_fallback(
     rgb: &RgbImage,
     target: AiMaskTarget,
     points: &[AiMaskPoint],
+    prompt_box: Option<AiMaskPromptBox>,
     face_boxes: &[FaceBox],
 ) -> AiMaskAlpha {
-    let mw = 128usize;
-    let mh = 128usize;
+    let (mw, mh) = target_matte_dimensions(rgb, 192);
     let mut grid = vec![[0.0f32; 3]; mw * mh];
     for y in 0..mh {
-        let ny = y as f32 / (mh - 1) as f32;
+        let ny = y as f32 / (mh - 1).max(1) as f32;
         for x in 0..mw {
-            let nx = x as f32 / (mw - 1) as f32;
+            let nx = x as f32 / (mw - 1).max(1) as f32;
             grid[y * mw + x] = sample_rgb_norm(rgb, nx, ny);
         }
     }
@@ -232,7 +2336,6 @@ pub fn generate_ai_mask(
 
     match target {
         AiMaskTarget::Sky => {
-            // Sample top-row sky palette and flood-fill downward through bright/sky-colored pixels
             let mut top_mean = [0.0f32; 3];
             for x in 0..mw {
                 let c = grid[x];
@@ -245,7 +2348,7 @@ pub fn generate_ai_mask(
             top_mean[2] /= mw as f32;
 
             let mut visited = vec![false; mw * mh];
-            let mut queue = std::collections::VecDeque::new();
+            let mut queue = VecDeque::new();
             for x in 0..mw {
                 let c = grid[x];
                 let luma = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
@@ -277,9 +2380,12 @@ pub fn generate_ai_mask(
                     let step_d = rgb_dist_sq(cur, nb);
                     let top_d = rgb_dist_sq(top_mean, nb);
                     let luma = 0.299 * nb[0] + 0.587 * nb[1] + 0.114 * nb[2];
-                    if step_d < 0.018 && (top_d < 0.085 || (nb[2] > nb[0] * 0.95 && luma > 0.42)) {
+                    if step_d < 0.018
+                        && (top_d < 0.085 || (nb[2] > nb[0] * 0.95 && luma > 0.42))
+                    {
                         visited[idx] = true;
-                        let height_fade = (1.0 - (uy as f32 / mh as f32 - 0.58).max(0.0) * 3.0).clamp(0.0, 1.0);
+                        let height_fade =
+                            (1.0 - (uy as f32 / mh as f32 - 0.58).max(0.0) * 3.0).clamp(0.0, 1.0);
                         mask[idx] = height_fade;
                         queue.push_back((ux, uy));
                     }
@@ -287,38 +2393,40 @@ pub fn generate_ai_mask(
             }
         }
         AiMaskTarget::Person => {
-            if !face_boxes.is_empty() {
-                // Anchor head + shoulders + torso ellipse around each detected face, refined by local color coherence
+            if !face_boxes.is_empty() && prompt_box.is_none() && points.is_empty() {
                 for y in 0..mh {
-                    let ny = y as f32 / (mh - 1) as f32;
+                    let ny = y as f32 / (mh - 1).max(1) as f32;
                     for x in 0..mw {
-                        let nx = x as f32 / (mw - 1) as f32;
+                        let nx = x as f32 / (mw - 1).max(1) as f32;
                         let mut best = 0.0f32;
                         for fb in face_boxes {
                             let fcx = fb.x + fb.w * 0.5;
                             let fcy = fb.y + fb.h * 0.5;
-                            // Head oval
                             let hx = (nx - fcx) / (fb.w * 0.72).max(0.03);
                             let hy = (ny - fcy) / (fb.h * 0.78).max(0.03);
-                            let head = (1.0 - ((hx * hx + hy * hy).sqrt() - 0.85) * 2.5).clamp(0.0, 1.0);
-                            // Torso / shoulders below face
+                            let head =
+                                (1.0 - ((hx * hx + hy * hy).sqrt() - 0.85) * 2.5).clamp(0.0, 1.0);
                             let tcy = fb.y + fb.h * 2.15;
                             let tx = (nx - fcx) / (fb.w * 1.45).max(0.06);
                             let ty = (ny - tcy) / (fb.h * 1.65).max(0.08);
-                            let torso = (1.0 - ((tx * tx + ty * ty).sqrt() - 0.82) * 2.2).clamp(0.0, 1.0);
+                            let torso =
+                                (1.0 - ((tx * tx + ty * ty).sqrt() - 0.82) * 2.2).clamp(0.0, 1.0);
                             best = best.max(head).max(torso);
                         }
                         mask[y * mw + x] = best;
                     }
                 }
-            } else {
-                // Fallback: skin-tone + center-subject saliency
+            } else if prompt_box.is_none() && points.is_empty() {
                 for y in 0..mh {
-                    let ny = y as f32 / (mh - 1) as f32;
+                    let ny = y as f32 / (mh - 1).max(1) as f32;
                     for x in 0..mw {
-                        let nx = x as f32 / (mw - 1) as f32;
+                        let nx = x as f32 / (mw - 1).max(1) as f32;
                         let c = grid[y * mw + x];
-                        let skin = if c[0] > 0.32 && c[1] > 0.18 && c[0] > c[1] && c[1] > c[2] * 0.85 {
+                        let skin = if c[0] > 0.32
+                            && c[1] > 0.18
+                            && c[0] > c[1]
+                            && c[1] > c[2] * 0.85
+                        {
                             0.85
                         } else {
                             0.0
@@ -331,8 +2439,7 @@ pub fn generate_ai_mask(
                 }
             }
         }
-        AiMaskTarget::Subject => {
-            // Border-background color model vs center-weighted contrast saliency
+        AiMaskTarget::Subject | AiMaskTarget::Background => {
             let mut border_samples = Vec::with_capacity(mw * 2 + mh * 2);
             for x in 0..mw {
                 border_samples.push(grid[x]);
@@ -353,26 +2460,77 @@ pub fn generate_ai_mask(
             bg_mean[1] *= inv;
             bg_mean[2] *= inv;
 
+            let invert = target == AiMaskTarget::Background;
             for y in 0..mh {
-                let ny = y as f32 / (mh - 1) as f32;
+                let ny = y as f32 / (mh - 1).max(1) as f32;
                 for x in 0..mw {
-                    let nx = x as f32 / (mw - 1) as f32;
+                    let nx = x as f32 / (mw - 1).max(1) as f32;
                     let c = grid[y * mw + x];
                     let color_sal = (rgb_dist_sq(c, bg_mean).sqrt() * 2.8).clamp(0.0, 1.0);
                     let dx = (nx - 0.5) / 0.46;
                     let dy = (ny - 0.5) / 0.46;
                     let center_w = (1.0 - (dx * dx + dy * dy) * 0.65).clamp(0.08, 1.0);
                     let score = color_sal * 0.72 + center_w * 0.38;
-                    mask[y * mw + x] = ((score - 0.40) * 3.2).clamp(0.0, 1.0);
+                    let fg = ((score - 0.40) * 3.2).clamp(0.0, 1.0);
+                    mask[y * mw + x] = if invert { 1.0 - fg } else { fg };
                 }
             }
         }
-        AiMaskTarget::PointPrompt => {
-            // Pure point-prompt mode starts empty and builds directly from positive/negative clicks
+        AiMaskTarget::Object | AiMaskTarget::PointPrompt => {
+            // Interactive Object mode starts from the user's box/click prompts below
         }
     }
 
-    // Apply interactive SAM2 positive (left-click) & negative (right-click) prompt refinements
+    // Apply drag-box foreground/background contrast separation when a prompt box is present
+    if let Some(b) = prompt_box {
+        let (cx, cy) = b.center();
+        let center_col = sample_rgb_norm(rgb, cx, cy);
+        let mut ring_col = [0.0f32; 3];
+        let mut ring_n = 0.0f32;
+        for &(rx, ry) in &[
+            ((b.min_x() - 0.03).clamp(0.0, 1.0), cy),
+            ((b.max_x() + 0.03).clamp(0.0, 1.0), cy),
+            (cx, (b.min_y() - 0.03).clamp(0.0, 1.0)),
+            (cx, (b.max_y() + 0.03).clamp(0.0, 1.0)),
+        ] {
+            let s = sample_rgb_norm(rgb, rx, ry);
+            ring_col[0] += s[0];
+            ring_col[1] += s[1];
+            ring_col[2] += s[2];
+            ring_n += 1.0;
+        }
+        if ring_n > 0.0 {
+            ring_col[0] /= ring_n;
+            ring_col[1] /= ring_n;
+            ring_col[2] /= ring_n;
+        }
+        let rx = (b.width * 0.52).max(0.02);
+        let ry = (b.height * 0.52).max(0.02);
+        for y in 0..mh {
+            let ny = y as f32 / (mh - 1).max(1) as f32;
+            for x in 0..mw {
+                let nx = x as f32 / (mw - 1).max(1) as f32;
+                let inside_box = nx >= b.min_x()
+                    && nx <= b.max_x()
+                    && ny >= b.min_y()
+                    && ny <= b.max_y();
+                if !inside_box {
+                    continue;
+                }
+                let c = grid[y * mw + x];
+                let d_fg = rgb_dist_sq(c, center_col).sqrt();
+                let d_bg = rgb_dist_sq(c, ring_col).sqrt();
+                let dx = (nx - cx) / rx;
+                let dy = (ny - cy) / ry;
+                let spatial = (1.0 - (dx * dx + dy * dy) * 0.55).clamp(0.15, 1.0);
+                let color_pref = ((d_bg - d_fg) * 2.5 + 0.55).clamp(0.0, 1.0);
+                let val = (color_pref * 0.65 + spatial * 0.55).clamp(0.0, 1.0);
+                mask[y * mw + x] = mask[y * mw + x].max(val);
+            }
+        }
+    }
+
+    // Apply interactive positive (Add) and negative (Subtract) click refinements
     if !points.is_empty() {
         let pos_pts: Vec<(AiMaskPoint, [f32; 3])> = points
             .iter()
@@ -386,9 +2544,9 @@ pub fn generate_ai_mask(
             .collect();
 
         for y in 0..mh {
-            let ny = y as f32 / (mh - 1) as f32;
+            let ny = y as f32 / (mh - 1).max(1) as f32;
             for x in 0..mw {
-                let nx = x as f32 / (mw - 1) as f32;
+                let nx = x as f32 / (mw - 1).max(1) as f32;
                 let c = grid[y * mw + x];
                 let mut v = mask[y * mw + x];
 
@@ -400,7 +2558,9 @@ pub fn generate_ai_mask(
                         let affinity = (-(d_sp * d_sp) / 0.045 - (d_col * d_col) / 0.025).exp();
                         best_pos = best_pos.max(affinity);
                     }
-                    if target == AiMaskTarget::PointPrompt {
+                    if matches!(target, AiMaskTarget::Object | AiMaskTarget::PointPrompt)
+                        && prompt_box.is_none()
+                    {
                         v = (best_pos * 1.45).clamp(0.0, 1.0);
                     } else {
                         v = v.max((best_pos * 1.35).clamp(0.0, 1.0));
@@ -423,16 +2583,9 @@ pub fn generate_ai_mask(
         }
     }
 
-    let smooth = box_blur_alpha(&mask, mw, mh, 1);
-    let alpha_u8 = smooth
-        .into_iter()
-        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
-        .collect();
-    AiMaskAlpha {
-        width: mw as u16,
-        height: mh as u16,
-        alpha_u8,
-    }
+    // Snap fallback edges onto the photo's Oklab luminance/chroma edges
+    let refined = guided_filter_oklab_refine(&mask, rgb, mw, mh, 4, 2.5e-4);
+    floats_to_alpha(&refined, mw, mh)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -810,5 +2963,237 @@ mod tests {
         assert_eq!(matches[0].player_name, "Erling Haaland");
         assert!(matches[0].from_active_match);
         assert_eq!(parse_jersey_digits("Bib #42 (home)"), Some("42".to_string()));
+    }
+
+    #[test]
+    fn oklab_guided_filter_sharpens_edge_step_at_guide_boundary() {
+        let w = 64usize;
+        let h = 64usize;
+        // Guide image: dark left half (x < 32), bright right half (x >= 32)
+        let mut guide_rgb = vec![0u8; w * h * 3];
+        // Blurry coarse mask: linear ramp from 0 to 1 across x in 24..40
+        let mut coarse = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let col = if x < 32 { [20u8, 25, 30] } else { [235u8, 240, 245] };
+                guide_rgb[idx * 3] = col[0];
+                guide_rgb[idx * 3 + 1] = col[1];
+                guide_rgb[idx * 3 + 2] = col[2];
+
+                coarse[idx] = ((x as f32 - 24.0) / 16.0).clamp(0.0, 1.0);
+            }
+        }
+        let refined = guided_filter_oklab_refine_rgb(&coarse, &guide_rgb, w, h, 10, 1.5e-4);
+        let row = 32 * w;
+        let coarse_jump = coarse[row + 32] - coarse[row + 31];
+        let refined_jump = refined[row + 32] - refined[row + 31];
+        assert!(
+            refined_jump > coarse_jump * 5.0 && refined_jump > 0.5,
+            "Oklab Guided Filter should snap the mask step tightly onto the guide edge: coarse_jump={coarse_jump}, refined_jump={refined_jump}"
+        );
+        assert!(refined[row + 31] < 0.25, "left of edge should snap low: {}", refined[row + 31]);
+        assert!(refined[row + 32] > 0.75, "right of edge should snap high: {}", refined[row + 32]);
+    }
+
+    #[test]
+    fn skyseg_normalization_rejects_sky_free_and_normalizes_valid_maps() {
+        let side = 16usize;
+        let sky_free = vec![0.12f32; side * side];
+        assert!(
+            normalize_sky_score_map(&sky_free, side).is_none(),
+            "peak below 0.35 must be rejected as sky-free"
+        );
+
+        let mut valid = vec![0.02f32; side * side];
+        for i in 0..(side * 4) {
+            valid[i] = 0.82;
+        }
+        let norm = normalize_sky_score_map(&valid, side).expect("valid sky map");
+        assert!((norm[0] - 1.0).abs() < 1e-4);
+        assert!(norm[side * side - 1] < 0.05);
+    }
+
+    #[test]
+    fn sam2_cleanup_keeps_box_only_islands_and_fills_small_holes() {
+        let side = SAM2_LOW_RES_SIDE;
+        let mut logits = vec![-3.0f32; side * side];
+
+        // Primary island inside box (40..100, 40..100) with a small enclosed 4x4 hole at (65..69)
+        for y in 40..100 {
+            for x in 40..100 {
+                logits[y * side + x] = 3.0;
+            }
+        }
+        for y in 65..69 {
+            for x in 65..69 {
+                logits[y * side + x] = -3.0;
+            }
+        }
+        // Stray unprompted island far away at (180..210, 180..210)
+        for y in 180..210 {
+            for x in 180..210 {
+                logits[y * side + x] = 3.0;
+            }
+        }
+
+        let prompt_box = AiMaskPromptBox::new(35.0 / 256.0, 35.0 / 256.0, 70.0 / 256.0, 70.0 / 256.0)
+            .expect("valid box");
+        let cleaned = sam2_clean_logits(&logits, &[], Some(prompt_box));
+
+        assert!(cleaned[50 * side + 50] > 0.5, "boxed island should survive");
+        assert!(
+            cleaned[67 * side + 67] > 0.5,
+            "small enclosed hole inside kept island should be filled"
+        );
+        assert!(
+            cleaned[195 * side + 195] <= -SAM2_SETTLED_LOGIT,
+            "stray unprompted island outside box should be removed"
+        );
+    }
+
+    #[test]
+    fn sam2_prediction_candidate_sizes_and_combine_step_work() {
+        let make = |positive_count: usize, score: f32| {
+            let mut logits = vec![-1.0f32; 16];
+            for v in logits.iter_mut().take(positive_count) {
+                *v = 1.0;
+            }
+            Sam2LowResolutionMask { logits, score }
+        };
+        let pred = Sam2Prediction::from_unsorted(vec![
+            make(12, 0.2), // huge but implausible (< 0.5 * 0.9)
+            make(8, 0.9),  // best
+            make(3, 0.7),  // plausible small
+        ]);
+        assert_eq!(pred.candidate(AiMaskSelectionSize::Auto).unwrap().area(), 8);
+        assert_eq!(pred.candidate(AiMaskSelectionSize::Small).unwrap().area(), 3);
+        assert_eq!(pred.candidate(AiMaskSelectionSize::Large).unwrap().area(), 8);
+
+        let a = vec![-1.0, 2.0, 0.5];
+        let b = vec![1.5, -0.5, 0.2];
+        assert_eq!(combine_sam_step(&a, &b, true), vec![1.5, 2.0, 0.5]);
+        assert_eq!(combine_sam_step(&a, &b, false), vec![-1.0, -0.5, 0.2]);
+    }
+
+    #[test]
+    fn xmp_prompt_box_and_points_roundtrip_and_alpha_serde_compat() {
+        let box_in = AiMaskPromptBox::new(0.125, 0.25, 0.5, 0.375).unwrap();
+        let encoded_box = box_in.encode_xmp();
+        assert_eq!(encoded_box, "0.125000,0.250000,0.500000,0.375000");
+        let decoded_box = AiMaskPromptBox::decode_xmp(&encoded_box).unwrap();
+        assert!((decoded_box.x - box_in.x).abs() < 1e-5);
+        assert!((decoded_box.width - box_in.width).abs() < 1e-5);
+        assert!(AiMaskPromptBox::decode_xmp("0.5,0.5,0.0,0.2").is_none());
+
+        let pts = vec![
+            AiMaskPoint { x: 0.25, y: 0.5, positive: true },
+            AiMaskPoint { x: 0.75, y: 0.125, positive: false },
+        ];
+        let encoded_pts = AiMaskPoint::encode_xmp_list(&pts);
+        assert_eq!(encoded_pts, "+0.250000,0.500000;-0.750000,0.125000");
+        let decoded_pts = AiMaskPoint::decode_xmp_list(&encoded_pts);
+        assert_eq!(decoded_pts.len(), 2);
+        assert!(decoded_pts[0].positive);
+        assert!(!decoded_pts[1].positive);
+
+        for t in [
+            AiMaskTarget::Subject,
+            AiMaskTarget::Background,
+            AiMaskTarget::Sky,
+            AiMaskTarget::Object,
+            AiMaskTarget::Person,
+        ] {
+            assert_eq!(AiMaskTarget::from_xmp_code(t.xmp_code()), Some(t));
+        }
+        for sz in AiMaskSelectionSize::ALL {
+            assert_eq!(AiMaskSelectionSize::from_xmp_code(sz.xmp_code()), Some(sz));
+        }
+
+        // Compact zlib+base64 round-trip AND legacy JSON array deserialization compatibility
+        let alpha = AiMaskAlpha {
+            width: 4,
+            height: 2,
+            alpha_u8: vec![0, 64, 128, 255, 255, 128, 64, 0],
+        };
+        let json = serde_json::to_string(&alpha).unwrap();
+        assert!(json.contains("\"z:"), "serialized alpha should use compact zlib+base64");
+        let rt: AiMaskAlpha = serde_json::from_str(&json).unwrap();
+        assert_eq!(rt, alpha);
+
+        let legacy_json = r#"{"width":4,"height":2,"alpha_u8":[0,64,128,255,255,128,64,0]}"#;
+        let legacy: AiMaskAlpha = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy, alpha);
+    }
+
+    #[test]
+    fn pinned_ai_mask_onnx_sha256_digests_are_valid_and_unique() {
+        let mut seen = std::collections::HashSet::new();
+        let mut total_artifacts = 0usize;
+        for spec in AI_MASK_MODEL_SPECS {
+            assert!(!spec.artifacts.is_empty());
+            assert_eq!(spec.revision.len(), 40);
+            for art in spec.artifacts {
+                total_artifacts += 1;
+                assert!(art.byte_count > 1_000_000);
+                assert!(art.download_url.contains(spec.revision));
+                assert_eq!(art.sha256.len(), 64);
+                assert!(art.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+                assert!(seen.insert(art.sha256), "duplicate SHA-256 pin for {}", art.filename);
+            }
+        }
+        assert_eq!(total_artifacts, 4);
+    }
+
+    #[test]
+    fn background_and_drag_box_and_matte_refinement_work() {
+        let mut img = RgbImage::new(64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let rgb = if (20..44).contains(&x) && (20..44).contains(&y) {
+                    [230, 40, 40]
+                } else {
+                    [30, 80, 45]
+                };
+                img.put_pixel(x, y, image::Rgb(rgb));
+            }
+        }
+        let subj = generate_ai_mask_with_options(
+            &img,
+            AiMaskTarget::Subject,
+            &[],
+            None,
+            AiMaskSelectionSize::Auto,
+            &[],
+        );
+        let bg = generate_ai_mask_with_options(
+            &img,
+            AiMaskTarget::Background,
+            &[],
+            None,
+            AiMaskSelectionSize::Auto,
+            &[],
+        );
+        assert!(subj.alpha.sample(0.5, 0.5) > 0.6);
+        assert!(bg.alpha.sample(0.5, 0.5) < 0.4);
+        assert!(bg.alpha.sample(0.08, 0.08) > 0.6);
+
+        let box_prompt = AiMaskPromptBox::from_corners((0.28, 0.28), (0.72, 0.72)).unwrap();
+        let boxed = generate_ai_mask_with_options(
+            &img,
+            AiMaskTarget::Object,
+            &[],
+            Some(box_prompt),
+            AiMaskSelectionSize::Auto,
+            &[],
+        );
+        assert!(boxed.alpha.sample(0.5, 0.5) > 0.55);
+        assert!(boxed.alpha.sample(0.05, 0.05) < 0.15);
+
+        let mut matte = vec![0.1, 0.5, 0.9, 0.5];
+        apply_ai_matte_refinement(&mut matte, 2, 2, 0.2, 0.8, 0.0);
+        assert!((matte[0] - 0.0).abs() < 1e-4);
+        assert!((matte[1] - 0.5).abs() < 1e-4);
+        assert!((matte[2] - 1.0).abs() < 1e-4);
     }
 }

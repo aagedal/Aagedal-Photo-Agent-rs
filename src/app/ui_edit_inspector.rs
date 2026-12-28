@@ -2981,9 +2981,481 @@ impl PhotoApp {
                                         }),
                                 )
                                 .when(layer.kind == MaskKind::AiMask, |card| {
+                                    let active_target = layer
+                                        .ai_target
+                                        .unwrap_or(crate::ai_masking::AiMaskTarget::Object);
+                                    let active_size = layer.ai_selection_size;
                                     let pt_count = layer.ai_points.len();
+                                    let has_box = layer.ai_box.is_some();
                                     let refine_on = self.brush_painting;
+                                    let subtract_mode = self.ai_mask_point_subtract_mode;
+                                    let busy = self.ai_mask_busy;
+                                    let bp = layer.ai_black_point;
+                                    let wp = layer.ai_white_point;
+                                    let blur = layer.ai_blur_radius;
+                                    let model_status =
+                                        crate::ai_masking::AiMaskModelStatus::probe();
+                                    let status_caption =
+                                        model_status.caption_for_target(active_target);
+                                    let is_interactive = !active_target.is_one_click();
+
                                     card.child(
+                                        // One-click row: Subject | Sky | Background
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .children(
+                                                crate::ai_masking::AiMaskTarget::ONE_CLICK_CASES
+                                                    .into_iter()
+                                                    .map(|t| {
+                                                        let active = active_target == t;
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                SharedString::from(format!(
+                                                                    "btn-ai-target-{t:?}"
+                                                                )),
+                                                            ))
+                                                            .flex_1()
+                                                            .py(px(2.5))
+                                                            .rounded_sm()
+                                                            .bg(if active {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x25252c)
+                                                            })
+                                                            .hover(|s| {
+                                                                s.bg(if active {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x30303a)
+                                                                })
+                                                            })
+                                                            .text_size(px(10.0))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(0xffffff))
+                                                            .flex()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    if !app.ai_mask_busy {
+                                                                        app.switch_ai_mask_target(
+                                                                            lid, t, window, cx,
+                                                                        );
+                                                                    }
+                                                                },
+                                                            ))
+                                                            .child(t.label())
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        // Interactive row: Object | Person
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .children(
+                                                crate::ai_masking::AiMaskTarget::INTERACTIVE_CASES
+                                                    .into_iter()
+                                                    .map(|t| {
+                                                        let active = active_target == t
+                                                            || (t
+                                                                == crate::ai_masking::AiMaskTarget::Object
+                                                                && active_target
+                                                                    == crate::ai_masking::AiMaskTarget::PointPrompt);
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                SharedString::from(format!(
+                                                                    "btn-ai-target-{t:?}"
+                                                                )),
+                                                            ))
+                                                            .flex_1()
+                                                            .py(px(2.5))
+                                                            .rounded_sm()
+                                                            .bg(if active {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(0x25252c)
+                                                            })
+                                                            .hover(|s| {
+                                                                s.bg(if active {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x30303a)
+                                                                })
+                                                            })
+                                                            .text_size(px(10.0))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(0xffffff))
+                                                            .flex()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    if !app.ai_mask_busy {
+                                                                        app.switch_ai_mask_target(
+                                                                            lid, t, window, cx,
+                                                                        );
+                                                                    }
+                                                                },
+                                                            ))
+                                                            .child(t.label())
+                                                    }),
+                                            ),
+                                    )
+                                    .when(is_interactive, |col| {
+                                        col.child(
+                                            // SAM 2.1 proposal size picker: Auto | Small | Medium | Large
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .mr_1()
+                                                        .child("Size"),
+                                                )
+                                                .children(
+                                                    crate::ai_masking::AiMaskSelectionSize::ALL
+                                                        .into_iter()
+                                                        .map(|sz| {
+                                                            let active = active_size == sz;
+                                                            div()
+                                                                .id(ElementId::Name(
+                                                                    SharedString::from(format!(
+                                                                        "btn-ai-size-{sz:?}"
+                                                                    )),
+                                                                ))
+                                                                .flex_1()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(if active {
+                                                                    rgb(ACCENT_BLUE)
+                                                                } else {
+                                                                    rgb(0x23232a)
+                                                                })
+                                                                .text_size(px(9.5))
+                                                                .text_color(if active {
+                                                                    rgb(0xffffff)
+                                                                } else {
+                                                                    rgb(TEXT_SECONDARY)
+                                                                })
+                                                                .flex()
+                                                                .justify_center()
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(
+                                                                    move |app, _, window, cx| {
+                                                                        if !app.ai_mask_busy {
+                                                                            app.set_ai_mask_selection_size(
+                                                                                lid, sz, window, cx,
+                                                                            );
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child(sz.label())
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            // Click Add / Subtract mode + Clear prompts
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .child(
+                                                    div()
+                                                        .id("btn-ai-pt-add")
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(if !subtract_mode && !refine_on {
+                                                            rgb(0x166534)
+                                                        } else {
+                                                            rgb(0x25252c)
+                                                        })
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0xffffff))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.brush_painting = false;
+                                                            app.ai_mask_point_subtract_mode = false;
+                                                            cx.notify();
+                                                        }))
+                                                        .child("+ Add"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-ai-pt-sub")
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(if subtract_mode && !refine_on {
+                                                            rgb(0x991b1b)
+                                                        } else {
+                                                            rgb(0x25252c)
+                                                        })
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(0xffffff))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.brush_painting = false;
+                                                            app.ai_mask_point_subtract_mode = true;
+                                                            cx.notify();
+                                                        }))
+                                                        .child("− Subtract"),
+                                                )
+                                                .when(pt_count > 0 || has_box, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .id("btn-ai-clear-pts")
+                                                            .ml_auto()
+                                                            .px_2()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .bg(rgb(0x2c2428))
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(0xfca5a5))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |app, _, window, cx| {
+                                                                    app.update_current_edits(
+                                                                        |s| {
+                                                                            if let Some(l) = s
+                                                                                .layers
+                                                                                .iter_mut()
+                                                                                .find(|l| {
+                                                                                    l.id == lid
+                                                                                })
+                                                                            {
+                                                                                l.ai_points.clear();
+                                                                                l.ai_box = None;
+                                                                                l.ai_mask = None;
+                                                                            }
+                                                                        },
+                                                                        true,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(match (pt_count > 0, has_box) {
+                                                                (true, true) => format!(
+                                                                    "Clear Box + {pt_count} pt"
+                                                                ),
+                                                                (true, false) => {
+                                                                    format!("Clear {pt_count} pt")
+                                                                }
+                                                                (false, true) => {
+                                                                    "Clear Box".to_string()
+                                                                }
+                                                                _ => "Clear".to_string(),
+                                                            }),
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    .child(
+                                        // Matte refinement: Black Point, White Point, Blur
+                                        div()
+                                            .pt(px(3.0))
+                                            .border_t_1()
+                                            .border_color(rgb(0x2b2b34))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child({
+                                                let bp_pct = (bp * 100.0).round() as i32;
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!("Black point: {bp_pct}%"))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(2.0))
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-bp-dec")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_black_point = (l.ai_black_point - 0.05).clamp(0.0, (l.ai_white_point - 0.01).max(0.0));
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("−"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-bp-inc")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_black_point = (l.ai_black_point + 0.05).clamp(0.0, (l.ai_white_point - 0.01).max(0.0));
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("+"),
+                                                            ),
+                                                    )
+                                            })
+                                            .child({
+                                                let wp_pct = (wp * 100.0).round() as i32;
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!("White point: {wp_pct}%"))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(2.0))
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-wp-dec")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_white_point = (l.ai_white_point - 0.05).clamp((l.ai_black_point + 0.01).min(1.0), 1.0);
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("−"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-wp-inc")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_white_point = (l.ai_white_point + 0.05).clamp((l.ai_black_point + 0.01).min(1.0), 1.0);
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("+"),
+                                                            ),
+                                                    )
+                                            })
+                                            .child({
+                                                let blur_pct = blur * 100.0;
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(format!("Blur: {blur_pct:.2}%"))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(2.0))
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-blur-dec")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_blur_radius = (l.ai_blur_radius - 0.002).clamp(0.0, 0.02);
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("−"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("btn-ai-blur-inc")
+                                                                    .px_1p5()
+                                                                    .rounded_sm()
+                                                                    .bg(rgb(0x25252c))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |app, _, window, cx| {
+                                                                            app.update_current_edits(
+                                                                                |s| {
+                                                                                    if let Some(l) = s.layers.iter_mut().find(|l| l.id == lid) {
+                                                                                        l.ai_blur_radius = (l.ai_blur_radius + 0.002).clamp(0.0, 0.02);
+                                                                                    }
+                                                                                },
+                                                                                true,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("+"),
+                                                            ),
+                                                    )
+                                            }),
+                                    )
+                                    .child(
                                         div()
                                             .flex()
                                             .flex_wrap()
@@ -3003,7 +3475,7 @@ impl PhotoApp {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Toggle AI + Brush refinement (paint/erase dabs on top of SAM2 mask)",
+                                                        "Toggle AI + Brush refinement (paint/erase dabs on top of AI mask)",
                                                     ))
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.brush_painting = !app.brush_painting;
@@ -3012,40 +3484,29 @@ impl PhotoApp {
                                                     .child(if refine_on {
                                                         "✓ AI + Brush"
                                                     } else {
-                                                        "AI + Brush Refine"
+                                                        "Refine with Brush"
                                                     }),
                                             )
-                                            .when(pt_count > 0, |row| {
+                                            .when(!busy, |row| {
                                                 row.child(
                                                     div()
-                                                        .id("btn-ai-clear-pts")
+                                                        .id("btn-ai-regenerate")
                                                         .px_2()
                                                         .py(px(2.0))
                                                         .rounded_sm()
-                                                        .bg(rgb(0x2c2428))
+                                                        .bg(rgb(0x25252c))
+                                                        .hover(|s| s.bg(rgb(0x30303a)))
                                                         .text_size(px(10.0))
-                                                        .text_color(rgb(0xfca5a5))
+                                                        .text_color(rgb(TEXT_SECONDARY))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(
                                                             move |app, _, window, cx| {
-                                                                app.update_current_edits(
-                                                                    |s| {
-                                                                        if let Some(l) = s
-                                                                            .layers
-                                                                            .iter_mut()
-                                                                            .find(|l| l.id == lid)
-                                                                        {
-                                                                            l.ai_points.clear();
-                                                                            l.ai_mask = None;
-                                                                        }
-                                                                    },
-                                                                    true,
-                                                                    window,
-                                                                    cx,
+                                                                app.regenerate_ai_mask_layer(
+                                                                    lid, window, cx,
                                                                 );
                                                             },
                                                         ))
-                                                        .child(format!("Clear {pt_count} pt(s)")),
+                                                        .child("Regenerate"),
                                                 )
                                             }),
                                     )
@@ -3145,12 +3606,18 @@ impl PhotoApp {
                                     })
                                     .child(
                                         div()
-                                            .text_size(px(9.5))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child(if refine_on {
+                                            .text_size(px(9.0))
+                                            .text_color(if busy {
+                                                rgb(0x93c5fd)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .child(if busy {
+                                                "Running AI segmentation…"
+                                            } else if refine_on {
                                                 "Brush Refine ON: Drag to paint/erase (X flips Add/Erase)"
                                             } else {
-                                                "Canvas: Left-click (+) include · Right-click (−) remove"
+                                                status_caption
                                             }),
                                     )
                                 })

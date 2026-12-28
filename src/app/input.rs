@@ -1665,6 +1665,11 @@ impl PhotoApp {
                     self.show_crop_panel = false;
                     self.crop_drag_kind = None;
                     self.reprocess_preview(window, cx);
+                } else if self.ai_box_drag_start.is_some() {
+                    self.ai_box_drag_start = None;
+                    self.ai_box_drag_start_px = None;
+                    self.ai_box_drag_curr = None;
+                    cx.notify();
                 } else if self.brush_painting {
                     self.brush_painting = false;
                     self.layer_canvas_dragging = false;

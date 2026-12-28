@@ -712,7 +712,8 @@ impl PhotoApp {
                                 app.paint_brush_stroke_to(pt, window, cx);
                                 return;
                             } else if k == MaskKind::AiMask {
-                                app.add_ai_mask_point_prompt(pt.0, pt.1, true, window, cx);
+                                app.begin_ai_box_or_click_drag(mx, my);
+                                cx.notify();
                                 return;
                             } else if !matches!(k, MaskKind::Brush | MaskKind::AiMask | MaskKind::Global | MaskKind::Lut) {
                                 app.drag_start_edits = Some(app.current_edits());
@@ -750,12 +751,13 @@ impl PhotoApp {
                             .layers
                             .iter()
                             .any(|l| l.id == lid && l.kind == MaskKind::AiMask);
-                        if is_ai && !app.brush_painting {
+                        if is_ai && !app.brush_painting && !app.show_crop_panel {
                             let mx: f32 = ev.position.x.into();
                             let my: f32 = ev.position.y.into();
                             if let Some(pt) = app.map_edit_viewport_point(mx, my) {
                                 cx.stop_propagation();
-                                app.add_ai_mask_point_prompt(pt.0, pt.1, false, window, cx);
+                                let (fx, fy) = app.ai_viewport_point_to_full(pt.0, pt.1);
+                                app.add_ai_mask_point_prompt(fx, fy, false, window, cx);
                             }
                         }
                     }
@@ -1071,6 +1073,101 @@ impl PhotoApp {
                                         .cursor(gpui::CursorStyle::ResizeUpLeftDownRight),
                                 ),
                         )
+                },
+            )
+            // Live AI Mask drag-box & prompt markers overlay (Click or Drag-to-Box)
+            .when_some(
+                self.edit_viewport_image_rect().and_then(|(ox, oy, dw, dh)| {
+                    let lid = self.selected_layer_id?;
+                    let cur = self.current_edits();
+                    let layer = cur
+                        .layers
+                        .iter()
+                        .find(|l| l.id == lid && l.kind == MaskKind::AiMask)?;
+                    if self.brush_painting || self.show_crop_panel {
+                        return None;
+                    }
+                    let projected = if cur.crop.is_full() {
+                        layer.clone()
+                    } else {
+                        layer.project_into_crop(cur.crop)
+                    };
+                    let live_box = self.ai_box_drag_start.zip(self.ai_box_drag_curr).and_then(
+                        |(a, b)| crate::ai_masking::AiMaskPromptBox::from_corners(a, b),
+                    );
+                    if live_box.is_none()
+                        && (!self.show_mask_overlay
+                            || (projected.ai_box.is_none() && projected.ai_points.is_empty()))
+                    {
+                        return None;
+                    }
+                    let visible_points: Vec<_> = projected
+                        .ai_points
+                        .into_iter()
+                        .filter(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y))
+                        .collect();
+                    Some((ox, oy, dw, dh, live_box, projected.ai_box, visible_points))
+                }),
+                |vp, (ox, oy, dw, dh, live_box, saved_box, points)| {
+                    vp.when_some(saved_box, |vp, b| {
+                        let x0 = ox + b.x * dw;
+                        let y0 = oy + b.y * dh;
+                        let bw = (b.width * dw).max(4.0);
+                        let bh = (b.height * dh).max(4.0);
+                        vp.child(
+                            div()
+                                .absolute()
+                                .left(px(x0))
+                                .top(px(y0))
+                                .w(px(bw))
+                                .h(px(bh))
+                                .border_1()
+                                .border_color(rgba(0x60a5facc))
+                                .bg(rgba(0x3b82f614)),
+                        )
+                    })
+                    .when_some(live_box, |vp, b| {
+                        let x0 = ox + b.x * dw;
+                        let y0 = oy + b.y * dh;
+                        let bw = (b.width * dw).max(4.0);
+                        let bh = (b.height * dh).max(4.0);
+                        vp.child(
+                            div()
+                                .absolute()
+                                .left(px(x0))
+                                .top(px(y0))
+                                .w(px(bw))
+                                .h(px(bh))
+                                .border_2()
+                                .border_color(rgb(0x38bdf8))
+                                .bg(rgba(0x38bdf822)),
+                        )
+                    })
+                    .children(points.into_iter().map(move |pt| {
+                        let cx_px = ox + pt.x * dw;
+                        let cy_px = oy + pt.y * dh;
+                        let fill = if pt.positive {
+                            rgb(0x22c55e)
+                        } else {
+                            rgb(0xef4444)
+                        };
+                        div()
+                            .absolute()
+                            .left(px(cx_px - 6.0))
+                            .top(px(cy_px - 6.0))
+                            .size(px(12.0))
+                            .rounded_full()
+                            .bg(fill)
+                            .border_1()
+                            .border_color(rgb(0xffffff))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(9.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(0xffffff))
+                            .child(if pt.positive { "+" } else { "−" })
+                    }))
                 },
             )
             // Live dual-ring Brush Width (outer) + Feather/Hardness (inner) preview

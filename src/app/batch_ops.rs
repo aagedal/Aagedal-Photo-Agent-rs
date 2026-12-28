@@ -1581,6 +1581,45 @@ impl PhotoApp {
         cx.notify();
     }
 
+    /// Returns `(ox_local, oy_local, disp_w, disp_h)` of the rendered image in `edit-viewport`
+    /// coordinates (matching `map_edit_viewport_point` and `inset_4()` padding).
+    pub(super) fn edit_viewport_image_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let bounds = self.edit_viewport_bounds.get();
+        let bw: f32 = bounds.size.width.into();
+        let bh: f32 = bounds.size.height.into();
+        if bw < 20.0 || bh < 20.0 {
+            return None;
+        }
+        let working = self.working.as_ref()?;
+        let cur = self.current_edits();
+        let (rw, rh) = if cur.rotation_quarter_turns % 2 == 1 {
+            (working.linear.height as f32, working.linear.width as f32)
+        } else {
+            (working.linear.width as f32, working.linear.height as f32)
+        };
+        let crop = if self.show_crop_panel {
+            CropRect::default()
+        } else {
+            cur.crop.sanitized()
+        };
+        let img_w = (rw * crop.w).max(1.0);
+        let img_h = (rh * crop.h).max(1.0);
+        let img_aspect = img_w / img_h;
+        let box_aspect = bw / bh;
+
+        let (base_w, base_h) = if box_aspect > img_aspect {
+            (bh * img_aspect, bh)
+        } else {
+            (bw, bw / img_aspect)
+        };
+        let z = self.zoom_level.max(1.0);
+        let disp_w = base_w * z;
+        let disp_h = base_h * z;
+        let ox = 16.0 + (bw - disp_w) * 0.5 + self.pan_x;
+        let oy = 16.0 + (bh - disp_h) * 0.5 + self.pan_y;
+        Some((ox, oy, disp_w, disp_h))
+    }
+
     /// Map a window mouse point into normalized `(0..1, 0..1)` coordinates of the currently
     /// rendered Edit viewport image (accounting for `ObjectFit::Contain` letterboxing, zoom, pan, and crop).
     pub(super) fn map_edit_viewport_point(&self, mx: f32, my: f32) -> Option<(f32, f32)> {
@@ -1635,7 +1674,7 @@ impl PhotoApp {
         self.current_edits()
             .layers
             .iter()
-            .any(|l| l.id == lid && l.kind == MaskKind::Brush)
+            .any(|l| l.id == lid && matches!(l.kind, MaskKind::Brush | MaskKind::AiMask))
     }
 
     pub(super) fn update_edit_cursor_local(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {

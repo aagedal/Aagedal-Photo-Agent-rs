@@ -985,31 +985,175 @@ fn box_filter_separable(
     output
 }
 
-/// 3-channel Oklab color Guided Filter operating on top-to-bottom sRGB `RGB8` guide pixels
-/// (`width * height * 3` bytes) and a `[0, 1]` mask buffer of size `width * height`.
-/// Matches SwiftUI `AIMaskGuidedFilter.refine`.
-pub fn guided_filter_oklab_refine_rgb(
-    mask: &[f32],
+/// Per-image Oklab guide and inverse covariance matrices for the Fast Guided Filter
+/// (He & Sun 2015). Everything here depends only on the photograph (plus radius/epsilon), so it is
+/// cached per guide and reused across clicks, refinements, and Sky/Object masks on the same photo,
+/// skipping the Oklab conversion and 9 of the 13 box filters (SwiftUI `AIMaskGuidedFilter`).
+#[derive(Debug, Clone)]
+struct PreparedOklabGuide {
+    width: usize,
+    height: usize,
+    sub_width: usize,
+    sub_height: usize,
+    sub_radius: usize,
+    full_l: Vec<f32>,
+    full_a: Vec<f32>,
+    full_b: Vec<f32>,
+    sub_l: Vec<f32>,
+    sub_a: Vec<f32>,
+    sub_b: Vec<f32>,
+    mean_l: Vec<f32>,
+    mean_a: Vec<f32>,
+    mean_b: Vec<f32>,
+    /// Symmetric 3×3 inverse of `(Σ + εI)` at each (sub-sampled) pixel.
+    inv00: Vec<f32>,
+    inv01: Vec<f32>,
+    inv02: Vec<f32>,
+    inv11: Vec<f32>,
+    inv12: Vec<f32>,
+    inv22: Vec<f32>,
+}
+
+impl PreparedOklabGuide {
+    fn is_subsampled(&self) -> bool {
+        self.sub_width != self.width || self.sub_height != self.height
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OklabGuideCacheKey {
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon_bits: u32,
+    fingerprint: u64,
+}
+
+/// FNV-1a fingerprint of the guide pixels so the cache never serves another photo's guide.
+fn guide_fingerprint(guide_rgb: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for chunk in guide_rgb.chunks(8) {
+        let mut word = [0u8; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        hash ^= u64::from_le_bytes(word);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^ guide_rgb.len() as u64
+}
+
+fn oklab_guide_cache() -> &'static Mutex<Option<(OklabGuideCacheKey, Arc<PreparedOklabGuide>)>> {
+    static CACHE: OnceLock<Mutex<Option<(OklabGuideCacheKey, Arc<PreparedOklabGuide>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Drop the cached Oklab guide (e.g. when leaving Develop) to release its memory.
+#[allow(dead_code)]
+pub fn clear_oklab_guide_cache() {
+    if let Ok(mut slot) = oklab_guide_cache().lock() {
+        *slot = None;
+    }
+}
+
+fn cached_oklab_guide(
     guide_rgb: &[u8],
     width: usize,
     height: usize,
     radius: usize,
     epsilon: f32,
-) -> Vec<f32> {
-    let count = width * height;
-    if width == 0
-        || height == 0
-        || radius == 0
-        || mask.len() != count
-        || guide_rgb.len() != count * 3
+) -> Arc<PreparedOklabGuide> {
+    let key = OklabGuideCacheKey {
+        width,
+        height,
+        radius,
+        epsilon_bits: epsilon.to_bits(),
+        fingerprint: guide_fingerprint(guide_rgb),
+    };
+    if let Ok(slot) = oklab_guide_cache().lock()
+        && let Some((cached_key, guide)) = slot.as_ref()
+        && *cached_key == key
     {
-        return mask.to_vec();
+        return Arc::clone(guide);
     }
+    let built = Arc::new(prepare_oklab_guide(guide_rgb, width, height, radius, epsilon));
+    if let Ok(mut slot) = oklab_guide_cache().lock() {
+        *slot = Some((key, Arc::clone(&built)));
+    }
+    built
+}
 
+/// 2×2 average downsample into `out_width × out_height` (edge pixels replicate).
+fn downsample_2x(
+    input: &[f32],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<f32> {
+    let mut result = vec![0.0f32; out_width * out_height];
+    for y in 0..out_height {
+        let y0 = (y * 2).min(height - 1);
+        let y1 = (y0 + 1).min(height - 1);
+        let row0 = y0 * width;
+        let row1 = y1 * width;
+        let dst_row = y * out_width;
+        for x in 0..out_width {
+            let x0 = (x * 2).min(width - 1);
+            let x1 = (x0 + 1).min(width - 1);
+            result[dst_row + x] = 0.25
+                * (input[row0 + x0] + input[row0 + x1] + input[row1 + x0] + input[row1 + x1]);
+        }
+    }
+    result
+}
+
+/// `align_corners = false` bilinear upsample of a coefficient plane.
+fn upsample_bilinear_plane(
+    input: &[f32],
+    in_width: usize,
+    in_height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<f32> {
+    let taps = |in_count: usize, out_count: usize| -> Vec<(usize, usize, f32)> {
+        (0..out_count)
+            .map(|index| {
+                let source = (index as f32 + 0.5) * in_count as f32 / out_count as f32 - 0.5;
+                let clamped = source.clamp(0.0, (in_count - 1) as f32);
+                let lower = clamped.floor() as usize;
+                let upper = (lower + 1).min(in_count - 1);
+                (lower, upper, clamped - lower as f32)
+            })
+            .collect()
+    };
+    let cols = taps(in_width, out_width);
+    let rows = taps(in_height, out_height);
+    let mut result = vec![0.0f32; out_width * out_height];
+    for (y, &(top, bottom, fy)) in rows.iter().enumerate() {
+        let top_row = top * in_width;
+        let bottom_row = bottom * in_width;
+        let dst_row = y * out_width;
+        for (x, &(left, right, fx)) in cols.iter().enumerate() {
+            let upper = input[top_row + left] * (1.0 - fx) + input[top_row + right] * fx;
+            let lower = input[bottom_row + left] * (1.0 - fx) + input[bottom_row + right] * fx;
+            result[dst_row + x] = upper * (1.0 - fy) + lower * fy;
+        }
+    }
+    result
+}
+
+fn prepare_oklab_guide(
+    guide_rgb: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon: f32,
+) -> PreparedOklabGuide {
+    let count = width * height;
     let lut = srgb_to_linear_lut();
-    let mut l_ch = vec![0.0f32; count];
-    let mut a_ch = vec![0.0f32; count];
-    let mut b_ch = vec![0.0f32; count];
+    let mut full_l = vec![0.0f32; count];
+    let mut full_a = vec![0.0f32; count];
+    let mut full_b = vec![0.0f32; count];
 
     for i in 0..count {
         let base = i * 3;
@@ -1027,53 +1171,63 @@ pub fn guided_filter_oklab_refine_rgb(
             .max(0.0)
             .cbrt();
 
-        l_ch[i] = 0.2104542553 * lms_l + 0.7936177850 * lms_m - 0.0040720468 * lms_s;
-        a_ch[i] = 1.9779984951 * lms_l - 2.4285922050 * lms_m + 0.4505937099 * lms_s;
-        b_ch[i] = 0.0259040371 * lms_l + 0.7827717662 * lms_m - 0.8086757660 * lms_s;
+        full_l[i] = 0.2104542553 * lms_l + 0.7936177850 * lms_m - 0.0040720468 * lms_s;
+        full_a[i] = 1.9779984951 * lms_l - 2.4285922050 * lms_m + 0.4505937099 * lms_s;
+        full_b[i] = 0.0259040371 * lms_l + 0.7827717662 * lms_m - 0.8086757660 * lms_s;
     }
 
-    let mut scratch = vec![0.0f32; count];
-    let mut temp = vec![0.0f32; count];
-    let mut prefix = vec![0.0f64; width.max(height) + 1];
+    // Fast Guided Filter (He & Sun 2015): solve the linear coefficients at half resolution for
+    // masks larger than 128 px and upsample them onto the full-res Oklab channels (~4× faster).
+    let use_subsample = width.max(height) > 128 && radius >= 2;
+    let sub_width = if use_subsample { width.div_ceil(2).max(1) } else { width };
+    let sub_height = if use_subsample { height.div_ceil(2).max(1) } else { height };
+    let sub_radius = if use_subsample { (radius / 2).max(1) } else { radius };
+    let sub_count = sub_width * sub_height;
 
-    let mean_l = box_filter_separable(&l_ch, width, height, radius, &mut scratch, &mut prefix);
-    let mean_a = box_filter_separable(&a_ch, width, height, radius, &mut scratch, &mut prefix);
-    let mean_b = box_filter_separable(&b_ch, width, height, radius, &mut scratch, &mut prefix);
-    let mean_p = box_filter_separable(mask, width, height, radius, &mut scratch, &mut prefix);
-
-    let mut product_box = |u: &[f32], v: &[f32]| -> Vec<f32> {
-        for i in 0..count {
-            temp[i] = u[i] * v[i];
-        }
-        box_filter_separable(&temp, width, height, radius, &mut scratch, &mut prefix)
+    let (sub_l, sub_a, sub_b) = if use_subsample {
+        (
+            downsample_2x(&full_l, width, height, sub_width, sub_height),
+            downsample_2x(&full_a, width, height, sub_width, sub_height),
+            downsample_2x(&full_b, width, height, sub_width, sub_height),
+        )
+    } else {
+        (full_l.clone(), full_a.clone(), full_b.clone())
     };
 
-    let corr_lp = product_box(&l_ch, mask);
-    let corr_ap = product_box(&a_ch, mask);
-    let corr_bp = product_box(&b_ch, mask);
+    let mut scratch = vec![0.0f32; sub_count];
+    let mut temp = vec![0.0f32; sub_count];
+    let mut prefix = vec![0.0f64; sub_width.max(sub_height) + 1];
 
-    let corr_ll = product_box(&l_ch, &l_ch);
-    let corr_la = product_box(&l_ch, &a_ch);
-    let corr_lb = product_box(&l_ch, &b_ch);
-    let corr_aa = product_box(&a_ch, &a_ch);
-    let corr_ab = product_box(&a_ch, &b_ch);
-    let corr_bb = product_box(&b_ch, &b_ch);
+    let mean_l = box_filter_separable(&sub_l, sub_width, sub_height, sub_radius, &mut scratch, &mut prefix);
+    let mean_a = box_filter_separable(&sub_a, sub_width, sub_height, sub_radius, &mut scratch, &mut prefix);
+    let mean_b = box_filter_separable(&sub_b, sub_width, sub_height, sub_radius, &mut scratch, &mut prefix);
 
-    let mut coeff_l = vec![0.0f32; count];
-    let mut coeff_a = vec![0.0f32; count];
-    let mut coeff_b = vec![0.0f32; count];
-    let mut bias = vec![0.0f32; count];
+    let mut product_box = |u: &[f32], v: &[f32]| -> Vec<f32> {
+        for i in 0..sub_count {
+            temp[i] = u[i] * v[i];
+        }
+        box_filter_separable(&temp, sub_width, sub_height, sub_radius, &mut scratch, &mut prefix)
+    };
+
+    let corr_ll = product_box(&sub_l, &sub_l);
+    let corr_la = product_box(&sub_l, &sub_a);
+    let corr_lb = product_box(&sub_l, &sub_b);
+    let corr_aa = product_box(&sub_a, &sub_a);
+    let corr_ab = product_box(&sub_a, &sub_b);
+    let corr_bb = product_box(&sub_b, &sub_b);
+
+    let mut inv00 = vec![0.0f32; sub_count];
+    let mut inv01 = vec![0.0f32; sub_count];
+    let mut inv02 = vec![0.0f32; sub_count];
+    let mut inv11 = vec![0.0f32; sub_count];
+    let mut inv12 = vec![0.0f32; sub_count];
+    let mut inv22 = vec![0.0f32; sub_count];
 
     let eps = epsilon.max(1e-7) as f64;
-    for i in 0..count {
+    for i in 0..sub_count {
         let ml = mean_l[i] as f64;
         let ma = mean_a[i] as f64;
         let mb = mean_b[i] as f64;
-        let mp = mean_p[i] as f64;
-
-        let cov_lp = corr_lp[i] as f64 - ml * mp;
-        let cov_ap = corr_ap[i] as f64 - ma * mp;
-        let cov_bp = corr_bp[i] as f64 - mb * mp;
 
         let v_ll = corr_ll[i] as f64 - ml * ml + eps;
         let v_la = corr_la[i] as f64 - ml * ma;
@@ -1092,32 +1246,140 @@ pub fn guided_filter_oklab_refine_rgb(
         let det = v_ll * c00 + v_la * c01 + v_lb * c02;
         if det > 1e-18 {
             let inv_det = 1.0 / det;
-            let al = (c00 * cov_lp + c01 * cov_ap + c02 * cov_bp) * inv_det;
-            let aa = (c01 * cov_lp + c11 * cov_ap + c12 * cov_bp) * inv_det;
-            let ab = (c02 * cov_lp + c12 * cov_ap + c22 * cov_bp) * inv_det;
-            coeff_l[i] = al as f32;
-            coeff_a[i] = aa as f32;
-            coeff_b[i] = ab as f32;
-            bias[i] = (mp - (al * ml + aa * ma + ab * mb)) as f32;
-        } else {
-            bias[i] = mp as f32;
+            inv00[i] = (c00 * inv_det) as f32;
+            inv01[i] = (c01 * inv_det) as f32;
+            inv02[i] = (c02 * inv_det) as f32;
+            inv11[i] = (c11 * inv_det) as f32;
+            inv12[i] = (c12 * inv_det) as f32;
+            inv22[i] = (c22 * inv_det) as f32;
         }
     }
 
-    let mean_cl = box_filter_separable(&coeff_l, width, height, radius, &mut scratch, &mut prefix);
-    let mean_ca = box_filter_separable(&coeff_a, width, height, radius, &mut scratch, &mut prefix);
-    let mean_cb = box_filter_separable(&coeff_b, width, height, radius, &mut scratch, &mut prefix);
-    let mean_bias = box_filter_separable(&bias, width, height, radius, &mut scratch, &mut prefix);
+    PreparedOklabGuide {
+        width,
+        height,
+        sub_width,
+        sub_height,
+        sub_radius,
+        full_l,
+        full_a,
+        full_b,
+        sub_l,
+        sub_a,
+        sub_b,
+        mean_l,
+        mean_a,
+        mean_b,
+        inv00,
+        inv01,
+        inv02,
+        inv11,
+        inv12,
+        inv22,
+    }
+}
 
-    let mut output = vec![0.0f32; count];
-    for i in 0..count {
-        let value = mean_cl[i] * l_ch[i]
-            + mean_ca[i] * a_ch[i]
-            + mean_cb[i] * b_ch[i]
-            + mean_bias[i];
+fn apply_oklab_guide(mask: &[f32], guide: &PreparedOklabGuide) -> Vec<f32> {
+    let subsampled = guide.is_subsampled();
+    let (sw, sh, sr) = (guide.sub_width, guide.sub_height, guide.sub_radius);
+    let sub_count = sw * sh;
+    let sub_p_owned;
+    let sub_p: &[f32] = if subsampled {
+        sub_p_owned = downsample_2x(mask, guide.width, guide.height, sw, sh);
+        &sub_p_owned
+    } else {
+        mask
+    };
+
+    let mut scratch = vec![0.0f32; sub_count];
+    let mut temp = vec![0.0f32; sub_count];
+    let mut prefix = vec![0.0f64; sw.max(sh) + 1];
+
+    let mean_p = box_filter_separable(sub_p, sw, sh, sr, &mut scratch, &mut prefix);
+    let mut product_box = |u: &[f32], v: &[f32]| -> Vec<f32> {
+        for i in 0..sub_count {
+            temp[i] = u[i] * v[i];
+        }
+        box_filter_separable(&temp, sw, sh, sr, &mut scratch, &mut prefix)
+    };
+    let corr_lp = product_box(&guide.sub_l, sub_p);
+    let corr_ap = product_box(&guide.sub_a, sub_p);
+    let corr_bp = product_box(&guide.sub_b, sub_p);
+
+    let mut coeff_l = vec![0.0f32; sub_count];
+    let mut coeff_a = vec![0.0f32; sub_count];
+    let mut coeff_b = vec![0.0f32; sub_count];
+    let mut bias = vec![0.0f32; sub_count];
+
+    for i in 0..sub_count {
+        let mp = mean_p[i];
+        let cov_lp = corr_lp[i] - guide.mean_l[i] * mp;
+        let cov_ap = corr_ap[i] - guide.mean_a[i] * mp;
+        let cov_bp = corr_bp[i] - guide.mean_b[i] * mp;
+
+        let al = guide.inv00[i] * cov_lp + guide.inv01[i] * cov_ap + guide.inv02[i] * cov_bp;
+        let aa = guide.inv01[i] * cov_lp + guide.inv11[i] * cov_ap + guide.inv12[i] * cov_bp;
+        let ab = guide.inv02[i] * cov_lp + guide.inv12[i] * cov_ap + guide.inv22[i] * cov_bp;
+
+        coeff_l[i] = al;
+        coeff_a[i] = aa;
+        coeff_b[i] = ab;
+        bias[i] = mp - (al * guide.mean_l[i] + aa * guide.mean_a[i] + ab * guide.mean_b[i]);
+    }
+
+    let mean_cl = box_filter_separable(&coeff_l, sw, sh, sr, &mut scratch, &mut prefix);
+    let mean_ca = box_filter_separable(&coeff_a, sw, sh, sr, &mut scratch, &mut prefix);
+    let mean_cb = box_filter_separable(&coeff_b, sw, sh, sr, &mut scratch, &mut prefix);
+    let mean_bias = box_filter_separable(&bias, sw, sh, sr, &mut scratch, &mut prefix);
+
+    let (up_l, up_a, up_b, up_bias) = if subsampled {
+        let (w, h) = (guide.width, guide.height);
+        (
+            upsample_bilinear_plane(&mean_cl, sw, sh, w, h),
+            upsample_bilinear_plane(&mean_ca, sw, sh, w, h),
+            upsample_bilinear_plane(&mean_cb, sw, sh, w, h),
+            upsample_bilinear_plane(&mean_bias, sw, sh, w, h),
+        )
+    } else {
+        (mean_cl, mean_ca, mean_cb, mean_bias)
+    };
+
+    let full_count = guide.width * guide.height;
+    let mut output = vec![0.0f32; full_count];
+    for i in 0..full_count {
+        let value = up_l[i] * guide.full_l[i]
+            + up_a[i] * guide.full_a[i]
+            + up_b[i] * guide.full_b[i]
+            + up_bias[i];
         output[i] = value.clamp(0.0, 1.0);
     }
     output
+}
+
+/// Fast 3-channel Oklab color Guided Filter operating on top-to-bottom sRGB `RGB8` guide pixels
+/// (`width * height * 3` bytes) and a `[0, 1]` mask buffer of size `width * height`. Coefficients
+/// are solved at half resolution above 128 px, and the per-photo guide is cached so repeated
+/// refinements of the same image only pay for the 4 mask-dependent box filters.
+/// Matches SwiftUI `AIMaskGuidedFilter.refine`.
+pub fn guided_filter_oklab_refine_rgb(
+    mask: &[f32],
+    guide_rgb: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    epsilon: f32,
+) -> Vec<f32> {
+    let count = width * height;
+    if width == 0
+        || height == 0
+        || radius == 0
+        || mask.len() != count
+        || guide_rgb.len() != count * 3
+    {
+        return mask.to_vec();
+    }
+    let guide = cached_oklab_guide(guide_rgb, width, height, radius, epsilon);
+    apply_oklab_guide(mask, &guide)
 }
 
 /// Resize `guide` to `width × height` and refine `mask` against its Oklab edges.
@@ -2994,6 +3256,55 @@ mod tests {
         );
         assert!(refined[row + 31] < 0.25, "left of edge should snap low: {}", refined[row + 31]);
         assert!(refined[row + 32] > 0.75, "right of edge should snap high: {}", refined[row + 32]);
+    }
+
+    #[test]
+    fn fast_subsampled_guided_filter_snaps_full_resolution_edges_above_128px() {
+        // Mirrors SwiftUI `fastSubsampledGuidedFilterSnapsToEdge` (PR #166).
+        let (width, height) = (160usize, 96usize);
+        let mut guide_rgb = vec![0u8; width * height * 3];
+        let mut coarse = vec![0.0f32; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let idx = y * width + x;
+                let col = if x < 80 { [110u8, 180, 245] } else { [30u8, 45, 25] };
+                guide_rgb[idx * 3..idx * 3 + 3].copy_from_slice(&col);
+                coarse[idx] = ((92.0 - x as f32) / 24.0).clamp(0.0, 1.0);
+            }
+        }
+        let refined = guided_filter_oklab_refine_rgb(&coarse, &guide_rgb, width, height, 8, 1.5e-4);
+        let row = 48 * width;
+        assert!(
+            refined[row + 79] - refined[row + 80] > (coarse[row + 79] - coarse[row + 80]) * 6.0,
+            "edge should sharpen: {} vs {}",
+            refined[row + 79] - refined[row + 80],
+            coarse[row + 79] - coarse[row + 80]
+        );
+        assert!(refined[row + 76] > coarse[row + 76] + 0.08);
+        assert!(refined[row + 84] < coarse[row + 84] - 0.07);
+    }
+
+    #[test]
+    fn cached_oklab_guide_is_keyed_by_guide_contents() {
+        let (w, h) = (40usize, 24usize);
+        let mut guide_a = vec![0u8; w * h * 3];
+        let mut guide_b = vec![0u8; w * h * 3];
+        let mut mask = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let a = if x < 20 { [15u8, 15, 15] } else { [240u8, 240, 240] };
+                let b = if x < 10 { [15u8, 15, 15] } else { [240u8, 240, 240] };
+                guide_a[idx * 3..idx * 3 + 3].copy_from_slice(&a);
+                guide_b[idx * 3..idx * 3 + 3].copy_from_slice(&b);
+                mask[idx] = ((x as f32 - 12.0) / 16.0).clamp(0.0, 1.0);
+            }
+        }
+        let first_a = guided_filter_oklab_refine_rgb(&mask, &guide_a, w, h, 4, 2e-4);
+        let first_b = guided_filter_oklab_refine_rgb(&mask, &guide_b, w, h, 4, 2e-4);
+        let again_a = guided_filter_oklab_refine_rgb(&mask, &guide_a, w, h, 4, 2e-4);
+        assert_eq!(first_a, again_a, "cached guide must reproduce the uncached result");
+        assert_ne!(first_a, first_b, "a different photo must not reuse the cached guide");
     }
 
     #[test]

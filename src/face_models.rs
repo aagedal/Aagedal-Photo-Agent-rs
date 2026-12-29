@@ -8,7 +8,7 @@ use ort::value::TensorRef;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Pinned Apache-2.0 upstream HuggingFace revision from `fal/AuraFace-v1` (identical to
@@ -47,6 +47,9 @@ pub struct FaceModelSpec {
     pub download_url: &'static str,
     pub sha256: &'static str,
     pub approx_mb: u32,
+    /// Exact pinned size in bytes (Hugging Face `x-linked-size` for the pinned revision). Drives
+    /// live download progress and a cheap size check before the SHA-256 pass.
+    pub byte_count: u64,
 }
 
 pub const SCRFD_10G_SPEC: FaceModelSpec = FaceModelSpec {
@@ -56,6 +59,7 @@ pub const SCRFD_10G_SPEC: FaceModelSpec = FaceModelSpec {
     download_url: "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/scrfd_10g_bnkps.onnx",
     sha256: "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
     approx_mb: 17,
+    byte_count: 16_923_827,
 };
 
 pub const AURAFACE_SPEC: FaceModelSpec = FaceModelSpec {
@@ -65,6 +69,7 @@ pub const AURAFACE_SPEC: FaceModelSpec = FaceModelSpec {
     download_url: "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx",
     sha256: "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60",
     approx_mb: 261,
+    byte_count: 260_694_151,
 };
 
 /// 5-point facial landmarks in normalized `[0.0..=1.0]` top-left image coordinates.
@@ -107,7 +112,7 @@ pub fn is_model_installed(spec: &FaceModelSpec) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NeuralFaceStatus {
     pub scrfd_installed: bool,
     pub auraface_installed: bool,
@@ -118,6 +123,53 @@ impl NeuralFaceStatus {
         Self {
             scrfd_installed: is_model_installed(&SCRFD_10G_SPEC),
             auraface_installed: is_model_installed(&AURAFACE_SPEC),
+        }
+    }
+
+    /// Both models the neural pipeline needs (SCRFD-10G detector + AuraFace recognizer) are present.
+    pub fn all_installed(self) -> bool {
+        self.scrfd_installed && self.auraface_installed
+    }
+
+    /// Specs that still need downloading, in download order (small detector first).
+    pub fn missing_specs(self) -> Vec<FaceModelSpec> {
+        let mut specs = Vec::with_capacity(2);
+        if !self.scrfd_installed {
+            specs.push(SCRFD_10G_SPEC);
+        }
+        if !self.auraface_installed {
+            specs.push(AURAFACE_SPEC);
+        }
+        specs
+    }
+
+    /// Human summary of what is missing, e.g. "AuraFace + SCRFD-10G (~278 MB)".
+    pub fn missing_summary(self) -> String {
+        format!("{} (~{} MB)", self.missing_names(), self.missing_mb())
+    }
+
+    /// "AuraFace + SCRFD-10G", "AuraFace" or "SCRFD-10G" (AuraFace when nothing is missing).
+    fn missing_names(self) -> String {
+        match (self.auraface_installed, self.scrfd_installed) {
+            (false, false) => "AuraFace + SCRFD-10G".to_string(),
+            (true, false) => "SCRFD-10G".to_string(),
+            _ => "AuraFace".to_string(),
+        }
+    }
+
+    fn missing_mb(self) -> u32 {
+        if self.all_installed() {
+            return AURAFACE_SPEC.approx_mb;
+        }
+        self.missing_specs().iter().map(|s| s.approx_mb).sum()
+    }
+
+    /// Noun phrase for banner copy plus whether it is plural.
+    fn missing_noun(self) -> (&'static str, bool) {
+        match (self.auraface_installed, self.scrfd_installed) {
+            (false, false) => ("AuraFace + SCRFD-10G face recognition models", true),
+            (true, false) => ("SCRFD-10G face detection model", false),
+            _ => ("AuraFace face recognition model", false),
         }
     }
 
@@ -170,19 +222,96 @@ pub fn verify_model_sha256(path: &Path, expected_hex: &str) -> Result<()> {
     Ok(())
 }
 
-/// Download a pinned Apache-2.0 ONNX model into a sibling temp file, verify its SHA-256 digest,
-/// and atomically rename into `models_dir()`. Cancellable via `cancel`.
-pub fn download_and_verify_model(spec: &FaceModelSpec, cancel: &AtomicBool) -> Result<PathBuf> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(anyhow!("Model download cancelled"));
+/// Why a pinned face model download failed, so the UI can tell "offline" apart from
+/// "verification failed" (mirrors SwiftUI `FaceRecognitionModelAvailability.offline` /
+/// `.verificationFailed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceModelDownloadFailure {
+    /// curl could not resolve or reach the host, or the transfer stalled / dropped.
+    Offline,
+    /// The file arrived but its size or SHA-256 digest does not match the pinned manifest.
+    VerificationFailed,
+    /// The user (or app shutdown) cancelled the transfer.
+    Cancelled,
+    /// Anything else: HTTP errors, disk I/O, missing `curl`, …
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FaceModelDownloadError {
+    pub kind: FaceModelDownloadFailure,
+    pub message: String,
+}
+
+impl FaceModelDownloadError {
+    pub fn new(kind: FaceModelDownloadFailure, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
-    let dir = models_dir();
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("create models directory {}", dir.display()))?;
+
+    pub fn cancelled() -> Self {
+        Self::new(
+            FaceModelDownloadFailure::Cancelled,
+            "Model download cancelled",
+        )
+    }
+}
+
+impl std::fmt::Display for FaceModelDownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for FaceModelDownloadError {}
+
+/// Classify a failed `curl` exit code. SwiftUI treats `URLError` not-connected, connection-lost,
+/// cannot-find-host, cannot-connect-host and timed-out as offline; these are curl's equivalents:
+/// 5/6 couldn't resolve proxy/host, 7 couldn't connect, 28 timed out or stalled (see
+/// `--speed-limit`), 55/56 send/receive failure (connection dropped mid-transfer).
+pub fn classify_curl_exit_code(code: Option<i32>) -> FaceModelDownloadFailure {
+    match code {
+        Some(5 | 6 | 7 | 28 | 55 | 56) => FaceModelDownloadFailure::Offline,
+        _ => FaceModelDownloadFailure::Other,
+    }
+}
+
+/// Download a pinned Apache-2.0 ONNX model into a sibling temp file, verify its exact size and
+/// SHA-256 digest, and atomically rename into `models_dir()`. Cancellable via `cancel`.
+/// `on_bytes` receives the number of bytes on disk for this model while curl runs (polled from the
+/// temp file size), then `spec.byte_count` once the file is in place.
+pub fn download_and_verify_model(
+    spec: &FaceModelSpec,
+    cancel: &AtomicBool,
+    on_bytes: impl Fn(u64),
+) -> Result<PathBuf, FaceModelDownloadError> {
+    download_and_verify_model_into(&models_dir(), spec, cancel, on_bytes)
+}
+
+fn download_and_verify_model_into(
+    dir: &Path,
+    spec: &FaceModelSpec,
+    cancel: &AtomicBool,
+    on_bytes: impl Fn(u64),
+) -> Result<PathBuf, FaceModelDownloadError> {
+    use FaceModelDownloadFailure::{Other, VerificationFailed};
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err(FaceModelDownloadError::cancelled());
+    }
+    std::fs::create_dir_all(dir).map_err(|err| {
+        FaceModelDownloadError::new(
+            Other,
+            format!("Could not create models directory {}: {err}", dir.display()),
+        )
+    })?;
     let final_path = dir.join(spec.filename);
 
     // If already installed and hash-verified, skip download
     if final_path.is_file() && verify_model_sha256(&final_path, spec.sha256).is_ok() {
+        on_bytes(spec.byte_count);
         reload_cached_session(spec.kind);
         return Ok(final_path);
     }
@@ -197,6 +326,8 @@ pub fn download_and_verify_model(spec: &FaceModelSpec, cancel: &AtomicBool) -> R
         std::process::id()
     ));
 
+    // Background launch downloads can be slow; abort on a stalled transfer (< 1 KB/s for 60 s,
+    // reported as exit 28 → offline) rather than on a fixed wall-clock budget.
     let mut cmd = Command::new("curl");
     cmd.arg("--location")
         .arg("--fail")
@@ -204,8 +335,12 @@ pub fn download_and_verify_model(spec: &FaceModelSpec, cancel: &AtomicBool) -> R
         .arg("--show-error")
         .arg("--connect-timeout")
         .arg("20")
+        .arg("--speed-limit")
+        .arg("1024")
+        .arg("--speed-time")
+        .arg("60")
         .arg("--max-time")
-        .arg("900")
+        .arg("7200")
         .arg("-o")
         .arg(&tmp_path)
         .arg(spec.download_url)
@@ -213,20 +348,35 @@ pub fn download_and_verify_model(spec: &FaceModelSpec, cancel: &AtomicBool) -> R
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().with_context(|| "failed to invoke `curl`")?;
+    let mut child = cmd.spawn().map_err(|err| {
+        FaceModelDownloadError::new(Other, format!("Failed to invoke `curl`: {err}"))
+    })?;
     let output = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(anyhow!("Model download cancelled"));
+            return Err(FaceModelDownloadError::cancelled());
         }
         match child.try_wait() {
-            Ok(Some(_)) => break child.wait_with_output().with_context(|| "wait for `curl`")?,
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
+            Ok(Some(_)) => {
+                break child.wait_with_output().map_err(|err| {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    FaceModelDownloadError::new(Other, format!("Failed to wait for `curl`: {err}"))
+                })?;
+            }
+            Ok(None) => {
+                if let Ok(meta) = std::fs::metadata(&tmp_path) {
+                    on_bytes(meta.len());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
             Err(err) => {
                 let _ = std::fs::remove_file(&tmp_path);
-                return Err(err).with_context(|| "poll `curl`");
+                return Err(FaceModelDownloadError::new(
+                    Other,
+                    format!("Failed to poll `curl`: {err}"),
+                ));
             }
         }
     };
@@ -234,32 +384,337 @@ pub fn download_and_verify_model(spec: &FaceModelSpec, cancel: &AtomicBool) -> R
     if !output.status.success() {
         let _ = std::fs::remove_file(&tmp_path);
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(anyhow!(
-            "Failed to download {}: {}",
-            spec.filename,
-            if stderr.is_empty() {
-                format!("curl exit {}", output.status)
-            } else {
-                stderr
-            }
+        return Err(FaceModelDownloadError::new(
+            classify_curl_exit_code(output.status.code()),
+            format!(
+                "Failed to download {}: {}",
+                spec.filename,
+                if stderr.is_empty() {
+                    format!("curl exit {}", output.status)
+                } else {
+                    stderr
+                }
+            ),
+        ));
+    }
+
+    let downloaded = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
+    on_bytes(downloaded);
+    if spec.byte_count > 0 && downloaded != spec.byte_count {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(FaceModelDownloadError::new(
+            VerificationFailed,
+            format!(
+                "{} could not be verified: downloaded {downloaded} bytes, expected {}",
+                spec.filename, spec.byte_count
+            ),
         ));
     }
 
     if let Err(err) = verify_model_sha256(&tmp_path, spec.sha256) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
+        return Err(FaceModelDownloadError::new(
+            VerificationFailed,
+            err.to_string(),
+        ));
     }
 
-    std::fs::rename(&tmp_path, &final_path).with_context(|| {
-        format!(
-            "install verified model {} -> {}",
-            tmp_path.display(),
-            final_path.display()
+    std::fs::rename(&tmp_path, &final_path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp_path);
+        FaceModelDownloadError::new(
+            Other,
+            format!(
+                "Could not install verified model {} -> {}: {err}",
+                tmp_path.display(),
+                final_path.display()
+            ),
         )
     })?;
 
     reload_cached_session(spec.kind);
     Ok(final_path)
+}
+
+// -----------------------------------------------------------------------------
+// Download Progress & Launch Auto-Download State (SwiftUI PR #170)
+// -----------------------------------------------------------------------------
+
+/// Overall progress at or above which the UI says "Preparing…" instead of a percentage: every
+/// byte is in and only SHA-256 verification + ONNX Runtime session warm-up remain. Matches the
+/// SwiftUI 0.95 download/compile split.
+pub const FACE_MODEL_PREPARING_THRESHOLD: f32 = 0.95;
+
+/// Map transferred bytes onto the `0.0..=0.95` download share of overall progress.
+pub fn face_model_download_fraction(transferred: u64, total: u64) -> f32 {
+    if total == 0 {
+        return FACE_MODEL_PREPARING_THRESHOLD;
+    }
+    let ratio = transferred.min(total) as f64 / total as f64;
+    (ratio * f64::from(FACE_MODEL_PREPARING_THRESHOLD)) as f32
+}
+
+pub fn face_model_progress_is_preparing(progress: f32) -> bool {
+    progress.clamp(0.0, 1.0) >= FACE_MODEL_PREPARING_THRESHOLD
+}
+
+/// Truncated whole percent, like SwiftUI's `Int(clamped * 100)`.
+pub fn face_model_progress_percent(progress: f32) -> u32 {
+    (progress.clamp(0.0, 1.0) * 100.0) as u32
+}
+
+/// Short label for the sidebar strip and the collapsed face bar.
+pub fn face_model_progress_label(progress: f32) -> String {
+    if face_model_progress_is_preparing(progress) {
+        "Preparing face model…".to_string()
+    } else {
+        format!(
+            "Downloading face model ({}%)",
+            face_model_progress_percent(progress)
+        )
+    }
+}
+
+/// Lock-free byte counters shared between the background download thread and the UI timer.
+#[derive(Debug, Default)]
+pub struct FaceModelTransferProgress {
+    total_bytes: u64,
+    finished_bytes: AtomicU64,
+    current_bytes: AtomicU64,
+}
+
+impl FaceModelTransferProgress {
+    pub fn new(specs: &[FaceModelSpec]) -> Self {
+        Self {
+            total_bytes: specs.iter().map(|s| s.byte_count).sum(),
+            ..Self::default()
+        }
+    }
+
+    pub fn report_current(&self, bytes: u64) {
+        self.current_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    pub fn finish_model(&self, spec: &FaceModelSpec) {
+        // Reset the in-flight counter first so a concurrent reader can only under-report.
+        self.current_bytes.store(0, Ordering::Relaxed);
+        self.finished_bytes
+            .fetch_add(spec.byte_count, Ordering::Relaxed);
+    }
+
+    pub fn fraction(&self) -> f32 {
+        let done = self
+            .finished_bytes
+            .load(Ordering::Relaxed)
+            .saturating_add(self.current_bytes.load(Ordering::Relaxed));
+        face_model_download_fraction(done, self.total_bytes)
+    }
+}
+
+/// What the face UI should present for the neural face models (SwiftUI
+/// `FaceRecognitionModelAvailability`, minus the Core ML specific cases).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FaceModelAvailability {
+    Ready,
+    NotInstalled,
+    Downloading(f32),
+    Offline,
+    VerificationFailed,
+    /// Download failed for another reason (HTTP error, disk, missing curl…).
+    Failed,
+}
+
+impl FaceModelAvailability {
+    pub fn is_available(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+/// Neural face model install + download state owned by the main window. Pure (no I/O) so the
+/// launch policy and transitions are unit-testable.
+#[derive(Debug, Clone, Default)]
+pub struct FaceModelDownloadState {
+    /// Cached install probe; refresh after downloads/removals instead of stat-ing every frame.
+    pub installed: NeuralFaceStatus,
+    /// Overall `0.0..=1.0` progress while a batch runs.
+    progress: Option<f32>,
+    /// Classified failure from the last batch (cleared on success or a new attempt).
+    pub last_error: Option<FaceModelDownloadError>,
+    /// Persisted opt-out (SwiftUI `auraFaceUserRemoved`): the user removed a model in Settings or
+    /// cancelled a download, so launch must not fetch it again until they download manually.
+    pub user_removed: bool,
+    /// Bumped per batch so a stale progress timer stops touching a newer batch.
+    generation: u64,
+}
+
+impl FaceModelDownloadState {
+    pub fn new(installed: NeuralFaceStatus, user_removed: bool) -> Self {
+        Self {
+            installed,
+            user_removed,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_downloading(&self) -> bool {
+        self.progress.is_some()
+    }
+
+    pub fn progress(&self) -> Option<f32> {
+        self.progress
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn availability(&self) -> FaceModelAvailability {
+        if let Some(progress) = self.progress {
+            return FaceModelAvailability::Downloading(progress);
+        }
+        if self.installed.all_installed() {
+            return FaceModelAvailability::Ready;
+        }
+        match self.last_error.as_ref().map(|e| e.kind) {
+            Some(FaceModelDownloadFailure::Offline) => FaceModelAvailability::Offline,
+            Some(FaceModelDownloadFailure::VerificationFailed) => {
+                FaceModelAvailability::VerificationFailed
+            }
+            Some(FaceModelDownloadFailure::Other) => FaceModelAvailability::Failed,
+            Some(FaceModelDownloadFailure::Cancelled) | None => FaceModelAvailability::NotInstalled,
+        }
+    }
+
+    /// Launch policy: fetch whatever is missing in the background unless the user opted out,
+    /// a batch is already running, or both models are installed.
+    pub fn should_auto_download(&self) -> bool {
+        !self.user_removed && !self.is_downloading() && !self.installed.all_installed()
+    }
+
+    /// Start a batch and return its generation. A manual download clears the opt-out flag.
+    pub fn begin(&mut self, user_initiated: bool) -> u64 {
+        if user_initiated {
+            self.user_removed = false;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.progress = Some(0.0);
+        self.last_error = None;
+        self.generation
+    }
+
+    /// Apply a polled progress fraction. Progress never moves backwards; returns `true` when
+    /// the visible value changed enough (≥ 1 %, or crossing into "Preparing") to repaint.
+    pub fn update_progress(&mut self, fraction: f32) -> bool {
+        let Some(previous) = self.progress else {
+            return false;
+        };
+        let next = fraction.clamp(0.0, 1.0).max(previous);
+        let crossed_preparing =
+            !face_model_progress_is_preparing(previous) && face_model_progress_is_preparing(next);
+        if crossed_preparing || next - previous >= 0.01 || (next >= 1.0 && previous < 1.0) {
+            self.progress = Some(next);
+            return true;
+        }
+        false
+    }
+
+    /// Finish a batch with a fresh install probe. Cancelling counts as declining, so launch
+    /// won't silently restart the download.
+    pub fn finish(
+        &mut self,
+        installed: NeuralFaceStatus,
+        result: Result<(), FaceModelDownloadError>,
+    ) {
+        self.progress = None;
+        self.installed = installed;
+        self.last_error = match result {
+            Ok(()) => None,
+            Err(err) if err.kind == FaceModelDownloadFailure::Cancelled => {
+                self.user_removed = true;
+                None
+            }
+            Err(err) => Some(err),
+        };
+    }
+
+    /// The user removed a model in Settings: remember it so launch won't re-download.
+    pub fn record_user_removal(&mut self, installed: NeuralFaceStatus) {
+        self.user_removed = true;
+        self.installed = installed;
+        self.last_error = None;
+    }
+
+    /// Face bar notice title for missing / offline / failed states.
+    pub fn missing_title(&self) -> &'static str {
+        match self.availability() {
+            FaceModelAvailability::Offline => "Face recognition model not downloaded (offline)",
+            FaceModelAvailability::VerificationFailed | FaceModelAvailability::Failed => {
+                "Face recognition model download failed"
+            }
+            _ => "Face recognition model isn't downloaded yet",
+        }
+    }
+
+    /// Face bar notice subtitle for missing / offline / failed states.
+    pub fn missing_subtitle(&self) -> String {
+        let what = self.installed.missing_summary();
+        match self.availability() {
+            FaceModelAvailability::Offline => {
+                format!("Connect to the internet to download {what} for accurate face matching.")
+            }
+            FaceModelAvailability::VerificationFailed => self
+                .last_error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_else(|| {
+                    "The downloaded AuraFace model could not be verified.".to_string()
+                }),
+            FaceModelAvailability::Failed => self
+                .last_error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_else(|| "The AuraFace model could not be downloaded.".to_string()),
+            _ => format!(
+                "Download {what} from Hugging Face to scan and match faces accurately on this computer."
+            ),
+        }
+    }
+
+    /// Full-width banner copy in the expanded Face Groups view.
+    pub fn expanded_message(&self) -> String {
+        let (noun, plural) = self.installed.missing_noun();
+        let (is_not, it) = if plural {
+            ("aren't", "them")
+        } else {
+            ("isn't", "it")
+        };
+        let mb = self.installed.missing_mb();
+        match self.availability() {
+            FaceModelAvailability::Downloading(progress) => {
+                if face_model_progress_is_preparing(progress) {
+                    format!("Preparing the {noun} on this computer…")
+                } else {
+                    format!(
+                        "Downloading the {noun} ({}%) — neural face matching will be ready automatically once complete.",
+                        face_model_progress_percent(progress)
+                    )
+                }
+            }
+            FaceModelAvailability::Offline => format!(
+                "The {noun} {is_not} downloaded yet and you appear to be offline. Connect to the internet to download {it} (~{mb} MB) for face scanning."
+            ),
+            FaceModelAvailability::VerificationFailed => match &self.last_error {
+                Some(err) => err.message.clone(),
+                None => format!("The {noun} could not be verified and was not installed."),
+            },
+            FaceModelAvailability::Failed => match &self.last_error {
+                Some(err) => format!("The {noun} could not be downloaded: {}", err.message),
+                None => format!("The {noun} could not be downloaded."),
+            },
+            _ => format!(
+                "The {noun} {is_not} downloaded yet. Download {it} (~{mb} MB from Hugging Face) to scan and match faces on this computer."
+            ),
+        }
+    }
 }
 
 /// Remove a downloaded ONNX model from disk and unload its cached ORT session.
@@ -1024,6 +1479,404 @@ mod tests {
         assert!((tensor[0] - 1.0).abs() < 1e-4, "R channel must be plane 0");
         assert!(tensor[plane].abs() < 0.01, "G channel must be plane 1");
         assert!((tensor[2 * plane] + 1.0).abs() < 1e-4, "B channel must be plane 2");
+    }
+
+    // --- SwiftUI PR #170: launch auto-download, progress, failure classification ---
+
+    const NONE_INSTALLED: NeuralFaceStatus = NeuralFaceStatus {
+        scrfd_installed: false,
+        auraface_installed: false,
+    };
+    const ALL_INSTALLED: NeuralFaceStatus = NeuralFaceStatus {
+        scrfd_installed: true,
+        auraface_installed: true,
+    };
+
+    #[test]
+    fn auto_download_runs_when_models_missing_and_not_removed() {
+        let state = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        assert!(state.should_auto_download());
+        assert_eq!(state.availability(), FaceModelAvailability::NotInstalled);
+        let files: Vec<_> = state
+            .installed
+            .missing_specs()
+            .iter()
+            .map(|s| s.filename)
+            .collect();
+        assert_eq!(files, vec![SCRFD_10G_SPEC.filename, AURAFACE_SPEC.filename]);
+
+        // Only AuraFace missing still triggers a (single-model) download.
+        let partial = FaceModelDownloadState::new(
+            NeuralFaceStatus {
+                scrfd_installed: true,
+                auraface_installed: false,
+            },
+            false,
+        );
+        assert!(partial.should_auto_download());
+        assert_eq!(partial.installed.missing_specs().len(), 1);
+        assert_eq!(partial.installed.missing_summary(), "AuraFace (~261 MB)");
+        assert_eq!(
+            NONE_INSTALLED.missing_summary(),
+            "AuraFace + SCRFD-10G (~278 MB)"
+        );
+    }
+
+    #[test]
+    fn auto_download_skips_when_user_removed_installed_or_busy() {
+        assert!(!FaceModelDownloadState::new(NONE_INSTALLED, true).should_auto_download());
+        assert!(!FaceModelDownloadState::new(ALL_INSTALLED, false).should_auto_download());
+
+        let mut busy = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        busy.begin(false);
+        assert!(!busy.should_auto_download());
+
+        let mut removed = FaceModelDownloadState::new(ALL_INSTALLED, false);
+        removed.record_user_removal(NONE_INSTALLED);
+        assert!(removed.user_removed);
+        assert!(!removed.should_auto_download());
+        assert_eq!(removed.availability(), FaceModelAvailability::NotInstalled);
+    }
+
+    #[test]
+    fn manual_download_clears_user_removed_flag_but_auto_does_not() {
+        let mut state = FaceModelDownloadState::new(NONE_INSTALLED, true);
+        state.begin(false);
+        assert!(
+            state.user_removed,
+            "a background attempt must not clear the opt-out"
+        );
+        state.finish(NONE_INSTALLED, Ok(()));
+
+        let generation = state.generation();
+        assert!(state.begin(true) > generation);
+        assert!(!state.user_removed, "manual download clears the opt-out");
+        assert_eq!(
+            state.availability(),
+            FaceModelAvailability::Downloading(0.0)
+        );
+        state.finish(ALL_INSTALLED, Ok(()));
+        assert_eq!(state.availability(), FaceModelAvailability::Ready);
+        assert!(!state.should_auto_download());
+    }
+
+    #[test]
+    fn cancelling_a_download_counts_as_declining_auto_download() {
+        let mut state = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        state.begin(false);
+        state.finish(NONE_INSTALLED, Err(FaceModelDownloadError::cancelled()));
+        assert!(state.user_removed);
+        assert!(state.last_error.is_none());
+        assert_eq!(state.availability(), FaceModelAvailability::NotInstalled);
+        assert!(!state.should_auto_download());
+    }
+
+    #[test]
+    fn progress_fraction_reserves_last_five_percent_for_preparing() {
+        let total = AURAFACE_SPEC.byte_count;
+        assert_eq!(face_model_download_fraction(0, total), 0.0);
+        let half = face_model_download_fraction(total / 2, total);
+        assert!((half - 0.475).abs() < 1e-4, "half = {half}");
+        assert!(!face_model_progress_is_preparing(
+            face_model_download_fraction(total * 99 / 100, total)
+        ));
+        let done = face_model_download_fraction(total, total);
+        assert!(face_model_progress_is_preparing(done));
+        // Over-reporting (e.g. a racing reader) is clamped to the download share.
+        assert_eq!(face_model_download_fraction(total * 2, total), done);
+        assert!(face_model_progress_is_preparing(
+            face_model_download_fraction(0, 0)
+        ));
+
+        assert_eq!(face_model_progress_percent(0.42), 42);
+        assert_eq!(face_model_progress_percent(0.949), 94);
+        assert_eq!(face_model_progress_percent(1.7), 100);
+        assert_eq!(
+            face_model_progress_label(0.42),
+            "Downloading face model (42%)"
+        );
+        assert_eq!(
+            face_model_progress_label(0.949),
+            "Downloading face model (94%)"
+        );
+        assert_eq!(face_model_progress_label(0.95), "Preparing face model…");
+        assert_eq!(face_model_progress_label(1.0), "Preparing face model…");
+    }
+
+    #[test]
+    fn transfer_progress_spans_every_model_in_the_batch() {
+        let specs = [SCRFD_10G_SPEC, AURAFACE_SPEC];
+        let progress = FaceModelTransferProgress::new(&specs);
+        let total = SCRFD_10G_SPEC.byte_count + AURAFACE_SPEC.byte_count;
+        assert_eq!(progress.fraction(), 0.0);
+
+        progress.report_current(SCRFD_10G_SPEC.byte_count);
+        let scrfd_done = face_model_download_fraction(SCRFD_10G_SPEC.byte_count, total);
+        assert_eq!(progress.fraction(), scrfd_done);
+        progress.finish_model(&SCRFD_10G_SPEC);
+        assert_eq!(progress.fraction(), scrfd_done);
+        assert!(!face_model_progress_is_preparing(progress.fraction()));
+
+        progress.report_current(AURAFACE_SPEC.byte_count / 2);
+        assert!(progress.fraction() > scrfd_done);
+        progress.report_current(AURAFACE_SPEC.byte_count);
+        assert!(face_model_progress_is_preparing(progress.fraction()));
+    }
+
+    #[test]
+    fn progress_updates_are_monotonic_and_throttled() {
+        let mut state = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        assert!(!state.update_progress(0.5), "no progress while idle");
+        state.begin(false);
+        assert!(
+            !state.update_progress(0.005),
+            "sub-1% changes don't repaint"
+        );
+        assert!(state.update_progress(0.02));
+        assert!(!state.update_progress(0.01), "never moves backwards");
+        assert_eq!(state.progress(), Some(0.02));
+        assert!(state.update_progress(0.945));
+        assert!(
+            state.update_progress(0.951),
+            "crossing into Preparing always repaints"
+        );
+        assert_eq!(
+            state.availability(),
+            FaceModelAvailability::Downloading(0.951)
+        );
+    }
+
+    #[test]
+    fn curl_failures_classify_offline_versus_other() {
+        for code in [5, 6, 7, 28, 55, 56] {
+            assert_eq!(
+                classify_curl_exit_code(Some(code)),
+                FaceModelDownloadFailure::Offline,
+                "curl exit {code}"
+            );
+        }
+        // 22 = HTTP error via --fail, 23 = write error, 37 = unreadable file://, None = signal.
+        for code in [Some(22), Some(23), Some(37), None] {
+            assert_eq!(
+                classify_curl_exit_code(code),
+                FaceModelDownloadFailure::Other
+            );
+        }
+    }
+
+    #[test]
+    fn failure_kinds_map_to_distinct_availability_and_copy() {
+        let mut state = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        let cases = [
+            (
+                FaceModelDownloadFailure::Offline,
+                FaceModelAvailability::Offline,
+            ),
+            (
+                FaceModelDownloadFailure::VerificationFailed,
+                FaceModelAvailability::VerificationFailed,
+            ),
+            (
+                FaceModelDownloadFailure::Other,
+                FaceModelAvailability::Failed,
+            ),
+        ];
+        for (kind, expected) in cases {
+            state.begin(true);
+            state.finish(
+                NONE_INSTALLED,
+                Err(FaceModelDownloadError::new(kind, "boom")),
+            );
+            assert_eq!(state.availability(), expected);
+            assert!(!state.user_removed);
+        }
+        state.begin(true);
+        state.finish(
+            NONE_INSTALLED,
+            Err(FaceModelDownloadError::new(
+                FaceModelDownloadFailure::Offline,
+                "x",
+            )),
+        );
+        assert_eq!(
+            state.missing_title(),
+            "Face recognition model not downloaded (offline)"
+        );
+        assert!(state.missing_subtitle().contains("Connect to the internet"));
+        state.begin(true);
+        state.finish(
+            NONE_INSTALLED,
+            Err(FaceModelDownloadError::new(
+                FaceModelDownloadFailure::VerificationFailed,
+                "SHA-256 mismatch",
+            )),
+        );
+        assert_eq!(
+            state.missing_title(),
+            "Face recognition model download failed"
+        );
+        assert_eq!(state.missing_subtitle(), "SHA-256 mismatch");
+        // A new attempt clears the previous failure.
+        state.begin(true);
+        assert!(state.last_error.is_none());
+    }
+
+    #[test]
+    fn expanded_banner_copy_names_the_missing_models() {
+        let both = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        assert_eq!(
+            both.expanded_message(),
+            "The AuraFace + SCRFD-10G face recognition models aren't downloaded yet. Download them (~278 MB from Hugging Face) to scan and match faces on this computer."
+        );
+        let mut detector_only = FaceModelDownloadState::new(
+            NeuralFaceStatus {
+                scrfd_installed: false,
+                auraface_installed: true,
+            },
+            false,
+        );
+        assert!(detector_only.expanded_message().starts_with(
+            "The SCRFD-10G face detection model isn't downloaded yet. Download it (~17 MB"
+        ));
+        detector_only.begin(false);
+        detector_only.update_progress(0.5);
+        assert!(
+            detector_only
+                .expanded_message()
+                .starts_with("Downloading the SCRFD-10G face detection model (50%)")
+        );
+        detector_only.update_progress(0.97);
+        assert_eq!(
+            detector_only.expanded_message(),
+            "Preparing the SCRFD-10G face detection model on this computer…"
+        );
+    }
+
+    fn curl_available() -> bool {
+        Command::new("curl")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "apa-face-model-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file_spec(url: String, byte_count: u64) -> FaceModelSpec {
+        FaceModelSpec {
+            kind: FaceModelKind::Scrfd10gDetector,
+            display_name: "test model",
+            filename: "test_model.onnx",
+            download_url: Box::leak(url.into_boxed_str()),
+            sha256: SCRFD_10G_SPEC.sha256,
+            approx_mb: 1,
+            byte_count,
+        }
+    }
+
+    #[test]
+    fn download_reports_verification_and_other_failures_without_installing() {
+        if !curl_available() {
+            eprintln!("curl not available; skipping");
+            return;
+        }
+        let src_dir = scratch_dir("src");
+        let dest_dir = scratch_dir("dest");
+        let payload = src_dir.join("payload.bin");
+        std::fs::write(&payload, vec![7u8; 4096]).unwrap();
+        let url = format!("file://{}", payload.display());
+        let cancel = AtomicBool::new(false);
+        let max_seen = AtomicU64::new(0);
+        let track = |b: u64| {
+            max_seen.fetch_max(b, Ordering::Relaxed);
+        };
+
+        // Wrong size → verification failed (checked before hashing).
+        let err = download_and_verify_model_into(
+            &dest_dir,
+            &file_spec(url.clone(), 1234),
+            &cancel,
+            track,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.kind,
+            FaceModelDownloadFailure::VerificationFailed,
+            "{err}"
+        );
+        assert_eq!(
+            max_seen.load(Ordering::Relaxed),
+            4096,
+            "progress saw the downloaded bytes"
+        );
+
+        // Right size, wrong digest → verification failed.
+        let err = download_and_verify_model_into(&dest_dir, &file_spec(url, 4096), &cancel, |_| {})
+            .unwrap_err();
+        assert_eq!(
+            err.kind,
+            FaceModelDownloadFailure::VerificationFailed,
+            "{err}"
+        );
+
+        // Missing source file → curl error that is not "offline".
+        let missing = format!("file://{}", src_dir.join("missing.bin").display());
+        let err =
+            download_and_verify_model_into(&dest_dir, &file_spec(missing, 4096), &cancel, |_| {})
+                .unwrap_err();
+        assert_eq!(err.kind, FaceModelDownloadFailure::Other, "{err}");
+
+        // Cancelled before starting.
+        cancel.store(true, Ordering::Relaxed);
+        let err = download_and_verify_model_into(
+            &dest_dir,
+            &file_spec("file:///dev/null".to_string(), 1),
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, FaceModelDownloadFailure::Cancelled);
+
+        // Nothing (neither the model nor a temp file) was left behind.
+        let leftovers: Vec<_> = std::fs::read_dir(&dest_dir).unwrap().flatten().collect();
+        assert!(leftovers.is_empty(), "left files behind: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&src_dir);
+        let _ = std::fs::remove_dir_all(&dest_dir);
+    }
+
+    /// Network smoke test: `cargo test --bin aagedal-photo-agent -- --ignored pinned_scrfd`.
+    #[test]
+    #[ignore]
+    fn pinned_scrfd_download_reports_live_progress_and_verifies() {
+        let dest_dir = scratch_dir("net");
+        let cancel = AtomicBool::new(false);
+        let samples = Mutex::new(Vec::<u64>::new());
+        let path = download_and_verify_model_into(&dest_dir, &SCRFD_10G_SPEC, &cancel, |b| {
+            samples.lock().unwrap().push(b)
+        })
+        .expect("pinned SCRFD downloads and verifies");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), SCRFD_10G_SPEC.byte_count);
+        let samples = samples.into_inner().unwrap();
+        assert_eq!(samples.last().copied(), Some(SCRFD_10G_SPEC.byte_count));
+        assert!(
+            samples.iter().any(|&b| b > 0 && b < SCRFD_10G_SPEC.byte_count),
+            "expected intermediate progress samples, got {} samples",
+            samples.len()
+        );
+        let _ = std::fs::remove_dir_all(&dest_dir);
     }
 
     #[test]

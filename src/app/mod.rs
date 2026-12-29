@@ -43,8 +43,10 @@ use crate::export::{
     save_export_presets,
 };
 use crate::face_models::{
-    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
-    remove_installed_model,
+    AURAFACE_SPEC, FaceModelAvailability, FaceModelDownloadError, FaceModelDownloadFailure,
+    FaceModelDownloadState, FaceModelKind, FaceModelSpec, FaceModelTransferProgress,
+    NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model, face_model_progress_is_preparing,
+    face_model_progress_label, face_model_progress_percent, remove_installed_model,
 };
 use crate::faces::{
     FaceDatabase, KnownPeopleDatabase, KnownPerson, crop_face_avatar, detect_faces_in_image,
@@ -177,6 +179,7 @@ mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_editor;
+mod ui_face_models;
 mod ui_faces;
 mod ui_inspector;
 mod ui_planning;
@@ -562,7 +565,7 @@ pub struct PhotoApp {
     pub(crate) face_similarity_threshold: f32,
     pub(crate) auto_match_known_people: bool,
     pub(crate) face_tiled_detection: bool,
-    pub(crate) is_downloading_face_models: bool,
+    pub(crate) face_model_download: FaceModelDownloadState,
     pub(crate) face_model_download_status: Option<String>,
     face_model_download_cancel: Arc<AtomicBool>,
     pub(crate) is_downloading_ai_mask_models: bool,
@@ -1254,7 +1257,10 @@ impl PhotoApp {
             face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
             auto_match_known_people: ws.auto_match_known_people,
             face_tiled_detection: ws.face_tiled_detection,
-            is_downloading_face_models: false,
+            face_model_download: FaceModelDownloadState::new(
+                NeuralFaceStatus::probe(),
+                ws.face_models_user_removed,
+            ),
             face_model_download_status: None,
             face_model_download_cancel: Arc::new(AtomicBool::new(false)),
             is_downloading_ai_mask_models: false,
@@ -1507,6 +1513,7 @@ impl PhotoApp {
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
+        app.schedule_face_model_auto_download(window, cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -1593,6 +1600,7 @@ impl PhotoApp {
             auto_match_known_people: self.auto_match_known_people,
             show_face_boxes_in_loupe: self.show_face_boxes,
             face_tiled_detection: self.face_tiled_detection,
+            face_models_user_removed: self.face_model_download.user_removed,
             default_creator: self.default_creator.clone(),
             default_copyright: self.default_copyright.clone(),
             default_credit: self.default_credit.clone(),
@@ -2995,7 +3003,7 @@ impl PhotoApp {
         if self.is_running_auto_draft {
             active.push("Auto Draft");
         }
-        if self.is_downloading_face_models {
+        if self.face_model_download.is_downloading() {
             active.push("Face Model Download");
         }
         if self.is_analyzing_similarity {

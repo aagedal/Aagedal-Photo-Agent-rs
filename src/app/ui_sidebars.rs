@@ -2624,11 +2624,15 @@ impl PhotoApp {
                         Some("autodraft"),
                     ));
                 }
-                if self.is_downloading_face_models {
+                if let Some(progress) = self.face_model_download.progress() {
                     active_tasks.push((
                         "Face Models".to_string(),
-                        "Downloading…".to_string(),
-                        None,
+                        if face_model_progress_is_preparing(progress) {
+                            "Preparing…".to_string()
+                        } else {
+                            format!("{}%", face_model_progress_percent(progress))
+                        },
+                        Some(progress.clamp(0.0, 1.0)),
                         Some("models"),
                     ));
                 }
@@ -3026,6 +3030,8 @@ impl PhotoApp {
                         }),
                 )
             })
+            // Face model download progress strip (always visible while downloading, PR #170)
+            .children(self.render_face_model_sidebar_strip(cx))
             // Bottom Sidebar Footer: dedicated Activity toggle + dedicated Scopes/EXIF toggle
             .child(
                 div()

@@ -339,17 +339,25 @@ impl PhotoApp {
                 .border_color(rgb(0x2d2d33))
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(format!(
-                            "Faces: {} groups ({} named)",
-                            self.face_db.clusters.iter().filter(|c| !c.ignored).count(),
-                            self.face_db
-                                .clusters
-                                .iter()
-                                .filter(|c| !c.ignored && c.name.is_some())
-                                .count()
-                        )),
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(format!(
+                                    "Faces: {} groups ({} named)",
+                                    self.face_db.clusters.iter().filter(|c| !c.ignored).count(),
+                                    self.face_db
+                                        .clusters
+                                        .iter()
+                                        .filter(|c| !c.ignored && c.name.is_some())
+                                        .count()
+                                )),
+                        )
+                        .children(self.render_face_model_collapsed_indicator()),
                 )
                 .child(
                     div()
@@ -444,9 +452,12 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(4.0))
                     .flex_shrink_0()
+                    // Live model download progress replaces the scan button (SwiftUI PR #170)
+                    .children(self.render_face_model_scan_slot())
                     .child(
                         div()
                             .id("btn-scan-faces")
+                            .when(self.face_model_download.is_downloading(), |b| b.hidden())
                             .size(px(28.0))
                             .rounded_md()
                             .bg(rgb(BG_CARD))
@@ -733,6 +744,18 @@ impl PhotoApp {
                     .flex()
                     .items_center()
                     .gap_2p5()
+                    .when_some(self.render_face_model_bar_notice(cx), |row, notice| {
+                        row.child(notice).when(has_clusters, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(1.0))
+                                    .h(px(52.0))
+                                    .mx_1()
+                                    .bg(rgb(0x2d2d33)),
+                            )
+                        })
+                    })
                     .children(visible_clusters.into_iter().map(|cluster| {
                         let cid = cluster.id;
                         let is_filtered = self.filter_face_cluster == Some(cid);

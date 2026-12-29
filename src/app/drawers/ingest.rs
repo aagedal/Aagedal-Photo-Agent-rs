@@ -1020,6 +1020,7 @@ impl PhotoApp {
                                     .text_xs()
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .cursor_pointer()
+                                    .tooltip(make_tooltip(self.ingest_face_scan_help_text()))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.ingest_config.scan_faces_after_import =
                                             !app.ingest_config.scan_faces_after_import;

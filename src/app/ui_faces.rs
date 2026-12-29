@@ -2313,11 +2313,21 @@ impl PhotoApp {
             .h_full()
             .min_w_0()
             .bg(rgb(BG_CANVAS))
-            .p_4()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(body)
+            // Full-width model download / missing banner (SwiftUI PR #170)
+            .children(self.render_face_model_expanded_banner(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(body),
+            )
     }
 
     /// Dedicated 3-column Known People Database workspace (matching SwiftUI KnownPeopleManagementView):

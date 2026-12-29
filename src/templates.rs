@@ -2494,6 +2494,9 @@ pub struct WorkspaceSettings {
     pub auto_match_known_people: bool,
     pub show_face_boxes_in_loupe: bool,
     pub face_tiled_detection: bool,
+    /// The user removed (or cancelled) the neural face models, so launch must not auto-download
+    /// them again until they download manually (SwiftUI `auraFaceUserRemoved`, PR #170).
+    pub face_models_user_removed: bool,
     pub default_creator: String,
     pub default_copyright: String,
     pub default_credit: String,
@@ -2580,6 +2583,7 @@ impl Default for WorkspaceSettings {
             auto_match_known_people: true,
             show_face_boxes_in_loupe: false,
             face_tiled_detection: false,
+            face_models_user_removed: false,
             default_creator: String::new(),
             default_copyright: String::new(),
             default_credit: String::new(),

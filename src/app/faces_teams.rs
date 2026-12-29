@@ -210,42 +210,130 @@ impl PhotoApp {
         .detach();
     }
 
+    /// Manual download from Settings, the face bar or the Face Groups banner (SwiftUI
+    /// `downloadConfirmed`). Clears the "user removed" opt-out so launch auto-download resumes.
+    /// `None` fetches whatever is currently missing.
     pub(crate) fn download_face_models(
         &mut self,
         which: Option<FaceModelKind>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_downloading_face_models {
-            return;
-        }
         let specs: Vec<_> = match which {
             Some(FaceModelKind::Scrfd10gDetector) => vec![SCRFD_10G_SPEC],
             Some(FaceModelKind::AuraFaceRecognizer) => vec![AURAFACE_SPEC],
-            None => vec![SCRFD_10G_SPEC, AURAFACE_SPEC],
+            None => {
+                self.face_model_download.installed = NeuralFaceStatus::probe();
+                self.face_model_download.installed.missing_specs()
+            }
         };
-        self.is_downloading_face_models = true;
+        self.start_face_model_download(specs, true, cx);
+    }
+
+    /// After first paint, fetch missing neural face models in the background unless the user
+    /// removed them in Settings (SwiftUI `startBackgroundDownloadIfNeeded`, PR #170).
+    pub(super) fn schedule_face_model_auto_download(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, |_, _, cx| {
+            cx.spawn(async move |this, cx| {
+                // Stay off the cold-start path: let the first folder scan and thumbnails start.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1500))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.face_model_download.installed = NeuralFaceStatus::probe();
+                    if app.face_model_download.should_auto_download() {
+                        let specs = app.face_model_download.installed.missing_specs();
+                        app.start_face_model_download(specs, false, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        });
+    }
+
+    fn start_face_model_download(
+        &mut self,
+        specs: Vec<FaceModelSpec>,
+        user_initiated: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.face_model_download.is_downloading() || specs.is_empty() {
+            return;
+        }
+        let was_opted_out = self.face_model_download.user_removed;
+        let generation = self.face_model_download.begin(user_initiated);
+        if was_opted_out != self.face_model_download.user_removed {
+            self.save_workspace_settings();
+        }
         self.face_model_download_cancel.store(false, Ordering::Relaxed);
         let cancel = Arc::clone(&self.face_model_download_cancel);
+        let progress = Arc::new(FaceModelTransferProgress::new(&specs));
         let label = if specs.len() == 2 {
-            "Downloading SCRFD-10G + AuraFace-v1 ONNX models (SHA-256 verified)...".to_string()
+            format!(
+                "Downloading SCRFD-10G + AuraFace-v1 ONNX models (~{} MB, SHA-256 verified)...",
+                specs.iter().map(|s| s.approx_mb).sum::<u32>()
+            )
         } else {
             format!("Downloading {} (~{} MB)...", specs[0].display_name, specs[0].approx_mb)
         };
         self.face_model_download_status = Some(label.clone());
-        self.activity_text = label.clone();
-        self.status_message = label.clone();
+        if self.activity_text == "Idle" {
+            self.activity_text = face_model_progress_label(0.0);
+        }
+        if user_initiated {
+            self.status_message = label.clone();
+        }
         self.log_activity(label, false);
         cx.notify();
 
-        cx.spawn_in(window, async move |this, cx| {
-            let mut results: Vec<Result<String, String>> = Vec::new();
-            for spec in specs {
-                if cancel.load(Ordering::Relaxed) {
-                    results.push(Err("Download cancelled".to_string()));
+        // UI timer: poll the shared byte counters while the batch runs (stops on finish or when a
+        // newer batch replaces this one).
+        let poll_progress = Arc::clone(&progress);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let keep_polling = this
+                    .update(cx, |app, cx| {
+                        let state = &mut app.face_model_download;
+                        if !state.is_downloading() || state.generation() != generation {
+                            return false;
+                        }
+                        if state.update_progress(poll_progress.fraction()) {
+                            // Share the footer with other tasks: only claim it when free or ours.
+                            if let Some(p) = state.progress()
+                                && (app.activity_text == "Idle"
+                                    || is_face_model_activity(&app.activity_text))
+                            {
+                                app.activity_text = face_model_progress_label(p);
+                            }
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_polling {
                     break;
                 }
-                let _ = this.update_in(cx, |app, _, cx| {
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let mut installed: Vec<&'static str> = Vec::new();
+            let mut outcome: Result<(), FaceModelDownloadError> = Ok(());
+            for spec in specs {
+                if cancel.load(Ordering::Relaxed) {
+                    outcome = Err(FaceModelDownloadError::cancelled());
+                    break;
+                }
+                let _ = this.update(cx, |app, cx| {
                     app.face_model_download_status = Some(format!(
                         "Downloading & verifying {} (~{} MB)...",
                         spec.filename, spec.approx_mb
@@ -253,39 +341,69 @@ impl PhotoApp {
                     cx.notify();
                 });
                 let cancel_bg = Arc::clone(&cancel);
+                let progress_bg = Arc::clone(&progress);
                 let res = cx
                     .background_executor()
-                    .spawn(async move { download_and_verify_model(&spec, &cancel_bg) })
+                    .spawn(async move {
+                        download_and_verify_model(&spec, &cancel_bg, |bytes| {
+                            progress_bg.report_current(bytes)
+                        })
+                    })
                     .await;
                 match res {
-                    Ok(_) => results.push(Ok(spec.filename.to_string())),
-                    Err(e) => {
-                        results.push(Err(format!("{}: {e}", spec.filename)));
+                    Ok(_) => {
+                        progress.finish_model(&spec);
+                        installed.push(spec.filename);
+                    }
+                    Err(err) => {
+                        outcome = Err(err);
                         break;
                     }
                 }
             }
 
-            let _ = this.update_in(cx, |app, _, cx| {
-                app.is_downloading_face_models = false;
-                app.activity_text = "Idle".to_string();
-                let first_err = results.iter().find_map(|r| r.as_ref().err().cloned());
-                if let Some(err) = first_err {
-                    app.face_model_download_status = Some(format!("Failed: {err}"));
-                    app.status_message = format!("Face model download failed: {err}");
-                    app.log_activity(app.status_message.clone(), true);
-                } else {
-                    let installed: Vec<String> = results
-                        .into_iter()
-                        .filter_map(|r| r.ok())
-                        .collect();
-                    let msg = format!(
-                        "Installed & SHA-256 verified: {} (ready for neural face scans)",
-                        installed.join(", ")
-                    );
-                    app.face_model_download_status = Some(msg.clone());
-                    app.status_message = msg.clone();
-                    app.log_activity(msg, false);
+            let _ = this.update(cx, |app, cx| {
+                let was_opted_out = app.face_model_download.user_removed;
+                app.face_model_download
+                    .finish(NeuralFaceStatus::probe(), outcome.clone());
+                if was_opted_out != app.face_model_download.user_removed {
+                    app.save_workspace_settings();
+                }
+                if is_face_model_activity(&app.activity_text) {
+                    app.activity_text = "Idle".to_string();
+                }
+                match outcome {
+                    Ok(()) => {
+                        let msg = format!(
+                            "Installed & SHA-256 verified: {} (ready for neural face scans)",
+                            installed.join(", ")
+                        );
+                        app.face_model_download_status = Some(msg.clone());
+                        app.status_message = msg.clone();
+                        app.log_activity(msg, false);
+                    }
+                    Err(err) if err.kind == FaceModelDownloadFailure::Cancelled => {
+                        let msg = "Face model download cancelled. Download it any time from the face bar or Settings ▸ Faces & People.".to_string();
+                        app.face_model_download_status = Some(msg.clone());
+                        app.status_message = msg.clone();
+                        app.log_activity(msg, false);
+                    }
+                    Err(err) => {
+                        let offline = err.kind == FaceModelDownloadFailure::Offline;
+                        let msg = if offline {
+                            format!("Face model download failed (offline?): {err}")
+                        } else {
+                            format!("Face model download failed: {err}")
+                        };
+                        app.face_model_download_status = Some(format!("Failed: {err}"));
+                        // A quiet background attempt while offline shouldn't shout; the face bar
+                        // already shows the offline state with a Retry button.
+                        let quiet = offline && !user_initiated;
+                        if !quiet {
+                            app.status_message = msg.clone();
+                        }
+                        app.log_activity(msg, !quiet);
+                    }
                 }
                 cx.notify();
             });
@@ -309,11 +427,16 @@ impl PhotoApp {
                 let msg = format!("Removed {}", spec.filename);
                 self.face_model_download_status = Some(msg.clone());
                 self.status_message = msg;
+                // Remember the explicit removal so launch won't silently re-download it.
+                self.face_model_download
+                    .record_user_removal(NeuralFaceStatus::probe());
+                self.save_workspace_settings();
             }
             Err(err) => {
                 let msg = format!("Failed to remove {}: {err}", spec.filename);
                 self.face_model_download_status = Some(msg.clone());
                 self.status_message = msg;
+                self.face_model_download.installed = NeuralFaceStatus::probe();
             }
         }
         cx.notify();
@@ -774,4 +897,9 @@ impl PhotoApp {
     }
 
 
+}
+
+/// Whether the sidebar footer currently shows the face model download label.
+fn is_face_model_activity(text: &str) -> bool {
+    text.starts_with("Downloading face model") || text.starts_with("Preparing face model")
 }

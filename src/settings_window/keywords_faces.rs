@@ -1083,6 +1083,7 @@ impl SettingsWindow {
             show_boxes,
             tiled_detection,
             downloading_models,
+            dl_progress,
             dl_status,
             people,
             named_in_folder,
@@ -1099,7 +1100,8 @@ impl SettingsWindow {
                 a.auto_match_known_people,
                 a.show_face_boxes,
                 a.face_tiled_detection,
-                a.is_downloading_face_models,
+                a.face_model_download.is_downloading(),
+                a.face_model_download.progress(),
                 a.face_model_download_status.clone(),
                 a.known_people.people.clone(),
                 named_cnt,
@@ -1195,9 +1197,9 @@ impl SettingsWindow {
                                     .text_size(px(11.0))
                                     .text_color(rgb(0xffffff))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |win, _, window, cx| {
+                                    .on_click(cx.listener(move |win, _, _, cx| {
                                         win.app.update(cx, |a, cx| {
-                                            a.download_face_models(Some(kind), window, cx);
+                                            a.download_face_models(Some(kind), cx);
                                         });
                                         cx.notify();
                                     }))
@@ -1268,6 +1270,14 @@ impl SettingsWindow {
                                                         "Models folder: {} (Apache-2.0, SHA-256 verified, runs 100% offline)",
                                                         models_dir().display()
                                                     )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(
+                                                        "Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again.",
+                                                    ),
                                             ),
                                     )
                                     .child(if downloading_models {
@@ -1301,9 +1311,9 @@ impl SettingsWindow {
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(|win, _, window, cx| {
+                                            .on_click(cx.listener(|win, _, _, cx| {
                                                 win.app.update(cx, |a, cx| {
-                                                    a.download_face_models(None, window, cx);
+                                                    a.download_face_models(None, cx);
                                                 });
                                                 cx.notify();
                                             }))
@@ -1317,6 +1327,38 @@ impl SettingsWindow {
                                             .into_any_element()
                                     }),
                             )
+                            .when_some(dl_progress, |body, progress| {
+                                body.child(
+                                    div()
+                                        .py_1()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .h(px(4.0))
+                                                .rounded_full()
+                                                .bg(rgb(BG_INPUT))
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(gpui::relative(progress.clamp(0.0, 1.0)))
+                                                        .bg(rgb(ACCENT_BLUE)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(crate::face_models::face_model_progress_label(
+                                                    progress,
+                                                )),
+                                        ),
+                                )
+                            })
                             .when_some(dl_status, |body, msg| {
                                 body.child(
                                     div()

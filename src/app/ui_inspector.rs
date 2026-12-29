@@ -304,6 +304,7 @@ impl PhotoApp {
         let has_tracked_spans = !prov_spans.is_empty();
         let person_titles = self.person_titles_map();
         let active_mention = self.active_inline_mention_state();
+        let mention_hint = self.visible_inline_mention_hint();
         let tx_lang_cur = if self.whisper_language.trim().is_empty() {
             "auto".to_string()
         } else {
@@ -1508,6 +1509,10 @@ impl PhotoApp {
                     col.child(self.render_inline_mention_popover(fid, q, matches, cx))
                 },
             )
+            .when_some(
+                mention_hint.filter(|h| h.field_id == InputFieldId::Description),
+                |col, hint| col.child(self.render_inline_mention_missing_list_hint(hint, cx)),
+            )
             .when_some(live_desc_preview, |col, resolved| {
                 col.child(
                     div()
@@ -2101,7 +2106,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No prioritized people yet — add names or Structured Person Shown categories above."),
+                                    .child("No prioritized people yet — add names or Person Names categories above."),
                             )
                         })
                         .children(buckets.into_iter().enumerate().map(|(bi, bucket)| {
@@ -2406,9 +2411,9 @@ impl PhotoApp {
                                             .text_color(rgb(0xc4b5fd))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(if in_list {
-                                                "Show in Structured Person Shown"
+                                                "Show in Person Names"
                                             } else {
-                                                "Add to Structured Person Shown"
+                                                "Add to Person Names"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if !in_list {
@@ -2758,6 +2763,13 @@ impl PhotoApp {
                                 .cloned(),
                             |col, (fid, q, matches)| {
                                 col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                            },
+                        )
+                        .when_some(
+                            mention_hint
+                                .filter(|h| h.field_id == InputFieldId::ExtendedDescription),
+                            |col, hint| {
+                                col.child(self.render_inline_mention_missing_list_hint(hint, cx))
                             },
                         )
                         .child(self.render_text_box(

@@ -1173,6 +1173,15 @@ impl PhotoApp {
 
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Esc dismisses the missing-list mention hint early without unfocusing (PR #169).
+            if key == "escape"
+                && !mods.primary
+                && !mods.alt
+                && !event.keystroke.modifiers.control
+                && self.dismiss_visible_inline_mention_hint(field_id, cx)
+            {
+                return;
+            }
             // Inline `@person` / `#keyword` suggestion keyboard navigation (PR #163–#165)
             if !mods.primary
                 && !mods.alt
@@ -1387,6 +1396,12 @@ impl PhotoApp {
                     cx.notify();
                 }
                 TextKeyAction::Ignored => {}
+            }
+            if matches!(
+                field_id,
+                InputFieldId::Description | InputFieldId::ExtendedDescription
+            ) {
+                self.sync_inline_mention_hint(cx);
             }
             return;
         }

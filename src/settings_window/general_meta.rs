@@ -1746,7 +1746,7 @@ impl SettingsWindow {
                             .child(self.render_toggle_row(
                                 "set-var-sep-fallback",
                                 "Fallback {persons:titleAfter} to People Separator When Untitled",
-                                "When no person on the photo has a Structured Person Shown @title, join using the standard people separator",
+                                "When no person on the photo has a Person Names @title, join using the standard people separator",
                                 fallback_on,
                                 |win, cx| {
                                     win.app.update(cx, |a, cx| {

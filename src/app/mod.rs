@@ -66,9 +66,10 @@ use crate::ingest::{
     scan_ingest_sources, sha256_file,
 };
 use crate::inline_mentions::{
-    InlineMentionCandidate, InlineMentionConfirmAction, InlineMentionMatch,
-    InlineMentionMemoryStore, InlineMentionQuery, InlineMentionTriggerKind,
-    active_inline_mention_query, rank_inline_mentions,
+    InlineMentionCandidate, InlineMentionConfirmAction, InlineMentionLookupResult,
+    InlineMentionMatch, InlineMentionMemoryStore, InlineMentionMissingListKind,
+    InlineMentionQuery, InlineMentionTriggerKind, active_inline_mention_query,
+    lookup_inline_mentions,
 };
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
@@ -98,7 +99,8 @@ use crate::rename::{
     load_rename_recipes, path_file_name, save_rename_recipes,
 };
 use crate::settings_window::{
-    DevelopSettingsSubtab, MetadataSettingsSubtab, SettingsTab, SettingsWindow,
+    DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
+    SettingsWindow,
 };
 use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
@@ -174,6 +176,7 @@ mod input;
 mod known_people_window;
 mod loupe_compare;
 mod map_geo;
+mod mention_hint;
 mod scopes_workspace;
 mod types;
 mod ui_analysis;
@@ -191,6 +194,7 @@ mod ui_viewports;
 mod writer;
 
 use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedScopeWindowId};
+use self::mention_hint::InlineMentionHintState;
 pub use self::types::SortField;
 use self::types::*;
 use self::writer::*;
@@ -268,6 +272,12 @@ pub struct PhotoApp {
     pub(crate) inline_mention_cursor: usize,
     pub(crate) inline_mention_moved: bool,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
+    /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
+    pub(crate) inline_mention_hint: Option<InlineMentionHintState>,
+    pub(crate) inline_mention_hint_dismissed: Option<(InputFieldId, usize, InlineMentionTriggerKind)>,
+    pub(crate) inline_mention_hint_generation: u64,
+    /// Keywords subtab to select once a newly opened Settings window registers (PR #169).
+    pub(crate) pending_settings_keywords_subtab: Option<KeywordsSettingsSubtab>,
     /// Photo Mechanic–style save confirmation indicator (PR #161).
     pub(crate) metadata_save_confirm_count: u64,
     pub(crate) metadata_save_confirm_until: Option<Instant>,
@@ -991,6 +1001,10 @@ impl PhotoApp {
             inline_mention_cursor: 0,
             inline_mention_moved: false,
             inline_mention_dismissed_key: None,
+            inline_mention_hint: None,
+            inline_mention_hint_dismissed: None,
+            inline_mention_hint_generation: 0,
+            pending_settings_keywords_subtab: None,
             metadata_save_confirm_count: 0,
             metadata_save_confirm_until: None,
             last_saved_destination: String::new(),
@@ -1714,7 +1728,7 @@ impl PhotoApp {
         };
         if let Some(ref name) = focus_name {
             self.status_message = if is_person {
-                format!("Opened Structured Person Shown for '{name}'")
+                format!("Opened Person Names for '{name}'")
             } else {
                 format!("Opened Structured Keywords for '{name}'")
             };
@@ -1766,7 +1780,8 @@ impl PhotoApp {
         }
 
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
+        // Wide enough for the Template Editor live preview column (PR #168).
+        let bounds = Bounds::centered(None, size(px(1200.0), px(700.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -1786,8 +1801,13 @@ impl PhotoApp {
         });
         cx.spawn(async move |this, cx| {
             if let Ok(handle) = open_task.await {
-                let _ = this.update(cx, |app, _| {
+                let _ = this.update(cx, |app, cx| {
                     app.settings_window = Some(handle);
+                    if let Some(sub) = app.pending_settings_keywords_subtab.take() {
+                        let _ = handle.update(cx, |win_view, _, cx| {
+                            win_view.select_keywords_subtab(sub, cx);
+                        });
+                    }
                 });
             }
         })
@@ -2536,23 +2556,11 @@ impl PhotoApp {
     }
 
     /// Build ranked inline `@person` / `#keyword` suggestions when editing Description or
-    /// Extended Description (PR #163, #164, #165).
+    /// Extended Description (PR #163, #164, #165). Only the `Matches` case shows the popover.
     pub(super) fn active_inline_mention_state(
         &self,
     ) -> Option<(InputFieldId, InlineMentionQuery, Vec<InlineMentionMatch>)> {
-        let field_id = self.active_input?;
-        if !matches!(
-            field_id,
-            InputFieldId::Description | InputFieldId::ExtendedDescription
-        ) {
-            return None;
-        }
-        let buf = match field_id {
-            InputFieldId::Description => &self.form.description,
-            InputFieldId::ExtendedDescription => &self.form.extended_description,
-            _ => return None,
-        };
-        let query = active_inline_mention_query(&buf.value, buf.cursor)?;
+        let (field_id, query, result) = self.inline_mention_lookup_state()?;
         if let Some((df, ds, ref dq)) = self.inline_mention_dismissed_key
             && df == field_id
             && ds == query.start_byte
@@ -2560,6 +2568,37 @@ impl PhotoApp {
         {
             return None;
         }
+        match result {
+            InlineMentionLookupResult::Matches(matches) => Some((field_id, query, matches)),
+            InlineMentionLookupResult::NoMatches | InlineMentionLookupResult::MissingList(_) => {
+                None
+            }
+        }
+    }
+
+    /// The `@` / `#` query being typed in Description / Extended Description, if any.
+    pub(super) fn active_inline_mention_query_for_input(
+        &self,
+    ) -> Option<(InputFieldId, InlineMentionQuery)> {
+        let field_id = self.active_input?;
+        let buf = match field_id {
+            InputFieldId::Description => &self.form.description,
+            InputFieldId::ExtendedDescription => &self.form.extended_description,
+            _ => return None,
+        };
+        if buf.anchor.is_some_and(|a| a != buf.cursor) {
+            return None;
+        }
+        let query = active_inline_mention_query(&buf.value, buf.cursor_byte())?;
+        Some((field_id, query))
+    }
+
+    /// Inline mention lookup distinguishing matches, a populated list with no match, and a
+    /// missing list source (PR #169).
+    pub(super) fn inline_mention_lookup_state(
+        &self,
+    ) -> Option<(InputFieldId, InlineMentionQuery, InlineMentionLookupResult)> {
+        let (field_id, query) = self.active_inline_mention_query_for_input()?;
 
         let mut candidates = Vec::new();
         let mut order = 0usize;
@@ -2590,7 +2629,7 @@ impl PhotoApp {
                     ));
                     order += 1;
                 }
-                // 2: Structured Person Shown
+                // 2: Person Names (Structured Person Shown)
                 for entry in self.structured_person_shown.flatten() {
                     if entry.non_exportable {
                         continue;
@@ -2599,7 +2638,7 @@ impl PhotoApp {
                         entry.name.clone(),
                         entry.title.clone(),
                         2,
-                        "Structured",
+                        "Person Names",
                         order,
                     );
                     c.synonyms = entry.synonyms.clone();
@@ -2708,12 +2747,26 @@ impl PhotoApp {
             }
         }
 
+        // Lists load synchronously at startup, so a missing list is never a loading state here.
+        let missing_list_kind = match query.kind {
+            InlineMentionTriggerKind::Person => InlineMentionMissingListKind::PersonNames,
+            InlineMentionTriggerKind::Keyword
+                if self.approved_keywords_mode == ApprovedKeywordsMode::Strict =>
+            {
+                InlineMentionMissingListKind::ApprovedKeywords
+            }
+            InlineMentionTriggerKind::Keyword => InlineMentionMissingListKind::Keywords,
+        };
         let memory_scores = self.inline_mention_memory.scores(query.kind, &query.query);
-        let matches = rank_inline_mentions(query.kind, &query.query, &candidates, &memory_scores, 8);
-        if matches.is_empty() {
-            return None;
-        }
-        Some((field_id, query, matches))
+        let result = lookup_inline_mentions(
+            query.kind,
+            &query.query,
+            &candidates,
+            &memory_scores,
+            8,
+            Some(missing_list_kind),
+        );
+        Some((field_id, query, result))
     }
 
     /// Apply a chosen inline `@person` / `#keyword` mention with PR #163/#164 exact semantics.
@@ -2742,7 +2795,7 @@ impl PhotoApp {
             let mut replaced = String::with_capacity(buf.value.len() + insertion.len());
             replaced.push_str(&buf.value[..query.start_byte]);
             replaced.push_str(&insertion);
-            let new_cursor = replaced.len();
+            let new_cursor = replaced.chars().count();
             replaced.push_str(&buf.value[query.end_byte..]);
             buf.value = replaced;
             buf.cursor = new_cursor;

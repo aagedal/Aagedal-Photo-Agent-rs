@@ -593,6 +593,219 @@ impl PhotoApp {
 
 
 
+    /// Hovering glass HUD over the Develop canvas showing live AI mask model download progress,
+    /// a Cancel button, retry on failure, and a brief auto-dismissing "Model Ready" confirmation
+    /// (SwiftUI `aiMaskModelDownloadOverlay`, PR #167).
+    fn render_ai_mask_download_overlay(
+        &self,
+        banner: crate::ai_mask_downloads::AiMaskDownloadBanner,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use crate::ai_mask_downloads::AiMaskDownloadBannerKind;
+        let title = banner.title();
+        let subtitle = banner.subtitle();
+        let kinds: Vec<crate::ai_masking::AiMaskModelKind> = banner.kinds().to_vec();
+
+        let dismiss_btn = |cx: &mut Context<Self>| {
+            div()
+                .id("ai-dl-banner-dismiss")
+                .size(px(20.0))
+                .flex_shrink_0()
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(0x34343c)))
+                .tooltip(make_tooltip("Dismiss"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dismiss_ai_mask_download_banner(cx);
+                }))
+                .child(icons::icon(icons::CLOSE_X, 9.0, TEXT_MUTED))
+        };
+        let pill_btn = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .px_2()
+                .py(px(3.0))
+                .rounded_md()
+                .bg(rgb(0x2c2c34))
+                .border_1()
+                .border_color(rgb(0x45454f))
+                .hover(|s| s.bg(rgb(0x383842)))
+                .text_size(px(10.5))
+                .text_color(rgb(TEXT_PRIMARY))
+                .cursor_pointer()
+                .child(label)
+        };
+
+        let body = match banner.kind {
+            AiMaskDownloadBannerKind::Downloading {
+                fraction, preparing, ..
+            } => {
+                let pct = (fraction * 100.0).round() as i32;
+                let cancel_kinds = kinds.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(icons::icon(icons::ARROW_DOWN, 16.0, ACCENT_BLUE))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(if preparing {
+                                                "Preparing…".to_string()
+                                            } else {
+                                                format!("{pct}%")
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(4.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x16161a))
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(rgb(ACCENT_BLUE))
+                                            .w(gpui::relative(fraction.clamp(0.0, 1.0))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(
+                        pill_btn("ai-dl-banner-cancel", "Cancel").on_click(cx.listener(
+                            move |app, _, _, cx| {
+                                app.cancel_ai_mask_banner_downloads(&cancel_kinds, cx);
+                            },
+                        )),
+                    )
+                    .into_any_element()
+            }
+            AiMaskDownloadBannerKind::Ready { .. } => div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(icons::icon(icons::CHECK, 16.0, ACCENT_GREEN))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(subtitle),
+                        ),
+                )
+                .child(dismiss_btn(cx))
+                .into_any_element(),
+            AiMaskDownloadBannerKind::Failed { .. } => {
+                let retry_kinds = kinds.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(icons::icon(icons::ALERT_TRIANGLE, 16.0, ACCENT_ORANGE))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .line_clamp(2)
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(
+                        pill_btn("ai-dl-banner-retry", "Try Again").on_click(cx.listener(
+                            move |app, _, window, cx| {
+                                app.retry_ai_mask_banner_downloads(&retry_kinds, window, cx);
+                            },
+                        )),
+                    )
+                    .child(dismiss_btn(cx))
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .id("ai-mask-download-overlay")
+            .w_full()
+            .max_w(px(420.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded_xl()
+            .bg(rgba(0x1e1e24f2))
+            .border_1()
+            .border_color(rgb(0x3a3a44))
+            .shadow_lg()
+            .cursor(gpui::CursorStyle::Arrow)
+            // Keep clicks on the HUD from reaching the canvas (crop, AI clicks, brush strokes).
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(body)
+            .into_any_element()
+    }
+
     pub(super) fn render_edit_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.visible_indices();
         let zoomed = self.zoom_level > 1.05;
@@ -1465,6 +1678,21 @@ impl PhotoApp {
                                     )
                                 }),
                         ),
+                )
+            })
+            // Floating AI mask model download / ready / failed banner (PR #167)
+            .when_some(self.ai_mask_downloads.banner().cloned(), |vp, banner| {
+                let bottom = if self.show_crop_panel { 68.0 } else { 18.0 };
+                vp.child(
+                    div()
+                        .absolute()
+                        .bottom(px(bottom))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .px_4()
+                        .child(self.render_ai_mask_download_overlay(banner, cx)),
                 )
             })
             // Floating Bottom-Canvas Crop Toolbar (matching SwiftUI cropPreviewToolbar)

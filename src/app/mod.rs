@@ -568,6 +568,12 @@ pub struct PhotoApp {
     pub(crate) is_downloading_ai_mask_models: bool,
     pub(crate) ai_mask_model_download_status: Option<String>,
     ai_mask_model_download_cancel: Arc<AtomicBool>,
+    /// Queue + floating Develop-canvas progress banner for AI mask model downloads (PR #167).
+    pub(crate) ai_mask_downloads: crate::ai_mask_downloads::AiMaskDownloadTracker,
+    /// Layer card currently under the pointer (hover `×` delete affordance, PR #167).
+    hovered_layer_card: Option<u64>,
+    /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
+    layer_strip_scroll: ScrollHandle,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
@@ -1260,6 +1266,9 @@ impl PhotoApp {
             is_downloading_ai_mask_models: false,
             ai_mask_model_download_status: None,
             ai_mask_model_download_cancel: Arc::new(AtomicBool::new(false)),
+            ai_mask_downloads: Default::default(),
+            hovered_layer_card: None,
+            layer_strip_scroll: ScrollHandle::new(),
             face_avatars: HashMap::new(),
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),

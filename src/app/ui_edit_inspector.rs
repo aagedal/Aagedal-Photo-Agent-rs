@@ -2,6 +2,111 @@ use super::*;
 
 impl PhotoApp {
 
+    /// Layer strip with overflow-aware leading/trailing scroll chevrons and a proportional
+    /// horizontal scroll indicator beneath it (SwiftUI `maskSelectorBar`, PR #167).
+    fn render_layer_strip_with_overflow(
+        &self,
+        layer_bar: gpui::Stateful<gpui::Div>,
+        metrics: LayerStripScrollMetrics,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let chevron = |left: bool, cx: &mut Context<Self>| {
+            let target = metrics.step_target(left);
+            div()
+                .id(if left {
+                    "layer-strip-scroll-left"
+                } else {
+                    "layer-strip-scroll-right"
+                })
+                .absolute()
+                .top(px(4.0))
+                .when(left, |d| d.left_0())
+                .when(!left, |d| d.right_0())
+                .w(px(26.0))
+                .h(px(44.0))
+                .flex()
+                .items_center()
+                .when(left, |d| d.justify_start())
+                .when(!left, |d| d.justify_end())
+                .cursor_pointer()
+                .tooltip(make_tooltip(if left {
+                    "Scroll layers left"
+                } else {
+                    "Scroll layers right to see more layers and add controls"
+                }))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let y = app.layer_strip_scroll.offset().y;
+                    app.layer_strip_scroll.set_offset(point(px(-target), y));
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(18.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(rgba(0x2a2a31e8))
+                        .border_1()
+                        .border_color(rgba(0xffffff26))
+                        .hover(|s| s.bg(rgb(0x3a3a44)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icons::icon(
+                            if left {
+                                icons::CHEVRON_LEFT
+                            } else {
+                                icons::CHEVRON_RIGHT
+                            },
+                            10.0,
+                            TEXT_PRIMARY,
+                        )),
+                )
+        };
+
+        let thumb_fraction = metrics.thumb_width_fraction();
+        let progress = metrics.scroll_progress();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(layer_bar)
+                    .when(metrics.can_scroll_left(), |d| d.child(chevron(true, cx)))
+                    .when(metrics.can_scroll_right(), |d| d.child(chevron(false, cx))),
+            )
+            .when(metrics.has_overflow(), |col| {
+                // Thumb offset as a fraction of the track: progress × (1 − thumb width).
+                let lead = (1.0 - thumb_fraction) * progress;
+                col.child(
+                    div()
+                        .w_full()
+                        .h(px(3.0))
+                        .px(px(1.0))
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .rounded_full()
+                                .bg(rgba(0xffffff14))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(gpui::relative(lead))
+                                        .w(gpui::relative(thumb_fraction))
+                                        .rounded_full()
+                                        .bg(rgba(0xa1a1aa80)),
+                                ),
+                        ),
+                )
+            })
+    }
+
     pub(super) fn render_edit_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cur_edits = self.current_edits();
         let active_layer = self
@@ -131,6 +236,8 @@ impl PhotoApp {
         };
 
         // Horizontal Layer Bar (right above the main edit controls, matching Swift screenshots!)
+        let layer_strip_metrics = LayerStripScrollMetrics::from_handle(&self.layer_strip_scroll);
+        let hovered_layer_card = self.hovered_layer_card;
         let layer_bar = div()
             .id("edit-layer-bar")
             .w_full()
@@ -139,6 +246,9 @@ impl PhotoApp {
             .items_start()
             .gap(px(5.0))
             .overflow_x_scroll()
+            .track_scroll(&self.layer_strip_scroll)
+            // Re-render so the overflow chevrons and indicator follow trackpad scrolling.
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             // Global layer card
             .child(
                 div()
@@ -232,6 +342,7 @@ impl PhotoApp {
                     tip_parts.push("Anonymizer ON".to_string());
                 }
                 let layer_tooltip = tip_parts.join(" • ");
+                let name_for_delete = name.clone();
 
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
@@ -245,6 +356,17 @@ impl PhotoApp {
                     .gap(px(2.0))
                     .cursor_pointer()
                     .tooltip(make_tooltip(layer_tooltip))
+                    .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                        if *hovered {
+                            if app.hovered_layer_card != Some(lid) {
+                                app.hovered_layer_card = Some(lid);
+                                cx.notify();
+                            }
+                        } else if app.hovered_layer_card == Some(lid) {
+                            app.hovered_layer_card = None;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.flush_active_develop_drag(window, cx);
                         app.selected_layer_id = Some(lid);
@@ -286,7 +408,36 @@ impl PhotoApp {
                                     .justify_center()
                                     .bg(rgba(0x00000050))
                                     .child(icons::icon(kind_icon, 16.0, 0xffffff)),
-                            ),
+                            )
+                            // On-hover delete (PR #167); keeps the current selection when the
+                            // hovered layer is not the selected one.
+                            .when(hovered_layer_card == Some(lid), |tile| {
+                                tile.child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "layer-card-del-{lid}"
+                                        ))))
+                                        .absolute()
+                                        .top(px(2.0))
+                                        .right(px(2.0))
+                                        .size(px(15.0))
+                                        .rounded_full()
+                                        .bg(rgba(0x000000b8))
+                                        .border_1()
+                                        .border_color(rgba(0xffffff4d))
+                                        .hover(|s| s.bg(rgb(0xb42318)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip(format!("Delete {name_for_delete}")))
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            cx.stop_propagation();
+                                            app.delete_layer(lid, window, cx);
+                                        }))
+                                        .child(icons::icon(icons::CLOSE_X, 7.0, 0xffffff)),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -1054,10 +1205,21 @@ impl PhotoApp {
                                             .text_size(px(11.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!(
-                                                "Main ({} saved)",
-                                                cur_edits.versions.len()
-                                            )),
+                                            .child(
+                                                if !cur_edits.versions.is_empty()
+                                                    && cur_edits.default_version_id.is_none()
+                                                {
+                                                    format!(
+                                                        "Main ({} saved) • Default",
+                                                        cur_edits.versions.len()
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "Main ({} saved)",
+                                                        cur_edits.versions.len()
+                                                    )
+                                                },
+                                            ),
                                     ),
                             )
                             .child(
@@ -1128,6 +1290,75 @@ impl PhotoApp {
                                                 .child("Compare"),
                                         ),
                                 )
+                                // Main Edit row: shows when it is the Export/Deliver default and
+                                // offers "Set as Default" while another version holds it (PR #167).
+                                .when(!cur_edits.versions.is_empty(), |list| {
+                                    let main_is_default = cur_edits.default_version_id.is_none();
+                                    list.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(2.0))
+                                            .rounded_sm()
+                                            .bg(if main_is_default {
+                                                rgb(0x1f2d44)
+                                            } else {
+                                                rgb(0x1b1b20)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(if main_is_default {
+                                                        "★ Main Edit (Default)"
+                                                    } else {
+                                                        "Main Edit"
+                                                    }),
+                                            )
+                                            .child(if main_is_default {
+                                                div()
+                                                    .px_1()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(ACCENT_STAR))
+                                                    .child("Def")
+                                                    .into_any_element()
+                                            } else {
+                                                div()
+                                                    .id("ver-main-set-default")
+                                                    .px_1()
+                                                    .rounded_sm()
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .hover(|s| s.text_color(rgb(ACCENT_STAR)))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(
+                                                        "Set Main Edit as the Default version for Export/Deliver",
+                                                    ))
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        app.update_current_edits(
+                                                            |s| {
+                                                                s.default_version_id = None;
+                                                            },
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        app.status_message =
+                                                            "Main Edit is now the default version"
+                                                                .to_string();
+                                                    }))
+                                                    .child("Set as Default")
+                                                    .into_any_element()
+                                            }),
+                                    )
+                                })
                                 .children(cur_edits.versions.iter().map(|ver| {
                                     let vid = ver.id;
                                     let vname = ver.name.clone();
@@ -1464,7 +1695,7 @@ impl PhotoApp {
                     }),
             )
             // Horizontal Layer Bar right above main edit controls!
-            .child(layer_bar)
+            .child(self.render_layer_strip_with_overflow(layer_bar, layer_strip_metrics, cx))
             // Body: Global Edit Controls OR Selected Local Layer Controls
             .child(match active_layer {
                 None => div()
@@ -2995,8 +3226,18 @@ impl PhotoApp {
                                     let blur = layer.ai_blur_radius;
                                     let model_status =
                                         crate::ai_masking::AiMaskModelStatus::probe();
-                                    let status_caption =
-                                        model_status.caption_for_target(active_target);
+                                    let downloadable_kind =
+                                        model_status.downloadable_kind_for_target(active_target);
+                                    let downloading_kind = downloadable_kind
+                                        .filter(|&k| self.ai_mask_downloads.is_pending(k));
+                                    let status_caption: SharedString = match downloading_kind {
+                                        Some(k) => {
+                                            format!("Downloading {}…", k.spec().model_title).into()
+                                        }
+                                        None => model_status
+                                            .caption_for_target(active_target)
+                                            .into(),
+                                    };
                                     let is_interactive = !active_target.is_one_click();
 
                                     card.child(
@@ -3613,12 +3854,68 @@ impl PhotoApp {
                                                 rgb(TEXT_MUTED)
                                             })
                                             .child(if busy {
-                                                "Running AI segmentation…"
+                                                SharedString::from("Running AI segmentation…")
                                             } else if refine_on {
-                                                "Brush Refine ON: Drag to paint/erase (X flips Add/Erase)"
+                                                SharedString::from(
+                                                    "Brush Refine ON: Drag to paint/erase (X flips Add/Erase)",
+                                                )
                                             } else {
                                                 status_caption
                                             }),
+                                    )
+                                    // Inline model download for the active target (PR #167)
+                                    .when_some(
+                                        downloadable_kind.filter(|_| downloading_kind.is_none()),
+                                        |card, kind| {
+                                            let spec = kind.spec();
+                                            card.child(
+                                                div()
+                                                    .id("btn-ai-download-model")
+                                                    .w_full()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(rgb(0x25252c))
+                                                    .border_1()
+                                                    .border_color(rgb(0x3d3d48))
+                                                    .hover(|s| s.bg(rgb(0x30303a)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(format!(
+                                                        "{} ({}) — {}",
+                                                        spec.model_title,
+                                                        spec.license_name,
+                                                        spec.detail
+                                                    )))
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            app.download_ai_mask_models(
+                                                                Some(kind),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(icons::icon(
+                                                        icons::ARROW_DOWN,
+                                                        10.0,
+                                                        0x93c5fd,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.0))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(format!(
+                                                                "Download {} (~{} MB)",
+                                                                spec.model_title,
+                                                                spec.approx_mb()
+                                                            )),
+                                                    ),
+                                            )
+                                        },
                                     )
                                 })
                                 .when(layer.kind == MaskKind::Lut, |card| {

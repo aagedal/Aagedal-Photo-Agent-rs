@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -252,6 +252,21 @@ impl AiMaskModelStatus {
         (missing_bytes + 500_000) / 1_000_000
     }
 
+    /// The optional model that would upgrade `target` and is not yet installed, so the AI Mask
+    /// inspector can offer an inline download button (PR #167). Legacy SAM 2 Tiny installs still
+    /// offer the SAM 2.1 Large upgrade.
+    pub fn downloadable_kind_for_target(self, target: AiMaskTarget) -> Option<AiMaskModelKind> {
+        match target {
+            AiMaskTarget::Subject | AiMaskTarget::Background => {
+                (!self.subject_installed).then_some(AiMaskModelKind::Subject)
+            }
+            AiMaskTarget::Sky => (!self.sky_installed).then_some(AiMaskModelKind::Sky),
+            AiMaskTarget::Object | AiMaskTarget::PointPrompt | AiMaskTarget::Person => {
+                (!self.object_is_large).then_some(AiMaskModelKind::Object)
+            }
+        }
+    }
+
     /// Subtle Develop-inspector caption explaining which backend runs for `target`.
     pub fn caption_for_target(self, target: AiMaskTarget) -> &'static str {
         match target {
@@ -259,14 +274,14 @@ impl AiMaskModelStatus {
                 if self.subject_installed {
                     "Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges."
                 } else {
-                    "Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite in Settings › Transcription & AI for finer hair & edges."
+                    "Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite for finer hair and edges."
                 }
             }
             AiMaskTarget::Sky => {
                 if self.sky_installed {
                     "Using SkySeg (U²-Net ONNX) with Oklab color-guided edge refinement."
                 } else {
-                    "Using built-in sky detector + Oklab Guided Filter. Download SkySeg in Settings › Transcription & AI for neural sky masking."
+                    "Using built-in sky detector + Oklab Guided Filter. Download SkySeg for neural one-click Sky masking."
                 }
             }
             AiMaskTarget::Object | AiMaskTarget::PointPrompt => {
@@ -275,14 +290,14 @@ impl AiMaskModelStatus {
                 } else if self.object_installed {
                     "Using SAM 2 ONNX with Oklab color-guided edges. Click or drag a box around any object."
                 } else {
-                    "Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large in Settings › Transcription & AI for neural click/box selection."
+                    "Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large for click and drag-box object selection."
                 }
             }
             AiMaskTarget::Person => {
                 if self.object_is_large {
                     "Using SAM 2.1 Large (ONNX) + detected faces. Click or drag a box around a person."
                 } else {
-                    "Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large in Settings › Transcription & AI for neural person cutouts."
+                    "Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large for neural person cutouts."
                 }
             }
         }
@@ -322,10 +337,46 @@ impl VisionModelStatus {
     }
 }
 
+/// Live byte progress for one AI mask model install, shared between the download worker and the
+/// UI (Develop canvas download overlay, PR #167).
+#[derive(Debug, Default)]
+pub struct AiMaskDownloadProgress {
+    downloaded_bytes: AtomicU64,
+    verifying: AtomicBool,
+}
+
+impl AiMaskDownloadProgress {
+    /// Bytes already on disk for this model (completed artifacts plus the in-flight temp file).
+    pub fn downloaded_bytes(&self) -> u64 {
+        self.downloaded_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Overall fraction `0.0..=1.0` of `kind`'s total pinned byte count.
+    pub fn fraction(&self, kind: AiMaskModelKind) -> f32 {
+        let total = kind.spec().total_bytes().max(1);
+        (self.downloaded_bytes() as f64 / total as f64).clamp(0.0, 1.0) as f32
+    }
+
+    /// `true` while a fully downloaded artifact is being SHA-256 verified and installed.
+    pub fn is_verifying(&self) -> bool {
+        self.verifying.load(Ordering::Relaxed)
+    }
+
+    fn set_downloaded(&self, bytes: u64) {
+        self.downloaded_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    fn set_verifying(&self, verifying: bool) {
+        self.verifying.store(verifying, Ordering::Relaxed);
+    }
+}
+
 /// Download and SHA-256–verify every artifact of an optional AI mask model into `models_dir()`.
+/// When `progress` is given it is updated with on-disk byte counts while curl runs.
 pub fn download_and_verify_ai_mask_model(
     kind: AiMaskModelKind,
     cancel: &AtomicBool,
+    progress: Option<&AiMaskDownloadProgress>,
 ) -> Result<Vec<PathBuf>> {
     if cancel.load(Ordering::Relaxed) {
         return Err(anyhow!("Model download cancelled"));
@@ -335,15 +386,29 @@ pub fn download_and_verify_ai_mask_model(
         .with_context(|| format!("create models directory {}", dir.display()))?;
     let spec = kind.spec();
     let mut installed = Vec::with_capacity(spec.artifacts.len());
+    let mut completed_bytes: u64 = 0;
 
     for art in spec.artifacts {
         if cancel.load(Ordering::Relaxed) {
             return Err(anyhow!("Model download cancelled"));
         }
         let final_path = dir.join(art.filename);
-        if final_path.is_file() && verify_model_sha256(&final_path, art.sha256).is_ok() {
-            installed.push(final_path);
-            continue;
+        if final_path.is_file() {
+            if let Some(p) = progress {
+                p.set_verifying(true);
+            }
+            let already_verified = verify_model_sha256(&final_path, art.sha256).is_ok();
+            if let Some(p) = progress {
+                p.set_verifying(false);
+            }
+            if already_verified {
+                completed_bytes += art.byte_count;
+                if let Some(p) = progress {
+                    p.set_downloaded(completed_bytes);
+                }
+                installed.push(final_path);
+                continue;
+            }
         }
 
         let nanos = std::time::SystemTime::now()
@@ -380,6 +445,12 @@ pub fn download_and_verify_ai_mask_model(
                 let _ = std::fs::remove_file(&tmp_path);
                 return Err(anyhow!("Model download cancelled"));
             }
+            if let Some(p) = progress {
+                let partial = std::fs::metadata(&tmp_path)
+                    .map(|m| m.len().min(art.byte_count))
+                    .unwrap_or(0);
+                p.set_downloaded(completed_bytes + partial);
+            }
             match child.try_wait() {
                 Ok(Some(_)) => break child.wait_with_output().with_context(|| "wait for `curl`")?,
                 Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
@@ -404,7 +475,15 @@ pub fn download_and_verify_ai_mask_model(
             ));
         }
 
-        if let Err(err) = verify_model_sha256(&tmp_path, art.sha256) {
+        if let Some(p) = progress {
+            p.set_downloaded(completed_bytes + art.byte_count);
+            p.set_verifying(true);
+        }
+        let verified = verify_model_sha256(&tmp_path, art.sha256);
+        if let Some(p) = progress {
+            p.set_verifying(false);
+        }
+        if let Err(err) = verified {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(err);
         }
@@ -416,6 +495,7 @@ pub fn download_and_verify_ai_mask_model(
                 final_path.display()
             )
         })?;
+        completed_bytes += art.byte_count;
         installed.push(final_path);
     }
 

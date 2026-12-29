@@ -304,6 +304,7 @@ impl PhotoApp {
         let has_tracked_spans = !prov_spans.is_empty();
         let person_titles = self.person_titles_map();
         let active_mention = self.active_inline_mention_state();
+        let mention_hint = self.visible_inline_mention_hint();
         let tx_lang_cur = if self.whisper_language.trim().is_empty() {
             "auto".to_string()
         } else {
@@ -1507,6 +1508,10 @@ impl PhotoApp {
                 |col, (fid, q, matches)| {
                     col.child(self.render_inline_mention_popover(fid, q, matches, cx))
                 },
+            )
+            .when_some(
+                mention_hint.filter(|h| h.field_id == InputFieldId::Description),
+                |col, hint| col.child(self.render_inline_mention_missing_list_hint(hint, cx)),
             )
             .when_some(live_desc_preview, |col, resolved| {
                 col.child(
@@ -2758,6 +2763,13 @@ impl PhotoApp {
                                 .cloned(),
                             |col, (fid, q, matches)| {
                                 col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                            },
+                        )
+                        .when_some(
+                            mention_hint
+                                .filter(|h| h.field_id == InputFieldId::ExtendedDescription),
+                            |col, hint| {
+                                col.child(self.render_inline_mention_missing_list_hint(hint, cx))
                             },
                         )
                         .child(self.render_text_box(

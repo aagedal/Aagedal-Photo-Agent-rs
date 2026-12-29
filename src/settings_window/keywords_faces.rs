@@ -1,6 +1,14 @@
 use super::*;
 
 impl SettingsWindow {
+    /// Switch to the Keywords tab on a specific subtab (e.g. from the inline `#` missing-list
+    /// hint, PR #169).
+    pub fn select_keywords_subtab(&mut self, subtab: KeywordsSettingsSubtab, cx: &mut Context<Self>) {
+        self.select_tab(SettingsTab::Keywords, cx);
+        self.keywords_subtab = subtab;
+        cx.notify();
+    }
+
     // -----------------------------------------------------------------------
 
     pub(super) fn render_keywords_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {

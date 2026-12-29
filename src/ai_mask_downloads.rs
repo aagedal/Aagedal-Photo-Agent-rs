@@ -142,6 +142,23 @@ impl AiMaskDownloadTracker {
         self.active.is_none() && self.queue.is_empty()
     }
 
+    /// Short per-model status ("Queued", "Downloading 42%", "Verifying…") while `kind` is
+    /// pending, for the Settings → Develop → Masking Models rows.
+    pub fn pending_label(&self, kind: AiMaskModelKind) -> Option<String> {
+        if !self.is_pending(kind) {
+            return None;
+        }
+        Some(match self.states.get(&kind) {
+            Some(AiMaskModelInstallState::Downloading {
+                verifying: true, ..
+            }) => "Verifying…".to_string(),
+            Some(AiMaskModelInstallState::Downloading { fraction, .. }) => {
+                format!("Downloading {}%", (fraction * 100.0).round() as i32)
+            }
+            _ => "Queued".to_string(),
+        })
+    }
+
     /// Queue `kind` for download. Returns `false` when it is already queued or downloading.
     pub fn enqueue(&mut self, kind: AiMaskModelKind) -> bool {
         if self.is_pending(kind) {
@@ -390,8 +407,11 @@ mod tests {
         let mut t = AiMaskDownloadTracker::default();
         assert!(t.enqueue(Sky));
         assert!(!t.enqueue(Sky), "duplicate requests are ignored");
+        assert_eq!(t.pending_label(Sky).as_deref(), Some("Queued"));
         assert_eq!(t.start_next(), Some(Sky));
         t.set_progress(Sky, 0.5, false);
+        assert_eq!(t.pending_label(Sky).as_deref(), Some("Downloading 50%"));
+        assert_eq!(t.pending_label(Subject), None);
         let banner = t.banner().unwrap().clone();
         assert_eq!(banner.title(), "Downloading Sky Model…");
         match banner.kind {

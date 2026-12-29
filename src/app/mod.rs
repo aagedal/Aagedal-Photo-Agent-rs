@@ -1683,7 +1683,6 @@ impl PhotoApp {
 
     /// Settings → Develop → Masking Models (AI mask model downloads), e.g. from the Develop
     /// workspace's AI mask card.
-    #[allow(dead_code)] // Wired from the Develop workspace AI-mask card.
     pub(crate) fn open_settings_masking_models(&mut self, cx: &mut Context<Self>) {
         self.open_settings_window_with(
             SettingsTab::Develop,

@@ -758,11 +758,16 @@ impl SettingsWindow {
 
     fn render_develop_masking_models_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ai_models = AiMaskModelStatus::probe();
-        let (downloading_ai_models, ai_dl_status) = {
+        let (downloading_ai_models, ai_dl_status, pending_labels) = {
             let a = self.app.read(cx);
+            let pending: std::collections::HashMap<AiMaskModelKind, String> = AiMaskModelKind::ALL
+                .into_iter()
+                .filter_map(|k| a.ai_mask_downloads.pending_label(k).map(|l| (k, l)))
+                .collect();
             (
                 a.is_downloading_ai_mask_models,
                 a.ai_mask_model_download_status.clone(),
+                pending,
             )
         };
 
@@ -887,6 +892,7 @@ impl SettingsWindow {
             .children(AI_MASK_MODEL_SPECS.iter().map(|spec| {
                 let kind = spec.kind;
                 let installed = ai_models.is_installed(kind);
+                let pending_label = pending_labels.get(&kind).cloned();
                 let id_prefix = match kind {
                     AiMaskModelKind::Subject => "aimask-subject",
                     AiMaskModelKind::Sky => "aimask-sky",
@@ -971,7 +977,19 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .when(!installed, |row| {
+                            .when_some(pending_label.clone(), |row, label| {
+                                row.child(
+                                    div()
+                                        .px_2()
+                                        .py(px(4.0))
+                                        .rounded_sm()
+                                        .bg(rgb(BG_INPUT))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(0x93c5fd))
+                                        .child(label),
+                                )
+                            })
+                            .when(!installed && pending_label.is_none(), |row| {
                                 row.child(
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(

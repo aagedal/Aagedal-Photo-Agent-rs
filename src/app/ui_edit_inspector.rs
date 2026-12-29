@@ -4036,6 +4036,18 @@ impl PhotoApp {
                                             )
                                         },
                                     )
+                                    .child(
+                                        div()
+                                            .id("btn-ai-manage-models")
+                                            .text_size(px(9.0))
+                                            .text_color(rgb(0x93c5fd))
+                                            .hover(|s| s.text_color(rgb(0xbfdbfe)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.open_settings_masking_models(cx);
+                                            }))
+                                            .child("Manage models in Settings › Develop › Masking Models"),
+                                    )
                                 })
                                 .when(layer.kind == MaskKind::Lut, |card| {
                                     let lut_file = layer

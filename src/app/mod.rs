@@ -22,6 +22,7 @@ use crate::decoder::{
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
     list_system_locations, scan_directory,
 };
+use crate::develop_controls::{DevelopControlsLayout, DevelopPanelSection, DevelopSlider};
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
     DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
@@ -94,7 +95,9 @@ use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
     load_rename_recipes, path_file_name, save_rename_recipes,
 };
-use crate::settings_window::{MetadataSettingsSubtab, SettingsTab, SettingsWindow};
+use crate::settings_window::{
+    DevelopSettingsSubtab, MetadataSettingsSubtab, SettingsTab, SettingsWindow,
+};
 use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
     load_shortcut_profile, resolve_shortcut_with_profile,
@@ -622,6 +625,8 @@ pub struct PhotoApp {
     scope_image: Option<Arc<RenderImage>>,
     develop_expanded_scopes: Vec<ScopeMode>,
     develop_scope_order: Vec<ScopeMode>,
+    /// Global Develop inspector section order & hidden optional controls (Settings → Develop).
+    pub(crate) develop_controls: DevelopControlsLayout,
     develop_multi_scope_images: HashMap<ScopeMode, Arc<RenderImage>>,
     hdr_stats: HdrStats,
     hdr_visualize_headroom: bool,
@@ -1312,6 +1317,10 @@ impl PhotoApp {
             scope_image: None,
             develop_expanded_scopes,
             develop_scope_order,
+            develop_controls: DevelopControlsLayout::from_stored(
+                &ws.develop_section_order,
+                &ws.hidden_develop_sliders,
+            ),
             develop_multi_scope_images: HashMap::new(),
             hdr_stats: HdrStats::default(),
             hdr_visualize_headroom: false,
@@ -1617,6 +1626,8 @@ impl PhotoApp {
             show_inspector_loc_shown: self.show_inspector_loc_shown,
             develop_expanded_scopes: ScopeMode::encode_develop_expanded(&self.develop_expanded_scopes),
             develop_scope_order: ScopeMode::encode_develop_order(&self.develop_scope_order),
+            develop_section_order: self.develop_controls.stored_order(),
+            hidden_develop_sliders: self.develop_controls.stored_hidden(),
             analysis_expanded_scopes: ScopeMode::encode_develop_expanded(&self.analysis_expanded_scopes),
             analysis_scope_order: ScopeMode::encode_develop_order(&self.analysis_scope_order),
             last_primary_workspace_tab: self
@@ -1670,6 +1681,19 @@ impl PhotoApp {
         );
     }
 
+    /// Settings → Develop → Masking Models (AI mask model downloads), e.g. from the Develop
+    /// workspace's AI mask card.
+    #[allow(dead_code)] // Wired from the Develop workspace AI-mask card.
+    pub(crate) fn open_settings_masking_models(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_window_with(
+            SettingsTab::Develop,
+            None,
+            None,
+            Some(DevelopSettingsSubtab::MaskingModels),
+            cx,
+        );
+    }
+
     pub(crate) fn open_settings_structured_list(
         &mut self,
         is_person: bool,
@@ -1702,11 +1726,24 @@ impl PhotoApp {
         metadata_subtab: Option<MetadataSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
+        self.open_settings_window_with(tab, template_idx, metadata_subtab, None, cx);
+    }
+
+    fn open_settings_window_with(
+        &mut self,
+        tab: SettingsTab,
+        template_idx: Option<usize>,
+        metadata_subtab: Option<MetadataSettingsSubtab>,
+        develop_subtab: Option<DevelopSettingsSubtab>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.settings_window {
             let ok = handle
                 .update(cx, |win_view, window, cx| {
                     if let Some(idx) = template_idx {
                         win_view.open_template_at(idx, cx);
+                    } else if let Some(sub) = develop_subtab {
+                        win_view.select_develop_subtab(sub, cx);
                     } else if let Some(sub) = metadata_subtab {
                         win_view.select_metadata_subtab(sub, cx);
                     } else {
@@ -1737,6 +1774,7 @@ impl PhotoApp {
             window.set_window_title("Settings — Aagedal Photo Agent");
             cx.new(|cx| {
                 SettingsWindow::new(app_entity, tab, template_idx, metadata_subtab, window, cx)
+                    .with_develop_subtab(develop_subtab)
             })
         });
         cx.spawn(async move |this, cx| {

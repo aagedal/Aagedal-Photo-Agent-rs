@@ -49,6 +49,7 @@ use crate::ui::theme::{
     SETTINGS_TEXT_PRIMARY as TEXT_PRIMARY, SETTINGS_TEXT_SECONDARY as TEXT_SECONDARY,
 };
 
+mod develop;
 mod general_meta;
 mod import;
 mod keywords_faces;
@@ -56,6 +57,7 @@ mod shortcuts;
 mod templates;
 mod transcription;
 
+pub use self::develop::DevelopSettingsSubtab;
 use self::templates::TemplateEditorBuffers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,13 +107,14 @@ pub enum SettingsTab {
     StructuredPersonShown,
     Faces,
     Transcription,
+    Develop,
     ToolsSync,
     StructuredImport,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Metadata,
         Self::Templates,
@@ -119,6 +122,7 @@ impl SettingsTab {
         Self::StructuredPersonShown,
         Self::Faces,
         Self::Transcription,
+        Self::Develop,
         Self::ToolsSync,
         Self::StructuredImport,
         Self::Shortcuts,
@@ -133,6 +137,7 @@ impl SettingsTab {
             Self::StructuredPersonShown => "Structured Person Shown",
             Self::Faces => "Faces & People",
             Self::Transcription => "Transcription & AI",
+            Self::Develop => "Develop",
             Self::ToolsSync => "Codecs, C2PA & Sync",
             Self::StructuredImport => "Import & Backup",
             Self::Shortcuts => "Shortcuts",
@@ -148,6 +153,7 @@ impl SettingsTab {
             Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms}, and #keywords",
             Self::Faces => "Face clustering sensitivity and global Known People identity library",
             Self::Transcription => "FFmpeg Whisper + Silero VAD voice memos, VLM Auto Draft & Description Assistant, and ONNX models",
+            Self::Develop => "Global Develop section order, optional slider visibility, and AI mask model downloads",
             Self::ToolsSync => "AVIF/JXL HDR codecs, C2PA PKCS#12 signing, Adobe DNG Converter fallback, and cross-device sync",
             Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
             Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
@@ -163,6 +169,7 @@ impl SettingsTab {
             Self::StructuredPersonShown => icons::TEAM_USERS,
             Self::Faces => icons::FACE_SCAN,
             Self::Transcription => icons::EDIT_SPARK,
+            Self::Develop => icons::SLIDERS,
             Self::ToolsSync => icons::SHIELD_CHECK,
             Self::StructuredImport => icons::STRUCTURED_DOC,
             Self::Shortcuts => icons::KEYBOARD,
@@ -306,15 +313,11 @@ impl SettingsTab {
                 "VLM",
                 "Ollama",
                 "AI",
-                "AI Mask",
-                "BiRefNet",
-                "SkySeg",
-                "SAM2",
-                "SAM 2.1",
-                "Guided Filter",
                 "Description Assistant",
                 "OCR",
+                "Sports Vision",
             ],
+            Self::Develop => Self::develop_search_terms(),
             Self::ToolsSync => vec![
                 "C2PA",
                 "Signing",
@@ -613,6 +616,9 @@ pub struct SettingsWindow {
     kb_selected_key: Option<String>,
     kb_recording_cmd: Option<String>,
 
+    // Settings → Develop (Sliders reorder / visibility, Masking Models)
+    develop: develop::DevelopSettingsState,
+
     // Transcription, VLM AI, C2PA Signing, DNG Converter & Cross-Device Sync
     tx_settings: crate::voice_memo::TranscriptionSettings,
     tx_ffmpeg_buf: TextFieldBuffer,
@@ -755,6 +761,7 @@ impl SettingsWindow {
             kb_mods: ShortcutModifiers::default(),
             kb_selected_key: Some("e".to_string()),
             kb_recording_cmd: None,
+            develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
                 tx_settings.whisper_model_path.clone(),
@@ -1594,6 +1601,7 @@ impl SettingsWindow {
             SettingsTab::Keywords => {
                 self.keywords_subtab = SettingsTab::recommended_keywords_subtab(trimmed);
             }
+            SettingsTab::Develop => self.set_develop_subtab_for_search(trimmed),
             _ => {}
         }
     }
@@ -2511,6 +2519,9 @@ impl Render for SettingsWindow {
                                 SettingsTab::Transcription => {
                                     self.render_transcription_tab(cx).into_any_element()
                                 }
+                                SettingsTab::Develop => {
+                                    self.render_develop_tab(cx).into_any_element()
+                                }
                                 SettingsTab::ToolsSync => {
                                     self.render_tools_sync_tab(cx).into_any_element()
                                 }
@@ -2600,6 +2611,64 @@ mod tests {
         assert_eq!(
             SettingsTab::recommended_metadata_subtab("Initials"),
             MetadataSettingsSubtab::Variables
+        );
+    }
+
+    /// Mirrors SwiftUI `SettingsSearchTests` Develop expectations (PR #166).
+    #[test]
+    fn develop_search_routes_masking_models_and_sliders_subtabs() {
+        assert_eq!(SettingsTab::Develop.label(), "Develop");
+        assert!(SettingsTab::Develop.matches_query("halation"));
+        assert!(SettingsTab::Develop.matches_query("BiRefNet"));
+        assert!(SettingsTab::Develop.matches_query("SkySeg"));
+        assert!(SettingsTab::Develop.matches_query("SAM 2.1 Large"));
+        assert!(SettingsTab::Develop.matches_query("Masking Models"));
+        assert!(SettingsTab::Develop.matches_query("Develop Sliders"));
+        assert!(SettingsTab::Develop.matches_query("Reset Order"));
+        assert!(SettingsTab::Develop.matches_query("Hue / Saturation / Density"));
+        assert!(SettingsTab::Develop.matches_query("Grain Size"));
+
+        // The AI mask model terms moved out of Transcription & AI with the download UI.
+        for term in ["BiRefNet", "SkySeg", "SAM 2.1", "Masking Models", "AI Mask"] {
+            assert!(!SettingsTab::Transcription.matches_query(term), "{term}");
+        }
+        assert!(SettingsTab::Transcription.matches_query("Whisper"));
+        assert_eq!(
+            SettingsTab::search_selection(SettingsTab::Transcription, "BiRefNet"),
+            SettingsTab::Develop
+        );
+
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("BiRefNet"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("SkySeg"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("SAM 2.1 Large"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("Masking Models"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("develop download all"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("halation"),
+            DevelopSettingsSubtab::Sliders
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("Develop Sliders"),
+            DevelopSettingsSubtab::Sliders
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("develop"),
+            DevelopSettingsSubtab::Sliders
         );
     }
 }

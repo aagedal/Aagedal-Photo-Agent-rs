@@ -1698,1029 +1698,1028 @@ impl PhotoApp {
             .child(self.render_layer_strip_with_overflow(layer_bar, layer_strip_metrics, cx))
             // Body: Global Edit Controls OR Selected Local Layer Controls
             .child(match active_layer {
-                None => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
+                None => {
+                    // Global Develop sections are built individually, then emitted in the user's
+                    // Settings → Develop → Sliders order. Hidden optional controls are skipped and
+                    // sections whose optional controls are all hidden disappear; Color and Exposure
+                    // always stay for their White Balance / Tint and Exposure controls.
+                    let develop_layout = &self.develop_controls;
+                    let show = |slider: DevelopSlider| develop_layout.is_slider_visible(slider);
+                    let shows =
+                        |section: DevelopPanelSection| develop_layout.shows_section(section);
+
                     // Color section (with WB Presets + B&W toggle)
-                    .child(section_hdr(
-                        "Color",
-                        "rst-sec-color",
-                        Some(DevelopSection::Color),
-                        cx,
-                        Box::new(|app, window, cx| {
-                            app.update_current_edits(
-                                |s| {
-                                    s.temperature = 0.0;
-                                    s.tint = 0.0;
-                                    s.saturation = 0.0;
-                                    s.vibrance = 0.0;
-                                    s.density = 0.0;
-                                    s.black_and_white = false;
-                                },
-                                true,
-                                window,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(3.0))
-                            .py(px(2.0))
-                            .children(WhiteBalancePreset::ALL.into_iter().map(|wb| {
-                                let (wt, wi) = wb.temp_tint();
-                                let active = (cur_edits.temperature - wt).abs() < 1.0
-                                    && (cur_edits.tint - wi).abs() < 1.0;
-                                let wb_icon = match wb {
-                                    WhiteBalancePreset::AsShot => icons::CAMERA,
-                                    WhiteBalancePreset::Daylight => icons::HDR_SUN,
-                                    WhiteBalancePreset::Cloudy => icons::WB_CLOUD,
-                                    WhiteBalancePreset::Shade => icons::WB_SHADE,
-                                    WhiteBalancePreset::Tungsten => icons::WB_BULB,
-                                    WhiteBalancePreset::Fluorescent => icons::WB_FLUOR,
-                                };
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!("wb-{wb:?}"))))
-                                    .flex_1()
-                                    .h(px(22.0))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .bg(if active {
-                                        rgb(0x253858)
-                                    } else {
-                                        rgb(0x24242b)
-                                    })
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .tooltip(make_tooltip(format!("White Balance: {}", wb.label())))
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.update_current_edits(
-                                            |s| {
-                                                s.temperature = wt;
-                                                s.tint = wi;
-                                            },
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(icons::icon(
-                                        wb_icon,
-                                        12.0,
-                                        if active { 0x93c5fd } else { TEXT_SECONDARY },
-                                    ))
-                            }))
-                            .child(
-                                div()
-                                    .id("btn-toggle-bw")
-                                    .flex_1()
-                                    .h(px(22.0))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .bg(if cur_edits.black_and_white {
-                                        rgb(0xe5e7eb)
-                                    } else {
-                                        rgb(0x24242b)
-                                    })
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .tooltip(make_tooltip("Toggle Black & White"))
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.update_current_edits(
-                                            |s| s.black_and_white = !s.black_and_white,
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(icons::icon(
-                                        icons::CONTRAST_HALF,
-                                        12.0,
-                                        if cur_edits.black_and_white { 0x111114 } else { TEXT_SECONDARY },
-                                    )),
-                            ),
-                    )
-                    .child(self.render_slider(SliderParam::Temperature, cx))
-                    .child(self.render_slider(SliderParam::Tint, cx))
-                    .child(self.render_slider(SliderParam::Saturation, cx))
-                    .child(self.render_slider(SliderParam::Vibrance, cx))
-                    .child(self.render_slider(SliderParam::Density, cx))
-                    // Exposure section (with Auto Tone button & Mute Eye right in the header!)
-                    .child({
-                        let exp_muted = self
-                            .develop_muted_sections
-                            .contains(&DevelopSection::Exposure);
-                        div()
-                            .mt(px(4.0))
-                            .pt(px(3.0))
-                            .border_t_1()
-                            .border_color(rgb(0x2a2a30))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(if exp_muted {
-                                        rgb(TEXT_MUTED)
-                                    } else {
-                                        rgb(TEXT_PRIMARY)
-                                    })
-                                    .child(if exp_muted {
-                                        "Exposure (Muted)"
-                                    } else {
-                                        "Exposure"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .id("mute-sec-exposure")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .bg(if exp_muted {
-                                                rgb(0x3a2512)
-                                            } else {
-                                                rgb(0x1b1b1e)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip(if exp_muted {
-                                                "Unmute Exposure section"
-                                            } else {
-                                                "Temporarily bypass Exposure section"
-                                            }))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.toggle_develop_section_mute(
-                                                    DevelopSection::Exposure,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(
-                                                if exp_muted { icons::EYE_OFF } else { icons::EYE },
-                                                10.5,
-                                                if exp_muted { ACCENT_ORANGE } else { TEXT_MUTED },
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-toggle-agx")
-                                            .px_1p5()
-                                            .py(px(1.0))
-                                            .rounded_sm()
-                                            .bg(if cur_edits.tone_mapping == ToneMappingMode::AgX {
-                                                rgb(0x253858)
-                                            } else {
-                                                rgb(0x25252c)
-                                            })
-                                            .hover(|s| s.bg(rgb(0x253858)))
-                                            .text_size(px(10.0))
-                                            .text_color(if cur_edits.tone_mapping == ToneMappingMode::AgX {
-                                                rgb(0x93c5fd)
-                                            } else {
-                                                rgb(TEXT_MUTED)
-                                            })
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip("AgX Filmic Tone Mapping (smooth highlight rolloff)"))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        s.tone_mapping =
-                                                            if s.tone_mapping == ToneMappingMode::AgX {
-                                                                ToneMappingMode::Standard
-                                                            } else {
-                                                                ToneMappingMode::AgX
-                                                            };
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child("AgX"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-auto-tone")
-                                            .size(px(19.0))
-                                            .rounded_sm()
-                                            .bg(rgb(0x25252c))
-                                            .hover(|s| s.bg(rgb(0x253858)))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip("Auto Tone (A)"))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.apply_auto_tone(window, cx);
-                                            }))
-                                            .child(icons::icon(icons::EDIT_SPARK, 11.0, 0x93c5fd)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-vlm-advise")
-                                            .h(px(19.0))
-                                            .px_1p5()
-                                            .rounded_sm()
-                                            .bg(if self.vlm_advisor_busy {
-                                                rgb(0x253858)
-                                            } else {
-                                                rgb(0x25252c)
-                                            })
-                                            .hover(|s| s.bg(rgb(0x253858)))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(9.5))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0x93c5fd))
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip(
-                                                "AutoDevelopVLMAdvisor: ask local VLM for exposure/WB/tone advice",
-                                            ))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.run_vlm_auto_draft_advisor(window, cx);
-                                            }))
-                                            .child(if self.vlm_advisor_busy { "…" } else { "VLM" }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("rst-sec-exp")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip("Reset Exposure section"))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        s.exposure = 0.0;
-                                                        s.contrast = 0.0;
-                                                        s.highlights = 0.0;
-                                                        s.shadows = 0.0;
-                                                        s.whites = 0.0;
-                                                        s.blacks = 0.0;
-                                                        s.highlight_recovery = 0.0;
-                                                        s.tone_mapping = ToneMappingMode::Standard;
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(
-                                                icons::RESET_ARROW,
-                                                10.5,
-                                                TEXT_MUTED,
-                                            )),
-                                    ),
-                            )
-                    })
-                    .child(self.render_slider(SliderParam::Exposure, cx))
-                    .child(self.render_slider(SliderParam::Contrast, cx))
-                    .child(self.render_slider(SliderParam::Highlights, cx))
-                    .child(self.render_slider(SliderParam::Shadows, cx))
-                    .child(self.render_slider(SliderParam::Whites, cx))
-                    .child(self.render_slider(SliderParam::Blacks, cx))
-                    .child(self.render_slider(SliderParam::HighlightRecovery, cx))
-                    // Per-image RAW Decode Profile override (Default / Camera RAW / Linear RAW)
-                    .when(
-                        self.editing_path
-                            .as_ref()
-                            .is_some_and(|p| crate::decoder::is_raw_path(p)),
-                        |sec| {
-                            let cur_prof = cur_edits.raw_decode_profile;
-                            let def_label = format!(
-                                "Default ({})",
-                                match self.default_raw_decode_profile {
-                                    RawDecodeProfile::Camera => "Cam",
-                                    RawDecodeProfile::Linear => "Lin",
-                                }
-                            );
-                            let prof_pill = |id: &'static str,
-                                             label: String,
-                                             val: Option<RawDecodeProfile>,
-                                             cx: &mut Context<Self>| {
-                                let active = cur_prof == val;
-                                div()
-                                    .id(id)
-                                    .flex_1()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .bg(if active {
-                                        rgb(0x253858)
-                                    } else {
-                                        rgb(0x202026)
-                                    })
-                                    .hover(|s| s.bg(rgb(0x2d3f60)))
-                                    .text_size(px(10.0))
-                                    .text_color(if active {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_MUTED)
-                                    })
-                                    .flex()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.set_per_image_raw_decode_profile(val, window, cx);
-                                    }))
-                                    .child(label)
-                            };
-                            sec.child(
-                                div()
-                                    .mt(px(3.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("RAW Decode Profile"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .child(prof_pill("raw-prof-def", def_label, None, cx))
-                                            .child(prof_pill(
-                                                "raw-prof-cam",
-                                                "Camera".to_string(),
-                                                Some(RawDecodeProfile::Camera),
-                                                cx,
-                                            ))
-                                            .child(prof_pill(
-                                                "raw-prof-lin",
-                                                "Linear".to_string(),
-                                                Some(RawDecodeProfile::Linear),
-                                                cx,
-                                            )),
-                                    ),
-                            )
-                        },
-                    )
-                    // Detail & Noise Reduction section
-                    .child(section_hdr(
-                        "Detail & Noise Reduction",
-                        "rst-sec-detail",
-                        Some(DevelopSection::Detail),
-                        cx,
-                        Box::new(|app, window, cx| {
-                            app.update_current_edits(
-                                |s| {
-                                    s.sharpness = 0.0;
-                                    s.clarity = 0.0;
-                                    s.dehaze = 0.0;
-                                    s.luma_noise_reduction = 0.0;
-                                    s.chroma_noise_reduction = 0.0;
-                                },
-                                true,
-                                window,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(self.render_slider(SliderParam::Sharpness, cx))
-                    .child(self.render_slider(SliderParam::Clarity, cx))
-                    .child(self.render_slider(SliderParam::Dehaze, cx))
-                    .child(self.render_slider(SliderParam::LumaNR, cx))
-                    .child(self.render_slider(SliderParam::ChromaNR, cx))
-                    // Tone Curve section
-                    .child(section_hdr(
-                        "Tone Curve",
-                        "rst-sec-curve",
-                        Some(DevelopSection::ToneCurve),
-                        cx,
-                        Box::new(|app, window, cx| {
-                            app.update_current_edits(
-                                |s| {
-                                    s.tone_curve = DEFAULT_TONE_CURVE;
-                                    s.tone_curve_r = DEFAULT_TONE_CURVE;
-                                    s.tone_curve_g = DEFAULT_TONE_CURVE;
-                                    s.tone_curve_b = DEFAULT_TONE_CURVE;
-                                },
-                                true,
-                                window,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(self.render_tone_curve_widget(cx))
-                    // Collapsible HSL / Color Mixer (8 vectorscope-aligned channels)
-                    .child(
-                        div()
-                            .id("toggle-hsl-sec")
-                            .mt(px(4.0))
-                            .pt(px(3.0))
-                            .border_t_1()
-                            .border_color(rgb(0x2a2a30))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_hsl_panel = !app.show_hsl_panel;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(if self.show_hsl_panel {
-                                        "▾ HSL / Color Mixer"
-                                    } else {
-                                        "▸ HSL / Color Mixer"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .child({
-                                        let hsl_muted = self
-                                            .develop_muted_sections
-                                            .contains(&DevelopSection::Hsl);
-                                        div()
-                                            .id("mute-sec-hsl")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .bg(if hsl_muted {
-                                                rgb(0x3a2512)
-                                            } else {
-                                                rgb(0x1b1b1e)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip(if hsl_muted {
-                                                "Unmute HSL section"
-                                            } else {
-                                                "Temporarily bypass HSL section"
-                                            }))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.toggle_develop_section_mute(
-                                                    DevelopSection::Hsl,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(
-                                                if hsl_muted { icons::EYE_OFF } else { icons::EYE },
-                                                10.5,
-                                                if hsl_muted { ACCENT_ORANGE } else { TEXT_MUTED },
-                                            ))
-                                    })
-                                    .child(
-                                        div()
-                                            .id("rst-sec-hsl")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.update_current_edits(
-                                                    |s| s.hsl = Default::default(),
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
-                                    ),
-                            ),
-                    )
-                    .when(self.show_hsl_panel, |col| {
-                        let ch = self.active_hsl_channel.min(7);
-                        col.child(
+                    let color_section = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(section_hdr(
+                            "Color",
+                            "rst-sec-color",
+                            Some(DevelopSection::Color),
+                            cx,
+                            Box::new(|app, window, cx| {
+                                app.update_current_edits(
+                                    |s| {
+                                        s.temperature = 0.0;
+                                        s.tint = 0.0;
+                                        s.saturation = 0.0;
+                                        s.vibrance = 0.0;
+                                        s.density = 0.0;
+                                        s.black_and_white = false;
+                                    },
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
+                                .gap(px(3.0))
                                 .py(px(2.0))
-                                .children((0..8).map(|ci| {
-                                    let active = ch == ci;
-                                    let has_edit = cur_edits.hsl[ci].hue.abs() > 0.1
-                                        || cur_edits.hsl[ci].saturation.abs() > 0.1
-                                        || cur_edits.hsl[ci].luminance.abs() > 0.1;
+                                .children(WhiteBalancePreset::ALL.into_iter().map(|wb| {
+                                    let (wt, wi) = wb.temp_tint();
+                                    let active = (cur_edits.temperature - wt).abs() < 1.0
+                                        && (cur_edits.tint - wi).abs() < 1.0;
+                                    let wb_icon = match wb {
+                                        WhiteBalancePreset::AsShot => icons::CAMERA,
+                                        WhiteBalancePreset::Daylight => icons::HDR_SUN,
+                                        WhiteBalancePreset::Cloudy => icons::WB_CLOUD,
+                                        WhiteBalancePreset::Shade => icons::WB_SHADE,
+                                        WhiteBalancePreset::Tungsten => icons::WB_BULB,
+                                        WhiteBalancePreset::Fluorescent => icons::WB_FLUOR,
+                                    };
                                     div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "hsl-ch-{ci}"
-                                        ))))
-                                        .size(px(20.0))
-                                        .rounded_full()
+                                        .id(ElementId::Name(SharedString::from(format!("wb-{wb:?}"))))
+                                        .flex_1()
+                                        .h(px(22.0))
+                                        .rounded_sm()
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .border_2()
-                                        .border_color(if active {
-                                            rgb(0xffffff)
-                                        } else if has_edit {
-                                            rgb(ACCENT_BLUE)
+                                        .bg(if active {
+                                            rgb(0x253858)
                                         } else {
-                                            rgb(0x1b1b1e)
+                                            rgb(0x24242b)
                                         })
-                                        .tooltip(make_tooltip(HSL_CHANNEL_NAMES[ci]))
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.active_hsl_channel = ci;
-                                            cx.notify();
-                                        }))
-                                        .child(
-                                            div()
-                                                .size(px(12.0))
-                                                .rounded_full()
-                                                .bg(rgb(HSL_CHANNEL_HEX[ci])),
-                                        )
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(format!("Channel: {}", HSL_CHANNEL_NAMES[ch])),
-                        )
-                        .child(self.render_slider(SliderParam::HslHue(ch), cx))
-                        .child(self.render_slider(SliderParam::HslSat(ch), cx))
-                        .child(self.render_slider(SliderParam::HslLum(ch), cx))
-                    })
-                    // Collapsible Color Grading / Split Toning
-                    .child(
-                        div()
-                            .id("toggle-split-sec")
-                            .mt(px(4.0))
-                            .pt(px(3.0))
-                            .border_t_1()
-                            .border_color(rgb(0x2a2a30))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_split_tone_panel = !app.show_split_tone_panel;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(if self.show_split_tone_panel {
-                                        "▾ Split Toning"
-                                    } else {
-                                        "▸ Split Toning"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("rst-sec-split")
-                                    .size(px(16.0))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(rgb(0x2b2b32)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        cx.stop_propagation();
-                                        app.update_current_edits(
-                                            |s| {
-                                                s.split_shadow_sat = 0.0;
-                                                s.split_highlight_sat = 0.0;
-                                                s.split_balance = 0.0;
-                                            },
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
-                            ),
-                    )
-                    .when(self.show_split_tone_panel, |col| {
-                        col.child(self.render_slider(SliderParam::SplitShadowHue, cx))
-                            .child(self.render_slider(SliderParam::SplitShadowSat, cx))
-                            .child(self.render_slider(SliderParam::SplitHighlightHue, cx))
-                            .child(self.render_slider(SliderParam::SplitHighlightSat, cx))
-                            .child(self.render_slider(SliderParam::SplitBalance, cx))
-                    })
-                    // Collapsible Film & Optical (Vignette, Grain, Halation, Bloom)
-                    .child(
-                        div()
-                            .id("toggle-film-sec")
-                            .mt(px(4.0))
-                            .pt(px(3.0))
-                            .border_t_1()
-                            .border_color(rgb(0x2a2a30))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_film_panel = !app.show_film_panel;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(if self.show_film_panel {
-                                        "▾ Film & Optical"
-                                    } else {
-                                        "▸ Film & Optical"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .child({
-                                        let film_muted = self
-                                            .develop_muted_sections
-                                            .contains(&DevelopSection::Film);
-                                        div()
-                                            .id("mute-sec-film")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .bg(if film_muted {
-                                                rgb(0x3a2512)
-                                            } else {
-                                                rgb(0x1b1b1e)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .tooltip(make_tooltip(if film_muted {
-                                                "Unmute Film & Optical section"
-                                            } else {
-                                                "Temporarily bypass Film & Optical section"
-                                            }))
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.toggle_develop_section_mute(
-                                                    DevelopSection::Film,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(
-                                                if film_muted { icons::EYE_OFF } else { icons::EYE },
-                                                10.5,
-                                                if film_muted { ACCENT_ORANGE } else { TEXT_MUTED },
-                                            ))
-                                    })
-                                    .child(
-                                        div()
-                                            .id("rst-sec-film")
-                                            .size(px(16.0))
-                                            .rounded_sm()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(rgb(0x2b2b32)))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.update_current_edits(
-                                                    |s| {
-                                                        s.vignette_amount = 0.0;
-                                                        s.vignette_midpoint = 50.0;
-                                                        s.vignette_feather = 50.0;
-                                                        s.grain_amount = 0.0;
-                                                        s.grain_size = 25.0;
-                                                        s.halation = 0.0;
-                                                        s.bloom = 0.0;
-                                                        s.edge_blur = 0.0;
-                                                    },
-                                                    true,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
-                                    ),
-                            ),
-                    )
-                    .when(self.show_film_panel, |col| {
-                        col.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(3.0))
-                                .mb(px(2.0))
-                                .children(FilmLookPreset::ALL.into_iter().map(|look| {
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "film-look-{look:?}"
-                                        ))))
-                                        .px_1p5()
-                                        .py(px(1.5))
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| {
-                                            s.bg(rgb(0x253858))
-                                                .border_color(rgb(ACCENT_BLUE))
-                                        })
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .tooltip(make_tooltip(format!("White Balance: {}", wb.label())))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.update_current_edits(
-                                                |s| look.apply(s),
+                                                |s| {
+                                                    s.temperature = wt;
+                                                    s.tint = wi;
+                                                },
                                                 true,
                                                 window,
                                                 cx,
                                             );
-                                            app.status_message =
-                                                format!("Applied Film Look: {}", look.label());
                                         }))
-                                        .child(look.label())
-                                })),
+                                        .child(icons::icon(
+                                            wb_icon,
+                                            12.0,
+                                            if active { 0x93c5fd } else { TEXT_SECONDARY },
+                                        ))
+                                }))
+                                .child(
+                                    div()
+                                        .id("btn-toggle-bw")
+                                        .flex_1()
+                                        .h(px(22.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if cur_edits.black_and_white {
+                                            rgb(0xe5e7eb)
+                                        } else {
+                                            rgb(0x24242b)
+                                        })
+                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                        .tooltip(make_tooltip("Toggle Black & White"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.update_current_edits(
+                                                |s| s.black_and_white = !s.black_and_white,
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(icons::icon(
+                                            icons::CONTRAST_HALF,
+                                            12.0,
+                                            if cur_edits.black_and_white { 0x111114 } else { TEXT_SECONDARY },
+                                        )),
+                                ),
                         )
-                        .child(self.render_slider(SliderParam::VignetteAmount, cx))
-                        .child(self.render_slider(SliderParam::VignetteMidpoint, cx))
-                        .child(self.render_slider(SliderParam::VignetteFeather, cx))
-                        .child(self.render_slider(SliderParam::GrainAmount, cx))
-                        .child(self.render_slider(SliderParam::GrainSize, cx))
-                        .child(self.render_slider(SliderParam::Halation, cx))
-                        .child(self.render_slider(SliderParam::Bloom, cx))
-                        .child(self.render_slider(SliderParam::EdgeBlur, cx))
-                    })
-                    // Non-destructive Per-Photo Watermark Layers (up to 4, placed relative to crop)
-                    .child(
+                        .child(self.render_slider(SliderParam::Temperature, cx))
+                        .child(self.render_slider(SliderParam::Tint, cx))
+                        .when(show(DevelopSlider::Saturation), |c| {
+                            c.child(self.render_slider(SliderParam::Saturation, cx))
+                        })
+                        .when(show(DevelopSlider::Vibrance), |c| {
+                            c.child(self.render_slider(SliderParam::Vibrance, cx))
+                        })
+                        .when(show(DevelopSlider::Density), |c| {
+                            c.child(self.render_slider(SliderParam::Density, cx))
+                        })
+                        .into_any_element();
+
+                    // Exposure section (with Auto Tone button & Mute Eye right in the header!)
+                    let exposure_section = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child({
+                            let exp_muted = self
+                                .develop_muted_sections
+                                .contains(&DevelopSection::Exposure);
+                            div()
+                                .mt(px(4.0))
+                                .pt(px(3.0))
+                                .border_t_1()
+                                .border_color(rgb(0x2a2a30))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(if exp_muted {
+                                            rgb(TEXT_MUTED)
+                                        } else {
+                                            rgb(TEXT_PRIMARY)
+                                        })
+                                        .child(if exp_muted {
+                                            "Exposure (Muted)"
+                                        } else {
+                                            "Exposure"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .id("mute-sec-exposure")
+                                                .size(px(16.0))
+                                                .rounded_sm()
+                                                .bg(if exp_muted {
+                                                    rgb(0x3a2512)
+                                                } else {
+                                                    rgb(0x1b1b1e)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .hover(|s| s.bg(rgb(0x2b2b32)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(if exp_muted {
+                                                    "Unmute Exposure section"
+                                                } else {
+                                                    "Temporarily bypass Exposure section"
+                                                }))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.toggle_develop_section_mute(
+                                                        DevelopSection::Exposure,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    if exp_muted { icons::EYE_OFF } else { icons::EYE },
+                                                    10.5,
+                                                    if exp_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-toggle-agx")
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded_sm()
+                                                .bg(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                    rgb(0x253858)
+                                                } else {
+                                                    rgb(0x25252c)
+                                                })
+                                                .hover(|s| s.bg(rgb(0x253858)))
+                                                .text_size(px(10.0))
+                                                .text_color(if cur_edits.tone_mapping == ToneMappingMode::AgX {
+                                                    rgb(0x93c5fd)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("AgX Filmic Tone Mapping (smooth highlight rolloff)"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.tone_mapping =
+                                                                if s.tone_mapping == ToneMappingMode::AgX {
+                                                                    ToneMappingMode::Standard
+                                                                } else {
+                                                                    ToneMappingMode::AgX
+                                                                };
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("AgX"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-auto-tone")
+                                                .size(px(19.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x25252c))
+                                                .hover(|s| s.bg(rgb(0x253858)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Auto Tone (A)"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.apply_auto_tone(window, cx);
+                                                }))
+                                                .child(icons::icon(icons::EDIT_SPARK, 11.0, 0x93c5fd)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-vlm-advise")
+                                                .h(px(19.0))
+                                                .px_1p5()
+                                                .rounded_sm()
+                                                .bg(if self.vlm_advisor_busy {
+                                                    rgb(0x253858)
+                                                } else {
+                                                    rgb(0x25252c)
+                                                })
+                                                .hover(|s| s.bg(rgb(0x253858)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(9.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0x93c5fd))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip(
+                                                    "AutoDevelopVLMAdvisor: ask local VLM for exposure/WB/tone advice",
+                                                ))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.run_vlm_auto_draft_advisor(window, cx);
+                                                }))
+                                                .child(if self.vlm_advisor_busy { "…" } else { "VLM" }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("rst-sec-exp")
+                                                .size(px(16.0))
+                                                .rounded_sm()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .hover(|s| s.bg(rgb(0x2b2b32)))
+                                                .cursor_pointer()
+                                                .tooltip(make_tooltip("Reset Exposure section"))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| {
+                                                            s.exposure = 0.0;
+                                                            s.contrast = 0.0;
+                                                            s.highlights = 0.0;
+                                                            s.shadows = 0.0;
+                                                            s.whites = 0.0;
+                                                            s.blacks = 0.0;
+                                                            s.highlight_recovery = 0.0;
+                                                            s.tone_mapping = ToneMappingMode::Standard;
+                                                        },
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(icons::icon(
+                                                    icons::RESET_ARROW,
+                                                    10.5,
+                                                    TEXT_MUTED,
+                                                )),
+                                        ),
+                                )
+                        })
+                        .child(self.render_slider(SliderParam::Exposure, cx))
+                        .when(show(DevelopSlider::Contrast), |c| {
+                            c.child(self.render_slider(SliderParam::Contrast, cx))
+                        })
+                        .when(show(DevelopSlider::Highlights), |c| {
+                            c.child(self.render_slider(SliderParam::Highlights, cx))
+                        })
+                        .when(show(DevelopSlider::Shadows), |c| {
+                            c.child(self.render_slider(SliderParam::Shadows, cx))
+                        })
+                        .when(show(DevelopSlider::Whites), |c| {
+                            c.child(self.render_slider(SliderParam::Whites, cx))
+                        })
+                        .when(show(DevelopSlider::Blacks), |c| {
+                            c.child(self.render_slider(SliderParam::Blacks, cx))
+                        })
+                        .child(self.render_slider(SliderParam::HighlightRecovery, cx))
+                        // Per-image RAW Decode Profile override (Default / Camera RAW / Linear RAW)
+                        .when(
+                            self.editing_path
+                                .as_ref()
+                                .is_some_and(|p| crate::decoder::is_raw_path(p)),
+                            |sec| {
+                                let cur_prof = cur_edits.raw_decode_profile;
+                                let def_label = format!(
+                                    "Default ({})",
+                                    match self.default_raw_decode_profile {
+                                        RawDecodeProfile::Camera => "Cam",
+                                        RawDecodeProfile::Linear => "Lin",
+                                    }
+                                );
+                                let prof_pill = |id: &'static str,
+                                                 label: String,
+                                                 val: Option<RawDecodeProfile>,
+                                                 cx: &mut Context<Self>| {
+                                    let active = cur_prof == val;
+                                    div()
+                                        .id(id)
+                                        .flex_1()
+                                        .py(px(2.0))
+                                        .rounded_sm()
+                                        .bg(if active {
+                                            rgb(0x253858)
+                                        } else {
+                                            rgb(0x202026)
+                                        })
+                                        .hover(|s| s.bg(rgb(0x2d3f60)))
+                                        .text_size(px(10.0))
+                                        .text_color(if active {
+                                            rgb(0x93c5fd)
+                                        } else {
+                                            rgb(TEXT_MUTED)
+                                        })
+                                        .flex()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.set_per_image_raw_decode_profile(val, window, cx);
+                                        }))
+                                        .child(label)
+                                };
+                                sec.child(
+                                    div()
+                                        .mt(px(3.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("RAW Decode Profile"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .child(prof_pill("raw-prof-def", def_label, None, cx))
+                                                .child(prof_pill(
+                                                    "raw-prof-cam",
+                                                    "Camera".to_string(),
+                                                    Some(RawDecodeProfile::Camera),
+                                                    cx,
+                                                ))
+                                                .child(prof_pill(
+                                                    "raw-prof-lin",
+                                                    "Linear".to_string(),
+                                                    Some(RawDecodeProfile::Linear),
+                                                    cx,
+                                                )),
+                                        ),
+                                )
+                            },
+                        )
+                        .into_any_element();
+
+                    // Detail & Noise Reduction section (Noise Reduction follows the section)
+                    let detail_section = shows(DevelopPanelSection::Detail).then(|| {
                         div()
-                            .id("toggle-wm-layers-sec")
-                            .mt(px(4.0))
-                            .pt(px(3.0))
-                            .border_t_1()
-                            .border_color(rgb(0x2a2a30))
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_watermarks_panel = !app.show_watermarks_panel;
-                                cx.notify();
-                            }))
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(section_hdr(
+                                "Detail & Noise Reduction",
+                                "rst-sec-detail",
+                                Some(DevelopSection::Detail),
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.update_current_edits(
+                                        |s| {
+                                            s.sharpness = 0.0;
+                                            s.clarity = 0.0;
+                                            s.dehaze = 0.0;
+                                            s.luma_noise_reduction = 0.0;
+                                            s.chroma_noise_reduction = 0.0;
+                                        },
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .when(show(DevelopSlider::Sharpness), |c| {
+                                c.child(self.render_slider(SliderParam::Sharpness, cx))
+                            })
+                            .when(show(DevelopSlider::Clarity), |c| {
+                                c.child(self.render_slider(SliderParam::Clarity, cx))
+                            })
+                            .when(show(DevelopSlider::Dehaze), |c| {
+                                c.child(self.render_slider(SliderParam::Dehaze, cx))
+                            })
+                            .child(self.render_slider(SliderParam::LumaNR, cx))
+                            .child(self.render_slider(SliderParam::ChromaNR, cx))
+                            .into_any_element()
+                    });
+
+                    // Tone Curve section
+                    let tone_curve_section = shows(DevelopPanelSection::ToneCurve).then(|| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(section_hdr(
+                                "Tone Curve",
+                                "rst-sec-curve",
+                                Some(DevelopSection::ToneCurve),
+                                cx,
+                                Box::new(|app, window, cx| {
+                                    app.update_current_edits(
+                                        |s| {
+                                            s.tone_curve = DEFAULT_TONE_CURVE;
+                                            s.tone_curve_r = DEFAULT_TONE_CURVE;
+                                            s.tone_curve_g = DEFAULT_TONE_CURVE;
+                                            s.tone_curve_b = DEFAULT_TONE_CURVE;
+                                        },
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .child(self.render_tone_curve_widget(cx))
+                            .into_any_element()
+                    });
+
+                    // Collapsible HSL / Color Mixer (8 vectorscope-aligned channels)
+                    let hsl_section = shows(DevelopPanelSection::Hsl).then(|| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(format!(
-                                        "{} Watermarks ({}/4)",
-                                        if self.show_watermarks_panel { "▾" } else { "▸" },
-                                        cur_edits.watermarks.len()
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-add-wm-layer")
-                                    .size(px(19.0))
-                                    .rounded_sm()
-                                    .bg(rgb(0x253858))
-                                    .border_1()
-                                    .border_color(rgb(ACCENT_BLUE))
-                                    .hover(|s| s.bg(rgb(0x2f4972)))
+                                    .id("toggle-hsl-sec")
+                                    .mt(px(4.0))
+                                    .pt(px(3.0))
+                                    .border_t_1()
+                                    .border_color(rgb(0x2a2a30))
                                     .flex()
                                     .items_center()
-                                    .justify_center()
+                                    .justify_between()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Add non-destructive text or PNG watermark layer (up to 4)"))
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        cx.stop_propagation();
-                                        app.add_watermark_layer(window, cx);
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_hsl_panel = !app.show_hsl_panel;
+                                        cx.notify();
                                     }))
-                                    .child(icons::icon(icons::PLUS_SMALL, 11.0, 0x93c5fd)),
-                            ),
-                    )
-                    .when(self.show_watermarks_panel, |col| {
-                        let sel_wm_id = self
-                            .selected_wm_layer_id
-                            .filter(|id| cur_edits.watermarks.iter().any(|w| w.id == *id))
-                            .or_else(|| cur_edits.watermarks.first().map(|w| w.id));
-                        let sel_wm = sel_wm_id.and_then(|id| {
-                            cur_edits.watermarks.iter().find(|w| w.id == id).cloned()
-                        });
-                        col.when(cur_edits.watermarks.is_empty(), |c| {
-                            c.child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("None"),
-                            )
-                        })
-                        .when(!cur_edits.watermarks.is_empty(), |c| {
-                            c.child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(3.0))
-                                    .children(cur_edits.watermarks.iter().map(|wm| {
-                                        let wid = wm.id;
-                                        let active = sel_wm_id == Some(wid);
-                                        let wm_txt = wm.text.clone();
+                                    .child(
                                         div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "wm-chip-{wid}"
-                                            ))))
-                                            .px_1p5()
-                                            .py(px(1.5))
-                                            .rounded_sm()
-                                            .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
-                                            .border_1()
-                                            .border_color(if active {
-                                                rgb(ACCENT_BLUE)
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(if self.show_hsl_panel {
+                                                "▾ HSL / Color Mixer"
                                             } else {
-                                                rgb(BORDER_SUBTLE)
-                                            })
-                                            .text_size(px(9.5))
-                                            .text_color(if wm.enabled {
-                                                rgb(TEXT_PRIMARY)
-                                            } else {
-                                                rgb(TEXT_MUTED)
-                                            })
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.selected_wm_layer_id = Some(wid);
-                                                app.wm_layer_text_buf.set_value(wm_txt.clone());
-                                                cx.notify();
-                                            }))
-                                            .child(wm.name.clone())
-                                    })),
-                            )
-                        })
-                        .when_some(sel_wm, |c, wm| {
-                            let wid = wm.id;
-                            let logo_label = wm
-                                .image_path
-                                .as_deref()
-                                .and_then(|p| Path::new(p).file_name())
-                                .and_then(|s| s.to_str())
-                                .map(str::to_string);
-                            c.child(
-                                div()
-                                    .p_2()
-                                    .rounded_md()
-                                    .bg(rgb(0x232329))
-                                    .border_1()
-                                    .border_color(rgb(0x32323b))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
+                                                "▸ HSL / Color Mixer"
+                                            }),
+                                    )
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .justify_between()
-                                            .child(
+                                            .gap(px(2.0))
+                                            .child({
+                                                let hsl_muted = self
+                                                    .develop_muted_sections
+                                                    .contains(&DevelopSection::Hsl);
                                                 div()
-                                                    .id("btn-wm-layer-vis")
-                                                    .size(px(22.0))
+                                                    .id("mute-sec-hsl")
+                                                    .size(px(16.0))
                                                     .rounded_sm()
-                                                    .bg(if wm.enabled {
-                                                        rgb(0x1f3b2c)
+                                                    .bg(if hsl_muted {
+                                                        rgb(0x3a2512)
                                                     } else {
-                                                        rgb(BG_CARD)
+                                                        rgb(0x1b1b1e)
                                                     })
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
+                                                    .hover(|s| s.bg(rgb(0x2b2b32)))
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip(if wm.enabled {
-                                                        "Hide watermark"
+                                                    .tooltip(make_tooltip(if hsl_muted {
+                                                        "Unmute HSL section"
                                                     } else {
-                                                        "Show watermark"
+                                                        "Temporarily bypass HSL section"
                                                     }))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.update_current_edits(
-                                                            |s| {
-                                                                if let Some(w) = s
-                                                                    .watermarks
-                                                                    .iter_mut()
-                                                                    .find(|w| w.id == wid)
-                                                                {
-                                                                    w.enabled = !w.enabled;
-                                                                }
-                                                            },
-                                                            true,
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        app.toggle_develop_section_mute(
+                                                            DevelopSection::Hsl,
                                                             window,
                                                             cx,
                                                         );
                                                     }))
                                                     .child(icons::icon(
-                                                        if wm.enabled { icons::EYE } else { icons::EYE_OFF },
-                                                        12.0,
-                                                        if wm.enabled { 0x86efac } else { TEXT_MUTED },
-                                                    )),
-                                            )
+                                                        if hsl_muted { icons::EYE_OFF } else { icons::EYE },
+                                                        10.5,
+                                                        if hsl_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                                    ))
+                                            })
                                             .child(
                                                 div()
-                                                    .id("btn-wm-layer-del")
-                                                    .size(px(22.0))
+                                                    .id("rst-sec-hsl")
+                                                    .size(px(16.0))
                                                     .rounded_sm()
-                                                    .bg(rgb(0x3b1d20))
-                                                    .hover(|s| s.bg(rgb(0x522128)))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
+                                                    .hover(|s| s.bg(rgb(0x2b2b32)))
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip("Remove watermark layer"))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        app.update_current_edits(
+                                                            |s| s.hsl = Default::default(),
+                                                            true,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                            ),
+                                    ),
+                            )
+                            .when(self.show_hsl_panel, |col| {
+                                let ch = self.active_hsl_channel.min(7);
+                                col.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .py(px(2.0))
+                                        .children((0..8).map(|ci| {
+                                            let active = ch == ci;
+                                            let has_edit = cur_edits.hsl[ci].hue.abs() > 0.1
+                                                || cur_edits.hsl[ci].saturation.abs() > 0.1
+                                                || cur_edits.hsl[ci].luminance.abs() > 0.1;
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "hsl-ch-{ci}"
+                                                ))))
+                                                .size(px(20.0))
+                                                .rounded_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .border_2()
+                                                .border_color(if active {
+                                                    rgb(0xffffff)
+                                                } else if has_edit {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(0x1b1b1e)
+                                                })
+                                                .tooltip(make_tooltip(HSL_CHANNEL_NAMES[ci]))
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.active_hsl_channel = ci;
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .size(px(12.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(HSL_CHANNEL_HEX[ci])),
+                                                )
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!("Channel: {}", HSL_CHANNEL_NAMES[ch])),
+                                )
+                                .child(self.render_slider(SliderParam::HslHue(ch), cx))
+                                .child(self.render_slider(SliderParam::HslSat(ch), cx))
+                                .child(self.render_slider(SliderParam::HslLum(ch), cx))
+                            })
+                            .into_any_element()
+                    });
+
+                    // Collapsible Film & Optical (Vignette, Grain, Halation, Bloom)
+                    let film_section = shows(DevelopPanelSection::FilmEmulation).then(|| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .id("toggle-film-sec")
+                                    .mt(px(4.0))
+                                    .pt(px(3.0))
+                                    .border_t_1()
+                                    .border_color(rgb(0x2a2a30))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.show_film_panel = !app.show_film_panel;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(if self.show_film_panel {
+                                                "▾ Film & Optical"
+                                            } else {
+                                                "▸ Film & Optical"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(2.0))
+                                            .child({
+                                                let film_muted = self
+                                                    .develop_muted_sections
+                                                    .contains(&DevelopSection::Film);
+                                                div()
+                                                    .id("mute-sec-film")
+                                                    .size(px(16.0))
+                                                    .rounded_sm()
+                                                    .bg(if film_muted {
+                                                        rgb(0x3a2512)
+                                                    } else {
+                                                        rgb(0x1b1b1e)
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .hover(|s| s.bg(rgb(0x2b2b32)))
+                                                    .cursor_pointer()
+                                                    .tooltip(make_tooltip(if film_muted {
+                                                        "Unmute Film & Optical section"
+                                                    } else {
+                                                        "Temporarily bypass Film & Optical section"
+                                                    }))
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        app.toggle_develop_section_mute(
+                                                            DevelopSection::Film,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(icons::icon(
+                                                        if film_muted { icons::EYE_OFF } else { icons::EYE },
+                                                        10.5,
+                                                        if film_muted { ACCENT_ORANGE } else { TEXT_MUTED },
+                                                    ))
+                                            })
+                                            .child(
+                                                div()
+                                                    .id("rst-sec-film")
+                                                    .size(px(16.0))
+                                                    .rounded_sm()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .hover(|s| s.bg(rgb(0x2b2b32)))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        cx.stop_propagation();
                                                         app.update_current_edits(
                                                             |s| {
-                                                                s.watermarks.retain(|w| w.id != wid);
+                                                                s.vignette_amount = 0.0;
+                                                                s.vignette_midpoint = 50.0;
+                                                                s.vignette_feather = 50.0;
+                                                                s.grain_amount = 0.0;
+                                                                s.grain_size = 25.0;
+                                                                s.halation = 0.0;
+                                                                s.bloom = 0.0;
+                                                                s.edge_blur = 0.0;
                                                             },
                                                             true,
                                                             window,
                                                             cx,
                                                         );
-                                                        app.selected_wm_layer_id = None;
                                                     }))
-                                                    .child(icons::icon(icons::TRASH, 11.5, 0xfca5a5)),
+                                                    .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
                                             ),
-                                    )
-                                    .child(self.render_text_box(
-                                        InputFieldId::WatermarkLayerText,
-                                        &self.wm_layer_text_buf,
-                                        "Watermark text...",
-                                        false,
-                                        cx,
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .id("btn-wm-layer-logo")
-                                                    .flex_1()
-                                                    .px_1p5()
-                                                    .py(px(1.5))
-                                                    .rounded_sm()
-                                                    .bg(rgb(BG_CARD))
-                                                    .border_1()
-                                                    .border_color(rgb(BORDER_SUBTLE))
-                                                    .text_size(px(9.5))
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.pick_watermark_layer_logo(wid, window, cx);
-                                                    }))
-                                                    .child(match logo_label {
-                                                        Some(ref f) => format!("PNG: {f}"),
-                                                        None => "Pick PNG Logo...".to_string(),
-                                                    }),
-                                            )
-                                            .when(wm.image_path.is_some(), |r| {
-                                                r.child(
+                                    ),
+                            )
+                            .when(self.show_film_panel, |col| {
+                                col.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(px(3.0))
+                                        .mb(px(2.0))
+                                        .children(FilmLookPreset::ALL.into_iter().map(|look| {
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "film-look-{look:?}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| {
+                                                    s.bg(rgb(0x253858))
+                                                        .border_color(rgb(ACCENT_BLUE))
+                                                })
+                                                .text_size(px(9.5))
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.update_current_edits(
+                                                        |s| look.apply(s),
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    app.status_message =
+                                                        format!("Applied Film Look: {}", look.label());
+                                                }))
+                                                .child(look.label())
+                                        })),
+                                )
+                                .when(show(DevelopSlider::Vignette), |c| {
+                                    c.child(self.render_slider(SliderParam::VignetteAmount, cx))
+                                        .child(self.render_slider(SliderParam::VignetteMidpoint, cx))
+                                        .child(self.render_slider(SliderParam::VignetteFeather, cx))
+                                })
+                                .when(show(DevelopSlider::FilmGrain), |c| {
+                                    c.child(self.render_slider(SliderParam::GrainAmount, cx))
+                                })
+                                .when(show(DevelopSlider::FilmGrainCoarseness), |c| {
+                                    c.child(self.render_slider(SliderParam::GrainSize, cx))
+                                })
+                                .when(show(DevelopSlider::Halation), |c| {
+                                    c.child(self.render_slider(SliderParam::Halation, cx))
+                                })
+                                .when(show(DevelopSlider::Bloom), |c| {
+                                    c.child(self.render_slider(SliderParam::Bloom, cx))
+                                })
+                                .when(show(DevelopSlider::EdgeBlur), |c| {
+                                    c.child(self.render_slider(SliderParam::EdgeBlur, cx))
+                                })
+                            })
+                            .into_any_element()
+                    });
+
+                    // Collapsible Color Grading / Split Toning (not part of the ordered sections)
+                    let split_toning_section = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .id("toggle-split-sec")
+                                .mt(px(4.0))
+                                .pt(px(3.0))
+                                .border_t_1()
+                                .border_color(rgb(0x2a2a30))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_split_tone_panel = !app.show_split_tone_panel;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(if self.show_split_tone_panel {
+                                            "▾ Split Toning"
+                                        } else {
+                                            "▸ Split Toning"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id("rst-sec-split")
+                                        .size(px(16.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.bg(rgb(0x2b2b32)))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            cx.stop_propagation();
+                                            app.update_current_edits(
+                                                |s| {
+                                                    s.split_shadow_sat = 0.0;
+                                                    s.split_highlight_sat = 0.0;
+                                                    s.split_balance = 0.0;
+                                                },
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(icons::icon(icons::RESET_ARROW, 10.5, TEXT_MUTED)),
+                                ),
+                        )
+                        .when(self.show_split_tone_panel, |col| {
+                            col.child(self.render_slider(SliderParam::SplitShadowHue, cx))
+                                .child(self.render_slider(SliderParam::SplitShadowSat, cx))
+                                .child(self.render_slider(SliderParam::SplitHighlightHue, cx))
+                                .child(self.render_slider(SliderParam::SplitHighlightSat, cx))
+                                .child(self.render_slider(SliderParam::SplitBalance, cx))
+                        });
+
+                    // Non-destructive Per-Photo Watermark Layers (up to 4, placed relative to crop)
+                    let watermarks_section = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .id("toggle-wm-layers-sec")
+                                .mt(px(4.0))
+                                .pt(px(3.0))
+                                .border_t_1()
+                                .border_color(rgb(0x2a2a30))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.show_watermarks_panel = !app.show_watermarks_panel;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(format!(
+                                            "{} Watermarks ({}/4)",
+                                            if self.show_watermarks_panel { "▾" } else { "▸" },
+                                            cur_edits.watermarks.len()
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-add-wm-layer")
+                                        .size(px(19.0))
+                                        .rounded_sm()
+                                        .bg(rgb(0x253858))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_BLUE))
+                                        .hover(|s| s.bg(rgb(0x2f4972)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .tooltip(make_tooltip("Add non-destructive text or PNG watermark layer (up to 4)"))
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            cx.stop_propagation();
+                                            app.add_watermark_layer(window, cx);
+                                        }))
+                                        .child(icons::icon(icons::PLUS_SMALL, 11.0, 0x93c5fd)),
+                                ),
+                        )
+                        .when(self.show_watermarks_panel, |col| {
+                            let sel_wm_id = self
+                                .selected_wm_layer_id
+                                .filter(|id| cur_edits.watermarks.iter().any(|w| w.id == *id))
+                                .or_else(|| cur_edits.watermarks.first().map(|w| w.id));
+                            let sel_wm = sel_wm_id.and_then(|id| {
+                                cur_edits.watermarks.iter().find(|w| w.id == id).cloned()
+                            });
+                            col.when(cur_edits.watermarks.is_empty(), |c| {
+                                c.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("None"),
+                                )
+                            })
+                            .when(!cur_edits.watermarks.is_empty(), |c| {
+                                c.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(px(3.0))
+                                        .children(cur_edits.watermarks.iter().map(|wm| {
+                                            let wid = wm.id;
+                                            let active = sel_wm_id == Some(wid);
+                                            let wm_txt = wm.text.clone();
+                                            div()
+                                                .id(ElementId::Name(SharedString::from(format!(
+                                                    "wm-chip-{wid}"
+                                                ))))
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_sm()
+                                                .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                .border_1()
+                                                .border_color(if active {
+                                                    rgb(ACCENT_BLUE)
+                                                } else {
+                                                    rgb(BORDER_SUBTLE)
+                                                })
+                                                .text_size(px(9.5))
+                                                .text_color(if wm.enabled {
+                                                    rgb(TEXT_PRIMARY)
+                                                } else {
+                                                    rgb(TEXT_MUTED)
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.selected_wm_layer_id = Some(wid);
+                                                    app.wm_layer_text_buf.set_value(wm_txt.clone());
+                                                    cx.notify();
+                                                }))
+                                                .child(wm.name.clone())
+                                        })),
+                                )
+                            })
+                            .when_some(sel_wm, |c, wm| {
+                                let wid = wm.id;
+                                let logo_label = wm
+                                    .image_path
+                                    .as_deref()
+                                    .and_then(|p| Path::new(p).file_name())
+                                    .and_then(|s| s.to_str())
+                                    .map(str::to_string);
+                                c.child(
+                                    div()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(rgb(0x232329))
+                                        .border_1()
+                                        .border_color(rgb(0x32323b))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
                                                     div()
-                                                        .id("btn-wm-layer-clear-logo")
-                                                        .px_1p5()
-                                                        .py(px(1.5))
+                                                        .id("btn-wm-layer-vis")
+                                                        .size(px(22.0))
                                                         .rounded_sm()
-                                                        .bg(rgb(BG_CARD))
-                                                        .text_size(px(9.5))
-                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .bg(if wm.enabled {
+                                                            rgb(0x1f3b2c)
+                                                        } else {
+                                                            rgb(BG_CARD)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
                                                         .cursor_pointer()
+                                                        .tooltip(make_tooltip(if wm.enabled {
+                                                            "Hide watermark"
+                                                        } else {
+                                                            "Show watermark"
+                                                        }))
                                                         .on_click(cx.listener(move |app, _, window, cx| {
                                                             app.update_current_edits(
                                                                 |s| {
@@ -2729,7 +2728,7 @@ impl PhotoApp {
                                                                         .iter_mut()
                                                                         .find(|w| w.id == wid)
                                                                     {
-                                                                        w.image_path = None;
+                                                                        w.enabled = !w.enabled;
                                                                     }
                                                                 },
                                                                 true,
@@ -2737,138 +2736,258 @@ impl PhotoApp {
                                                                 cx,
                                                             );
                                                         }))
-                                                        .child("✕"),
+                                                        .child(icons::icon(
+                                                            if wm.enabled { icons::EYE } else { icons::EYE_OFF },
+                                                            12.0,
+                                                            if wm.enabled { 0x86efac } else { TEXT_MUTED },
+                                                        )),
                                                 )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap(px(2.0))
-                                            .children(WatermarkLayerPos::ALL.into_iter().map(|pos| {
-                                                let active = wm.position == pos;
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(format!(
-                                                        "wml-pos-{pos:?}"
-                                                    ))))
-                                                    .min_w(px(46.0))
-                                                    .flex_1()
-                                                    .py(px(1.5))
-                                                    .rounded_sm()
-                                                    .flex()
-                                                    .justify_center()
-                                                    .text_size(px(9.0))
-                                                    .cursor_pointer()
-                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
-                                                    .border_1()
-                                                    .border_color(if active {
-                                                        rgb(ACCENT_BLUE)
-                                                    } else {
-                                                        rgb(BORDER_SUBTLE)
-                                                    })
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.update_current_edits(
-                                                            |s| {
-                                                                if let Some(w) = s
-                                                                    .watermarks
-                                                                    .iter_mut()
-                                                                    .find(|w| w.id == wid)
-                                                                {
-                                                                    w.position = pos;
-                                                                }
-                                                            },
-                                                            true,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }))
-                                                    .child(pos.label())
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Op"))
-                                            .children([0.30f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
-                                                let pct = (op * 100.0).round() as u32;
-                                                let active = (wm.opacity - op).abs() < 0.08;
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(format!("wml-op-{pct}"))))
-                                                    .flex_1()
-                                                    .py(px(1.0))
-                                                    .rounded_sm()
-                                                    .flex()
-                                                    .justify_center()
-                                                    .text_size(px(9.0))
-                                                    .cursor_pointer()
-                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.update_current_edits(
-                                                            |s| {
-                                                                if let Some(w) = s
-                                                                    .watermarks
-                                                                    .iter_mut()
-                                                                    .find(|w| w.id == wid)
-                                                                {
-                                                                    w.opacity = op;
-                                                                }
-                                                            },
-                                                            true,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }))
-                                                    .child(format!("{pct}%"))
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Sz"))
-                                            .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
-                                                let pct = (sc * 100.0).round() as u32;
-                                                let active = (wm.scale - sc).abs() < 0.04;
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(format!("wml-sc-{pct}"))))
-                                                    .flex_1()
-                                                    .py(px(1.0))
-                                                    .rounded_sm()
-                                                    .flex()
-                                                    .justify_center()
-                                                    .text_size(px(9.0))
-                                                    .cursor_pointer()
-                                                    .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                                        app.update_current_edits(
-                                                            |s| {
-                                                                if let Some(w) = s
-                                                                    .watermarks
-                                                                    .iter_mut()
-                                                                    .find(|w| w.id == wid)
-                                                                {
-                                                                    w.scale = sc;
-                                                                }
-                                                            },
-                                                            true,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }))
-                                                    .child(format!("{pct}%"))
-                                            })),
-                                    ),
-                            )
-                        })
-                    })
-                    .into_any_element(),
+                                                .child(
+                                                    div()
+                                                        .id("btn-wm-layer-del")
+                                                        .size(px(22.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x3b1d20))
+                                                        .hover(|s| s.bg(rgb(0x522128)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .tooltip(make_tooltip("Remove watermark layer"))
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    s.watermarks.retain(|w| w.id != wid);
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                            app.selected_wm_layer_id = None;
+                                                        }))
+                                                        .child(icons::icon(icons::TRASH, 11.5, 0xfca5a5)),
+                                                ),
+                                        )
+                                        .child(self.render_text_box(
+                                            InputFieldId::WatermarkLayerText,
+                                            &self.wm_layer_text_buf,
+                                            "Watermark text...",
+                                            false,
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("btn-wm-layer-logo")
+                                                        .flex_1()
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .border_1()
+                                                        .border_color(rgb(BORDER_SUBTLE))
+                                                        .text_size(px(9.5))
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.pick_watermark_layer_logo(wid, window, cx);
+                                                        }))
+                                                        .child(match logo_label {
+                                                            Some(ref f) => format!("PNG: {f}"),
+                                                            None => "Pick PNG Logo...".to_string(),
+                                                        }),
+                                                )
+                                                .when(wm.image_path.is_some(), |r| {
+                                                    r.child(
+                                                        div()
+                                                            .id("btn-wm-layer-clear-logo")
+                                                            .px_1p5()
+                                                            .py(px(1.5))
+                                                            .rounded_sm()
+                                                            .bg(rgb(BG_CARD))
+                                                            .text_size(px(9.5))
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                                app.update_current_edits(
+                                                                    |s| {
+                                                                        if let Some(w) = s
+                                                                            .watermarks
+                                                                            .iter_mut()
+                                                                            .find(|w| w.id == wid)
+                                                                        {
+                                                                            w.image_path = None;
+                                                                        }
+                                                                    },
+                                                                    true,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }))
+                                                            .child("✕"),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap(px(2.0))
+                                                .children(WatermarkLayerPos::ALL.into_iter().map(|pos| {
+                                                    let active = wm.position == pos;
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!(
+                                                            "wml-pos-{pos:?}"
+                                                        ))))
+                                                        .min_w(px(46.0))
+                                                        .flex_1()
+                                                        .py(px(1.5))
+                                                        .rounded_sm()
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_size(px(9.0))
+                                                        .cursor_pointer()
+                                                        .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                        .border_1()
+                                                        .border_color(if active {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(BORDER_SUBTLE)
+                                                        })
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(w) = s
+                                                                        .watermarks
+                                                                        .iter_mut()
+                                                                        .find(|w| w.id == wid)
+                                                                    {
+                                                                        w.position = pos;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child(pos.label())
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Op"))
+                                                .children([0.30f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
+                                                    let pct = (op * 100.0).round() as u32;
+                                                    let active = (wm.opacity - op).abs() < 0.08;
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!("wml-op-{pct}"))))
+                                                        .flex_1()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_size(px(9.0))
+                                                        .cursor_pointer()
+                                                        .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(w) = s
+                                                                        .watermarks
+                                                                        .iter_mut()
+                                                                        .find(|w| w.id == wid)
+                                                                    {
+                                                                        w.opacity = op;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child(format!("{pct}%"))
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(3.0))
+                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Sz"))
+                                                .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
+                                                    let pct = (sc * 100.0).round() as u32;
+                                                    let active = (wm.scale - sc).abs() < 0.04;
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!("wml-sc-{pct}"))))
+                                                        .flex_1()
+                                                        .py(px(1.0))
+                                                        .rounded_sm()
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_size(px(9.0))
+                                                        .cursor_pointer()
+                                                        .bg(if active { rgb(0x253858) } else { rgb(BG_CARD) })
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                                            app.update_current_edits(
+                                                                |s| {
+                                                                    if let Some(w) = s
+                                                                        .watermarks
+                                                                        .iter_mut()
+                                                                        .find(|w| w.id == wid)
+                                                                    {
+                                                                        w.scale = sc;
+                                                                    }
+                                                                },
+                                                                true,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }))
+                                                        .child(format!("{pct}%"))
+                                                })),
+                                        ),
+                                )
+                            })
+                        });
+
+                    // The Global anonymizer has no controls in this port (anonymizers are mask
+                    // layers), so `DevelopPanelSection::Anonymizer` contributes nothing here.
+                    let mut global_sections = vec![
+                        (DevelopPanelSection::Color, Some(color_section)),
+                        (DevelopPanelSection::Exposure, Some(exposure_section)),
+                        (DevelopPanelSection::Detail, detail_section),
+                        (DevelopPanelSection::ToneCurve, tone_curve_section),
+                        (DevelopPanelSection::Hsl, hsl_section),
+                        (DevelopPanelSection::FilmEmulation, film_section),
+                    ];
+                    global_sections.sort_by_key(|(section, _)| {
+                        develop_layout
+                            .section_order
+                            .iter()
+                            .position(|s| s == section)
+                            .unwrap_or(usize::MAX)
+                    });
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .children(global_sections.into_iter().filter_map(|(_, section)| section))
+                        .child(split_toning_section)
+                        .child(watermarks_section)
+                        .into_any_element()
+                }
                 Some(layer) => {
                     let lid = layer.id;
                     let is_brush = layer.kind == MaskKind::Brush;

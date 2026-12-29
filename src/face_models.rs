@@ -8,7 +8,7 @@ use ort::value::TensorRef;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Pinned Apache-2.0 upstream HuggingFace revision from `fal/AuraFace-v1` (identical to
@@ -316,6 +316,7 @@ fn download_and_verify_model_into(
         return Ok(final_path);
     }
 
+    remove_stale_partial_downloads(dir, spec);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -351,6 +352,8 @@ fn download_and_verify_model_into(
     let mut child = cmd.spawn().map_err(|err| {
         FaceModelDownloadError::new(Other, format!("Failed to invoke `curl`: {err}"))
     })?;
+    // Counted until return; every exit path has reaped curl and removed the partial file by then.
+    let _active = ActiveDownloadGuard::new();
     let output = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
@@ -433,6 +436,60 @@ fn download_and_verify_model_into(
 
     reload_cached_session(spec.kind);
     Ok(final_path)
+}
+
+/// Number of curl transfers currently running (see [`cancel_face_model_downloads_and_wait`]).
+static ACTIVE_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+
+struct ActiveDownloadGuard;
+
+impl ActiveDownloadGuard {
+    fn new() -> Self {
+        ACTIVE_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// On quit: ask running downloads to stop and briefly wait until each has killed its `curl`
+/// child and deleted its partial file, so a launch-time background download doesn't leave an
+/// orphaned transfer and a multi-hundred-MB temp file behind.
+pub fn cancel_face_model_downloads_and_wait(cancel: &AtomicBool, timeout: std::time::Duration) {
+    cancel.store(true, Ordering::Relaxed);
+    let deadline = std::time::Instant::now() + timeout;
+    while ACTIVE_DOWNLOADS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Delete partial downloads of `spec` left by a crashed or force-quit session. Active transfers
+/// keep touching their file (and stall out after 60 s), so anything idle for 5 minutes is stale.
+fn remove_stale_partial_downloads(dir: &Path, spec: &FaceModelSpec) {
+    let prefix = format!(".{}.download_", spec.filename);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&prefix) || !name.ends_with(".tmp") {
+            continue;
+        }
+        let idle = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= std::time::Duration::from_secs(300));
+        if idle {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1855,6 +1912,38 @@ mod tests {
         assert!(leftovers.is_empty(), "left files behind: {leftovers:?}");
         let _ = std::fs::remove_dir_all(&src_dir);
         let _ = std::fs::remove_dir_all(&dest_dir);
+    }
+
+    #[test]
+    fn stale_partial_downloads_are_cleaned_but_active_ones_kept() {
+        let dir = scratch_dir("stale");
+        let spec = SCRFD_10G_SPEC;
+        let stale = dir.join(format!(".{}.download_1_1.tmp", spec.filename));
+        let fresh = dir.join(format!(".{}.download_2_2.tmp", spec.filename));
+        let other_model = dir.join(format!(".{}.download_3_3.tmp", AURAFACE_SPEC.filename));
+        let installed = dir.join(spec.filename);
+        for p in [&stale, &fresh, &other_model, &installed] {
+            std::fs::write(p, b"partial").unwrap();
+        }
+        let ten_minutes_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        for p in [&stale, &other_model, &installed] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(ten_minutes_ago)
+                .unwrap();
+        }
+
+        remove_stale_partial_downloads(&dir, &spec);
+        assert!(!stale.exists(), "idle partial download is removed");
+        assert!(fresh.exists(), "recently written partial download is kept");
+        assert!(
+            other_model.exists(),
+            "other models' partial files are untouched"
+        );
+        assert!(installed.exists(), "installed model is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Network smoke test: `cargo test --bin aagedal-photo-agent -- --ignored pinned_scrfd`.

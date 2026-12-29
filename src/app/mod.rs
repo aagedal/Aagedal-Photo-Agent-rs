@@ -3048,6 +3048,10 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        crate::face_models::cancel_face_model_downloads_and_wait(
+            &self.face_model_download_cancel,
+            std::time::Duration::from_millis(500),
+        );
         cx.quit();
     }
 

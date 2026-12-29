@@ -325,14 +325,14 @@ impl SettingsWindow {
             .gap_3p5()
             // Top bar: toggle + Import / Export / Clear
             .child(
-                self.render_group_card("Structured Person Shown")
+                self.render_group_card("Person Names")
                     .child(
                         Self::card_body()
                             .gap_2()
                             .child(self.render_toggle_row(
                                 "set-sps-cats-as-kw",
                                 "Add category names as keywords",
-                                "When picking a structured person, also add the parent category path as Keywords",
+                                "When picking a person from Person Names, also add the parent category path as Keywords",
                                 cats_as_kw,
                                 |win, cx| {
                                     win.app.update(cx, |a, cx| {
@@ -379,7 +379,7 @@ impl SettingsWindow {
                                                     .on_click(cx.listener(|win, _, _, cx| {
                                                         win.pick_structured_person_shown_file(cx);
                                                     }))
-                                                    .child("Import File…"),
+                                                    .child("Import from File…"),
                                             )
                                             .when(!list.nodes.is_empty(), |r| {
                                                 r.child(
@@ -398,7 +398,7 @@ impl SettingsWindow {
                                                         .on_click(cx.listener(|win, _, _, cx| {
                                                             win.export_structured_person_shown(cx);
                                                         }))
-                                                        .child("Export .txt"),
+                                                        .child("Export to File…"),
                                                 )
                                                 .child(
                                                     div()
@@ -420,7 +420,7 @@ impl SettingsWindow {
                                                             });
                                                             win.set_banner(
                                                                 true,
-                                                                "Cleared Structured Person Shown tree",
+                                                                "Cleared Person Names tree",
                                                             );
                                                             cx.notify();
                                                         }))
@@ -449,7 +449,7 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .text_color(rgb(0xfde68a))
                                                 .child(format!(
-                                                    "Replace current Structured Person Shown tree ({leaf_count} names) with “{fname}”?"
+                                                    "Replace current Person Names tree ({leaf_count} names) with “{fname}”?"
                                                 )),
                                         )
                                         .child(
@@ -569,7 +569,7 @@ impl SettingsWindow {
                                     .justify_center()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No Structured Person Shown entries yet. Add a [Category] + Person above or click Import File…")
+                                    .child("No Person Names entries yet. Add a [Category] + Person above or click Import from File…")
                                     .into_any_element()
                             } else {
                                 div()

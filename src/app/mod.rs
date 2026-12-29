@@ -1674,7 +1674,7 @@ impl PhotoApp {
         };
         if let Some(ref name) = focus_name {
             self.status_message = if is_person {
-                format!("Opened Structured Person Shown for '{name}'")
+                format!("Opened Person Names for '{name}'")
             } else {
                 format!("Opened Structured Keywords for '{name}'")
             };
@@ -2536,7 +2536,7 @@ impl PhotoApp {
                     ));
                     order += 1;
                 }
-                // 2: Structured Person Shown
+                // 2: Person Names (Structured Person Shown)
                 for entry in self.structured_person_shown.flatten() {
                     if entry.non_exportable {
                         continue;
@@ -2545,7 +2545,7 @@ impl PhotoApp {
                         entry.name.clone(),
                         entry.title.clone(),
                         2,
-                        "Structured",
+                        "Person Names",
                         order,
                     );
                     c.synonyms = entry.synonyms.clone();

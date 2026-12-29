@@ -2101,7 +2101,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No prioritized people yet — add names or Structured Person Shown categories above."),
+                                    .child("No prioritized people yet — add names or Person Names categories above."),
                             )
                         })
                         .children(buckets.into_iter().enumerate().map(|(bi, bucket)| {
@@ -2406,9 +2406,9 @@ impl PhotoApp {
                                             .text_color(rgb(0xc4b5fd))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(if in_list {
-                                                "Show in Structured Person Shown"
+                                                "Show in Person Names"
                                             } else {
-                                                "Add to Structured Person Shown"
+                                                "Add to Person Names"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if !in_list {

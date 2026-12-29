@@ -9,6 +9,7 @@ use crate::lightroom::{
 };
 use crate::metadata::{ColorLabel, DigitalSourceType};
 use crate::rename::path_file_name;
+use crate::template_preview::TemplatePreviewSampleField;
 use crate::shortcuts::{
     CUSTOMIZABLE_COMMANDS, KeyChord, KeyboardLayoutKind, SHORTCUT_GROUPS, ShortcutCategory,
     ShortcutContext, ShortcutModifiers, ShortcutPresetKind, ShortcutProfile,
@@ -53,9 +54,11 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod template_live;
 mod templates;
 mod transcription;
 
+use self::template_live::TemplateLiveEditorState;
 use self::templates::TemplateEditorBuffers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -484,6 +487,7 @@ enum SettingsInputId {
     TplGpsLat,
     TplGpsLon,
     TplGeoSearch,
+    TplSample(TemplatePreviewSampleField),
     // Structured Keywords & Approved Keywords
     KwNewListName,
     KwNewCategory,
@@ -556,6 +560,7 @@ pub struct SettingsWindow {
     tpl_search_buf: TextFieldBuffer,
     tpl_buf: TemplateEditorBuffers,
     tpl_show_locations: bool,
+    tpl_live: TemplateLiveEditorState,
 
     // Structured Keywords & Approved Keywords state
     selected_kw_list_index: usize,
@@ -677,6 +682,7 @@ impl SettingsWindow {
         if let Some(ref t) = active_tpl {
             tpl_buf.load_from(t);
         }
+        let tpl_live = TemplateLiveEditorState::new(&user_initials);
 
         let tx_settings = crate::voice_memo::load_transcription_settings();
         let vlm_settings = crate::ai_assist::load_vlm_settings();
@@ -709,6 +715,7 @@ impl SettingsWindow {
             tpl_search_buf: TextFieldBuffer::single_line(""),
             tpl_buf,
             tpl_show_locations: false,
+            tpl_live,
             selected_kw_list_index: 0,
             kw_new_list_buf: TextFieldBuffer::single_line(""),
             kw_new_cat_buf: TextFieldBuffer::single_line(""),
@@ -1041,6 +1048,7 @@ impl SettingsWindow {
             SettingsInputId::TplName => Some(&mut self.tpl_buf.name),
             SettingsInputId::TplHeadline => Some(&mut self.tpl_buf.headline),
             SettingsInputId::TplDescription => Some(&mut self.tpl_buf.description),
+            SettingsInputId::TplSample(f) => Some(self.tpl_live.sample_buf_mut(f)),
             SettingsInputId::TplEvent => Some(&mut self.tpl_buf.event),
             SettingsInputId::TplInstructions => Some(&mut self.tpl_buf.instructions),
             SettingsInputId::TplJobId => Some(&mut self.tpl_buf.job_id),
@@ -1219,6 +1227,9 @@ impl SettingsWindow {
         }
 
         if let Some(field) = self.active_input {
+            if self.handle_template_autocomplete_key(field, event, cx) {
+                return;
+            }
             let clip = cx.read_from_clipboard().and_then(|c| c.text());
             let mut pending_clip = None;
             let action = if let Some(buf) = self.buffer_mut(field) {
@@ -1238,14 +1249,18 @@ impl SettingsWindow {
                         self.sync_subtab_for_search(&q, next_tab);
                     } else if Self::is_template_field(field) {
                         self.commit_template_buffers(cx);
+                    } else if let SettingsInputId::TplSample(f) = field {
+                        self.tpl_live.commit_sample_field(f);
                     } else if Self::is_default_meta_field(field) {
                         self.commit_metadata_defaults(cx);
                     } else if Self::is_var_sep_field(field) {
                         self.commit_variable_list_separators(cx);
                     }
+                    self.refresh_template_autocomplete(field, true);
                     cx.notify();
                 }
                 TextKeyAction::CursorMoved => {
+                    self.refresh_template_autocomplete(field, false);
                     cx.notify();
                 }
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {

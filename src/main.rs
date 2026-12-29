@@ -29,6 +29,8 @@ mod shortcuts;
 mod similarity;
 mod structured_import;
 mod teams;
+mod template_autocomplete;
+mod template_preview;
 mod templates;
 mod trash;
 mod ui;

@@ -866,6 +866,62 @@ fn format_persons_sentence(persons: &[String]) -> String {
     }
 }
 
+/// Returns `true` when the production resolver expands `token` (a full `{…}` token, or the
+/// sports `(number)` placeholder) instead of leaving it verbatim. Derived from `eval_variable`
+/// itself so every supported variant — including `{persons:title}`, `{persons:titleFirst}`, and
+/// `{persons:titleAfter}` (SwiftUI PR #168) — can never drift out of sync with the resolver.
+pub fn is_recognized_variable_token(token: &str, custom_vars: &BTreeMap<String, String>) -> bool {
+    static FULL_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    let re = FULL_TOKEN_RE.get_or_init(|| {
+        Regex::new(r"^\{([A-Za-z0-9_]+)(?::([^}|]+))?(?:\|([^}]*))?\}$").expect("valid regex")
+    });
+    if token == "(number)" || token.eq_ignore_ascii_case("{number}") {
+        return true;
+    }
+    let Some(caps) = re.captures(token) else {
+        return false;
+    };
+    let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+    // A `|fallback` is substituted for unknown names, so such tokens never stay verbatim.
+    if caps.get(3).is_some() || name.eq_ignore_ascii_case("voicememotranscript") {
+        return true;
+    }
+    let metadata = PhotoMetadata::default();
+    let technical = TechnicalMeta::default();
+    let ctx = VariableContext {
+        photo_path: Path::new(""),
+        metadata: &metadata,
+        technical: &technical,
+        custom_vars,
+        sequence_index: 1,
+    };
+    let fmt = caps.get(2).map(|m| m.as_str());
+    eval_variable(name, fmt, &ctx, &VariableResolutionOptions::default()).is_some()
+}
+
+/// `{…}` tokens in `value` that no variable expands (typos such as `{flename}`), in
+/// first-appearance order — such tokens would be written literally. Mirrors SwiftUI
+/// `MetadataTemplatePlaceholderDetector.unrecognizedTokens` and skips structured JSON values.
+pub fn unrecognized_variable_tokens(
+    value: &str,
+    custom_vars: &BTreeMap<String, String>,
+) -> Vec<String> {
+    static ANY_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    let trimmed = value.trim_start();
+    if !value.contains('{') || trimmed.starts_with('[') || trimmed.starts_with("{\"") {
+        return Vec::new();
+    }
+    let re = ANY_TOKEN_RE.get_or_init(|| Regex::new(r"\{[^{}\s]*\}").expect("valid regex"));
+    let mut out: Vec<String> = Vec::new();
+    for m in re.find_iter(value) {
+        let token = m.as_str();
+        if !is_recognized_variable_token(token, custom_vars) && !out.iter().any(|t| t == token) {
+            out.push(token.to_string());
+        }
+    }
+    out
+}
+
 fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
     let s = raw?.trim();
     if s.is_empty() {

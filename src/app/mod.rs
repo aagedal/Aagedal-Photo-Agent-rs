@@ -1713,7 +1713,8 @@ impl PhotoApp {
         }
 
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
+        // Wide enough for the Template Editor live preview column (PR #168).
+        let bounds = Bounds::centered(None, size(px(1200.0), px(700.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

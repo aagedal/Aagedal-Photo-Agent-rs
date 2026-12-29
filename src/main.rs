@@ -6,6 +6,7 @@ mod c2pa_signing;
 mod conflict_recovery;
 mod deadline;
 mod decoder;
+mod develop_controls;
 mod device_sync;
 mod dng_converter;
 mod edits;

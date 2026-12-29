@@ -2512,6 +2512,11 @@ pub struct WorkspaceSettings {
     // Develop sidebar collapsible & reorderable multi-scope state (3.0.0-beta.10)
     pub develop_expanded_scopes: String,
     pub develop_scope_order: String,
+    // Global Develop inspector section order & hidden optional controls (Settings → Develop →
+    // Sliders). Raw SwiftUI identifiers kept as strings so unknown or future values never fail
+    // the whole settings file; decoded via `DevelopControlsLayout::from_stored`.
+    pub develop_section_order: Vec<String>,
+    pub hidden_develop_sliders: Vec<String>,
     // Analysis inspector collapsible & reorderable multi-scope state (all 4 expanded by default)
     pub analysis_expanded_scopes: String,
     pub analysis_scope_order: String,
@@ -2590,6 +2595,9 @@ impl Default for WorkspaceSettings {
             show_inspector_loc_shown: true,
             develop_expanded_scopes: "waveform,vectorscope".to_string(),
             develop_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
+            develop_section_order: crate::develop_controls::DevelopControlsLayout::default()
+                .stored_order(),
+            hidden_develop_sliders: Vec::new(),
             analysis_expanded_scopes: "waveform,vectorscope,parade,chromaticity".to_string(),
             analysis_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
             last_primary_workspace_tab: "Organize".to_string(),

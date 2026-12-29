@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -371,6 +371,34 @@ impl AiMaskDownloadProgress {
     }
 }
 
+static AI_MASK_ACTIVE_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+
+struct AiMaskActiveDownloadGuard;
+
+impl AiMaskActiveDownloadGuard {
+    fn new() -> Self {
+        AI_MASK_ACTIVE_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for AiMaskActiveDownloadGuard {
+    fn drop(&mut self) {
+        AI_MASK_ACTIVE_DOWNLOADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// On quit: stop running AI mask model downloads and briefly wait until each has killed its
+/// `curl` child and deleted its partial file, so no orphaned transfer or temp file is left.
+pub fn cancel_ai_mask_downloads_and_wait(cancel: &AtomicBool, timeout: std::time::Duration) {
+    cancel.store(true, Ordering::Relaxed);
+    let deadline = std::time::Instant::now() + timeout;
+    while AI_MASK_ACTIVE_DOWNLOADS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Download and SHA-256–verify every artifact of an optional AI mask model into `models_dir()`.
 /// When `progress` is given it is updated with on-disk byte counts while curl runs.
 pub fn download_and_verify_ai_mask_model(
@@ -378,6 +406,7 @@ pub fn download_and_verify_ai_mask_model(
     cancel: &AtomicBool,
     progress: Option<&AiMaskDownloadProgress>,
 ) -> Result<Vec<PathBuf>> {
+    let _active = AiMaskActiveDownloadGuard::new();
     if cancel.load(Ordering::Relaxed) {
         return Err(anyhow!("Model download cancelled"));
     }
@@ -428,8 +457,14 @@ pub fn download_and_verify_ai_mask_model(
             .arg("--show-error")
             .arg("--connect-timeout")
             .arg("20")
+            // Abort stalled transfers (< 1 KB/s for 60 s) instead of a fixed wall-clock budget,
+            // so the ~850 MB SAM 2.1 encoder still completes on slow connections.
+            .arg("--speed-limit")
+            .arg("1024")
+            .arg("--speed-time")
+            .arg("60")
             .arg("--max-time")
-            .arg("1800")
+            .arg("7200")
             .arg("-o")
             .arg(&tmp_path)
             .arg(art.download_url)

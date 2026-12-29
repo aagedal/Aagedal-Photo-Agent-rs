@@ -3098,6 +3098,10 @@ impl PhotoApp {
             &self.face_model_download_cancel,
             std::time::Duration::from_millis(500),
         );
+        crate::ai_masking::cancel_ai_mask_downloads_and_wait(
+            &self.ai_mask_model_download_cancel,
+            std::time::Duration::from_millis(500),
+        );
         cx.quit();
     }
 

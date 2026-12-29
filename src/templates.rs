@@ -866,6 +866,62 @@ fn format_persons_sentence(persons: &[String]) -> String {
     }
 }
 
+/// Returns `true` when the production resolver expands `token` (a full `{…}` token, or the
+/// sports `(number)` placeholder) instead of leaving it verbatim. Derived from `eval_variable`
+/// itself so every supported variant — including `{persons:title}`, `{persons:titleFirst}`, and
+/// `{persons:titleAfter}` (SwiftUI PR #168) — can never drift out of sync with the resolver.
+pub fn is_recognized_variable_token(token: &str, custom_vars: &BTreeMap<String, String>) -> bool {
+    static FULL_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    let re = FULL_TOKEN_RE.get_or_init(|| {
+        Regex::new(r"^\{([A-Za-z0-9_]+)(?::([^}|]+))?(?:\|([^}]*))?\}$").expect("valid regex")
+    });
+    if token == "(number)" || token.eq_ignore_ascii_case("{number}") {
+        return true;
+    }
+    let Some(caps) = re.captures(token) else {
+        return false;
+    };
+    let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+    // A `|fallback` is substituted for unknown names, so such tokens never stay verbatim.
+    if caps.get(3).is_some() || name.eq_ignore_ascii_case("voicememotranscript") {
+        return true;
+    }
+    let metadata = PhotoMetadata::default();
+    let technical = TechnicalMeta::default();
+    let ctx = VariableContext {
+        photo_path: Path::new(""),
+        metadata: &metadata,
+        technical: &technical,
+        custom_vars,
+        sequence_index: 1,
+    };
+    let fmt = caps.get(2).map(|m| m.as_str());
+    eval_variable(name, fmt, &ctx, &VariableResolutionOptions::default()).is_some()
+}
+
+/// `{…}` tokens in `value` that no variable expands (typos such as `{flename}`), in
+/// first-appearance order — such tokens would be written literally. Mirrors SwiftUI
+/// `MetadataTemplatePlaceholderDetector.unrecognizedTokens` and skips structured JSON values.
+pub fn unrecognized_variable_tokens(
+    value: &str,
+    custom_vars: &BTreeMap<String, String>,
+) -> Vec<String> {
+    static ANY_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    let trimmed = value.trim_start();
+    if !value.contains('{') || trimmed.starts_with('[') || trimmed.starts_with("{\"") {
+        return Vec::new();
+    }
+    let re = ANY_TOKEN_RE.get_or_init(|| Regex::new(r"\{[^{}\s]*\}").expect("valid regex"));
+    let mut out: Vec<String> = Vec::new();
+    for m in re.find_iter(value) {
+        let token = m.as_str();
+        if !is_recognized_variable_token(token, custom_vars) && !out.iter().any(|t| t == token) {
+            out.push(token.to_string());
+        }
+    }
+    out
+}
+
 fn parse_photo_datetime(raw: Option<&str>) -> Option<NaiveDateTime> {
     let s = raw?.trim();
     if s.is_empty() {
@@ -2494,6 +2550,9 @@ pub struct WorkspaceSettings {
     pub auto_match_known_people: bool,
     pub show_face_boxes_in_loupe: bool,
     pub face_tiled_detection: bool,
+    /// The user removed (or cancelled) the neural face models, so launch must not auto-download
+    /// them again until they download manually (SwiftUI `auraFaceUserRemoved`, PR #170).
+    pub face_models_user_removed: bool,
     pub default_creator: String,
     pub default_copyright: String,
     pub default_credit: String,
@@ -2512,6 +2571,11 @@ pub struct WorkspaceSettings {
     // Develop sidebar collapsible & reorderable multi-scope state (3.0.0-beta.10)
     pub develop_expanded_scopes: String,
     pub develop_scope_order: String,
+    // Global Develop inspector section order & hidden optional controls (Settings → Develop →
+    // Sliders). Raw SwiftUI identifiers kept as strings so unknown or future values never fail
+    // the whole settings file; decoded via `DevelopControlsLayout::from_stored`.
+    pub develop_section_order: Vec<String>,
+    pub hidden_develop_sliders: Vec<String>,
     // Analysis inspector collapsible & reorderable multi-scope state (all 4 expanded by default)
     pub analysis_expanded_scopes: String,
     pub analysis_scope_order: String,
@@ -2575,6 +2639,7 @@ impl Default for WorkspaceSettings {
             auto_match_known_people: true,
             show_face_boxes_in_loupe: false,
             face_tiled_detection: false,
+            face_models_user_removed: false,
             default_creator: String::new(),
             default_copyright: String::new(),
             default_credit: String::new(),
@@ -2590,6 +2655,9 @@ impl Default for WorkspaceSettings {
             show_inspector_loc_shown: true,
             develop_expanded_scopes: "waveform,vectorscope".to_string(),
             develop_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
+            develop_section_order: crate::develop_controls::DevelopControlsLayout::default()
+                .stored_order(),
+            hidden_develop_sliders: Vec::new(),
             analysis_expanded_scopes: "waveform,vectorscope,parade,chromaticity".to_string(),
             analysis_scope_order: "waveform,vectorscope,parade,chromaticity".to_string(),
             last_primary_workspace_tab: "Organize".to_string(),

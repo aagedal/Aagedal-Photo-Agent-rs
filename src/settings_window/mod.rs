@@ -9,6 +9,7 @@ use crate::lightroom::{
 };
 use crate::metadata::{ColorLabel, DigitalSourceType};
 use crate::rename::path_file_name;
+use crate::template_preview::TemplatePreviewSampleField;
 use crate::shortcuts::{
     CUSTOMIZABLE_COMMANDS, KeyChord, KeyboardLayoutKind, SHORTCUT_GROUPS, ShortcutCategory,
     ShortcutContext, ShortcutModifiers, ShortcutPresetKind, ShortcutProfile,
@@ -49,13 +50,17 @@ use crate::ui::theme::{
     SETTINGS_TEXT_PRIMARY as TEXT_PRIMARY, SETTINGS_TEXT_SECONDARY as TEXT_SECONDARY,
 };
 
+mod develop;
 mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod template_live;
 mod templates;
 mod transcription;
 
+pub use self::develop::DevelopSettingsSubtab;
+use self::template_live::TemplateLiveEditorState;
 use self::templates::TemplateEditorBuffers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,13 +110,14 @@ pub enum SettingsTab {
     StructuredPersonShown,
     Faces,
     Transcription,
+    Develop,
     ToolsSync,
     StructuredImport,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Metadata,
         Self::Templates,
@@ -119,6 +125,7 @@ impl SettingsTab {
         Self::StructuredPersonShown,
         Self::Faces,
         Self::Transcription,
+        Self::Develop,
         Self::ToolsSync,
         Self::StructuredImport,
         Self::Shortcuts,
@@ -130,9 +137,10 @@ impl SettingsTab {
             Self::Metadata => "Metadata",
             Self::Templates => "Templates",
             Self::Keywords => "Keywords",
-            Self::StructuredPersonShown => "Structured Person Shown",
+            Self::StructuredPersonShown => "Person Names",
             Self::Faces => "Faces & People",
             Self::Transcription => "Transcription & AI",
+            Self::Develop => "Develop",
             Self::ToolsSync => "Codecs, C2PA & Sync",
             Self::StructuredImport => "Import & Backup",
             Self::Shortcuts => "Shortcuts",
@@ -148,6 +156,7 @@ impl SettingsTab {
             Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms}, and #keywords",
             Self::Faces => "Face clustering sensitivity and global Known People identity library",
             Self::Transcription => "FFmpeg Whisper + Silero VAD voice memos, VLM Auto Draft & Description Assistant, and ONNX models",
+            Self::Develop => "Global Develop section order, optional slider visibility, and AI mask model downloads",
             Self::ToolsSync => "AVIF/JXL HDR codecs, C2PA PKCS#12 signing, Adobe DNG Converter fallback, and cross-device sync",
             Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
             Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
@@ -163,6 +172,7 @@ impl SettingsTab {
             Self::StructuredPersonShown => icons::TEAM_USERS,
             Self::Faces => icons::FACE_SCAN,
             Self::Transcription => icons::EDIT_SPARK,
+            Self::Develop => icons::SLIDERS,
             Self::ToolsSync => icons::SHIELD_CHECK,
             Self::StructuredImport => icons::STRUCTURED_DOC,
             Self::Shortcuts => icons::KEYBOARD,
@@ -278,13 +288,16 @@ impl SettingsTab {
                 terms
             }
             Self::StructuredPersonShown => vec![
+                "Person Names",
+                // Legacy name kept as a search alias (PR #168 rename).
                 "Structured Person Shown",
                 "Person Shown",
                 "Add category names as keywords",
                 "category names",
                 "Alternate spellings",
                 "Related keywords",
-                "Import File",
+                "Import from File",
+                "Export to File",
                 "Clear",
             ],
             Self::Faces => vec![
@@ -306,15 +319,11 @@ impl SettingsTab {
                 "VLM",
                 "Ollama",
                 "AI",
-                "AI Mask",
-                "BiRefNet",
-                "SkySeg",
-                "SAM2",
-                "SAM 2.1",
-                "Guided Filter",
                 "Description Assistant",
                 "OCR",
+                "Sports Vision",
             ],
+            Self::Develop => Self::develop_search_terms(),
             Self::ToolsSync => vec![
                 "C2PA",
                 "Signing",
@@ -481,6 +490,7 @@ enum SettingsInputId {
     TplGpsLat,
     TplGpsLon,
     TplGeoSearch,
+    TplSample(TemplatePreviewSampleField),
     // Structured Keywords & Approved Keywords
     KwNewListName,
     KwNewCategory,
@@ -553,6 +563,7 @@ pub struct SettingsWindow {
     tpl_search_buf: TextFieldBuffer,
     tpl_buf: TemplateEditorBuffers,
     tpl_show_locations: bool,
+    tpl_live: TemplateLiveEditorState,
 
     // Structured Keywords & Approved Keywords state
     selected_kw_list_index: usize,
@@ -612,6 +623,9 @@ pub struct SettingsWindow {
     kb_mods: ShortcutModifiers,
     kb_selected_key: Option<String>,
     kb_recording_cmd: Option<String>,
+
+    // Settings → Develop (Sliders reorder / visibility, Masking Models)
+    develop: develop::DevelopSettingsState,
 
     // Transcription, VLM AI, C2PA Signing, DNG Converter & Cross-Device Sync
     tx_settings: crate::voice_memo::TranscriptionSettings,
@@ -674,6 +688,7 @@ impl SettingsWindow {
         if let Some(ref t) = active_tpl {
             tpl_buf.load_from(t);
         }
+        let tpl_live = TemplateLiveEditorState::new(&user_initials);
 
         let tx_settings = crate::voice_memo::load_transcription_settings();
         let vlm_settings = crate::ai_assist::load_vlm_settings();
@@ -706,6 +721,7 @@ impl SettingsWindow {
             tpl_search_buf: TextFieldBuffer::single_line(""),
             tpl_buf,
             tpl_show_locations: false,
+            tpl_live,
             selected_kw_list_index: 0,
             kw_new_list_buf: TextFieldBuffer::single_line(""),
             kw_new_cat_buf: TextFieldBuffer::single_line(""),
@@ -755,6 +771,7 @@ impl SettingsWindow {
             kb_mods: ShortcutModifiers::default(),
             kb_selected_key: Some("e".to_string()),
             kb_recording_cmd: None,
+            develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
                 tx_settings.whisper_model_path.clone(),
@@ -1038,6 +1055,7 @@ impl SettingsWindow {
             SettingsInputId::TplName => Some(&mut self.tpl_buf.name),
             SettingsInputId::TplHeadline => Some(&mut self.tpl_buf.headline),
             SettingsInputId::TplDescription => Some(&mut self.tpl_buf.description),
+            SettingsInputId::TplSample(f) => Some(self.tpl_live.sample_buf_mut(f)),
             SettingsInputId::TplEvent => Some(&mut self.tpl_buf.event),
             SettingsInputId::TplInstructions => Some(&mut self.tpl_buf.instructions),
             SettingsInputId::TplJobId => Some(&mut self.tpl_buf.job_id),
@@ -1216,6 +1234,9 @@ impl SettingsWindow {
         }
 
         if let Some(field) = self.active_input {
+            if self.handle_template_autocomplete_key(field, event, cx) {
+                return;
+            }
             let clip = cx.read_from_clipboard().and_then(|c| c.text());
             let mut pending_clip = None;
             let action = if let Some(buf) = self.buffer_mut(field) {
@@ -1235,14 +1256,18 @@ impl SettingsWindow {
                         self.sync_subtab_for_search(&q, next_tab);
                     } else if Self::is_template_field(field) {
                         self.commit_template_buffers(cx);
+                    } else if let SettingsInputId::TplSample(f) = field {
+                        self.tpl_live.commit_sample_field(f);
                     } else if Self::is_default_meta_field(field) {
                         self.commit_metadata_defaults(cx);
                     } else if Self::is_var_sep_field(field) {
                         self.commit_variable_list_separators(cx);
                     }
+                    self.refresh_template_autocomplete(field, true);
                     cx.notify();
                 }
                 TextKeyAction::CursorMoved => {
+                    self.refresh_template_autocomplete(field, false);
                     cx.notify();
                 }
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
@@ -1524,7 +1549,7 @@ impl SettingsWindow {
                     self.person_new_name_buf.clear();
                     self.person_new_title_buf.clear();
                     self.person_related_kw_buf.clear();
-                    self.set_banner(true, "Updated Structured Person Shown tree");
+                    self.set_banner(true, "Updated Person Names tree");
                 }
             }
             SettingsInputId::VarAffixToken
@@ -1594,6 +1619,7 @@ impl SettingsWindow {
             SettingsTab::Keywords => {
                 self.keywords_subtab = SettingsTab::recommended_keywords_subtab(trimmed);
             }
+            SettingsTab::Develop => self.set_develop_subtab_for_search(trimmed),
             _ => {}
         }
     }
@@ -1603,7 +1629,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Structured Person Shown Tree (.txt or .json)".into()),
+            prompt: Some("Choose a Person Names file (.txt or .json)".into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -1642,7 +1668,7 @@ impl SettingsWindow {
                 });
                 self.set_banner(
                     true,
-                    format!("Imported Structured Person Shown ({count} names)"),
+                    format!("Imported Person Names ({count} names)"),
                 );
             }
             Ok(_) => {}
@@ -1656,7 +1682,7 @@ impl SettingsWindow {
     fn export_structured_person_shown(&mut self, cx: &mut Context<Self>) {
         let list = self.app.read(cx).structured_person_shown.clone();
         let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let receiver = cx.prompt_for_new_path(&dir, Some("Structured_Person_Shown.txt"));
+        let receiver = cx.prompt_for_new_path(&dir, Some("Person Names.txt"));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = receiver.await {
                 let text = export_structured_keywords_text(&list);
@@ -1665,7 +1691,7 @@ impl SettingsWindow {
                     match res {
                         Ok(()) => win.set_banner(
                             true,
-                            format!("Exported Structured Person Shown to {}", path_file_name(&path)),
+                            format!("Exported Person Names to {}", path_file_name(&path)),
                         ),
                         Err(e) => win.set_banner(false, format!("Export failed: {e}")),
                     }
@@ -2511,6 +2537,9 @@ impl Render for SettingsWindow {
                                 SettingsTab::Transcription => {
                                     self.render_transcription_tab(cx).into_any_element()
                                 }
+                                SettingsTab::Develop => {
+                                    self.render_develop_tab(cx).into_any_element()
+                                }
                                 SettingsTab::ToolsSync => {
                                     self.render_tools_sync_tab(cx).into_any_element()
                                 }
@@ -2532,16 +2561,25 @@ mod tests {
 
     #[test]
     fn settings_search_routes_controls_to_their_reorganized_tabs() {
+        assert!(SettingsTab::StructuredPersonShown.matches_query("Person Names"));
+        assert!(!SettingsTab::Faces.matches_query("Person Names"));
+        assert!(!SettingsTab::Keywords.matches_query("Person Names"));
+        // The legacy "Structured Person Shown" name still finds the renamed tab.
         assert!(SettingsTab::StructuredPersonShown.matches_query("Structured Person Shown"));
         assert!(!SettingsTab::Faces.matches_query("Structured Person Shown"));
-        assert!(!SettingsTab::Keywords.matches_query("Structured Person Shown"));
+        assert!(SettingsTab::StructuredPersonShown.matches_query("Import from File"));
         assert!(SettingsTab::StructuredPersonShown.matches_query("category names"));
         assert!(SettingsTab::Keywords.matches_query("restore backup"));
         assert!(SettingsTab::Metadata.matches_query("Metadata Fields"));
         assert_eq!(
+            SettingsTab::search_selection(SettingsTab::General, "Person Names"),
+            SettingsTab::StructuredPersonShown
+        );
+        assert_eq!(
             SettingsTab::search_selection(SettingsTab::General, "Structured Person Shown"),
             SettingsTab::StructuredPersonShown
         );
+        assert_eq!(SettingsTab::StructuredPersonShown.label(), "Person Names");
     }
 
     #[test]
@@ -2600,6 +2638,64 @@ mod tests {
         assert_eq!(
             SettingsTab::recommended_metadata_subtab("Initials"),
             MetadataSettingsSubtab::Variables
+        );
+    }
+
+    /// Mirrors SwiftUI `SettingsSearchTests` Develop expectations (PR #166).
+    #[test]
+    fn develop_search_routes_masking_models_and_sliders_subtabs() {
+        assert_eq!(SettingsTab::Develop.label(), "Develop");
+        assert!(SettingsTab::Develop.matches_query("halation"));
+        assert!(SettingsTab::Develop.matches_query("BiRefNet"));
+        assert!(SettingsTab::Develop.matches_query("SkySeg"));
+        assert!(SettingsTab::Develop.matches_query("SAM 2.1 Large"));
+        assert!(SettingsTab::Develop.matches_query("Masking Models"));
+        assert!(SettingsTab::Develop.matches_query("Develop Sliders"));
+        assert!(SettingsTab::Develop.matches_query("Reset Order"));
+        assert!(SettingsTab::Develop.matches_query("Hue / Saturation / Density"));
+        assert!(SettingsTab::Develop.matches_query("Grain Size"));
+
+        // The AI mask model terms moved out of Transcription & AI with the download UI.
+        for term in ["BiRefNet", "SkySeg", "SAM 2.1", "Masking Models", "AI Mask"] {
+            assert!(!SettingsTab::Transcription.matches_query(term), "{term}");
+        }
+        assert!(SettingsTab::Transcription.matches_query("Whisper"));
+        assert_eq!(
+            SettingsTab::search_selection(SettingsTab::Transcription, "BiRefNet"),
+            SettingsTab::Develop
+        );
+
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("BiRefNet"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("SkySeg"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("SAM 2.1 Large"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("Masking Models"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("develop download all"),
+            DevelopSettingsSubtab::MaskingModels
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("halation"),
+            DevelopSettingsSubtab::Sliders
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("Develop Sliders"),
+            DevelopSettingsSubtab::Sliders
+        );
+        assert_eq!(
+            SettingsTab::recommended_develop_subtab("develop"),
+            DevelopSettingsSubtab::Sliders
         );
     }
 }

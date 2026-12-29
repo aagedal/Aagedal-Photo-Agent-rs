@@ -397,6 +397,80 @@ pub fn active_inline_mention_query(text: &str, cursor_byte: usize) -> Option<Inl
     })
 }
 
+/// Which list is missing when an `@` / `#` mention has no candidate source at all (PR #169).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InlineMentionMissingListKind {
+    /// No person names / autocomplete sources exist for `@` mentions.
+    PersonNames,
+    /// No keyword lists / autocomplete sources exist for `#` mentions.
+    Keywords,
+    /// Approved Keywords is in strict mode and its list is empty.
+    ApprovedKeywords,
+}
+
+impl InlineMentionMissingListKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::PersonNames => "No person names list",
+            Self::Keywords => "No keyword list",
+            Self::ApprovedKeywords => "Approved keywords list is empty",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::PersonNames => "Add a Person Names list in Settings to tag people with @.",
+            Self::Keywords => "Add or enable a keyword list in Settings to tag keywords with #.",
+            Self::ApprovedKeywords => {
+                "Add entries in Settings to tag keywords with # while strict mode is on."
+            }
+        }
+    }
+
+    pub fn settings_link_title(self) -> &'static str {
+        match self {
+            Self::PersonNames => "Open Person Names Settings",
+            Self::Keywords => "Open Keywords Settings",
+            Self::ApprovedKeywords => "Open Approved Keywords Settings",
+        }
+    }
+}
+
+/// Outcome of an inline mention lookup: suggestions, a populated list with no match, or a
+/// missing/empty list source (the only case that shows the Settings hint).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineMentionLookupResult {
+    Matches(Vec<InlineMentionMatch>),
+    NoMatches,
+    MissingList(InlineMentionMissingListKind),
+}
+
+/// Ranks `candidates` like [`rank_inline_mentions`] while distinguishing an empty candidate
+/// source (`MissingList`) from a non-matching query against a populated list (`NoMatches`).
+/// Pass `missing_list_kind_if_empty = None` while a source is still loading so no false
+/// missing-list hint is shown.
+pub fn lookup_inline_mentions(
+    kind: InlineMentionTriggerKind,
+    query: &str,
+    candidates: &[InlineMentionCandidate],
+    memory_scores: &HashMap<String, InlineMentionMemoryScore>,
+    limit: usize,
+    missing_list_kind_if_empty: Option<InlineMentionMissingListKind>,
+) -> InlineMentionLookupResult {
+    if candidates.is_empty() {
+        return match missing_list_kind_if_empty {
+            Some(missing) => InlineMentionLookupResult::MissingList(missing),
+            None => InlineMentionLookupResult::NoMatches,
+        };
+    }
+    let ranked = rank_inline_mentions(kind, query, candidates, memory_scores, limit);
+    if ranked.is_empty() {
+        InlineMentionLookupResult::NoMatches
+    } else {
+        InlineMentionLookupResult::Matches(ranked)
+    }
+}
+
 /// Deduplicates, merges across sources, filters by `query` (names/keywords always ahead of
 /// person title-only matches), boosts learned prefix memory scores, and returns up to `limit` matches.
 pub fn rank_inline_mentions(
@@ -843,5 +917,52 @@ mod tests {
         assert!(ranked[0].adds_to_metadata(InlineMentionConfirmAction::Enter));
         assert!(!ranked[0].adds_to_metadata(InlineMentionConfirmAction::Space));
         assert!(!ranked[0].adds_to_metadata(InlineMentionConfirmAction::Tab));
+    }
+
+    #[test]
+    fn lookup_distinguishes_missing_lists_from_non_matching_queries() {
+        use InlineMentionLookupResult as R;
+        use InlineMentionMissingListKind as M;
+        let none = HashMap::new();
+        let person = InlineMentionTriggerKind::Person;
+        let keyword = InlineMentionTriggerKind::Keyword;
+
+        // Missing list: empty candidate source.
+        assert_eq!(
+            lookup_inline_mentions(person, "", &[], &none, 8, Some(M::PersonNames)),
+            R::MissingList(M::PersonNames)
+        );
+        assert_eq!(
+            lookup_inline_mentions(keyword, "pol", &[], &none, 8, Some(M::Keywords)),
+            R::MissingList(M::Keywords)
+        );
+        assert_eq!(
+            lookup_inline_mentions(keyword, "", &[], &none, 8, Some(M::ApprovedKeywords)),
+            R::MissingList(M::ApprovedKeywords)
+        );
+        // Still loading: no missing-list kind, so no false hint.
+        assert_eq!(lookup_inline_mentions(person, "", &[], &none, 8, None), R::NoMatches);
+
+        // No matches: populated list, non-matching query.
+        let populated = vec![InlineMentionCandidate::person(
+            "Jonas Gahr Støre",
+            None,
+            2,
+            "Person Names",
+            0,
+        )];
+        assert_eq!(
+            lookup_inline_mentions(person, "zzz", &populated, &none, 8, Some(M::PersonNames)),
+            R::NoMatches
+        );
+
+        // Matches.
+        match lookup_inline_mentions(person, "jon", &populated, &none, 8, Some(M::PersonNames)) {
+            R::Matches(matches) => {
+                let names: Vec<&str> = matches.iter().map(|m| m.canonical_value.as_str()).collect();
+                assert_eq!(names, vec!["Jonas Gahr Støre"]);
+            }
+            other => panic!("expected matches, got {other:?}"),
+        }
     }
 }

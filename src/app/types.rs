@@ -2288,9 +2288,109 @@ pub(super) fn tone_curve_y_from_pointer(bounds: Bounds<Pixels>, mouse_y: Pixels)
     (1.0 - (my - by) / bh).clamp(0.0, 1.0)
 }
 
+/// Horizontal overflow and thumb metrics for the Develop layer card strip (SwiftUI
+/// `LayerStripScrollMetrics`, PR #167). `content_offset_x` is the positive scrolled distance.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct LayerStripScrollMetrics {
+    pub(super) content_offset_x: f32,
+    pub(super) content_width: f32,
+    pub(super) container_width: f32,
+}
+
+impl LayerStripScrollMetrics {
+    /// Build from a GPUI scroll handle (whose offsets are negative as content scrolls left).
+    pub(super) fn from_handle(handle: &ScrollHandle) -> Self {
+        let container_width: f32 = handle.bounds().size.width.into();
+        let max_offset: f32 = handle.max_offset().x.into();
+        let offset: f32 = handle.offset().x.into();
+        Self {
+            content_offset_x: (-offset).max(0.0),
+            content_width: container_width + max_offset.max(0.0),
+            container_width,
+        }
+    }
+
+    pub(super) fn max_offset_x(&self) -> f32 {
+        (self.content_width - self.container_width).max(0.0)
+    }
+
+    pub(super) fn has_overflow(&self) -> bool {
+        self.max_offset_x() > 2.0
+    }
+
+    pub(super) fn can_scroll_left(&self) -> bool {
+        self.has_overflow() && self.content_offset_x > 2.0
+    }
+
+    pub(super) fn can_scroll_right(&self) -> bool {
+        self.has_overflow() && self.content_offset_x < self.max_offset_x() - 2.0
+    }
+
+    pub(super) fn thumb_width_fraction(&self) -> f32 {
+        if self.content_width <= 0.0 || !self.has_overflow() {
+            return 1.0;
+        }
+        (self.container_width / self.content_width).clamp(0.16, 1.0)
+    }
+
+    pub(super) fn scroll_progress(&self) -> f32 {
+        let max = self.max_offset_x();
+        if max <= 0.0 {
+            return 0.0;
+        }
+        (self.content_offset_x / max).clamp(0.0, 1.0)
+    }
+
+    /// Target scroll distance after pressing a left/right chevron (70% of the visible width).
+    pub(super) fn step_target(&self, left: bool) -> f32 {
+        let step = (self.container_width * 0.7).max(120.0);
+        if left {
+            (self.content_offset_x - step).max(0.0)
+        } else {
+            (self.content_offset_x + step).min(self.max_offset_x())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_strip_scroll_metrics_track_overflow_and_thumb() {
+        let fits = LayerStripScrollMetrics {
+            content_offset_x: 0.0,
+            content_width: 250.0,
+            container_width: 260.0,
+        };
+        assert!(!fits.has_overflow());
+        assert!(!fits.can_scroll_left() && !fits.can_scroll_right());
+        assert_eq!(fits.thumb_width_fraction(), 1.0);
+
+        let mut m = LayerStripScrollMetrics {
+            content_offset_x: 0.0,
+            content_width: 520.0,
+            container_width: 260.0,
+        };
+        assert!(m.has_overflow());
+        assert!(!m.can_scroll_left());
+        assert!(m.can_scroll_right());
+        assert!((m.thumb_width_fraction() - 0.5).abs() < 1e-6);
+        assert_eq!(m.step_target(false), 182.0);
+        m.content_offset_x = 260.0;
+        assert!(m.can_scroll_left());
+        assert!(!m.can_scroll_right());
+        assert_eq!(m.scroll_progress(), 1.0);
+        assert_eq!(m.step_target(false), 260.0, "clamped to the end");
+        assert_eq!(m.step_target(true), 78.0);
+
+        let huge = LayerStripScrollMetrics {
+            content_offset_x: 0.0,
+            content_width: 10_000.0,
+            container_width: 260.0,
+        };
+        assert_eq!(huge.thumb_width_fraction(), 0.16, "thumb never shrinks below 16%");
+    }
 
     #[test]
     fn multi_select_partial_tags_promote_to_all_selected() {

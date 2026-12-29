@@ -22,6 +22,7 @@ use crate::decoder::{
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
     list_system_locations, scan_directory,
 };
+use crate::develop_controls::{DevelopControlsLayout, DevelopPanelSection, DevelopSlider};
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
     DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
@@ -43,8 +44,10 @@ use crate::export::{
     save_export_presets,
 };
 use crate::face_models::{
-    AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model,
-    remove_installed_model,
+    AURAFACE_SPEC, FaceModelAvailability, FaceModelDownloadError, FaceModelDownloadFailure,
+    FaceModelDownloadState, FaceModelKind, FaceModelSpec, FaceModelTransferProgress,
+    NeuralFaceStatus, SCRFD_10G_SPEC, download_and_verify_model, face_model_progress_is_preparing,
+    face_model_progress_label, face_model_progress_percent, remove_installed_model,
 };
 use crate::faces::{
     FaceDatabase, KnownPeopleDatabase, KnownPerson, crop_face_avatar, detect_faces_in_image,
@@ -63,9 +66,10 @@ use crate::ingest::{
     scan_ingest_sources, sha256_file,
 };
 use crate::inline_mentions::{
-    InlineMentionCandidate, InlineMentionConfirmAction, InlineMentionMatch,
-    InlineMentionMemoryStore, InlineMentionQuery, InlineMentionTriggerKind,
-    active_inline_mention_query, rank_inline_mentions,
+    InlineMentionCandidate, InlineMentionConfirmAction, InlineMentionLookupResult,
+    InlineMentionMatch, InlineMentionMemoryStore, InlineMentionMissingListKind,
+    InlineMentionQuery, InlineMentionTriggerKind, active_inline_mention_query,
+    lookup_inline_mentions,
 };
 use crate::macos_edr::MacEdrPhotoHost;
 use crate::menu_actions;
@@ -94,7 +98,10 @@ use crate::rename::{
     RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
     load_rename_recipes, path_file_name, save_rename_recipes,
 };
-use crate::settings_window::{MetadataSettingsSubtab, SettingsTab, SettingsWindow};
+use crate::settings_window::{
+    DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
+    SettingsWindow,
+};
 use crate::shortcuts::{
     SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
     load_shortcut_profile, resolve_shortcut_with_profile,
@@ -169,6 +176,7 @@ mod input;
 mod known_people_window;
 mod loupe_compare;
 mod map_geo;
+mod mention_hint;
 mod scopes_workspace;
 mod types;
 mod ui_analysis;
@@ -177,6 +185,7 @@ mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_editor;
+mod ui_face_models;
 mod ui_faces;
 mod ui_inspector;
 mod ui_planning;
@@ -185,6 +194,7 @@ mod ui_viewports;
 mod writer;
 
 use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedScopeWindowId};
+use self::mention_hint::InlineMentionHintState;
 pub use self::types::SortField;
 use self::types::*;
 use self::writer::*;
@@ -262,6 +272,12 @@ pub struct PhotoApp {
     pub(crate) inline_mention_cursor: usize,
     pub(crate) inline_mention_moved: bool,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
+    /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
+    pub(crate) inline_mention_hint: Option<InlineMentionHintState>,
+    pub(crate) inline_mention_hint_dismissed: Option<(InputFieldId, usize, InlineMentionTriggerKind)>,
+    pub(crate) inline_mention_hint_generation: u64,
+    /// Keywords subtab to select once a newly opened Settings window registers (PR #169).
+    pub(crate) pending_settings_keywords_subtab: Option<KeywordsSettingsSubtab>,
     /// Photo Mechanic–style save confirmation indicator (PR #161).
     pub(crate) metadata_save_confirm_count: u64,
     pub(crate) metadata_save_confirm_until: Option<Instant>,
@@ -562,12 +578,18 @@ pub struct PhotoApp {
     pub(crate) face_similarity_threshold: f32,
     pub(crate) auto_match_known_people: bool,
     pub(crate) face_tiled_detection: bool,
-    pub(crate) is_downloading_face_models: bool,
+    pub(crate) face_model_download: FaceModelDownloadState,
     pub(crate) face_model_download_status: Option<String>,
     face_model_download_cancel: Arc<AtomicBool>,
     pub(crate) is_downloading_ai_mask_models: bool,
     pub(crate) ai_mask_model_download_status: Option<String>,
     ai_mask_model_download_cancel: Arc<AtomicBool>,
+    /// Queue + floating Develop-canvas progress banner for AI mask model downloads (PR #167).
+    pub(crate) ai_mask_downloads: crate::ai_mask_downloads::AiMaskDownloadTracker,
+    /// Layer card currently under the pointer (hover `×` delete affordance, PR #167).
+    hovered_layer_card: Option<u64>,
+    /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
+    layer_strip_scroll: ScrollHandle,
     face_avatars: HashMap<u64, Arc<RenderImage>>,
     face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
@@ -616,6 +638,8 @@ pub struct PhotoApp {
     scope_image: Option<Arc<RenderImage>>,
     develop_expanded_scopes: Vec<ScopeMode>,
     develop_scope_order: Vec<ScopeMode>,
+    /// Global Develop inspector section order & hidden optional controls (Settings → Develop).
+    pub(crate) develop_controls: DevelopControlsLayout,
     develop_multi_scope_images: HashMap<ScopeMode, Arc<RenderImage>>,
     hdr_stats: HdrStats,
     hdr_visualize_headroom: bool,
@@ -977,6 +1001,10 @@ impl PhotoApp {
             inline_mention_cursor: 0,
             inline_mention_moved: false,
             inline_mention_dismissed_key: None,
+            inline_mention_hint: None,
+            inline_mention_hint_dismissed: None,
+            inline_mention_hint_generation: 0,
+            pending_settings_keywords_subtab: None,
             metadata_save_confirm_count: 0,
             metadata_save_confirm_until: None,
             last_saved_destination: String::new(),
@@ -1254,12 +1282,18 @@ impl PhotoApp {
             face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
             auto_match_known_people: ws.auto_match_known_people,
             face_tiled_detection: ws.face_tiled_detection,
-            is_downloading_face_models: false,
+            face_model_download: FaceModelDownloadState::new(
+                NeuralFaceStatus::probe(),
+                ws.face_models_user_removed,
+            ),
             face_model_download_status: None,
             face_model_download_cancel: Arc::new(AtomicBool::new(false)),
             is_downloading_ai_mask_models: false,
             ai_mask_model_download_status: None,
             ai_mask_model_download_cancel: Arc::new(AtomicBool::new(false)),
+            ai_mask_downloads: Default::default(),
+            hovered_layer_card: None,
+            layer_strip_scroll: ScrollHandle::new(),
             face_avatars: HashMap::new(),
             face_detection_avatars: HashMap::new(),
             face_rename_buf: TextFieldBuffer::single_line(""),
@@ -1303,6 +1337,10 @@ impl PhotoApp {
             scope_image: None,
             develop_expanded_scopes,
             develop_scope_order,
+            develop_controls: DevelopControlsLayout::from_stored(
+                &ws.develop_section_order,
+                &ws.hidden_develop_sliders,
+            ),
             develop_multi_scope_images: HashMap::new(),
             hdr_stats: HdrStats::default(),
             hdr_visualize_headroom: false,
@@ -1507,6 +1545,7 @@ impl PhotoApp {
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
+        app.schedule_face_model_auto_download(window, cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -1593,6 +1632,7 @@ impl PhotoApp {
             auto_match_known_people: self.auto_match_known_people,
             show_face_boxes_in_loupe: self.show_face_boxes,
             face_tiled_detection: self.face_tiled_detection,
+            face_models_user_removed: self.face_model_download.user_removed,
             default_creator: self.default_creator.clone(),
             default_copyright: self.default_copyright.clone(),
             default_credit: self.default_credit.clone(),
@@ -1608,6 +1648,8 @@ impl PhotoApp {
             show_inspector_loc_shown: self.show_inspector_loc_shown,
             develop_expanded_scopes: ScopeMode::encode_develop_expanded(&self.develop_expanded_scopes),
             develop_scope_order: ScopeMode::encode_develop_order(&self.develop_scope_order),
+            develop_section_order: self.develop_controls.stored_order(),
+            hidden_develop_sliders: self.develop_controls.stored_hidden(),
             analysis_expanded_scopes: ScopeMode::encode_develop_expanded(&self.analysis_expanded_scopes),
             analysis_scope_order: ScopeMode::encode_develop_order(&self.analysis_scope_order),
             last_primary_workspace_tab: self
@@ -1661,6 +1703,18 @@ impl PhotoApp {
         );
     }
 
+    /// Settings → Develop → Masking Models (AI mask model downloads), e.g. from the Develop
+    /// workspace's AI mask card.
+    pub(crate) fn open_settings_masking_models(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_window_with(
+            SettingsTab::Develop,
+            None,
+            None,
+            Some(DevelopSettingsSubtab::MaskingModels),
+            cx,
+        );
+    }
+
     pub(crate) fn open_settings_structured_list(
         &mut self,
         is_person: bool,
@@ -1674,7 +1728,7 @@ impl PhotoApp {
         };
         if let Some(ref name) = focus_name {
             self.status_message = if is_person {
-                format!("Opened Structured Person Shown for '{name}'")
+                format!("Opened Person Names for '{name}'")
             } else {
                 format!("Opened Structured Keywords for '{name}'")
             };
@@ -1693,11 +1747,24 @@ impl PhotoApp {
         metadata_subtab: Option<MetadataSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
+        self.open_settings_window_with(tab, template_idx, metadata_subtab, None, cx);
+    }
+
+    fn open_settings_window_with(
+        &mut self,
+        tab: SettingsTab,
+        template_idx: Option<usize>,
+        metadata_subtab: Option<MetadataSettingsSubtab>,
+        develop_subtab: Option<DevelopSettingsSubtab>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.settings_window {
             let ok = handle
                 .update(cx, |win_view, window, cx| {
                     if let Some(idx) = template_idx {
                         win_view.open_template_at(idx, cx);
+                    } else if let Some(sub) = develop_subtab {
+                        win_view.select_develop_subtab(sub, cx);
                     } else if let Some(sub) = metadata_subtab {
                         win_view.select_metadata_subtab(sub, cx);
                     } else {
@@ -1713,7 +1780,8 @@ impl PhotoApp {
         }
 
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
+        // Wide enough for the Template Editor live preview column (PR #168).
+        let bounds = Bounds::centered(None, size(px(1200.0), px(700.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -1728,12 +1796,18 @@ impl PhotoApp {
             window.set_window_title("Settings — Aagedal Photo Agent");
             cx.new(|cx| {
                 SettingsWindow::new(app_entity, tab, template_idx, metadata_subtab, window, cx)
+                    .with_develop_subtab(develop_subtab)
             })
         });
         cx.spawn(async move |this, cx| {
             if let Ok(handle) = open_task.await {
-                let _ = this.update(cx, |app, _| {
+                let _ = this.update(cx, |app, cx| {
                     app.settings_window = Some(handle);
+                    if let Some(sub) = app.pending_settings_keywords_subtab.take() {
+                        let _ = handle.update(cx, |win_view, _, cx| {
+                            win_view.select_keywords_subtab(sub, cx);
+                        });
+                    }
                 });
             }
         })
@@ -2482,23 +2556,11 @@ impl PhotoApp {
     }
 
     /// Build ranked inline `@person` / `#keyword` suggestions when editing Description or
-    /// Extended Description (PR #163, #164, #165).
+    /// Extended Description (PR #163, #164, #165). Only the `Matches` case shows the popover.
     pub(super) fn active_inline_mention_state(
         &self,
     ) -> Option<(InputFieldId, InlineMentionQuery, Vec<InlineMentionMatch>)> {
-        let field_id = self.active_input?;
-        if !matches!(
-            field_id,
-            InputFieldId::Description | InputFieldId::ExtendedDescription
-        ) {
-            return None;
-        }
-        let buf = match field_id {
-            InputFieldId::Description => &self.form.description,
-            InputFieldId::ExtendedDescription => &self.form.extended_description,
-            _ => return None,
-        };
-        let query = active_inline_mention_query(&buf.value, buf.cursor)?;
+        let (field_id, query, result) = self.inline_mention_lookup_state()?;
         if let Some((df, ds, ref dq)) = self.inline_mention_dismissed_key
             && df == field_id
             && ds == query.start_byte
@@ -2506,6 +2568,37 @@ impl PhotoApp {
         {
             return None;
         }
+        match result {
+            InlineMentionLookupResult::Matches(matches) => Some((field_id, query, matches)),
+            InlineMentionLookupResult::NoMatches | InlineMentionLookupResult::MissingList(_) => {
+                None
+            }
+        }
+    }
+
+    /// The `@` / `#` query being typed in Description / Extended Description, if any.
+    pub(super) fn active_inline_mention_query_for_input(
+        &self,
+    ) -> Option<(InputFieldId, InlineMentionQuery)> {
+        let field_id = self.active_input?;
+        let buf = match field_id {
+            InputFieldId::Description => &self.form.description,
+            InputFieldId::ExtendedDescription => &self.form.extended_description,
+            _ => return None,
+        };
+        if buf.anchor.is_some_and(|a| a != buf.cursor) {
+            return None;
+        }
+        let query = active_inline_mention_query(&buf.value, buf.cursor_byte())?;
+        Some((field_id, query))
+    }
+
+    /// Inline mention lookup distinguishing matches, a populated list with no match, and a
+    /// missing list source (PR #169).
+    pub(super) fn inline_mention_lookup_state(
+        &self,
+    ) -> Option<(InputFieldId, InlineMentionQuery, InlineMentionLookupResult)> {
+        let (field_id, query) = self.active_inline_mention_query_for_input()?;
 
         let mut candidates = Vec::new();
         let mut order = 0usize;
@@ -2536,7 +2629,7 @@ impl PhotoApp {
                     ));
                     order += 1;
                 }
-                // 2: Structured Person Shown
+                // 2: Person Names (Structured Person Shown)
                 for entry in self.structured_person_shown.flatten() {
                     if entry.non_exportable {
                         continue;
@@ -2545,7 +2638,7 @@ impl PhotoApp {
                         entry.name.clone(),
                         entry.title.clone(),
                         2,
-                        "Structured",
+                        "Person Names",
                         order,
                     );
                     c.synonyms = entry.synonyms.clone();
@@ -2654,12 +2747,26 @@ impl PhotoApp {
             }
         }
 
+        // Lists load synchronously at startup, so a missing list is never a loading state here.
+        let missing_list_kind = match query.kind {
+            InlineMentionTriggerKind::Person => InlineMentionMissingListKind::PersonNames,
+            InlineMentionTriggerKind::Keyword
+                if self.approved_keywords_mode == ApprovedKeywordsMode::Strict =>
+            {
+                InlineMentionMissingListKind::ApprovedKeywords
+            }
+            InlineMentionTriggerKind::Keyword => InlineMentionMissingListKind::Keywords,
+        };
         let memory_scores = self.inline_mention_memory.scores(query.kind, &query.query);
-        let matches = rank_inline_mentions(query.kind, &query.query, &candidates, &memory_scores, 8);
-        if matches.is_empty() {
-            return None;
-        }
-        Some((field_id, query, matches))
+        let result = lookup_inline_mentions(
+            query.kind,
+            &query.query,
+            &candidates,
+            &memory_scores,
+            8,
+            Some(missing_list_kind),
+        );
+        Some((field_id, query, result))
     }
 
     /// Apply a chosen inline `@person` / `#keyword` mention with PR #163/#164 exact semantics.
@@ -2688,7 +2795,7 @@ impl PhotoApp {
             let mut replaced = String::with_capacity(buf.value.len() + insertion.len());
             replaced.push_str(&buf.value[..query.start_byte]);
             replaced.push_str(&insertion);
-            let new_cursor = replaced.len();
+            let new_cursor = replaced.chars().count();
             replaced.push_str(&buf.value[query.end_byte..]);
             buf.value = replaced;
             buf.cursor = new_cursor;
@@ -2995,7 +3102,7 @@ impl PhotoApp {
         if self.is_running_auto_draft {
             active.push("Auto Draft");
         }
-        if self.is_downloading_face_models {
+        if self.face_model_download.is_downloading() {
             active.push("Face Model Download");
         }
         if self.is_analyzing_similarity {
@@ -3040,6 +3147,14 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        crate::face_models::cancel_face_model_downloads_and_wait(
+            &self.face_model_download_cancel,
+            std::time::Duration::from_millis(500),
+        );
+        crate::ai_masking::cancel_ai_mask_downloads_and_wait(
+            &self.ai_mask_model_download_cancel,
+            std::time::Duration::from_millis(500),
+        );
         cx.quit();
     }
 

@@ -245,6 +245,7 @@ impl SettingsWindow {
             self.selected_template_index.min(tpl_count - 1)
         };
         let active_tpl = templates.get(active_idx).cloned();
+        let preview_tpl = active_tpl.clone().filter(|_| self.tpl_live.show_preview);
         let q = self.tpl_search_buf.value.trim().to_ascii_lowercase();
 
         let used_slots: Vec<u8> = templates
@@ -282,7 +283,7 @@ impl SettingsWindow {
             // LEFT MASTER LIST
             .child(
                 div()
-                    .w(px(228.0))
+                    .w(px(if self.tpl_live.show_preview { 196.0 } else { 228.0 }))
                     .flex_shrink_0()
                     .rounded_lg()
                     .bg(rgb(BG_GROUP))
@@ -692,6 +693,7 @@ impl SettingsWindow {
                                         false,
                                         cx,
                                     )))
+                                    .child(self.render_template_preview_toggle(cx))
                                     .child(
                                         div()
                                             .id("tpl-ed-dup")
@@ -945,7 +947,7 @@ impl SettingsWindow {
                                             cx,
                                         )),
                                 )
-                                .child(self.render_input(
+                                .child(self.render_tpl_input(
                                     SettingsInputId::TplHeadline,
                                     &self.tpl_buf.headline,
                                     "Headline (supports {event}, {city}, {dateCaptured:YYYY-MM-DD})",
@@ -978,7 +980,7 @@ impl SettingsWindow {
                                             cx,
                                         )),
                                 )
-                                .child(self.render_input(
+                                .child(self.render_tpl_input(
                                     SettingsInputId::TplDescription,
                                     &self.tpl_buf.description,
                                     "{dateCaptured:YYYY-MM-DD}, {city}: {personsLeftToRight}. Photo: {creator} / {agency}",
@@ -1001,7 +1003,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .child("Event"),
                                                 )
-                                                .child(self.render_input(
+                                                .child(self.render_tpl_input(
                                                     SettingsInputId::TplEvent,
                                                     &self.tpl_buf.event,
                                                     "Event name",
@@ -1021,7 +1023,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .child("Job ID"),
                                                 )
-                                                .child(self.render_input(
+                                                .child(self.render_tpl_input(
                                                     SettingsInputId::TplJobId,
                                                     &self.tpl_buf.job_id,
                                                     "Assignment / Job ID",
@@ -1041,7 +1043,7 @@ impl SettingsWindow {
                                                 .text_color(rgb(TEXT_MUTED))
                                                 .child("Special Instructions"),
                                         )
-                                        .child(self.render_input(
+                                        .child(self.render_tpl_input(
                                             SettingsInputId::TplInstructions,
                                             &self.tpl_buf.instructions,
                                             "Embargo or desk instructions",
@@ -1140,7 +1142,7 @@ impl SettingsWindow {
                                             })),
                                     )
                                 })
-                                .child(self.render_input(
+                                .child(self.render_tpl_input(
                                     SettingsInputId::TplAddKeyword,
                                     &self.tpl_buf.add_keyword,
                                     "Add keyword(s) separated by comma, then press Enter…",
@@ -1232,7 +1234,7 @@ impl SettingsWindow {
                                             })),
                                     )
                                 })
-                                .child(self.render_input(
+                                .child(self.render_tpl_input(
                                     SettingsInputId::TplAddPerson,
                                     &self.tpl_buf.add_person,
                                     "Add person shown, then press Enter…",
@@ -1257,7 +1259,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Creators"))
-                                                .child(self.render_input(SettingsInputId::TplCreators, &self.tpl_buf.creators, "Photographer name(s)", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplCreators, &self.tpl_buf.creators, "Photographer name(s)", false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1266,7 +1268,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Copyright"))
-                                                .child(self.render_input(SettingsInputId::TplCopyright, &self.tpl_buf.copyright, "© {year} {creator} / {agency}", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplCopyright, &self.tpl_buf.copyright, "© {year} {creator} / {agency}", false, cx)),
                                         ),
                                 )
                                 .child(
@@ -1280,7 +1282,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Credit Line"))
-                                                .child(self.render_input(SettingsInputId::TplCredit, &self.tpl_buf.credit, "{agency}", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplCredit, &self.tpl_buf.credit, "{agency}", false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1289,7 +1291,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Source"))
-                                                .child(self.render_input(SettingsInputId::TplSource, &self.tpl_buf.source, "{agency}", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplSource, &self.tpl_buf.source, "{agency}", false, cx)),
                                         ),
                                 )
                                 .child(
@@ -1303,7 +1305,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Rights Usage Terms"))
-                                                .child(self.render_input(SettingsInputId::TplRights, &self.tpl_buf.rights_usage_terms, "Editorial use only", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplRights, &self.tpl_buf.rights_usage_terms, "Editorial use only", false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1312,7 +1314,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Caption Writer"))
-                                                .child(self.render_input(SettingsInputId::TplCaptionWriter, &self.tpl_buf.caption_writer, "Writer initials", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplCaptionWriter, &self.tpl_buf.caption_writer, "Writer initials", false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1321,7 +1323,7 @@ impl SettingsWindow {
                                                 .flex_col()
                                                 .gap_1()
                                                 .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Creator Job Title"))
-                                                .child(self.render_input(SettingsInputId::TplCreatorJobTitle, &self.tpl_buf.creator_job_title, "e.g. Photojournalist", false, cx)),
+                                                .child(self.render_tpl_input(SettingsInputId::TplCreatorJobTitle, &self.tpl_buf.creator_job_title, "e.g. Photojournalist", false, cx)),
                                         ),
                                 )
                                 // Rating + Color Label overrides
@@ -1580,22 +1582,22 @@ impl SettingsWindow {
                                         div()
                                             .flex()
                                             .gap_1p5()
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocCreatedSubloc, &self.tpl_buf.loc_created_subloc, "Sublocation / Venue", false, cx)))
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocCreatedCity, &self.tpl_buf.loc_created_city, "City", false, cx)))
-                                            .child(div().w(px(92.0)).child(self.render_input(SettingsInputId::TplLocCreatedState, &self.tpl_buf.loc_created_state, "State", false, cx)))
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocCreatedCountry, &self.tpl_buf.loc_created_country, "Country", false, cx)))
-                                            .child(div().w(px(58.0)).child(self.render_input(SettingsInputId::TplLocCreatedCode, &self.tpl_buf.loc_created_code, "ISO", false, cx))),
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedSubloc, &self.tpl_buf.loc_created_subloc, "Sublocation / Venue", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCity, &self.tpl_buf.loc_created_city, "City", false, cx)))
+                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocCreatedState, &self.tpl_buf.loc_created_state, "State", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCountry, &self.tpl_buf.loc_created_country, "Country", false, cx)))
+                                            .child(div().w(px(58.0)).child(self.render_tpl_input(SettingsInputId::TplLocCreatedCode, &self.tpl_buf.loc_created_code, "ISO", false, cx))),
                                     )
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Location Shown"))
                                     .child(
                                         div()
                                             .flex()
                                             .gap_1p5()
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocShownSubloc, &self.tpl_buf.loc_shown_subloc, "Sublocation", false, cx)))
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocShownCity, &self.tpl_buf.loc_shown_city, "City", false, cx)))
-                                            .child(div().w(px(92.0)).child(self.render_input(SettingsInputId::TplLocShownState, &self.tpl_buf.loc_shown_state, "State", false, cx)))
-                                            .child(div().flex_1().child(self.render_input(SettingsInputId::TplLocShownCountry, &self.tpl_buf.loc_shown_country, "Country", false, cx)))
-                                            .child(div().w(px(58.0)).child(self.render_input(SettingsInputId::TplLocShownCode, &self.tpl_buf.loc_shown_code, "ISO", false, cx))),
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownSubloc, &self.tpl_buf.loc_shown_subloc, "Sublocation", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCity, &self.tpl_buf.loc_shown_city, "City", false, cx)))
+                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocShownState, &self.tpl_buf.loc_shown_state, "State", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCountry, &self.tpl_buf.loc_shown_country, "Country", false, cx)))
+                                            .child(div().w(px(58.0)).child(self.render_tpl_input(SettingsInputId::TplLocShownCode, &self.tpl_buf.loc_shown_code, "ISO", false, cx))),
                                     )
                             }),
                     )
@@ -1640,6 +1642,10 @@ impl SettingsWindow {
                     .text_color(rgb(TEXT_MUTED))
                     .child("Select a template or click '+ New' to create one.")
                     .into_any_element()
+            })
+            // RIGHT LIVE PREVIEW COLUMN (PR #168)
+            .when_some(preview_tpl, |row, tpl| {
+                row.child(self.render_template_preview_column(&tpl, cx))
             })
     }
 

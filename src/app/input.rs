@@ -689,13 +689,41 @@ impl PhotoApp {
     }
 
     pub(super) fn delete_selected_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(lid) = self.selected_layer_id.take() else {
+        let Some(lid) = self.selected_layer_id else {
             return;
         };
-        self.brush_painting = false;
-        self.layer_canvas_dragging = false;
-        self.layer_drag_start = None;
-        self.edit_cursor_local = None;
+        self.delete_layer(lid, window, cx);
+    }
+
+    /// Delete layer `lid` (layer-card hover `×`, context actions, or Delete Layer). Deleting the
+    /// selected layer advances selection to the adjacent remaining layer (or Global); deleting an
+    /// unselected layer keeps the current selection (SwiftUI `deleteLayer(_:in:)`, PR #167).
+    pub(super) fn delete_layer(&mut self, lid: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let edits = self.current_edits();
+        let Some(index) = edits.layers.iter().position(|l| l.id == lid) else {
+            if self.selected_layer_id == Some(lid) {
+                self.selected_layer_id = None;
+            }
+            return;
+        };
+        let was_selected = self.selected_layer_id == Some(lid);
+        if self.hovered_layer_card == Some(lid) {
+            self.hovered_layer_card = None;
+        }
+        if was_selected {
+            let remaining: Vec<u64> = edits
+                .layers
+                .iter()
+                .filter(|l| l.id != lid)
+                .map(|l| l.id)
+                .collect();
+            self.selected_layer_id =
+                (!remaining.is_empty()).then(|| remaining[index.min(remaining.len() - 1)]);
+            self.brush_painting = false;
+            self.layer_canvas_dragging = false;
+            self.layer_drag_start = None;
+            self.edit_cursor_local = None;
+        }
         self.update_current_edits(
             |s| {
                 s.remove_layer_preserving_links(lid);
@@ -1145,6 +1173,15 @@ impl PhotoApp {
 
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Esc dismisses the missing-list mention hint early without unfocusing (PR #169).
+            if key == "escape"
+                && !mods.primary
+                && !mods.alt
+                && !event.keystroke.modifiers.control
+                && self.dismiss_visible_inline_mention_hint(field_id, cx)
+            {
+                return;
+            }
             // Inline `@person` / `#keyword` suggestion keyboard navigation (PR #163–#165)
             if !mods.primary
                 && !mods.alt
@@ -1359,6 +1396,12 @@ impl PhotoApp {
                     cx.notify();
                 }
                 TextKeyAction::Ignored => {}
+            }
+            if matches!(
+                field_id,
+                InputFieldId::Description | InputFieldId::ExtendedDescription
+            ) {
+                self.sync_inline_mention_hint(cx);
             }
             return;
         }

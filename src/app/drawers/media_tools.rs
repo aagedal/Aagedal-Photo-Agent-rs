@@ -60,15 +60,15 @@ impl PhotoApp {
     // 1. On-Demand AI Mask Models & Photo-Editor AI Masking
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// Queue optional AI mask model downloads (`None` = every missing model). Downloads run one
+    /// at a time on a background worker that streams byte progress into the floating Develop
+    /// canvas banner (PR #167); requests made while a download runs join the same batch.
     pub(crate) fn download_ai_mask_models(
         &mut self,
         which: Option<AiMaskModelKind>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_downloading_ai_mask_models {
-            return;
-        }
         let kinds: Vec<AiMaskModelKind> = match which {
             Some(k) => vec![k],
             None => AiMaskModelKind::ALL
@@ -82,71 +82,132 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        let mut queued_any = false;
+        for kind in kinds {
+            queued_any |= self.ai_mask_downloads.enqueue(kind);
+        }
+        if !queued_any {
+            cx.notify();
+            return;
+        }
+        if self.is_downloading_ai_mask_models {
+            // The running worker drains the queue; just refresh the status line.
+            self.update_ai_mask_download_status_line();
+            cx.notify();
+            return;
+        }
 
         self.is_downloading_ai_mask_models = true;
         self.ai_mask_model_download_cancel
             .store(false, Ordering::Relaxed);
-        let cancel = Arc::clone(&self.ai_mask_model_download_cancel);
-        let total_mb: u64 = kinds.iter().map(|k| k.spec().approx_mb()).sum();
-        let label = if kinds.len() > 1 {
-            format!(
-                "Downloading {} AI masking models (~{total_mb} MB, SHA-256 verified)...",
-                kinds.len()
-            )
-        } else {
-            let spec = kinds[0].spec();
-            format!(
-                "Downloading {} (~{} MB, SHA-256 verified)...",
-                spec.model_title,
-                spec.approx_mb()
-            )
-        };
-        self.ai_mask_model_download_status = Some(label.clone());
+        self.update_ai_mask_download_status_line();
+        let label = self
+            .ai_mask_model_download_status
+            .clone()
+            .unwrap_or_default();
         self.activity_text = label.clone();
         self.status_message = label.clone();
         self.log_activity(label, false);
         cx.notify();
 
+        let cancel = Arc::clone(&self.ai_mask_model_download_cancel);
         cx.spawn_in(window, async move |this, cx| {
             let mut installed_names: Vec<&'static str> = Vec::new();
-            let mut first_err: Option<String> = None;
+            let mut errors: Vec<String> = Vec::new();
+            loop {
+                let next = this
+                    .update_in(cx, |app, _, cx| {
+                        let next = app.ai_mask_downloads.start_next();
+                        if next.is_some() {
+                            app.update_ai_mask_download_status_line();
+                            cx.notify();
+                        }
+                        next
+                    })
+                    .ok()
+                    .flatten();
+                let Some(kind) = next else { break };
 
-            for kind in kinds {
-                if cancel.load(Ordering::Relaxed) {
-                    first_err = Some("Download cancelled".to_string());
-                    break;
+                cancel.store(false, Ordering::Relaxed);
+                let progress = Arc::new(crate::ai_masking::AiMaskDownloadProgress::default());
+                let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+                {
+                    let cancel_bg = Arc::clone(&cancel);
+                    let progress_bg = Arc::clone(&progress);
+                    let outcome_bg = Arc::clone(&outcome);
+                    cx.background_executor()
+                        .spawn(async move {
+                            let res = download_and_verify_ai_mask_model(
+                                kind,
+                                &cancel_bg,
+                                Some(&progress_bg),
+                            )
+                            .map(|_| ())
+                            .map_err(|e| e.to_string());
+                            if let Ok(mut slot) = outcome_bg.lock() {
+                                *slot = Some(res);
+                            }
+                        })
+                        .detach();
                 }
-                let spec = kind.spec();
-                let _ = this.update_in(cx, |app, _, cx| {
-                    app.ai_mask_model_download_status = Some(format!(
-                        "Downloading & verifying {} ({}, ~{} MB)...",
-                        spec.model_title,
-                        spec.license_name,
-                        spec.approx_mb()
-                    ));
-                    cx.notify();
-                });
-                let cancel_bg = Arc::clone(&cancel);
-                let res = cx
-                    .background_executor()
-                    .spawn(async move { download_and_verify_ai_mask_model(kind, &cancel_bg) })
-                    .await;
-                match res {
-                    Ok(_) => installed_names.push(spec.model_title),
-                    Err(e) => {
-                        first_err = Some(format!("{}: {e}", spec.model_title));
-                        break;
+
+                let result = loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(200))
+                        .await;
+                    let finished = outcome.lock().ok().and_then(|mut slot| slot.take());
+                    if let Some(res) = finished {
+                        break res;
                     }
+                    let fraction = progress.fraction(kind);
+                    let verifying = progress.is_verifying();
+                    let alive = this.update_in(cx, |app, _, cx| {
+                        app.ai_mask_downloads.set_progress(kind, fraction, verifying);
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                };
+
+                let was_cancelled = cancel.load(Ordering::Relaxed);
+                let spec = kind.spec();
+                let ready_generation = this
+                    .update_in(cx, |app, _, cx| {
+                        let generation = match &result {
+                            Ok(()) => {
+                                installed_names.push(spec.model_title);
+                                app.ai_mask_downloads.finish(kind, Ok(()))
+                            }
+                            Err(_) if was_cancelled => app.ai_mask_downloads.finish_cancelled(kind),
+                            Err(err) => {
+                                errors.push(format!("{}: {err}", spec.model_title));
+                                app.ai_mask_downloads.finish(kind, Err(err.clone()))
+                            }
+                        };
+                        app.update_ai_mask_download_status_line();
+                        cx.notify();
+                        generation
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(generation) = ready_generation {
+                    let _ = this.update_in(cx, |app, _, cx| {
+                        app.schedule_ai_mask_ready_banner_dismiss(generation, cx);
+                    });
                 }
             }
 
             let _ = this.update_in(cx, |app, _, cx| {
                 app.is_downloading_ai_mask_models = false;
                 app.activity_text = "Idle".to_string();
-                if let Some(err) = first_err {
+                if let Some(err) = errors.first() {
                     app.ai_mask_model_download_status = Some(format!("Stopped: {err}"));
                     app.status_message = format!("AI mask model download: {err}");
                     app.log_activity(app.status_message.clone(), true);
+                } else if installed_names.is_empty() {
+                    app.ai_mask_model_download_status = Some("Download cancelled".to_string());
+                    app.status_message = "AI mask model download cancelled".to_string();
                 } else {
                     let msg = format!(
                         "Installed & SHA-256 verified: {}",
@@ -162,10 +223,74 @@ impl PhotoApp {
         .detach();
     }
 
+    /// Settings-pane status line describing the active AI mask model download.
+    fn update_ai_mask_download_status_line(&mut self) {
+        if let Some(kind) = self.ai_mask_downloads.active() {
+            let spec = kind.spec();
+            self.ai_mask_model_download_status = Some(format!(
+                "Downloading & verifying {} ({}, ~{} MB)...",
+                spec.model_title,
+                spec.license_name,
+                spec.approx_mb()
+            ));
+        }
+    }
+
+    fn schedule_ai_mask_ready_banner_dismiss(&self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(
+                    crate::ai_mask_downloads::AI_MASK_READY_BANNER_SECONDS,
+                ))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.ai_mask_downloads.auto_dismiss(generation) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Cancel every queued or running AI mask model download (Settings "Cancel").
     pub(crate) fn cancel_ai_mask_model_download(&mut self, cx: &mut Context<Self>) {
-        self.ai_mask_model_download_cancel
-            .store(true, Ordering::Relaxed);
+        let outcome = self.ai_mask_downloads.cancel_all();
+        if outcome.cancel_active || self.is_downloading_ai_mask_models {
+            self.ai_mask_model_download_cancel
+                .store(true, Ordering::Relaxed);
+        }
         self.ai_mask_model_download_status = Some("Cancelling AI mask model download...".to_string());
+        cx.notify();
+    }
+
+    /// Cancel the downloads shown in the floating Develop canvas banner.
+    pub(crate) fn cancel_ai_mask_banner_downloads(
+        &mut self,
+        kinds: &[AiMaskModelKind],
+        cx: &mut Context<Self>,
+    ) {
+        let outcome = self.ai_mask_downloads.cancel(kinds);
+        if outcome.cancel_active {
+            self.ai_mask_model_download_cancel
+                .store(true, Ordering::Relaxed);
+        }
+        cx.notify();
+    }
+
+    /// "Try Again" on a failed download banner.
+    pub(crate) fn retry_ai_mask_banner_downloads(
+        &mut self,
+        kinds: &[AiMaskModelKind],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for kind in self.ai_mask_downloads.retry_kinds(kinds) {
+            self.download_ai_mask_models(Some(kind), window, cx);
+        }
+    }
+
+    pub(crate) fn dismiss_ai_mask_download_banner(&mut self, cx: &mut Context<Self>) {
+        self.ai_mask_downloads.dismiss();
         cx.notify();
     }
 

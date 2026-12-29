@@ -210,6 +210,32 @@ impl TextFieldBuffer {
         Some(after)
     }
 
+    /// UTF-8 byte offset of the caret in `value` (`cursor` is a character offset).
+    pub fn cursor_byte(&self) -> usize {
+        self.char_to_byte(self.cursor)
+    }
+
+    /// Undo-aware replacement of the whole value, placing the caret at `sel_end_byte` and
+    /// selecting `[sel_start_byte..sel_end_byte)` when non-empty (byte offsets into `new_value`).
+    pub fn replace_value_with_selection(
+        &mut self,
+        new_value: String,
+        sel_start_byte: usize,
+        sel_end_byte: usize,
+    ) {
+        let end_byte = sel_end_byte.min(new_value.len());
+        let start_byte = sel_start_byte.min(end_byte);
+        if !new_value.is_char_boundary(start_byte) || !new_value.is_char_boundary(end_byte) {
+            return;
+        }
+        self.push_undo();
+        let start = new_value[..start_byte].chars().count();
+        let end = new_value[..end_byte].chars().count();
+        self.value = new_value;
+        self.cursor = end;
+        self.anchor = (start != end).then_some(start);
+    }
+
     fn char_to_byte(&self, char_idx: usize) -> usize {
         self.value
             .char_indices()
@@ -655,5 +681,22 @@ mod tests {
         assert_eq!(buf.cursor, 8);
         buf.move_vertical(1, true);
         assert_eq!(buf.selected_range(), Some((8, 17)));
+    }
+
+    #[test]
+    fn cursor_byte_and_selection_replacement_are_utf8_safe() {
+        let mut buf = TextFieldBuffer::single_line("Støre {da");
+        // `cursor` counts characters; `cursor_byte` accounts for the two-byte `ø`.
+        assert_eq!(buf.cursor, 9);
+        assert_eq!(buf.cursor_byte(), 10);
+
+        let text = "Støre {date:FORMAT}".to_string();
+        let start = text.find("FORMAT").unwrap();
+        buf.replace_value_with_selection(text, start, start + "FORMAT".len());
+        assert_eq!(buf.selected_text(), Some("FORMAT"));
+        assert_eq!(buf.selected_range(), Some((12, 18)));
+
+        assert!(buf.undo());
+        assert_eq!(buf.value, "Støre {da");
     }
 }

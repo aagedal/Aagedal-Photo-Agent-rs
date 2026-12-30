@@ -76,7 +76,7 @@ fn kit_swatch(team: &Team) -> Div {
 }
 
 /// Swatch, sport glyph and name (`TeamPickerLabel`).
-fn team_picker_label(team: &Team) -> Div {
+pub(super) fn team_picker_label(team: &Team) -> Div {
     let sport = team.effective_sport();
     div()
         .flex()

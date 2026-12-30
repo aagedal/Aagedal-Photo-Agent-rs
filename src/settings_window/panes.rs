@@ -314,7 +314,7 @@ impl SettingsWindow {
             SettingsTab::Signing | SettingsTab::Sync => {
                 self.render_tools_sync_tab(cx).into_any_element()
             }
-            SettingsTab::Shortcuts => self.render_shortcuts_tab(cx).into_any_element(),
+            SettingsTab::Shortcuts => self.render_shortcuts_pointer(cx).into_any_element(),
             SettingsTab::Licenses => self.render_licenses_pane(),
         }
     }

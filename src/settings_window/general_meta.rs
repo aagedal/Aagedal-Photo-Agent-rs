@@ -617,7 +617,7 @@ impl SettingsWindow {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |win, _, _, cx| {
-                                                        match crate::mcp::execute_iptc_patch_plan_in(
+                                                        match crate::mcp_patch_apply::execute_iptc_patch_plan_in(
                                                             &crate::mcp::automation_dir(),
                                                             &pid_exec,
                                                         ) {

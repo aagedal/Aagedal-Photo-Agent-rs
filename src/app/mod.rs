@@ -188,6 +188,7 @@ mod loupe_compare;
 mod map_geo;
 mod mention_hint;
 mod mention_popover;
+mod mission_watch;
 mod scopes_workspace;
 mod sports;
 mod structured_lists;
@@ -200,6 +201,7 @@ mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_match_setup;
 mod ui_match_setup_creator;
+mod ui_mission_match;
 mod ui_person_names_import;
 mod ui_teams_library;
 mod color_picker;
@@ -723,6 +725,8 @@ pub struct PhotoApp {
     planning_collapsed_categories: HashSet<String>,
     planning_expanded_categories: HashSet<String>,
     planning_people_undo: Option<(String, Vec<MissionPerson>)>,
+    /// The mission editor's open match pop-up (`ui_mission_match`).
+    mission_match_popover: ui_mission_match::MissionMatchPopoverState,
     planning_show_import_people: bool,
     planning_import_people_buf: TextFieldBuffer,
     planning_import_people_cat_buf: TextFieldBuffer,
@@ -1434,6 +1438,7 @@ impl PhotoApp {
             planning_collapsed_categories: HashSet::new(),
             planning_expanded_categories: HashSet::new(),
             planning_people_undo: None,
+            mission_match_popover: Default::default(),
             planning_show_import_people: false,
             planning_import_people_buf: TextFieldBuffer::multi_line(""),
             planning_import_people_cat_buf: TextFieldBuffer::single_line(""),
@@ -1601,6 +1606,7 @@ impl PhotoApp {
         }
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
+        app.start_mission_plans_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.

@@ -26,6 +26,44 @@ pub fn encode_pretty_sorted<T: serde::Serialize>(value: &T) -> serde_json::Resul
     Ok(to_vec_pretty_sorted(&serde_json::to_value(value)?))
 }
 
+/// Compact, key-sorted JSON as `JSONEncoder` writes it with `outputFormatting = [.sortedKeys]`
+/// (no whitespace, `/` escaped). SwiftUI hashes this form for MCP `sha256:` revisions.
+pub fn to_vec_compact_sorted(value: &Value) -> Vec<u8> {
+    let mut out = String::new();
+    write_compact(value, &mut out);
+    out.into_bytes()
+}
+
+fn write_compact(value: &Value, out: &mut String) {
+    match value {
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_compact(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for (i, key) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(key, out);
+                out.push(':');
+                write_compact(&map[key.as_str()], out);
+            }
+            out.push('}');
+        }
+        other => write_value(other, 0, out),
+    }
+}
+
 fn indent(level: usize, out: &mut String) {
     for _ in 0..level {
         out.push_str("  ");

@@ -43,10 +43,7 @@ use crate::swift_codable::{
 };
 
 /// SwiftUI's `mission_plans.json` file name.
-pub const MISSION_PLANS_FILE: &str = "mission_plans.json";
-/// Distributed notification SwiftUI's `MissionPlanStore` observes to reload after another
-/// process (its MCP helper, or this app) rewrote `mission_plans.json`.
-pub const MISSION_PLANS_CHANGED_NOTIFICATION: &str = "com.aagedal.photo-agent.mission-plans-changed";
+pub const MISSION_PLANS_FILE: &str = crate::mission_plans_file::FILE_NAME;
 /// Migration marker id for the one-shot `missions.json` import.
 pub const MIGRATION_ID: &str = "missions-json-v1";
 
@@ -538,8 +535,6 @@ pub struct MissionMatchConfiguration {
     pub extra: Map<String, Value>,
 }
 
-// The typed team accessors are for seeding match rosters from missions (S18).
-#[allow(dead_code)]
 impl MissionMatchConfiguration {
     /// A setup with no teams chosen yet (`QuickMissionPreset.makeMission`).
     pub fn new(mode: MatchMode) -> Self {
@@ -700,14 +695,19 @@ fn mission_known_keys(mission: &PlannedMission, base: &Map<String, Value>) -> Ma
     );
 
     // Match setup: SwiftUI keeps team ids plus team snapshots. `match_configuration` is the
-    // typed copy; `match_team_ids` is what the planning UI edits. Snapshots of team ids that
-    // didn't change are kept; ids that aren't UUIDs (legacy Rust teams) go to an extension key.
+    // typed copy the planning editor edits (S18), with `match_team_ids` derived from it. Older
+    // code edited only `match_team_ids`: snapshots of team ids that didn't change are kept, and
+    // ids that aren't UUIDs (legacy Rust teams) go to an extension key.
     let ids_changed = match_team_ids_of(base) != mission.match_team_ids;
     if !ids_changed && match_configuration_of(base) == mission.match_configuration {
         return map; // unchanged: leave SwiftUI's match setup exactly as it is
     }
     let mut config = mission.match_configuration.clone();
-    if ids_changed {
+    let ids_follow_config = config.as_ref().map(MissionMatchConfiguration::team_ids).unwrap_or_default()
+        == mission.match_team_ids;
+    if ids_follow_config {
+        map.insert("rustMatchTeamIDs".into(), Value::Null);
+    } else if ids_changed {
         let uuid_ids: Vec<String> = mission
             .match_team_ids
             .iter()
@@ -762,8 +762,12 @@ fn preset_from_json(value: &Value) -> Option<QuickMissionPreset> {
     })
 }
 
-fn preset_known_keys(preset: &QuickMissionPreset) -> Map<String, Value> {
+fn preset_known_keys(preset: &QuickMissionPreset, base: &Map<String, Value>) -> Map<String, Value> {
     let mut map = Map::new();
+    // SwiftUI's synthesized `QuickMissionPreset` decoder requires `shootNotes`; Rust has no
+    // editor for it, so keep the stored notes or write an empty string.
+    let notes = base.get("shootNotes").and_then(Value::as_str).unwrap_or_default();
+    map.insert("shootNotes".into(), json!(notes));
     map.insert("id".into(), json!(swift_uuid(&preset.id)));
     map.insert("title".into(), json!(preset.title));
     map.insert("colorHex".into(), json!(preset.color_hex));
@@ -819,6 +823,17 @@ pub struct MissionPlanFile {
     /// Post SwiftUI's distributed change notification after writes.
     pub notify: bool,
     baseline: Mutex<Baseline>,
+    /// Hash of the bytes this process last read or wrote (`None` inside: the file was
+    /// missing); the outer `None` until the first read. Lets the live reload ignore our own
+    /// writes.
+    last_seen: Mutex<Option<Option<u64>>>,
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The store at SwiftUI's real location (or the [`crate::app_paths::DATA_DIR_ENV`] override).
@@ -848,7 +863,21 @@ impl MissionPlanFile {
             legacy_path,
             notify,
             baseline: Mutex::new(Baseline::default()),
+            last_seen: Mutex::new(None),
         }
+    }
+
+    fn remember_seen(&self, bytes: Option<&[u8]>) {
+        *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes.map(bytes_hash));
+    }
+
+    /// True when the file holds something other than what this process last read or wrote:
+    /// SwiftUI, its MCP helper or the Rust MCP helper changed it. False before the first load.
+    pub fn changed_since_last_seen(&self) -> bool {
+        let Some(seen) = *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return false;
+        };
+        std::fs::read(&self.path).ok().map(|b| bytes_hash(&b)) != seen
     }
 
     fn dir(&self) -> PathBuf {
@@ -856,7 +885,9 @@ impl MissionPlanFile {
     }
 
     fn read_disk(&self) -> DiskState {
-        match std::fs::read(&self.path) {
+        let read = std::fs::read(&self.path);
+        self.remember_seen(read.as_deref().ok());
+        match read {
             Err(_) => DiskState::Missing,
             Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
                 Ok(Value::Object(map)) => DiskState::Loaded(map),
@@ -952,13 +983,14 @@ impl MissionPlanFile {
             &mut baseline.presets,
             &mut baseline.seen_presets,
             |p| serde_json::to_value(p).unwrap_or(Value::Null),
-            |p, _| preset_known_keys(p),
+            |p, base| preset_known_keys(p, base),
         );
         doc.insert("schemaVersion".into(), json!(1));
         doc.insert("missions".into(), Value::Array(missions));
         doc.insert("quickPresets".into(), Value::Array(presets));
         let text = to_swift_json(&Value::Object(doc), SwiftJsonFormat::PRETTY_SORTED);
         write_atomic(&self.path, text.as_bytes())?;
+        self.remember_seen(Some(text.as_bytes()));
         drop(guard);
         drop(lease);
         if self.notify {
@@ -1026,7 +1058,7 @@ impl MissionPlanFile {
             .filter(|p| !p.id.starts_with("preset-"))
         {
             if !preset_ids.contains(&swift_uuid(&preset.id)) {
-                presets.push(Value::Object(preset_known_keys(preset)));
+                presets.push(Value::Object(preset_known_keys(preset, &Map::new())));
             }
         }
         doc.insert("schemaVersion".into(), json!(1));
@@ -1112,25 +1144,7 @@ fn merge_items<'a, T: 'a>(
 
 /// Tells a running SwiftUI app to reload `mission_plans.json` (macOS only).
 pub fn post_mission_plans_changed() {
-    #[cfg(target_os = "macos")]
-    {
-        use core_foundation::base::TCFType;
-        use core_foundation::string::CFString;
-        use core_foundation_sys::notification_center::{
-            CFNotificationCenterGetDistributedCenter, CFNotificationCenterPostNotification,
-        };
-        let name = CFString::new(MISSION_PLANS_CHANGED_NOTIFICATION);
-        // SAFETY: the distributed center is a process-wide singleton; `name` outlives the call.
-        unsafe {
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDistributedCenter(),
-                name.as_concrete_TypeRef(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            );
-        }
-    }
+    crate::mission_plans_file::post_changed();
 }
 
 /// A fresh mission id (uppercase UUID, as SwiftUI requires).
@@ -1306,6 +1320,19 @@ mod tests {
         assert!(normalize_uuid(rust_new["id"].as_str().unwrap()).is_some());
         assert!(rust_new["startDate"].as_str().unwrap().ends_with('Z'));
         assert_eq!(saved["quickPresets"][0]["matchMode"], "team");
+        assert_eq!(saved["quickPresets"][0]["shootNotes"], "");
+
+        // A preset made in Rust carries the `shootNotes` SwiftUI's decoder requires.
+        let mut store = file.load();
+        store.quick_presets.push(crate::planning::QuickMissionPreset {
+            id: "AAAAAAAA-0000-4000-8000-0000000000F1".into(),
+            title: "Rust preset".into(),
+            ..Default::default()
+        });
+        file.save(&store).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let rust_preset = saved["quickPresets"].as_array().unwrap().iter().find(|p| p["title"] == "Rust preset").unwrap();
+        assert_eq!(rust_preset["shootNotes"], "");
 
         // Deleting in Rust removes it; untouched missions stay byte-identical.
         let mut store = file.load();
@@ -1321,6 +1348,48 @@ mod tests {
         for id in ["F81017B7-1F94-4401-8CE4-730B04DA82CC", "AAAAAAAA-0000-4000-8000-000000000002"] {
             assert_eq!(by_id(&before, id), by_id(&after, id));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_match_setups_save_as_edited() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        std::fs::write(&file.path, swift_plans()).unwrap();
+        let mut store = file.load();
+        // The S18 editor picks only an away team: it must stay away, with its snapshot.
+        let away = Team { id: "2B3C4D5E-2222-4B6C-9D0E-000000000202".into(), name: "Away FC".into(), ..Default::default() };
+        let mut config = MissionMatchConfiguration::new(MatchMode::Team);
+        config.set_team(TeamSide::Away, Some(&away));
+        store.missions[0].match_team_ids = config.team_ids();
+        store.missions[0].match_configuration = Some(config);
+        file.save(&store).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let written = &saved["missions"][0]["matchConfiguration"];
+        assert!(written.get("homeTeamID").is_none() && written.get("homeTeamSnapshot").is_none());
+        assert_eq!(written["awayTeamID"], "2B3C4D5E-2222-4B6C-9D0E-000000000202");
+        assert_eq!(written["awayTeamSnapshot"]["name"], "Away FC");
+        assert!(saved["missions"][0].get("rustMatchTeamIDs").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_writes_are_not_external_changes() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        assert!(!file.changed_since_last_seen(), "nothing read yet");
+        std::fs::write(&file.path, swift_plans()).unwrap();
+        let mut store = file.load();
+        assert!(!file.changed_since_last_seen());
+        store.missions[0].shoot_notes = "Rust edit".into();
+        file.save(&store).unwrap();
+        assert!(!file.changed_since_last_seen(), "our own save");
+        let mut disk: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        disk["missions"][0]["shootNotes"] = json!("SwiftUI edit");
+        std::fs::write(&file.path, serde_json::to_string(&disk).unwrap()).unwrap();
+        assert!(file.changed_since_last_seen());
+        assert_eq!(file.load().missions[0].shoot_notes, "SwiftUI edit");
+        assert!(!file.changed_since_last_seen());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

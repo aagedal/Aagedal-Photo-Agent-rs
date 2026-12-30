@@ -738,7 +738,11 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Move to reversible Trash (X)"))
+                                .tooltip(make_tooltip(commands::with_shortcut(
+                                    cx,
+                                    "Move to Trash",
+                                    crate::keyboard::Command::DeleteSelected,
+                                )))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.trash_selection(window, cx);
                                 }))
@@ -1081,11 +1085,11 @@ impl PhotoApp {
                                     } else {
                                         rgb(BORDER_SUBTLE)
                                     })
-                                    .tooltip(make_tooltip(if cur_rejected {
-                                        "Clear reject flag (X)"
-                                    } else {
-                                        "Reject photo (X)"
-                                    }))
+                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                        cx,
+                                        if cur_rejected { "Clear reject flag" } else { "Reject photo" },
+                                        crate::keyboard::Command::ToggleRejectFlag,
+                                    )))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_reject_for_selection(window, cx);
                                     }))
@@ -2306,7 +2310,11 @@ impl PhotoApp {
                             .hover(|s| s.bg(rgb(0x522128)))
                             .text_color(rgb(0xfca5a5))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Move focused photo to Trash (X)"))
+                            .tooltip(make_tooltip(commands::with_shortcut(
+                                cx,
+                                "Move selected photos to Trash",
+                                crate::keyboard::Command::DeleteSelected,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.trash_selection(window, cx);
                             }))

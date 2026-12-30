@@ -318,7 +318,9 @@ impl PhotoApp {
         self.sync_form_from_selection();
         self.refresh_scope_from_selection(window);
         self.refresh_folder_trash();
-        self.status_message = format!("Moved {count} photo(s) to .apa_trash — Cmd/Ctrl+Z to undo");
+        let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
+        let place = if crate::trash::uses_system_trash() { "the Trash" } else { ".apa_trash" };
+        self.status_message = format!("Moved {count} photo(s) to {place} — {undo} to undo");
         cx.notify();
     }
 

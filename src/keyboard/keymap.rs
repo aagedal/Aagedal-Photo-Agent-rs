@@ -5,7 +5,7 @@
 //! rebuild the menu bar and key equivalents.
 
 use super::caption_advance::CaptionAdvance;
-use super::{KeyOs, Profile, Registry};
+use super::{Command, KeyOs, Profile, Registry};
 
 pub struct Keymap {
     pub registry: Registry,
@@ -31,5 +31,13 @@ impl Keymap {
 
     pub fn os(&self) -> KeyOs {
         self.registry.os()
+    }
+
+    /// The shortcut a menu or tooltip shows for `command` ("⌘⌫", "Ctrl+Backspace"), if bound.
+    pub fn label_for(&self, command: Command) -> Option<String> {
+        let os = self.os();
+        self.profile()
+            .display_chord(command, os)
+            .map(|chord| chord.display_name_for(os))
     }
 }

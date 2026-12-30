@@ -407,6 +407,19 @@ impl PhotoApp {
     }
 }
 
+/// `"Move to Trash (⌘⌫)"`: a tooltip or hint naming `command`'s current shortcut, if it has one.
+pub(crate) fn with_shortcut(cx: &gpui::App, text: &str, command: Command) -> String {
+    match cx.global::<Keymap>().label_for(command) {
+        Some(label) => format!("{text} ({label})"),
+        None => text.to_string(),
+    }
+}
+
+/// The current shortcut for `command`, or an empty string.
+pub(crate) fn shortcut_label(cx: &gpui::App, command: Command) -> String {
+    cx.global::<Keymap>().label_for(command).unwrap_or_default()
+}
+
 fn open_with_default_app(path: &Path) {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");

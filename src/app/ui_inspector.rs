@@ -642,11 +642,11 @@ impl PhotoApp {
                                         } else {
                                             rgb(BORDER_SUBTLE)
                                         })
-                                        .tooltip(make_tooltip(if cur_rejected {
-                                            "Clear Reject flag (X)"
-                                        } else {
-                                            "Reject photo (X)"
-                                        }))
+                                        .tooltip(make_tooltip(commands::with_shortcut(
+                                            cx,
+                                            if cur_rejected { "Clear Reject flag" } else { "Reject photo" },
+                                            crate::keyboard::Command::ToggleRejectFlag,
+                                        )))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.toggle_reject_for_selection(window, cx);
                                         }))

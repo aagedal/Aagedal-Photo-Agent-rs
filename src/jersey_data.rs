@@ -2,29 +2,25 @@
 //! (`Models/NumberDetection.swift`, `Models/FaceData.swift`). There is no separate sidecar:
 //! numbers, decisions and corrections live in the folder's face data, so both apps see them.
 //!
-//! The keys this module owns (and the only ones [`save_number_data`] rewrites):
+//! The face database ([`crate::faces::FaceDatabase`], read and written by
+//! [`crate::face_data_store`]) keeps the fields it does not model verbatim. This module reads
+//! the jersey view from it ([`from_face_database`]) and writes back only the keys it owns
+//! ([`apply_number_data`]); the face database's own reserved save writes the file:
 //! - top level: `numberDetections` (array of [`NumberDetection`]) and `activeLens`;
 //! - each face (matched by `id`): `jerseyNumber`, `numberConfidence`, `jerseyNumberBox`,
 //!   `jerseyColorRGB`, `teamSide`;
 //! - each group (matched by `id`): `manualNumber`.
 //!
-//! Everything else in the file is preserved byte-for-byte in value (read as
-//! `serde_json::Value`, re-encoded in Foundation's format), under SwiftUI's folder reservation,
-//! written atomically. A folder without `face_data.json` (a folder only the Rust face scanner
-//! has seen) keeps its numbers in memory; this module never creates a partial face data file.
-//!
 //! Boxes use Vision coordinates (normalised, origin bottom-left), serialised as CGRect
 //! `[[x, y], [w, h]]`. Rust's [`crate::faces::FaceBox`] is top-left; convert at the boundary.
 
-use crate::match_roster::{FACE_DATA_DIR_NAME, TeamSide};
+use crate::faces::FaceDatabase;
+use crate::match_roster::TeamSide;
 use crate::teams::swift_double;
-use anyhow::{Result, anyhow};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-pub const FACE_DATA_FILE_NAME: &str = "face_data.json";
 
 /// SwiftUI `FaceLens` raw value for the Sports lens.
 pub const SPORTS_LENS: &str = "sports";
@@ -285,7 +281,7 @@ impl FaceJersey {
 /// A detected face as the jersey engine sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JerseyFace {
-    /// SwiftUI face UUID (or the Rust face id as a string for Rust-only folders).
+    /// SwiftUI face UUID, uppercase like Foundation writes it.
     pub id: String,
     /// The photo's file name inside the folder (stable across folder moves).
     pub file_name: String,
@@ -314,22 +310,10 @@ impl JerseyGroup {
     }
 }
 
-/// Where a folder's faces came from, which decides whether numbers can be persisted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FaceDataSource {
-    /// SwiftUI's `face_data.json`: numbers persist into it.
-    SwiftFaceData,
-    /// Only the Rust face database: numbers stay in memory.
-    RustFaceDatabase,
-    #[default]
-    None,
-}
-
 /// Everything the jersey engine needs from one folder.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderJerseyData {
     pub folder: PathBuf,
-    pub source: FaceDataSource,
     pub faces: Vec<JerseyFace>,
     pub groups: Vec<JerseyGroup>,
     pub number_detections: Vec<NumberDetection>,
@@ -409,10 +393,6 @@ pub fn file_name_key(path: &Path) -> String {
 // Reading
 // -----------------------------------------------------------------------------
 
-pub fn face_data_path(folder: &Path) -> PathBuf {
-    folder.join(FACE_DATA_DIR_NAME).join(FACE_DATA_FILE_NAME)
-}
-
 fn opt_u32(v: Option<&Value>) -> Option<u32> {
     v.and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
 }
@@ -429,102 +409,30 @@ fn opt_side(v: Option<&Value>) -> Option<TeamSide> {
     v.and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
-/// Parse the jersey view of a `face_data.json` value.
-pub fn parse_face_data(folder: &Path, root: &Value) -> FolderJerseyData {
-    let mut data = FolderJerseyData::empty(folder);
-    data.source = FaceDataSource::SwiftFaceData;
-    for f in root.get("faces").and_then(Value::as_array).into_iter().flatten() {
-        let Some(id) = f.get("id").and_then(Value::as_str) else { continue };
-        let Some(face_rect) = opt_rect(f.get("faceRect")) else { continue };
-        let url = f.get("imageURL").and_then(Value::as_str).unwrap_or_default();
-        data.faces.push(JerseyFace {
-            id: id.to_string(),
-            file_name: file_name_of_url(url),
-            face_rect,
-            group_id: f.get("groupID").and_then(Value::as_str).map(str::to_string),
-            jersey: FaceJersey {
-                jersey_number: opt_u32(f.get("jerseyNumber")),
-                number_confidence: f.get("numberConfidence").and_then(Value::as_f64).map(|c| c as f32),
-                jersey_number_box: opt_rect(f.get("jerseyNumberBox")),
-                jersey_color_rgb: opt_color(f.get("jerseyColorRGB")),
-                team_side: opt_side(f.get("teamSide")),
-            },
-        });
+fn face_jersey(fields: &Map<String, Value>) -> FaceJersey {
+    FaceJersey {
+        jersey_number: opt_u32(fields.get(FACE_KEYS[0])),
+        number_confidence: fields.get(FACE_KEYS[1]).and_then(Value::as_f64).map(|c| c as f32),
+        jersey_number_box: opt_rect(fields.get(FACE_KEYS[2])),
+        jersey_color_rgb: opt_color(fields.get(FACE_KEYS[3])),
+        team_side: opt_side(fields.get(FACE_KEYS[4])),
     }
-    for g in root.get("groups").and_then(Value::as_array).into_iter().flatten() {
-        let Some(id) = g.get("id").and_then(Value::as_str) else { continue };
-        data.groups.push(JerseyGroup {
-            id: id.to_string(),
-            name: g.get("name").and_then(Value::as_str).map(str::to_string),
-            face_ids: g
-                .get("faceIDs")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default(),
-            manual_number: opt_u32(g.get("manualNumber")),
-            known_person_id: g.get("knownPersonID").and_then(Value::as_str).map(str::to_string),
-            excluded_from_person_shown: g
-                .get("excludedFromPersonShown")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            user_created: g.get("userCreated").and_then(Value::as_bool).unwrap_or(false),
-        });
-    }
-    // Duplicate ids are dropped on load, keeping the first (SwiftUI `deduplicateIDs`).
-    let mut seen = std::collections::HashSet::new();
-    for d in root.get("numberDetections").and_then(Value::as_array).into_iter().flatten() {
-        if let Ok(det) = serde_json::from_value::<NumberDetection>(d.clone())
-            && seen.insert(det.id.to_ascii_uppercase())
-        {
-            data.number_detections.push(det);
-        }
-    }
-    data.active_lens = root.get("activeLens").and_then(Value::as_str).map(str::to_string);
-    data.scanned_photo_count = root.get("scannedFiles").and_then(Value::as_object).map_or(0, Map::len);
-    data
 }
 
-/// Load a folder's jersey data from `face_data.json`; `Ok(None)` when the file is absent.
-pub fn load_face_data(folder: &Path) -> Result<Option<FolderJerseyData>> {
-    let path = face_data_path(folder);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    let root: Value = serde_json::from_slice(&bytes)?;
-    Ok(Some(parse_face_data(folder, &root)))
-}
-
-/// Build the jersey view of a Rust-only folder from its face database. Rust's Apple Vision
-/// boxes are padded (12% each side, 20% top, 10% bottom); detections without landmarks are
-/// treated as Vision boxes and unpadded so torso estimates match SwiftUI's.
-pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> FolderJerseyData {
+/// The jersey view of a folder's face database: its faces and groups (ids as Foundation UUID
+/// strings, boxes in Vision coordinates) with the number fields SwiftUI stored on them, and
+/// its `numberDetections` (duplicate ids dropped, keeping the first, like `deduplicateIDs`).
+pub fn from_face_database(folder: &Path, db: &FaceDatabase) -> FolderJerseyData {
     let mut data = FolderJerseyData::empty(folder);
-    data.source = FaceDataSource::RustFaceDatabase;
     data.scanned_photo_count = db.scanned_photos.len();
-    let cluster_of: HashMap<crate::face_id::FaceId, crate::face_id::FaceId> = db
-        .clusters
-        .iter()
-        .flat_map(|c| c.face_ids.iter().map(move |f| (*f, c.id)))
-        .collect();
     for det in &db.detections {
         let b = det.bbox;
-        let (x, y, w, h) = if det.landmarks.is_none() {
-            unpad_vision_box(b.x as f64, b.y as f64, b.w as f64, b.h as f64)
-        } else {
-            (b.x as f64, b.y as f64, b.w as f64, b.h as f64)
-        };
         data.faces.push(JerseyFace {
             id: det.id.to_string(),
             file_name: crate::swift_url::normalize(&det.photo_name, crate::swift_url::Form::Nfc),
-            face_rect: VisionRect::from_top_left(x, y, w, h),
-            group_id: cluster_of
-                .get(&det.id)
-                .copied()
-                .or((!det.cluster_id.is_nil()).then_some(det.cluster_id))
-                .map(|c| c.to_string()),
-            jersey: FaceJersey::default(),
+            face_rect: VisionRect::from_top_left(b.x as f64, b.y as f64, b.w as f64, b.h as f64),
+            group_id: (!det.cluster_id.is_nil()).then(|| det.cluster_id.to_string()),
+            jersey: face_jersey(&det.swift.extra),
         });
     }
     for c in &db.clusters {
@@ -532,44 +440,50 @@ pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> Fol
             id: c.id.to_string(),
             name: c.name.clone(),
             face_ids: c.face_ids.iter().map(|f| f.to_string()).collect(),
+            manual_number: opt_u32(c.extra.get("manualNumber")),
+            known_person_id: c.known_person_id.map(|p| p.to_string()),
             excluded_from_person_shown: c.ignored,
-            ..Default::default()
+            user_created: c.user_created,
         });
     }
+    let mut seen = std::collections::HashSet::new();
+    for d in db.swift.number_detections.iter().flatten() {
+        if let Ok(det) = serde_json::from_value::<NumberDetection>(d.clone())
+            && seen.insert(det.id.to_ascii_uppercase())
+        {
+            data.number_detections.push(det);
+        }
+    }
+    data.active_lens = db.swift.active_lens.clone();
     data
 }
 
-/// Undo Rust's Apple Vision face-box padding (`src/faces.rs`: +12% width each side, +20% of
-/// the height above, +10% below), in top-left coordinates.
-pub fn unpad_vision_box(x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
-    let ow = w / 1.24;
-    let oh = h / 1.30;
-    (x + 0.12 * ow, y + 0.20 * oh, ow, oh)
-}
-
 // -----------------------------------------------------------------------------
-// Writing (read-modify-write of the number keys only)
+// Writing (only the number keys, into the face database's preserved fields)
 // -----------------------------------------------------------------------------
 
-/// What [`save_number_data`] did.
+/// What a save of jersey numbers did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved,
-    /// The folder has no `face_data.json`; numbers stay in memory.
+    /// The folder has no face data yet; numbers stay in memory.
     NoFaceData,
 }
 
 const FACE_KEYS: [&str; 5] =
     ["jerseyNumber", "numberConfidence", "jerseyNumberBox", "jerseyColorRGB", "teamSide"];
 
-fn set_or_remove(obj: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+/// Set or remove `key`; returns true when the map changed.
+fn set_or_remove(obj: &mut Map<String, Value>, key: &str, value: Option<Value>) -> bool {
     match value {
         Some(v) => {
+            if obj.get(key) == Some(&v) {
+                return false;
+            }
             obj.insert(key.to_string(), v);
+            true
         }
-        None => {
-            obj.remove(key);
-        }
+        None => obj.remove(key).is_some(),
     }
 }
 
@@ -584,81 +498,59 @@ impl Serialize for FloatOut {
     }
 }
 
-/// Apply the number keys of `data` onto a parsed `face_data.json` value.
-pub fn apply_number_keys(root: &mut Value, data: &FolderJerseyData) -> Result<()> {
-    let obj = root.as_object_mut().ok_or_else(|| anyhow!("face_data.json is not an object"))?;
-    if !data.number_detections.is_empty() || obj.contains_key("numberDetections") {
-        obj.insert("numberDetections".into(), serde_json::to_value(&data.number_detections)?);
+/// Write the number keys of `data` into the face database (see the module docs). Faces and
+/// groups the database no longer has are skipped. Returns true when anything changed, after
+/// recording a data change; the caller saves the database.
+pub fn apply_number_data(db: &mut FaceDatabase, data: &FolderJerseyData) -> bool {
+    let mut changed = false;
+    if !data.number_detections.is_empty() || db.swift.number_detections.is_some() {
+        let values: Vec<Value> = data
+            .number_detections
+            .iter()
+            .filter_map(|d| serde_json::to_value(d).ok())
+            .collect();
+        if db.swift.number_detections.as_ref() != Some(&values) {
+            db.swift.number_detections = Some(values);
+            changed = true;
+        }
     }
-    if let Some(lens) = &data.active_lens {
-        obj.insert("activeLens".into(), Value::String(lens.clone()));
+    if let Some(lens) = &data.active_lens
+        && db.swift.active_lens.as_ref() != Some(lens)
+    {
+        db.swift.active_lens = Some(lens.clone());
+        changed = true;
     }
     let by_face: HashMap<String, &JerseyFace> =
         data.faces.iter().map(|f| (f.id.to_ascii_uppercase(), f)).collect();
-    if let Some(faces) = obj.get_mut("faces").and_then(Value::as_array_mut) {
-        for face in faces.iter_mut() {
-            let Some(fobj) = face.as_object_mut() else { continue };
-            let Some(id) = fobj.get("id").and_then(Value::as_str).map(str::to_ascii_uppercase) else {
-                continue;
-            };
-            let Some(jf) = by_face.get(&id) else { continue };
-            let j = &jf.jersey;
-            set_or_remove(fobj, FACE_KEYS[0], j.jersey_number.map(Value::from));
-            set_or_remove(fobj, FACE_KEYS[1], j.number_confidence.map(float_value));
-            set_or_remove(fobj, FACE_KEYS[2], j.jersey_number_box.map(|b| serde_json::to_value(b)).transpose()?);
-            set_or_remove(fobj, FACE_KEYS[3], j.jersey_color_rgb.map(|c| serde_json::to_value(c)).transpose()?);
-            set_or_remove(fobj, FACE_KEYS[4], j.team_side.map(|s| Value::String(s.raw_value().into())));
-        }
+    for det in &mut db.detections {
+        let Some(jf) = by_face.get(&det.id.to_string()) else { continue };
+        let j = &jf.jersey;
+        let fields = &mut det.swift.extra;
+        changed |= set_or_remove(fields, FACE_KEYS[0], j.jersey_number.map(Value::from));
+        changed |= set_or_remove(fields, FACE_KEYS[1], j.number_confidence.map(float_value));
+        changed |= set_or_remove(fields, FACE_KEYS[2], j.jersey_number_box.and_then(|b| serde_json::to_value(b).ok()));
+        changed |= set_or_remove(fields, FACE_KEYS[3], j.jersey_color_rgb.and_then(|c| serde_json::to_value(c).ok()));
+        changed |= set_or_remove(fields, FACE_KEYS[4], j.team_side.map(|s| Value::String(s.raw_value().into())));
     }
     let by_group: HashMap<String, &JerseyGroup> =
         data.groups.iter().map(|g| (g.id.to_ascii_uppercase(), g)).collect();
-    if let Some(groups) = obj.get_mut("groups").and_then(Value::as_array_mut) {
-        for group in groups.iter_mut() {
-            let Some(gobj) = group.as_object_mut() else { continue };
-            let Some(id) = gobj.get("id").and_then(Value::as_str).map(str::to_ascii_uppercase) else {
-                continue;
-            };
-            if let Some(g) = by_group.get(&id) {
-                set_or_remove(gobj, "manualNumber", g.manual_number.map(Value::from));
-            }
+    for c in &mut db.clusters {
+        if let Some(g) = by_group.get(&c.id.to_string()) {
+            changed |= set_or_remove(&mut c.extra, "manualNumber", g.manual_number.map(Value::from));
         }
     }
-    Ok(())
+    if changed {
+        db.note_data_change();
+    }
+    changed
 }
 
-/// Read-modify-write `face_data.json`: load it as a JSON value, replace only the number keys
-/// (see the module docs), and write it back atomically in Foundation's format under SwiftUI's
-/// folder reservation. A busy folder is retried for up to two seconds, then reported with
-/// SwiftUI's message; the caller keeps the data and retries later.
-pub fn save_number_data(data: &FolderJerseyData) -> Result<SaveOutcome> {
-    modify_face_data(&data.folder, |root| apply_number_keys(root, data))
-}
-
-/// The read-modify-write primitive: `edit` receives the parsed file.
-pub fn modify_face_data(
-    folder: &Path,
-    edit: impl FnOnce(&mut Value) -> Result<()>,
-) -> Result<SaveOutcome> {
-    let path = face_data_path(folder);
-    if !path.exists() {
-        return Ok(SaveOutcome::NoFaceData);
-    }
-    let _reservation = crate::reservation_lock::acquire_folder_waiting(
-        folder,
-        std::time::Duration::from_secs(2),
-    )?;
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SaveOutcome::NoFaceData),
-        Err(e) => return Err(e.into()),
-    };
-    let mut root: Value = serde_json::from_slice(&bytes)?;
-    edit(&mut root)?;
-    let out = crate::swift_json::to_vec_pretty_sorted(&root);
-    if out != bytes {
-        crate::team_storage::atomic_write_file(&path, &out)?;
-    }
-    Ok(SaveOutcome::Saved)
+/// True when saving `db` would create face data out of nothing (no faces, nothing scanned,
+/// and no file yet): jersey numbers alone never create `face_data.json`.
+pub fn is_empty_new_face_data(db: &FaceDatabase) -> bool {
+    db.detections.is_empty()
+        && db.scanned_photos.is_empty()
+        && db.disk_baseline == crate::face_data_store::DiskBaseline::Absent
 }
 
 // -----------------------------------------------------------------------------
@@ -725,11 +617,12 @@ pub mod settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::faces::FaceDataLoad;
 
     fn tmp(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("apa_jersey_data_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(p.join(FACE_DATA_DIR_NAME)).unwrap();
+        std::fs::create_dir_all(p.join(crate::face_data_store::FACE_DATA_DIR)).unwrap();
         p
     }
 
@@ -834,14 +727,21 @@ mod tests {
   }
 }"#;
 
+    const FOLDER: &str = "/Users/x/Kristin_H\u{e5}ndball";
+
+    fn decoded() -> FaceDatabase {
+        crate::face_data_store::decode(FACE_DATA.as_bytes(), Path::new(FOLDER)).unwrap()
+    }
+
     #[test]
-    fn parses_swift_face_data_jersey_view() {
-        let root: Value = serde_json::from_str(FACE_DATA).unwrap();
-        let data = parse_face_data(Path::new("/Users/x/Kristin_H\u{e5}ndball"), &root);
+    fn reads_the_jersey_view_from_the_face_database() {
+        let data = from_face_database(Path::new(FOLDER), &decoded());
         assert_eq!(data.faces.len(), 2);
+        assert_eq!(data.faces[0].id, "781B0E88-B342-4F01-952A-DD1BE23825A1");
         assert_eq!(data.faces[0].jersey.jersey_number, Some(25));
         assert_eq!(data.faces[0].jersey.team_side, Some(TeamSide::Home));
         assert_eq!(data.faces[0].file_name, "H\u{e5}ndball-1.jpg");
+        assert!((data.faces[0].face_rect.y - 0.8370429873466492).abs() < 1e-6, "Vision coordinates");
         assert_eq!(data.number_detections[0].claim_state, Some(NumberClaimState::Rejected));
         assert!(data.number_detections[0].is_uncertain_reading());
         assert_eq!(data.groups[0].trimmed_name(), Some("Henny Ella Reistad"));
@@ -851,13 +751,13 @@ mod tests {
     }
 
     #[test]
-    fn read_modify_write_round_trips_unchanged_bytes_and_touches_only_number_keys() {
-        let folder = tmp("rmw");
-        std::fs::write(face_data_path(&folder), FACE_DATA).unwrap();
-        let mut data = load_face_data(&folder).unwrap().unwrap();
-        // Unchanged data writes the identical bytes.
-        assert_eq!(save_number_data(&data).unwrap(), SaveOutcome::Saved);
-        assert_eq!(std::fs::read_to_string(face_data_path(&folder)).unwrap(), FACE_DATA);
+    fn writes_only_the_number_keys_into_the_face_database() {
+        let mut db = decoded();
+        db.swift.last_scan_date = 1.0; // the sample has none, so encode would use the clock
+        let mut data = from_face_database(Path::new(FOLDER), &db);
+        let before = crate::face_data_store::encode(&db, Path::new(FOLDER)).unwrap();
+        assert!(!apply_number_data(&mut db, &data), "unchanged data changes nothing");
+        assert_eq!(crate::face_data_store::encode(&db, Path::new(FOLDER)).unwrap(), before);
 
         // Correct the rejected number, number a face, set a manual group number, switch lens.
         let det = data.number_detections[0].clone();
@@ -873,40 +773,51 @@ mod tests {
         data.faces[0].jersey.clear_number();
         data.groups[0].manual_number = Some(25);
         data.active_lens = Some(SPORTS_LENS.into());
-        let mut extra = NumberDetection::new(data.image_url_for("H\u{e5}ndball-1.jpg"), 4, 1.0, VisionRect::new(0.1, 0.1, 0.02, 0.03));
-        extra.associated_face_id = None;
+        let extra = NumberDetection::new(data.image_url_for("H\u{e5}ndball-1.jpg"), 4, 1.0, VisionRect::new(0.1, 0.1, 0.02, 0.03));
         data.number_detections.push(extra);
-        save_number_data(&data).unwrap();
+        let revision = db.data_revision;
+        assert!(apply_number_data(&mut db, &data));
+        assert_ne!(db.data_revision, revision, "a data change is recorded");
 
-        let text = std::fs::read_to_string(face_data_path(&folder)).unwrap();
+        let text = String::from_utf8(crate::face_data_store::encode(&db, Path::new(FOLDER)).unwrap()).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["numberDetections"][0]["number"], 11);
         assert_eq!(v["numberDetections"][0]["numberConfidence"], 1);
         assert!(v["numberDetections"][0].get("resolvedPlayerName").is_none());
         assert_eq!(v["numberDetections"][1]["number"], 4);
         assert_eq!(v["faces"][1]["jerseyNumber"], 7);
-        assert!(text.contains("\"numberConfidence\" : 0.3\n"), "Float written with Float digits");
+        assert_eq!(v["faces"][1]["numberConfidence"].as_f64(), Some(0.3), "Float written with Float digits");
         assert!(v["faces"][0].get("jerseyNumber").is_none());
         assert_eq!(v["faces"][0]["teamSide"], "home", "side stays when only the number is cleared");
-        assert_eq!(v["faces"][0]["blurScore"], 0.6662056_f64);
         assert_eq!(v["groups"][0]["manualNumber"], 25);
         assert_eq!(v["groups"][0]["representativeFaceID"], "781B0E88-B342-4F01-952A-DD1BE23825A1");
         assert_eq!(v["activeLens"], "sports");
         assert_eq!(v["embeddingVersion"], 3);
-        assert!(v["scannedFiles"].as_object().unwrap().len() == 1);
-        let reloaded = load_face_data(&folder).unwrap().unwrap();
-        assert_eq!(reloaded.number_detections, data.number_detections);
+
+        let reread = from_face_database(Path::new(FOLDER), &crate::face_data_store::decode(text.as_bytes(), Path::new(FOLDER)).unwrap());
+        assert_eq!(reread.number_detections, data.number_detections);
+        assert_eq!(reread.faces[1].jersey, data.faces[1].jersey);
+    }
+
+    #[test]
+    fn numbers_reach_disk_through_the_face_database_save() {
+        let folder = tmp("save");
+        std::fs::write(crate::face_data_store::data_file_path(&folder), FACE_DATA).unwrap();
+        let FaceDataLoad::Loaded(mut db) = FaceDatabase::load_detailed(&folder) else { panic!("loads") };
+        let mut data = from_face_database(&folder, &db);
+        data.groups[0].manual_number = Some(9);
+        assert!(apply_number_data(&mut db, &data));
+        db.save(&folder).unwrap();
+        let FaceDataLoad::Loaded(again) = FaceDatabase::load_detailed(&folder) else { panic!("reloads") };
+        assert_eq!(from_face_database(&folder, &again).groups[0].manual_number, Some(9));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn missing_face_data_is_never_created() {
-        let folder = tmp("missing");
-        let data = FolderJerseyData::empty(&folder);
-        assert_eq!(save_number_data(&data).unwrap(), SaveOutcome::NoFaceData);
-        assert!(!face_data_path(&folder).exists());
-        assert!(load_face_data(&folder).unwrap().is_none());
-        let _ = std::fs::remove_dir_all(&folder);
+    fn numbers_alone_never_create_face_data() {
+        let db = FaceDatabase::new_for_absent_file();
+        assert!(is_empty_new_face_data(&db));
+        assert!(!is_empty_new_face_data(&decoded()));
     }
 
     #[test]
@@ -919,8 +830,6 @@ mod tests {
         let b = VisionRect::new(0.1, 0.1, 0.2, 0.2);
         assert!((a.iou(&b) - 0.01 / 0.07).abs() < 1e-9);
         assert!(a.intersection(&VisionRect::new(0.5, 0.5, 0.1, 0.1)).is_none());
-        let (ux, uy, uw, uh) = unpad_vision_box(0.0, 0.0, 1.24, 1.30);
-        assert!((ux - 0.12).abs() < 1e-9 && (uy - 0.2).abs() < 1e-9 && (uw - 1.0).abs() < 1e-9 && (uh - 1.0).abs() < 1e-9);
     }
 }
 
@@ -930,16 +839,16 @@ mod real_data_tests {
 
     /// Validates against a COPY of a real SwiftUI `face_data.json`:
     /// `APA_SWIFT_FACE_DATA_SAMPLE=/tmp/copy/face_data.json cargo test real_swift_face_data -- --ignored`.
+    /// Reading the jersey view and writing it back unchanged must change nothing: no number key
+    /// and no other value. (Byte layout is `face_data_store`'s concern; compared as JSON.)
     #[test]
     #[ignore]
-    fn real_swift_face_data_round_trips_byte_identical() {
+    fn real_swift_face_data_round_trips_unchanged() {
         let Ok(sample) = std::env::var("APA_SWIFT_FACE_DATA_SAMPLE") else { return };
-        let folder = std::env::temp_dir().join(format!("apa_real_face_data_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(folder.join(FACE_DATA_DIR_NAME)).unwrap();
         let original = std::fs::read(&sample).unwrap();
-        std::fs::write(face_data_path(&folder), &original).unwrap();
-        let data = load_face_data(&folder).unwrap().unwrap();
+        let folder = Path::new(&sample).parent().and_then(Path::parent).unwrap().to_path_buf();
+        let mut db = crate::face_data_store::decode(&original, &folder).unwrap();
+        let data = from_face_database(&folder, &db);
         eprintln!(
             "faces {} (numbered {}), groups {}, detections {}",
             data.faces.len(),
@@ -947,18 +856,54 @@ mod real_data_tests {
             data.groups.len(),
             data.number_detections.len()
         );
-        save_number_data(&data).unwrap();
-        let rewritten = std::fs::read(face_data_path(&folder)).unwrap();
-        if rewritten != original {
-            let a = String::from_utf8_lossy(&original);
-            let b = String::from_utf8_lossy(&rewritten);
-            for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() {
-                if x != y {
-                    panic!("first difference at line {}:\n  swift: {x}\n  rust:  {y}", i + 1);
+        assert!(!apply_number_data(&mut db, &data), "an unchanged view changes nothing");
+        let rewritten = crate::face_data_store::encode(&db, &folder).unwrap();
+        let a: Value = serde_json::from_slice(&original).unwrap();
+        let b: Value = serde_json::from_slice(&rewritten).unwrap();
+        fn first_diff(path: &str, a: &Value, b: &Value) -> Option<String> {
+            match (a, b) {
+                (Value::Object(x), Value::Object(y)) => {
+                    for k in x.keys().chain(y.keys()) {
+                        let (va, vb) = (x.get(k).unwrap_or(&Value::Null), y.get(k).unwrap_or(&Value::Null));
+                        if let Some(d) = first_diff(&format!("{path}.{k}"), va, vb) {
+                            return Some(d);
+                        }
+                    }
+                    None
                 }
+                (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+                    .iter()
+                    .zip(y)
+                    .enumerate()
+                    .find_map(|(i, (va, vb))| first_diff(&format!("{path}[{i}]"), va, vb)),
+                // Float fields may come back with Double digits (face_data_store's concern).
+                (Value::Number(x), Value::Number(y))
+                    if x.as_f64().zip(y.as_f64()).is_some_and(|(p, q)| p as f32 == q as f32) =>
+                {
+                    None
+                }
+                _ if a == b => None,
+                _ => Some(format!("{path}: swift {a} rust {b}")),
             }
-            panic!("length differs: {} vs {}", original.len(), rewritten.len());
         }
-        let _ = std::fs::remove_dir_all(&folder);
+        // The keys this module owns must come back exactly.
+        let owned = |v: &Value| -> Value {
+            let pick = |o: &Value, keys: &[&str]| -> Value {
+                Value::Object(keys.iter().filter_map(|k| o.get(*k).map(|x| (k.to_string(), x.clone()))).collect())
+            };
+            serde_json::json!({
+                "numberDetections": v.get("numberDetections"),
+                "activeLens": v.get("activeLens"),
+                "faces": v["faces"].as_array().unwrap().iter().map(|f| pick(f, &["id", "jerseyNumber", "numberConfidence", "jerseyNumberBox", "jerseyColorRGB", "teamSide"])).collect::<Vec<_>>(),
+                "groups": v["groups"].as_array().unwrap().iter().map(|g| pick(g, &["id", "manualNumber"])).collect::<Vec<_>>(),
+            })
+        };
+        if let Some(d) = first_diff("", &owned(&a), &owned(&b)) {
+            panic!("number key changed: {d}");
+        }
+        // Anything else is face_data_store's; report it.
+        if let Some(d) = first_diff("", &a, &b) {
+            eprintln!("note: face_data_store rewrote a non-number value, first at {d}");
+        }
     }
 }

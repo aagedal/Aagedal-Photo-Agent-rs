@@ -12,7 +12,7 @@
 //! Also here: the jersey-button restore rule (`restoreJerseyScanChoice`) and
 //! `canAddJerseyNumbers`.
 
-use crate::jersey_data::{FaceDataSource, FolderJerseyData, JerseyFace, SPORTS_LENS, SaveOutcome};
+use crate::jersey_data::{FolderJerseyData, JerseyFace, SPORTS_LENS, SaveOutcome};
 use crate::jersey_detect::{self, JerseyReading};
 use crate::jersey_ocr::TextRecognizer;
 use crate::jersey_review::ReviewSession;
@@ -349,24 +349,29 @@ impl JerseyPass {
         }
     }
 
-    /// Save the live session where the folder's faces live: SwiftUI's `face_data.json` (numbers
-    /// and group edits); a Rust-only folder keeps numbers in memory and hands group edits back
-    /// to the caller.
-    pub fn save(&mut self, now: Instant) -> anyhow::Result<SaveOutcome> {
-        let result = match self.session.data.source {
-            FaceDataSource::SwiftFaceData => crate::jersey_review::save_session_to_face_data(&mut self.session),
-            _ => Ok(SaveOutcome::NoFaceData),
-        };
+    /// Save the live session with `saver`, which writes it where the folder's faces live (the
+    /// displayed folder's face database, or a reserved read-modify-write of another folder's).
+    pub fn save(
+        &mut self,
+        now: Instant,
+        saver: impl FnOnce(&mut ReviewSession) -> anyhow::Result<SaveOutcome>,
+    ) -> anyhow::Result<SaveOutcome> {
+        let result = saver(&mut self.session);
         self.note_save(&result, now);
         result
     }
 
     /// Finish: publish the rest, save with retries while edits keep arriving, and report.
-    pub fn finish(&mut self, cancelled: bool, now: Instant) -> ScanCompletion {
+    pub fn finish(
+        &mut self,
+        cancelled: bool,
+        now: Instant,
+        mut saver: impl FnMut(&mut ReviewSession) -> anyhow::Result<SaveOutcome>,
+    ) -> ScanCompletion {
         self.publish_readings(now);
         for _ in 0..FINAL_SAVE_ATTEMPTS {
             self.last_save_failed = false;
-            let result = self.save(now);
+            let result = self.save(now, &mut saver);
             if result.is_err() || !self.session.has_unsaved_user_edits {
                 break;
             }
@@ -444,18 +449,6 @@ pub fn configured_scan(jerseys: bool, faces: bool, folder_scanned: bool) -> Conf
         (true, _) => ConfiguredScan::ConfirmFaceAndJerseyScan,
         _ => ConfiguredScan::FacesOnly,
     }
-}
-
-/// Load a folder's faces for the jersey pass: SwiftUI's `face_data.json` when present (both
-/// apps share it), otherwise the Rust face database (numbers then stay in memory).
-pub fn load_folder_for_pass(folder: &Path) -> anyhow::Result<FolderJerseyData> {
-    if let Some(data) = crate::jersey_data::load_face_data(folder)? {
-        return Ok(data);
-    }
-    Ok(match crate::faces::FaceDatabase::load_detailed(folder) {
-        crate::faces::FaceDataLoad::Loaded(db) => crate::jersey_data::from_face_database(folder, &db),
-        _ => FolderJerseyData::empty(folder),
-    })
 }
 
 #[cfg(test)]
@@ -545,7 +538,7 @@ mod tests {
         let handle = start_scan(scan, Arc::new(PixelOcr), decoder(), config());
         let mut pass = JerseyPass::begin(data, None, handle.total, Instant::now());
         drain(&handle, &mut pass);
-        let completion = pass.finish(false, Instant::now());
+        let completion = pass.finish(false, Instant::now(), in_memory);
 
         assert_eq!(completion.outcome, ScanOutcome::Partial);
         assert_eq!((completion.processed, completion.failures), (4, 1));
@@ -573,7 +566,7 @@ mod tests {
         pass.handle_event(first, false, Instant::now());
         handle.cancel();
         drain(&handle, &mut pass);
-        let completion = pass.finish(true, Instant::now());
+        let completion = pass.finish(true, Instant::now(), in_memory);
         assert_eq!(completion.outcome, ScanOutcome::Cancelled);
         assert!(completion.processed < 50);
         assert!(!pass.session.data.number_detections.is_empty(), "a cancelled pass keeps its numbers");
@@ -671,24 +664,56 @@ mod tests {
         );
     }
 
+    /// Keeps the numbers in memory, like a folder without face data.
+    fn in_memory(_: &mut ReviewSession) -> anyhow::Result<SaveOutcome> {
+        Ok(SaveOutcome::NoFaceData)
+    }
+
     #[test]
-    fn pass_persists_into_swift_face_data() {
+    fn pass_persists_into_face_data_through_the_face_database() {
+        use crate::faces::{FaceDataLoad, FaceDatabase};
         let folder = std::env::temp_dir().join(format!("apa_jersey_pass_save_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join(".face_data")).unwrap();
-        let file = crate::jersey_data::face_data_path(&folder);
-        std::fs::write(&file, r#"{"activeLens":"face","faces":[],"groups":[],"scannedFiles":{"x":{}}}"#).unwrap();
-        let data = load_folder_for_pass(&folder).unwrap();
+        let file = crate::face_data_store::data_file_path(&folder);
+        std::fs::write(
+            &file,
+            r#"{"activeLens":"face","faces":[],"folderURL":"","groups":[],"lastScanDate":1,"scanComplete":true,"scannedFiles":{"/x/p12.jpg":{}},"custom":1}"#,
+        )
+        .unwrap();
+        let FaceDataLoad::Loaded(mut db) = FaceDatabase::load_detailed(&folder) else { panic!("loads") };
+        let data = crate::jersey_data::from_face_database(&folder, &db);
         assert!(can_add_jersey_numbers(&data));
         let handle = start_scan(photos(&["p12.jpg"], &data), Arc::new(PixelOcr), decoder(), config());
         let mut pass = JerseyPass::begin(data, None, handle.total, Instant::now());
         drain(&handle, &mut pass);
-        let completion = pass.finish(false, Instant::now());
+        // The displayed folder: apply to its face database and save that.
+        let completion = pass.finish(false, Instant::now(), |session| {
+            if crate::jersey_review::apply_session_to_face_database(session, &mut db) {
+                db.save(&folder)?;
+            }
+            crate::jersey_review::note_session_saved(session);
+            Ok(SaveOutcome::Saved)
+        });
         assert_eq!(completion.error_message(), None);
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(saved["activeLens"], "sports");
         assert_eq!(saved["numberDetections"][0]["number"], 12);
-        assert_eq!(saved["scannedFiles"]["x"], serde_json::json!({}));
+        assert_eq!(saved["custom"], 1, "unknown keys are kept");
+
+        // Another folder's session: a reserved read-modify-write through the face database.
+        let mut session = pass.session;
+        session.data.number_detections[0].number = 13;
+        session.has_unsaved_changes = true;
+        let reread = crate::jersey_review::save_session_to_folder(&mut session).unwrap().unwrap();
+        assert!(!session.has_unsaved_changes);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["numberDetections"][0]["number"], 13);
+        assert_eq!(crate::jersey_data::from_face_database(&folder, &reread).number_detections[0].number, 13);
+        // The displayed database is now stale and refuses to overwrite the newer file.
+        db.note_data_change();
+        let err = db.save(&folder).unwrap_err();
+        assert!(crate::face_data_store::is_changed_on_disk(&err));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

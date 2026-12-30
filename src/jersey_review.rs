@@ -5,9 +5,9 @@
 //! in one step, and the face-group plan applied on confirm (e81ed5a3).
 //!
 //! [`ReviewSession`] owns the live [`FolderJerseyData`]. Group changes are applied to that copy
-//! and queued as [`GroupEdit`]s for the authoritative face store: replay them on the Rust
-//! [`FaceDatabase`] with [`apply_group_edits_to_face_database`], or into SwiftUI's
-//! `face_data.json` with [`apply_group_edits_to_face_data`].
+//! and queued as [`GroupEdit`]s for the authoritative face store, the folder's
+//! [`FaceDatabase`] (SwiftUI's `face_data.json`): [`apply_session_to_face_database`] replays
+//! them with the database's own methods and writes the number keys into it.
 
 use crate::face_id::FaceId;
 use crate::faces::{FaceCluster, FaceDatabase};
@@ -17,7 +17,6 @@ use crate::jersey_data::{
 use crate::jersey_resolve::{self, Resolution};
 use crate::match_roster::{MatchMode, MatchRoster, TeamSide};
 use crate::teams::{Team, TeamMember};
-use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1055,9 +1054,10 @@ impl ReviewSession {
 // Replaying group edits
 // -----------------------------------------------------------------------------
 
-/// Replay group edits on the Rust face database through its own methods. New groups get the
-/// database's ids; rebuild the session's view afterwards with
-/// [`crate::jersey_data::from_face_database`] + [`ReviewSession::replace_faces_and_groups`].
+/// Replay group edits on the face database through its own methods (SwiftUI `moveFaces`,
+/// `createNewGroup`, `nameGroup`). New groups get the database's ids; rebuild the session's
+/// view afterwards with [`crate::jersey_data::from_face_database`] +
+/// [`ReviewSession::replace_faces_and_groups`] (as [`apply_session_to_face_database`] does).
 pub fn apply_group_edits_to_face_database(db: &mut FaceDatabase, edits: &[GroupEdit]) {
     let mut new_ids: HashMap<String, FaceId> = HashMap::new();
     let resolve_group = |id: &str, new_ids: &HashMap<String, FaceId>| -> Option<FaceId> {
@@ -1076,12 +1076,9 @@ pub fn apply_group_edits_to_face_database(db: &mut FaceDatabase, edits: &[GroupE
                     new_ids.insert(group_id.clone(), id);
                 }
             }
-            GroupEdit::NameGroup { group_id, name, .. } => {
+            GroupEdit::NameGroup { group_id, name, known_person_id } => {
                 if let Some(id) = resolve_group(group_id, &new_ids) {
-                    let surviving = db.rename_cluster(id, name);
-                    if surviving != id {
-                        new_ids.insert(group_id.clone(), surviving);
-                    }
+                    db.name_group(id, name.trim(), known_person_id.as_deref().and_then(FaceId::parse));
                 }
             }
             GroupEdit::Restore { groups, faces } => restore_face_database_groups(db, groups, faces),
@@ -1124,172 +1121,51 @@ fn restore_face_database_groups(db: &mut FaceDatabase, groups: &[JerseyGroup], f
     db.note_user_edit();
 }
 
-/// Replay group edits into a parsed SwiftUI `face_data.json`, mirroring `moveFaces`,
-/// `createNewGroup` and `nameGroup`: `groups[].faceIDs/name/knownPersonID/representativeFaceID`,
-/// new groups with `userCreated`, emptied groups removed, and each moved face's
-/// `groupID`/`confirmedGroupID`.
-pub fn apply_group_edits_to_face_data(root: &mut Value, edits: &[GroupEdit]) -> anyhow::Result<()> {
-    let obj = root.as_object_mut().ok_or_else(|| anyhow::anyhow!("face_data.json is not an object"))?;
-    for edit in edits {
-        match edit {
-            GroupEdit::MoveFaces { face_ids, to_group } => {
-                remove_faces_from_json_groups(obj, face_ids);
-                if let Some(group) = json_group_mut(obj, to_group) {
-                    if let Some(ids) = group.get_mut("faceIDs").and_then(Value::as_array_mut) {
-                        ids.extend(face_ids.iter().map(|f| Value::String(f.clone())));
-                    }
-                    set_json_face_group(obj, face_ids, to_group);
-                }
-            }
-            GroupEdit::NewGroup { group_id, face_ids } => {
-                remove_faces_from_json_groups(obj, face_ids);
-                let mut g = Map::new();
-                g.insert("id".into(), Value::String(group_id.clone()));
-                g.insert("faceIDs".into(), Value::Array(face_ids.iter().map(|f| Value::String(f.clone())).collect()));
-                if let Some(first) = face_ids.first() {
-                    g.insert("representativeFaceID".into(), Value::String(first.clone()));
-                }
-                g.insert("userCreated".into(), Value::Bool(true));
-                if let Some(groups) = obj.get_mut("groups").and_then(Value::as_array_mut) {
-                    groups.push(Value::Object(g));
-                }
-                set_json_face_group(obj, face_ids, group_id);
-            }
-            GroupEdit::NameGroup { group_id, name, known_person_id } => {
-                if let Some(group) = json_group_mut(obj, group_id) {
-                    if name.is_empty() {
-                        group.remove("name");
-                    } else {
-                        group.insert("name".into(), Value::String(name.clone()));
-                    }
-                    if let Some(k) = known_person_id {
-                        group.insert("knownPersonID".into(), Value::String(k.clone()));
-                    }
-                }
-            }
-            GroupEdit::Restore { groups, faces } => {
-                let keep: HashSet<String> = groups.iter().map(|g| g.id.to_ascii_uppercase()).collect();
-                if let Some(arr) = obj.get_mut("groups").and_then(Value::as_array_mut) {
-                    arr.retain(|g| {
-                        g.get("id").and_then(Value::as_str).is_some_and(|id| keep.contains(&id.to_ascii_uppercase()))
-                    });
-                    for snapshot in groups {
-                        let existing = arr.iter_mut().find(|g| {
-                            g.get("id").and_then(Value::as_str).is_some_and(|id| id.eq_ignore_ascii_case(&snapshot.id))
-                        });
-                        let ids = Value::Array(snapshot.face_ids.iter().map(|f| Value::String(f.clone())).collect());
-                        match existing.and_then(Value::as_object_mut) {
-                            Some(g) => {
-                                g.insert("faceIDs".into(), ids);
-                                match &snapshot.name {
-                                    Some(n) => g.insert("name".into(), Value::String(n.clone())),
-                                    None => g.remove("name"),
-                                };
-                                match &snapshot.known_person_id {
-                                    Some(k) => g.insert("knownPersonID".into(), Value::String(k.clone())),
-                                    None => g.remove("knownPersonID"),
-                                };
-                                fix_representative(g);
-                            }
-                            None => {
-                                let mut g = Map::new();
-                                g.insert("id".into(), Value::String(snapshot.id.clone()));
-                                g.insert("faceIDs".into(), ids);
-                                if let Some(n) = &snapshot.name {
-                                    g.insert("name".into(), Value::String(n.clone()));
-                                }
-                                if let Some(k) = &snapshot.known_person_id {
-                                    g.insert("knownPersonID".into(), Value::String(k.clone()));
-                                }
-                                if snapshot.user_created {
-                                    g.insert("userCreated".into(), Value::Bool(true));
-                                }
-                                fix_representative(&mut g);
-                                arr.push(Value::Object(g));
-                            }
-                        }
-                    }
-                }
-                let membership: HashMap<String, Option<String>> =
-                    faces.iter().map(|f| (f.id.to_ascii_uppercase(), f.group_id.clone())).collect();
-                if let Some(arr) = obj.get_mut("faces").and_then(Value::as_array_mut) {
-                    for face in arr.iter_mut().filter_map(Value::as_object_mut) {
-                        let Some(id) = face.get("id").and_then(Value::as_str).map(str::to_ascii_uppercase) else {
-                            continue;
-                        };
-                        if let Some(group) = membership.get(&id) {
-                            match group {
-                                Some(g) => face.insert("groupID".into(), Value::String(g.clone())),
-                                None => face.remove("groupID"),
-                            };
-                        }
-                    }
-                }
-            }
-        }
+/// Bring the face database up to date with a session: replay its queued group edits, take the
+/// database's faces and groups back into the session (new group ids, and edits made in the
+/// face manager meanwhile), then write the number keys. Returns true when the database
+/// changed and needs saving.
+pub fn apply_session_to_face_database(session: &mut ReviewSession, db: &mut FaceDatabase) -> bool {
+    let edits = session.take_group_edits();
+    if !edits.is_empty() {
+        apply_group_edits_to_face_database(db, &edits);
     }
-    Ok(())
+    let view = crate::jersey_data::from_face_database(&session.data.folder, db);
+    session.replace_faces_and_groups(view.faces, view.groups);
+    let numbers_changed = crate::jersey_data::apply_number_data(db, &session.data);
+    !edits.is_empty() || numbers_changed
 }
 
-fn json_group_mut<'a>(obj: &'a mut Map<String, Value>, id: &str) -> Option<&'a mut Map<String, Value>> {
-    obj.get_mut("groups")?.as_array_mut()?.iter_mut().find_map(|g| {
-        let matches = g.get("id").and_then(Value::as_str).is_some_and(|gid| gid.eq_ignore_ascii_case(id));
-        if matches { g.as_object_mut() } else { None }
-    })
+/// Mark a session as saved.
+pub fn note_session_saved(session: &mut ReviewSession) {
+    session.has_unsaved_changes = false;
+    session.has_unsaved_user_edits = false;
 }
 
-fn fix_representative(g: &mut Map<String, Value>) {
-    let ids: Vec<String> = g
-        .get("faceIDs")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
-    let rep_ok = g
-        .get("representativeFaceID")
-        .and_then(Value::as_str)
-        .is_some_and(|r| ids.iter().any(|f| f.eq_ignore_ascii_case(r)));
-    if !rep_ok && let Some(first) = ids.first() {
-        g.insert("representativeFaceID".into(), Value::String(first.clone()));
-    }
-}
-
-fn remove_faces_from_json_groups(obj: &mut Map<String, Value>, face_ids: &[String]) {
-    let moving: HashSet<String> = face_ids.iter().map(|f| f.to_ascii_uppercase()).collect();
-    let Some(groups) = obj.get_mut("groups").and_then(Value::as_array_mut) else { return };
-    for g in groups.iter_mut().filter_map(Value::as_object_mut) {
-        if let Some(ids) = g.get_mut("faceIDs").and_then(Value::as_array_mut) {
-            ids.retain(|f| f.as_str().is_none_or(|s| !moving.contains(&s.to_ascii_uppercase())));
-        }
-        fix_representative(g);
-    }
-    groups.retain(|g| g.get("faceIDs").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
-}
-
-fn set_json_face_group(obj: &mut Map<String, Value>, face_ids: &[String], group_id: &str) {
-    let moving: HashSet<String> = face_ids.iter().map(|f| f.to_ascii_uppercase()).collect();
-    let Some(faces) = obj.get_mut("faces").and_then(Value::as_array_mut) else { return };
-    for f in faces.iter_mut().filter_map(Value::as_object_mut) {
-        if f.get("id").and_then(Value::as_str).is_some_and(|id| moving.contains(&id.to_ascii_uppercase())) {
-            f.insert("groupID".into(), Value::String(group_id.to_string()));
-            f.insert("confirmedGroupID".into(), Value::String(group_id.to_string()));
-        }
-    }
-}
-
-/// Save a session into SwiftUI's `face_data.json`: number keys plus queued group edits, in one
-/// reservation-locked read-modify-write. Clears the unsaved flags on success.
-pub fn save_session_to_face_data(session: &mut ReviewSession) -> anyhow::Result<crate::jersey_data::SaveOutcome> {
+/// Save a session into a folder that is not the displayed one: a reserved read-modify-write
+/// of its face data through the face database (load, apply the session, save, all under one
+/// `FaceDataReservation`). Returns the saved database, or `None` when the folder has no face
+/// data (numbers then stay in memory). On failure the queued group edits are kept.
+pub fn save_session_to_folder(session: &mut ReviewSession) -> anyhow::Result<Option<FaceDatabase>> {
+    use crate::face_data_store::{FaceDataReservation, SAVE_RESERVATION_WAIT};
+    use crate::faces::FaceDataLoad;
+    let folder = session.data.folder.clone();
+    let reservation = FaceDataReservation::acquire(&folder, SAVE_RESERVATION_WAIT)?;
+    let mut db = match FaceDatabase::load_reserved(&reservation) {
+        FaceDataLoad::Loaded(db) => db,
+        FaceDataLoad::Missing => return Ok(None),
+        FaceDataLoad::Corrupt(_) => anyhow::bail!("The face data for this folder couldn't be read."),
+    };
     let edits = session.pending_group_edits.clone();
-    let outcome = crate::jersey_data::modify_face_data(&session.data.folder, |root| {
-        apply_group_edits_to_face_data(root, &edits)?;
-        crate::jersey_data::apply_number_keys(root, &session.data)
-    })?;
-    if outcome == crate::jersey_data::SaveOutcome::Saved {
-        session.pending_group_edits.clear();
-        session.has_unsaved_changes = false;
-        session.has_unsaved_user_edits = false;
+    if apply_session_to_face_database(session, &mut db)
+        && !crate::jersey_data::is_empty_new_face_data(&db)
+        && let Err(e) = db.save_reserved(&reservation)
+    {
+        session.pending_group_edits = edits;
+        return Err(e.into());
     }
-    Ok(outcome)
+    note_session_saved(session);
+    Ok(Some(db))
 }
 
 #[cfg(test)]
@@ -1728,47 +1604,5 @@ mod tests {
             restored.representative_face_id.is_none_or(|r| restored.face_ids.contains(&r)),
             "the representative is one of the restored faces"
         );
-    }
-
-    #[test]
-    fn group_edits_replay_into_swift_face_data() {
-        let mut root: Value = serde_json::json!({
-            "faces": [
-                {"id": "A", "groupID": "G1"},
-                {"id": "B", "groupID": "G1"},
-                {"id": "C", "groupID": "G2"}
-            ],
-            "groups": [
-                {"id": "G1", "faceIDs": ["A", "B"], "representativeFaceID": "A"},
-                {"id": "G2", "faceIDs": ["C"], "representativeFaceID": "C", "name": "Nora"}
-            ]
-        });
-        let before = root.clone();
-        let snapshot_groups = vec![group("G1", None, &["A", "B"]), group("G2", Some("Nora"), &["C"])];
-        let snapshot_faces = vec![face("A", "a", "G1"), face("B", "b", "G1"), face("C", "c", "G2")];
-        apply_group_edits_to_face_data(
-            &mut root,
-            &[
-                GroupEdit::MoveFaces { face_ids: vec!["A".into()], to_group: "G2".into() },
-                GroupEdit::NewGroup { group_id: "G3".into(), face_ids: vec!["B".into()] },
-                GroupEdit::NameGroup { group_id: "G3".into(), name: "Ida".into(), known_person_id: Some("K".into()) },
-            ],
-        )
-        .unwrap();
-        assert_eq!(root["groups"].as_array().unwrap().len(), 2, "the emptied group is removed");
-        assert_eq!(root["groups"][0]["faceIDs"], serde_json::json!(["C", "A"]));
-        assert_eq!(root["groups"][1]["name"], "Ida");
-        assert_eq!(root["groups"][1]["knownPersonID"], "K");
-        assert_eq!(root["groups"][1]["userCreated"], true);
-        assert_eq!(root["faces"][0]["groupID"], "G2");
-        assert_eq!(root["faces"][0]["confirmedGroupID"], "G2");
-        assert_eq!(root["faces"][1]["groupID"], "G3");
-
-        apply_group_edits_to_face_data(&mut root, &[GroupEdit::Restore { groups: snapshot_groups, faces: snapshot_faces }])
-            .unwrap();
-        assert_eq!(root["groups"].as_array().unwrap().len(), 2);
-        let g1 = root["groups"].as_array().unwrap().iter().find(|g| g["id"] == "G1").unwrap();
-        assert_eq!(g1["faceIDs"], before["groups"][0]["faceIDs"]);
-        assert_eq!(root["faces"][1]["groupID"], "G1");
     }
 }

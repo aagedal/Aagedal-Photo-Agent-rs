@@ -3,7 +3,7 @@
 //! `PhotoApp` in one place.
 
 use super::*;
-use crate::jersey_data::{FaceDataSource, FolderJerseyData};
+use crate::jersey_data::{FolderJerseyData, SaveOutcome};
 use crate::jersey_review::ReviewSession;
 use crate::jersey_scan::{self, JerseyPass, JerseyScanChoice, ScanEvent};
 use crate::match_roster::{self, MatchRoster};
@@ -191,43 +191,43 @@ impl PhotoApp {
         self.sports.jersey_pass.as_ref().map(|p| (p.processed, p.total))
     }
 
-    /// Load the open folder's jersey numbers in the background, restore the jersey toggle and
-    /// resolve the numbers against the match setup (not a user edit, like SwiftUI on open).
-    pub(super) fn load_folder_jersey_state(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Read the open folder's jersey numbers from its face database (loaded just before),
+    /// restore the jersey toggle and resolve the numbers against the match setup (not a user
+    /// edit, like SwiftUI on open).
+    pub(super) fn load_folder_jersey_state(&mut self, dir: PathBuf, _window: &mut Window, cx: &mut Context<Self>) {
         if self.sports.review.as_ref().is_some_and(|s| s.data.folder != dir) {
             self.sports.review = None;
         }
-        cx.spawn_in(window, async move |this, cx| {
-            let folder = dir.clone();
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { jersey_scan::load_folder_for_pass(&folder) })
-                .await;
-            let _ = this.update_in(cx, |app, _window, cx| {
-                if app.current_dir.as_ref() != Some(&dir) {
-                    return;
-                }
-                let data = match loaded {
-                    Ok(data) => data,
-                    Err(e) => {
-                        eprintln!("Could not read face data for jersey numbers in {}: {e}", dir.display());
-                        return;
-                    }
-                };
-                app.sports.jersey_choice.folder_loaded(&data);
-                let mut session = ReviewSession::new(data, app.sports.match_roster.clone());
-                session.resolve(true);
-                app.sports.review = Some(session);
-                cx.notify();
-            });
-        })
-        .detach();
+        let data = crate::jersey_data::from_face_database(&dir, &self.face_db);
+        self.sports.jersey_choice.folder_loaded(&data);
+        let mut session = ReviewSession::new(data, self.sports.match_roster.clone());
+        session.resolve(true);
+        self.sports.review = Some(session);
+        cx.notify();
+    }
+
+    /// Bring the displayed folder's face database and its jersey session in step (in memory):
+    /// the session's group edits and numbers go into the database, and the database's faces and
+    /// groups (including edits made in the face manager) come back into the session.
+    fn sync_jersey_session_with_face_db(&mut self) -> bool {
+        let Some(dir) = self.current_dir.clone() else { return false };
+        let face_db = &mut self.face_db;
+        let session = match self.sports.jersey_pass.as_mut() {
+            Some(pass) if pass.session.data.folder == dir => &mut pass.session,
+            _ => match self.sports.review.as_mut().filter(|s| s.data.folder == dir) {
+                Some(session) => session,
+                None => return false,
+            },
+        };
+        crate::jersey_review::apply_session_to_face_database(session, face_db)
     }
 
     /// After the match setup changes: hand-picked sides referred to the old teams, so they are
     /// cleared when the teams or mode changed; then resolve and save (Save & Resolve).
     fn resolve_jersey_numbers_for_new_roster(&mut self) {
         let roster = self.sports.match_roster.clone();
+        // Resolve against the groups and names the face manager has now.
+        self.sync_jersey_session_with_face_db();
         let Some(session) = self.jersey_review_session_mut() else { return };
         // SwiftUI's setEventStartlist always clears them; setMatchTeams when the teams changed.
         let teams_changed = |a: &Option<MatchRoster>, b: &Option<MatchRoster>| {
@@ -246,26 +246,26 @@ impl PhotoApp {
         }
     }
 
-    /// Save the open folder's review session where its faces live. SwiftUI folders get the
-    /// numbers (and group changes) in `face_data.json`; Rust-only folders apply group changes
-    /// to the face database and keep numbers in memory.
+    /// Save the jersey review session (outside a scan) where its folder's faces live: the
+    /// displayed folder's face database and its logged, reserved save; another folder through a
+    /// reserved read-modify-write of its face data.
     pub(crate) fn save_jersey_review_session(&mut self) {
         let Some(session) = self.sports.review.as_mut() else { return };
-        match session.data.source {
-            FaceDataSource::SwiftFaceData => {
-                if let Err(e) = crate::jersey_review::save_session_to_face_data(session) {
-                    self.status_message = format!("Failed to save face data: {e}");
-                }
-            }
-            _ => {
-                let edits = session.take_group_edits();
-                if !edits.is_empty() && self.current_dir.as_deref() == Some(session.data.folder.as_path()) {
-                    crate::jersey_review::apply_group_edits_to_face_database(&mut self.face_db, &edits);
-                    let view = crate::jersey_data::from_face_database(&session.data.folder, &self.face_db);
-                    session.replace_faces_and_groups(view.faces, view.groups);
-                    let _ = self.face_db.save(&session.data.folder);
-                }
-            }
+        let mut adopted = None;
+        let result =
+            persist_jersey_session(session, &mut self.face_db, self.current_dir.as_deref(), &mut adopted);
+        self.adopt_reloaded_face_db(adopted);
+        if let Err(e) = result {
+            self.status_message = format!("Failed to save face data: {e}");
+            self.log_activity(self.status_message.clone(), true);
+        }
+    }
+
+    /// Take over the face database a save reloaded because another app changed the file.
+    fn adopt_reloaded_face_db(&mut self, reloaded: Option<crate::faces::FaceDatabase>) {
+        if let Some(db) = reloaded {
+            self.face_db = db;
+            self.log_activity("Face data changed on disk; reloaded it before saving jersey numbers", false);
         }
     }
 
@@ -286,17 +286,9 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        // Start from what is on disk after any pending edit has reached it.
+        // Start from the face data after any pending edit has reached it.
         self.save_jersey_review_session();
-        let data: FolderJerseyData = match jersey_scan::load_folder_for_pass(&dir) {
-            Ok(data) if data.source == FaceDataSource::SwiftFaceData => data,
-            Ok(_) => crate::jersey_data::from_face_database(&dir, &self.face_db),
-            Err(e) => {
-                self.status_message = jersey_scan::not_scanned_message(&e.to_string());
-                cx.notify();
-                return;
-            }
-        };
+        let data: FolderJerseyData = crate::jersey_data::from_face_database(&dir, &self.face_db);
         let photos: Vec<(PathBuf, String)> =
             self.photos.iter().map(|p| (p.path.clone(), p.file_name.clone())).collect();
         let decoder = self.decoder.clone();
@@ -364,30 +356,32 @@ impl PhotoApp {
     /// Feed worker events into the pass; returns true once it has finished.
     fn handle_jersey_scan_events(&mut self, events: Vec<ScanEvent>) -> bool {
         let cancelled = self.sports.jersey_scan_cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed));
+        let displayed = self.current_dir.clone();
+        let face_db = &mut self.face_db;
         let Some(pass) = self.sports.jersey_pass.as_mut() else { return true };
         let now = Instant::now();
         for event in events {
             pass.handle_event(event, cancelled, now);
         }
+        let mut adopted = None;
         if !pass.finished {
             if pass.should_save(now) {
-                let _ = pass.save(now);
+                let _ = pass.save(now, |s| persist_jersey_session(s, face_db, displayed.as_deref(), &mut adopted));
             }
+            let progress = jersey_scan::progress_text(pass.processed, pass.total);
+            self.adopt_reloaded_face_db(adopted);
             if !cancelled {
-                self.activity_text = jersey_scan::progress_text(pass.processed, pass.total);
+                self.activity_text = progress;
             }
             return false;
         }
-        let completion = pass.finish(cancelled, now);
+        let completion =
+            pass.finish(cancelled, now, |s| persist_jersey_session(s, face_db, displayed.as_deref(), &mut adopted));
+        self.adopt_reloaded_face_db(adopted);
         let Some(pass) = self.sports.jersey_pass.take() else { return true };
         self.sports.jersey_scan_cancel = None;
         let found = pass.session.jersey_number_count();
-        let folder = pass.session.data.folder.clone();
         self.sports.review = Some(pass.session);
-        // Rust-only folders: group changes made during the scan go to the face database.
-        if self.current_dir.as_deref() == Some(folder.as_path()) {
-            self.save_jersey_review_session();
-        }
         self.activity_text = "Idle".to_string();
         let summary = match completion.error_message() {
             Some(message) => message,
@@ -400,5 +394,53 @@ impl PhotoApp {
         self.status_message = summary.clone();
         self.log_activity(summary, is_error);
         true
+    }
+}
+
+/// Save a jersey session where its folder's faces live (SwiftUI persists the review into the
+/// folder's `FolderFaceData`). For the displayed folder the session goes into `face_db`, which
+/// is saved under its reservation; when another app changed `face_data.json` since it was read,
+/// the session is applied to the file as it is now and that database is handed back in
+/// `reloaded` for the caller to adopt (faces-core's scan-merge rule). Any other folder gets a
+/// reserved read-modify-write. Numbers alone never create face data.
+fn persist_jersey_session(
+    session: &mut ReviewSession,
+    face_db: &mut crate::faces::FaceDatabase,
+    displayed: Option<&Path>,
+    reloaded: &mut Option<crate::faces::FaceDatabase>,
+) -> anyhow::Result<SaveOutcome> {
+    use crate::jersey_review::{apply_session_to_face_database, note_session_saved, save_session_to_folder};
+    let folder = session.data.folder.clone();
+    if displayed != Some(folder.as_path()) {
+        return Ok(match save_session_to_folder(session)? {
+            Some(_) => SaveOutcome::Saved,
+            None => SaveOutcome::NoFaceData,
+        });
+    }
+    let edits = session.pending_group_edits.clone();
+    let changed = apply_session_to_face_database(session, face_db);
+    if crate::jersey_data::is_empty_new_face_data(face_db) {
+        return Ok(SaveOutcome::NoFaceData);
+    }
+    if !changed {
+        note_session_saved(session);
+        return Ok(SaveOutcome::Saved);
+    }
+    match face_db.save(&folder) {
+        Ok(()) => {
+            note_session_saved(session);
+            Ok(SaveOutcome::Saved)
+        }
+        Err(e) if crate::face_data_store::is_changed_on_disk(&e) => {
+            session.pending_group_edits = edits;
+            match save_session_to_folder(session)? {
+                Some(db) => {
+                    *reloaded = Some(db);
+                    Ok(SaveOutcome::Saved)
+                }
+                None => Ok(SaveOutcome::NoFaceData),
+            }
+        }
+        Err(e) => Err(e.into()),
     }
 }

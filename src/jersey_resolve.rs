@@ -1039,11 +1039,13 @@ mod real_data_tests {
     fn real_swift_resolution_agrees() {
         let Ok(sample) = std::env::var("APA_SWIFT_FACE_DATA_SAMPLE") else { return };
         let dir = std::path::Path::new(&sample).parent().unwrap();
-        let root: serde_json::Value = serde_json::from_slice(&std::fs::read(&sample).unwrap()).unwrap();
+        let bytes = std::fs::read(&sample).unwrap();
+        let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let roster: MatchRoster =
             serde_json::from_slice(&std::fs::read(dir.join("match_roster.json")).unwrap()).unwrap();
         let folder = crate::swift_url::path_from_file_url(root["folderURL"].as_str().unwrap()).unwrap();
-        let mut data = crate::jersey_data::parse_face_data(&folder, &root);
+        let db = crate::face_data_store::decode(&bytes, &folder).unwrap();
+        let mut data = crate::jersey_data::from_face_database(&folder, &db);
         let before = data.number_detections.clone();
         let ambiguous = run_sports_resolution(&mut data, &roster, &|p| p.name.clone()).unwrap();
         let mut disagreements = 0;

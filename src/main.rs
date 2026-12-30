@@ -25,6 +25,7 @@ mod face_models;
 mod faces;
 mod geo;
 mod gpu_edits;
+mod import_ledger;
 mod ingest;
 mod inline_mentions;
 mod lightroom;

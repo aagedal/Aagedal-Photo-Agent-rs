@@ -4,6 +4,11 @@
 
 use super::*;
 use crate::caption_names::CaptionNameListStyle;
+use crate::caption_people::{self, CaptionConfirmedPerson, DisplayCorrection};
+use crate::face_id::GroupId;
+use crate::jersey_data::{
+    FolderJerseyData, JerseyFace, JerseyGroup, NumberDetection, VisionRect, file_name_key, file_name_of_url,
+};
 use crate::inline_mentions::{
     ConfirmedMentionPerson, InlineMentionCandidate, MentionSlot, PersonMentionSources,
     person_mention_candidates,
@@ -26,13 +31,78 @@ impl PhotoApp {
             .map(|(_, q)| q.query)
     }
 
+    /// Confirmed people in the selected photo, left to right (SwiftUI
+    /// `CaptionConfirmedPersonOrdering`): named faces and confirmed jersey numbers. Empty with
+    /// more than one photo selected (ContentView:6457 passes them for a single selection only).
+    pub(super) fn confirmed_caption_people(&self) -> Vec<CaptionConfirmedPerson> {
+        if self.selected_indices.len() > 1 {
+            return Vec::new();
+        }
+        let Some(entry) = self.primary_index.and_then(|i| self.photos.get(i)) else {
+            return Vec::new();
+        };
+        let Some(dir) = self.current_dir.as_deref() else {
+            return Vec::new();
+        };
+        let key = file_name_key(&entry.path);
+        let nfc = |name: &str| crate::swift_url::normalize(name, crate::swift_url::Form::Nfc);
+        let mut data = FolderJerseyData::empty(dir);
+        let mut group_ids: HashSet<GroupId> = HashSet::new();
+        for det in self.face_db.detections.iter().filter(|d| nfc(&d.photo_name) == key) {
+            let b = det.bbox;
+            let has_group = !det.cluster_id.is_nil();
+            if has_group {
+                group_ids.insert(det.cluster_id);
+            }
+            data.faces.push(JerseyFace {
+                id: det.id.to_string(),
+                file_name: key.clone(),
+                face_rect: VisionRect::from_top_left(b.x as f64, b.y as f64, b.w as f64, b.h as f64),
+                group_id: has_group.then(|| det.cluster_id.to_string()),
+                jersey: Default::default(),
+            });
+        }
+        data.groups = self
+            .face_db
+            .clusters
+            .iter()
+            .filter(|c| group_ids.contains(&c.id))
+            .map(|c| JerseyGroup {
+                id: c.id.to_string(),
+                name: c.name.clone(),
+                excluded_from_person_shown: c.ignored,
+                ..Default::default()
+            })
+            .collect();
+        let on_photo = |url: &str| file_name_of_url(url) == key;
+        data.number_detections = match self.jersey_review_session() {
+            Some(session) => session
+                .data
+                .number_detections
+                .iter()
+                .filter(|d| on_photo(&d.image_url))
+                .cloned()
+                .collect(),
+            None => self
+                .face_db
+                .swift
+                .number_detections
+                .iter()
+                .flatten()
+                .filter(|v| v.get("imageURL").and_then(|u| u.as_str()).is_some_and(on_photo))
+                .filter_map(|v| serde_json::from_value::<NumberDetection>(v.clone()).ok())
+                .collect(),
+        };
+        // Face overlays are drawn in the detection frame today, so ordering uses it too.
+        caption_people::confirmed_people(&data, &key, DisplayCorrection::Up)
+    }
+
     /// Confirmed people in the selected photo, left to right, for `@f1…`, `@lr` and `@all`.
-    ///
-    /// Extension point for work item M4: fill this from named faces and confirmed jersey
-    /// numbers (orientation-aware, single selection only, ContentView:6457). Until then the
-    /// everyone row is built from Person Shown alone.
     pub(super) fn confirmed_people_for_mentions(&self) -> Vec<ConfirmedMentionPerson> {
-        Vec::new()
+        self.confirmed_caption_people()
+            .into_iter()
+            .map(|p| ConfirmedMentionPerson { name: p.name, located_by_number: p.located_by_number })
+            .collect()
     }
 
     /// The folder priority list as numbered slots with roster codes and staff rows (SwiftUI

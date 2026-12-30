@@ -12,6 +12,7 @@ mod audio_capture;
 mod c2pa_signing;
 mod camera_raw_settings;
 mod caption_names;
+mod caption_people;
 mod compat_migrations;
 mod conflict_recovery;
 mod deadline;

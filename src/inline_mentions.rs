@@ -623,7 +623,7 @@ pub fn everyone_in_photo_candidate<F: AsRef<str>, P: AsRef<str>>(
 }
 
 /// A confirmed person in the photo, in left-to-right order, as the mention engine needs it.
-/// Filled by the face/jersey ordering (work item M4); `located_by_number` marks a player placed
+/// Filled by `caption_people::confirmed_people`; `located_by_number` marks a player placed
 /// by a confirmed jersey number with no named face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmedMentionPerson {

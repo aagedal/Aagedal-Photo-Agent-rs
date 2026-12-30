@@ -960,34 +960,9 @@ impl PhotoApp {
         let cur_color = meta.color_label;
         let zoomed = self.zoom_level > 1.05;
 
-        // Confirmed named faces ordered left-to-right for the active photo
-        let mut confirmed_lr: Vec<(f32, String)> = self
-            .face_db
-            .detections
-            .iter()
-            .filter(|d| d.photo_name == entry.file_name)
-            .filter_map(|d| {
-                let cluster = self.face_db.clusters.iter().find(|c| c.id == d.cluster_id)?;
-                if cluster.ignored {
-                    return None;
-                }
-                let name = cluster.name.as_ref()?.trim();
-                if name.is_empty() {
-                    return None;
-                }
-                Some((d.bbox.x, name.to_string()))
-            })
-            .collect();
-        confirmed_lr.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut confirmed_names: Vec<String> = Vec::new();
-        for (_, name) in confirmed_lr {
-            if !confirmed_names
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&name))
-            {
-                confirmed_names.push(name);
-            }
-        }
+        // Confirmed people (named faces and confirmed jersey numbers) left to right.
+        let confirmed_people = self.confirmed_caption_people();
+        let confirmed_names = crate::caption_people::unique_names(&confirmed_people);
 
         let issues_tip = if issues.is_empty() {
             "Required editorial fields complete".to_string()

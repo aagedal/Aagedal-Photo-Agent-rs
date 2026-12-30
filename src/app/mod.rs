@@ -196,6 +196,7 @@ mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_match_setup;
+mod ui_mission_match;
 mod ui_editor;
 mod ui_face_models;
 mod ui_faces;
@@ -710,6 +711,8 @@ pub struct PhotoApp {
     planning_collapsed_categories: HashSet<String>,
     planning_expanded_categories: HashSet<String>,
     planning_people_undo: Option<(String, Vec<MissionPerson>)>,
+    /// The mission editor's open match pop-up (`ui_mission_match`).
+    mission_match_popover: ui_mission_match::MissionMatchPopoverState,
     planning_show_import_people: bool,
     planning_import_people_buf: TextFieldBuffer,
     planning_import_people_cat_buf: TextFieldBuffer,
@@ -1419,6 +1422,7 @@ impl PhotoApp {
             planning_collapsed_categories: HashSet::new(),
             planning_expanded_categories: HashSet::new(),
             planning_people_undo: None,
+            mission_match_popover: Default::default(),
             planning_show_import_people: false,
             planning_import_people_buf: TextFieldBuffer::multi_line(""),
             planning_import_people_cat_buf: TextFieldBuffer::single_line(""),

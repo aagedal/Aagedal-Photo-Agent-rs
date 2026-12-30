@@ -1912,19 +1912,8 @@ fn split_list_values(val: &str) -> Vec<String> {
 }
 
 fn parse_color_label(val: &str) -> Option<ColorLabel> {
-    match val.trim().to_ascii_lowercase().as_str() {
-        "none" | "" => Some(ColorLabel::None),
-        "red" | "select" => Some(ColorLabel::Red),
-        "orange" => Some(ColorLabel::Orange),
-        "yellow" | "second" => Some(ColorLabel::Yellow),
-        "green" | "approved" => Some(ColorLabel::Green),
-        "cyan" => Some(ColorLabel::Cyan),
-        "blue" | "review" => Some(ColorLabel::Blue),
-        "purple" | "to do" | "todo" => Some(ColorLabel::Purple),
-        "pink" => Some(ColorLabel::Pink),
-        "gray" | "grey" => Some(ColorLabel::Gray),
-        _ => None,
-    }
+    // Imports only assign the SwiftUI label set; legacy names are not new labels.
+    ColorLabel::parse(val).filter(|c| !c.is_legacy())
 }
 
 fn parse_digital_source_type(val: &str) -> DigitalSourceType {

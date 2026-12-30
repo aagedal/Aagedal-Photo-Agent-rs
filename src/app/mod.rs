@@ -3476,9 +3476,6 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelRed, window, cx| {
                 app.set_color_for_selection(ColorLabel::Red, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelOrange, window, cx| {
-                app.set_color_for_selection(ColorLabel::Orange, window, cx);
-            }))
             .on_action(cx.listener(|app, _: &menu_actions::LabelYellow, window, cx| {
                 app.set_color_for_selection(ColorLabel::Yellow, window, cx);
             }))
@@ -3494,11 +3491,11 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelPurple, window, cx| {
                 app.set_color_for_selection(ColorLabel::Purple, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelPink, window, cx| {
-                app.set_color_for_selection(ColorLabel::Pink, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelBrown, window, cx| {
+                app.set_color_for_selection(ColorLabel::Brown, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelGray, window, cx| {
-                app.set_color_for_selection(ColorLabel::Gray, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelTrash, window, cx| {
+                app.set_color_for_selection(ColorLabel::Trash, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleAutoAdvance, _, cx| {
                 app.auto_advance = !app.auto_advance;

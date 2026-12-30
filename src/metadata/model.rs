@@ -1,87 +1,192 @@
 use crate::edits::EditSettings;
 use serde::{Deserialize, Serialize};
 
-/// Photo Mechanic / Adobe Bridge / Lightroom compatible color labels.
+/// Colour labels, matching the SwiftUI app's `ColorLabel` (order = shortcut index 0–8).
+///
+/// `Orange` and `Pink` are legacy labels from earlier Rust builds. They are still read and
+/// shown (and kept in the file until the user picks another label) but are never offered in
+/// pickers, menus or shortcuts, so new writes only ever use the SwiftUI label set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ColorLabel {
     #[default]
     None,
     Red,
-    Orange,
     Yellow,
     Green,
-    Cyan,
     Blue,
     Purple,
+    Cyan,
+    Brown,
+    /// SwiftUI's "Trash" label (grey). Older Rust builds called it Gray.
+    #[serde(alias = "Gray")]
+    Trash,
+    /// Legacy Rust label; read-only.
+    Orange,
+    /// Legacy Rust label; read-only.
     Pink,
-    Gray,
 }
 
 impl ColorLabel {
-    pub const ALL: [ColorLabel; 10] = [
+    /// The assignable labels, in SwiftUI order (index = SwiftUI `shortcutIndex`).
+    pub const ALL: [ColorLabel; 9] = [
         ColorLabel::None,
         ColorLabel::Red,
-        ColorLabel::Orange,
         ColorLabel::Yellow,
         ColorLabel::Green,
-        ColorLabel::Cyan,
         ColorLabel::Blue,
         ColorLabel::Purple,
-        ColorLabel::Pink,
-        ColorLabel::Gray,
+        ColorLabel::Cyan,
+        ColorLabel::Brown,
+        ColorLabel::Trash,
     ];
 
     pub fn display_name(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::Red => "Red",
-            Self::Orange => "Orange",
             Self::Yellow => "Yellow",
             Self::Green => "Green",
-            Self::Cyan => "Cyan",
             Self::Blue => "Blue",
             Self::Purple => "Purple",
+            Self::Cyan => "Cyan",
+            Self::Brown => "Brown",
+            Self::Trash => "Trash",
+            Self::Orange => "Orange",
             Self::Pink => "Pink",
-            Self::Gray => "Gray",
         }
     }
 
+    pub fn is_legacy(self) -> bool {
+        matches!(self, Self::Orange | Self::Pink)
+    }
+
+    /// The `xmp:Label` value written for this label (SwiftUI `xmpLabelValue`). Legacy labels
+    /// write their old value back so an unrelated edit does not erase them.
     pub fn xmp_value(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            other => Some(other.display_name()),
+            Self::Red => Some("Select"),
+            Self::Yellow => Some("Second"),
+            Self::Green => Some("Approved"),
+            Self::Blue => Some("Review"),
+            Self::Purple => Some("To Do"),
+            Self::Cyan => Some("Cyan"),
+            Self::Brown => Some("Brown"),
+            Self::Trash => Some("Trash"),
+            Self::Orange => Some("Orange"),
+            Self::Pink => Some("Pink"),
         }
+    }
+
+    /// Parse a label name or XMP value. `None` means the string is not a known label.
+    ///
+    /// Uses SwiftUI's alias table (case-insensitive, whitespace / `-` / `_` ignored), plus the
+    /// legacy Rust names. `Gray` reads as Trash, like SwiftUI.
+    pub fn parse(s: &str) -> Option<Self> {
+        let normalized: String = s
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+            .collect();
+        Some(match normalized.as_str() {
+            "" | "none" | "nolabel" | "white" | "whitelabel" => Self::None,
+            "red" | "select" | "winner" => Self::Red,
+            "yellow" | "second" => Self::Yellow,
+            "green" | "approved" => Self::Green,
+            "blue" | "review" => Self::Blue,
+            "purple" | "todo" | "magenta" => Self::Purple,
+            "cyan" | "aqua" | "teal" => Self::Cyan,
+            "brown" => Self::Brown,
+            "trash" | "gray" | "grey" | "darkgray" | "darkgrey" => Self::Trash,
+            "orange" => Self::Orange,
+            "pink" | "rose" => Self::Pink,
+            _ => return None,
+        })
     }
 
     pub fn from_xmp(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "red" | "winner" | "select" => Self::Red,
-            "orange" => Self::Orange,
-            "yellow" | "second" => Self::Yellow,
-            "green" | "approved" => Self::Green,
-            "cyan" | "teal" | "aqua" => Self::Cyan,
-            "blue" | "review" => Self::Blue,
-            "purple" | "magenta" | "to do" => Self::Purple,
-            "pink" | "rose" => Self::Pink,
-            "gray" | "grey" => Self::Gray,
-            _ => Self::None,
-        }
+        Self::parse(s).unwrap_or(Self::None)
     }
 
-    /// UI display RGB color matching macOS / Aagedal Photo Agent palette.
+    /// SwiftUI `shortcutIndex`: None 0, Red 1 … Trash 8. Legacy labels have none.
+    #[allow(dead_code)] // TODO(keyboard): drop once the profile commands use it.
+    pub fn shortcut_index(self) -> Option<usize> {
+        Self::ALL.iter().position(|c| *c == self)
+    }
+
+    #[allow(dead_code)] // TODO(keyboard): drop once the profile commands use it.
+    pub fn from_shortcut_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
+    /// UI display RGB colour (macOS system palette, like SwiftUI's `nsColor`).
     pub fn rgb_hex(self) -> u32 {
         match self {
             Self::None => 0x52525b,
             Self::Red => 0xe5484d,
-            Self::Orange => 0xf76b15,
             Self::Yellow => 0xeab308,
             Self::Green => 0x30a46c,
-            Self::Cyan => 0x2ec4b6,
             Self::Blue => 0x3b82f6,
             Self::Purple => 0x9b5de5,
+            Self::Cyan => 0x2ec4b6,
+            Self::Brown => 0xa2845e,
+            Self::Trash => 0x8e8e93,
+            Self::Orange => 0xf76b15,
             Self::Pink => 0xec4899,
-            Self::Gray => 0x71717a,
         }
+    }
+}
+
+#[cfg(test)]
+mod color_label_tests {
+    use super::ColorLabel;
+
+    #[test]
+    fn writes_swiftui_label_values() {
+        let written: Vec<_> = ColorLabel::ALL.iter().map(|c| c.xmp_value()).collect();
+        assert_eq!(
+            written,
+            vec![
+                None,
+                Some("Select"),
+                Some("Second"),
+                Some("Approved"),
+                Some("Review"),
+                Some("To Do"),
+                Some("Cyan"),
+                Some("Brown"),
+                Some("Trash"),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_swiftui_aliases_and_legacy_rust_labels() {
+        for c in ColorLabel::ALL {
+            assert_eq!(ColorLabel::from_xmp(c.xmp_value().unwrap_or("")), c);
+            assert_eq!(ColorLabel::from_xmp(c.display_name()), c);
+        }
+        assert_eq!(ColorLabel::from_xmp("to-do"), ColorLabel::Purple);
+        assert_eq!(ColorLabel::from_xmp(" Dark Grey "), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_xmp("Gray"), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_xmp("Orange"), ColorLabel::Orange);
+        assert_eq!(ColorLabel::from_xmp("Pink"), ColorLabel::Pink);
+        assert_eq!(ColorLabel::parse("Whatever"), None);
+        // Legacy labels survive unrelated writes but are never assignable.
+        assert_eq!(ColorLabel::Orange.xmp_value(), Some("Orange"));
+        assert!(ColorLabel::ALL.iter().all(|c| !c.is_legacy()));
+        let gray: ColorLabel = serde_json::from_str("\"Gray\"").unwrap();
+        assert_eq!(gray, ColorLabel::Trash);
+    }
+
+    #[test]
+    fn shortcut_indices_match_swiftui() {
+        assert_eq!(ColorLabel::Red.shortcut_index(), Some(1));
+        assert_eq!(ColorLabel::Cyan.shortcut_index(), Some(6));
+        assert_eq!(ColorLabel::Trash.shortcut_index(), Some(8));
+        assert_eq!(ColorLabel::from_shortcut_index(7), Some(ColorLabel::Brown));
+        assert_eq!(ColorLabel::Pink.shortcut_index(), None);
     }
 }
 

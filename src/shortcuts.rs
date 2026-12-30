@@ -1117,14 +1117,10 @@ pub fn resolve_shortcut(
         _ => {}
     }
 
-    // Shift-modified bare shortcuts (extended color labels, auto-advance, sort direction)
+    // Shift-modified bare shortcuts (auto-advance, sort direction). The full label set lives
+    // on ⌘0–⌘8 like SwiftUI.
     if mods.shift && !mods.primary && !mods.alt && !mods.control {
         match (k.as_str(), ch) {
-            ("0", _) | (_, ")") => return Some(ShortcutAction::SetColor(ColorLabel::None)),
-            ("6", _) | (_, "^") => return Some(ShortcutAction::SetColor(ColorLabel::Orange)),
-            ("7", _) | (_, "&") => return Some(ShortcutAction::SetColor(ColorLabel::Cyan)),
-            ("8", _) | (_, "*") => return Some(ShortcutAction::SetColor(ColorLabel::Purple)),
-            ("9", _) | (_, "(") => return Some(ShortcutAction::SetColor(ColorLabel::Pink)),
             ("a", _) => return Some(ShortcutAction::ToggleAutoAdvance),
             ("c", _) => return Some(ShortcutAction::OpenCaption),
             ("x", _) => return Some(ShortcutAction::ToggleRejectFlag),
@@ -1310,8 +1306,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 description: "Set color label (Red / Yellow / Green / Blue)",
             },
             ShortcutDoc {
-                keys: "Shift + 6–9 / 0",
-                description: "Orange / Cyan / Purple / Pink / Clear label",
+                keys: "⌘0 – ⌘8",
+                description: "No label / Red / Yellow / Green / Blue / Purple / Cyan / Brown / Trash",
             },
             ShortcutDoc {
                 keys: "Shift + A",
@@ -1591,10 +1587,6 @@ mod tests {
         assert_eq!(
             resolve_shortcut("6", Some("6"), bare, ShortcutContext::Browser),
             Some(ShortcutAction::SetColor(ColorLabel::Red))
-        );
-        assert_eq!(
-            resolve_shortcut("8", Some("*"), shift, ShortcutContext::Browser),
-            Some(ShortcutAction::SetColor(ColorLabel::Purple))
         );
         assert_eq!(
             resolve_shortcut("4", None, alt, ShortcutContext::Browser),

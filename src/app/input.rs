@@ -1227,6 +1227,8 @@ impl PhotoApp {
                         );
                         return;
                     }
+                    // Single-line Headline: Shift-Return inserts nothing while suggesting.
+                    "enter" if mods.shift && field_id == InputFieldId::Headline => return,
                     "enter" if !mods.shift => {
                         let picked = mention_matches[clamped_idx].clone();
                         self.apply_inline_mention(
@@ -1279,10 +1281,7 @@ impl PhotoApp {
                             .map(|b| b.value.clone())
                             .unwrap_or_default();
                         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
-                        if matches!(
-                            field_id,
-                            InputFieldId::Description | InputFieldId::ExtendedDescription
-                        ) {
+                        if Self::is_inline_mention_field(field_id) {
                             self.inline_mention_cursor = 0;
                             self.inline_mention_dismissed_key = None;
                         }
@@ -1392,10 +1391,7 @@ impl PhotoApp {
                 }
                 TextKeyAction::Ignored => {}
             }
-            if matches!(
-                field_id,
-                InputFieldId::Description | InputFieldId::ExtendedDescription
-            ) {
+            if Self::is_inline_mention_field(field_id) {
                 self.sync_inline_mention_hint(cx);
             }
             return;

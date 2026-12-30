@@ -2576,12 +2576,13 @@ impl PhotoApp {
         }
     }
 
-    /// The `@` / `#` query being typed in Description / Extended Description, if any.
+    /// The `@` / `#` query being typed in Headline, Description or Extended Description.
     pub(super) fn active_inline_mention_query_for_input(
         &self,
     ) -> Option<(InputFieldId, InlineMentionQuery)> {
         let field_id = self.active_input?;
         let buf = match field_id {
+            InputFieldId::Headline => &self.form.headline,
             InputFieldId::Description => &self.form.description,
             InputFieldId::ExtendedDescription => &self.form.extended_description,
             _ => return None,
@@ -2711,7 +2712,11 @@ impl PhotoApp {
         action: InlineMentionConfirmAction,
         cx: &mut Context<Self>,
     ) {
-        let insertion = matched.insertion_text(action);
+        let mut insertion = matched.insertion_text(action);
+        if field_id == InputFieldId::Headline {
+            // Single-line field: newlines in a replacement become spaces (MP:5311).
+            insertion = insertion.replace(['\r', '\n'], " ");
+        }
         let old_text;
         let new_text;
         {

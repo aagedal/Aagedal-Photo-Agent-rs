@@ -1473,6 +1473,19 @@ impl PhotoApp {
                 false,
                 cx,
             ))
+            .when_some(
+                active_mention
+                    .as_ref()
+                    .filter(|(fid, _, _)| *fid == InputFieldId::Headline)
+                    .cloned(),
+                |col, (fid, q, matches)| {
+                    col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                },
+            )
+            .when_some(
+                mention_hint.filter(|h| h.field_id == InputFieldId::Headline),
+                |col, hint| col.child(self.render_inline_mention_missing_list_hint(hint, cx)),
+            )
             .when_some(live_headline_preview, |col, resolved| {
                 col.child(
                     div()

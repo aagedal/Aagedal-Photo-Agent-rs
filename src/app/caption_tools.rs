@@ -10,6 +10,23 @@ use crate::inline_mentions::{
 };
 
 impl PhotoApp {
+    /// Fields with inline `@person` / `#keyword` suggestions (Headline since 3d72cbcf).
+    pub(super) fn is_inline_mention_field(field_id: InputFieldId) -> bool {
+        matches!(
+            field_id,
+            InputFieldId::Headline | InputFieldId::Description | InputFieldId::ExtendedDescription
+        )
+    }
+
+    /// The person `@` query being typed in a mention field, published for the Person Shown
+    /// priority strip (SwiftUI `activePersonMentionQuery`, MP:190). `Some("")` on a bare `@`.
+    #[allow(dead_code)] // Read by the priority strip.
+    pub(super) fn active_person_mention_query(&self) -> Option<String> {
+        self.active_inline_mention_query_for_input()
+            .filter(|(_, q)| q.kind == InlineMentionTriggerKind::Person)
+            .map(|(_, q)| q.query)
+    }
+
     /// Confirmed people in the selected photo, left to right, for `@f1…`, `@lr` and `@all`.
     ///
     /// Extension point for work item M4: fill this from named faces and confirmed jersey

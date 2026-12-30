@@ -33,6 +33,7 @@ mod list_watcher;
 mod macos_edr;
 mod mcp;
 mod match_roster;
+mod match_setup;
 mod mcp_teams;
 mod metadata;
 mod metadata_tools;

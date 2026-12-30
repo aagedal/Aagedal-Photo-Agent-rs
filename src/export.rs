@@ -1626,18 +1626,21 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
     ]
 }
 
+/// Loads `export_presets.json`. SwiftUI's export settings appear as the "Photo Agent
+/// defaults" preset (see [`crate::swift_transfer_prefs`]).
 pub fn load_export_presets() -> Vec<ExportPreset> {
     let path = app_config_dir().join("export_presets.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<ExportPreset>>(&text)
-        && !list.is_empty()
-    {
-        return list;
-    }
-    default_export_presets()
+    let mut presets = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<ExportPreset>>(&text).ok())
+        .filter(|list| !list.is_empty())
+        .unwrap_or_else(default_export_presets);
+    crate::swift_transfer_prefs::sync_export_presets(&mut presets);
+    presets
 }
 
 pub fn save_export_presets(presets: &[ExportPreset]) {
+    crate::swift_transfer_prefs::write_export_presets(presets);
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(presets) {

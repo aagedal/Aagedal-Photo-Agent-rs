@@ -599,21 +599,17 @@ impl Team {
         self.primary_color.to_hex()
     }
 
-    /// All configured kit colours (primary, alternate, goalkeeper) as sRGB 0…1.
-    pub fn kit_colors(&self) -> Vec<[f32; 3]> {
+    /// All configured kit colours (primary, alternate, goalkeeper), SwiftUI `kitColors`.
+    pub fn kit_colors(&self) -> Vec<KitColor> {
         std::iter::once(self.primary_color)
             .chain(self.secondary_color)
             .chain(self.goalkeeper_color)
-            .map(KitColor::rgb)
             .collect()
     }
 
     /// Outfield kits (primary and alternate), used by the kit check.
-    pub fn outfield_kit_colors(&self) -> Vec<[f32; 3]> {
-        std::iter::once(self.primary_color)
-            .chain(self.secondary_color)
-            .map(KitColor::rgb)
-            .collect()
+    pub fn outfield_kit_colors(&self) -> Vec<KitColor> {
+        std::iter::once(self.primary_color).chain(self.secondary_color).collect()
     }
 
     /// First roster player wearing `number` (SwiftUI `player(forNumber:)`).

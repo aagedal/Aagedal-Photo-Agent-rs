@@ -12,6 +12,21 @@
 //!
 //! This module and [`crate::app_paths`] only depend on each other and external crates, so the
 //! standalone MCP binary can include both with `#[path]`.
+//!
+//! # iCloud preference sync
+//!
+//! When `preferences.iCloudEnabled` is on, SwiftUI's `PreferencesSyncService` copies the
+//! cloud value of every key in [`SYNCED_KEYS`] over the local one each time SwiftUI launches,
+//! and Rust cannot write the cloud store (it needs SwiftUI's signing team and KVS
+//! entitlement). A Rust write to such a key would therefore be reverted silently.
+//!
+//! While sync is on, a write to a synced key goes to a Rust-side overlay file instead. The
+//! overlay remembers the SwiftUI value it replaced. Reads return the overlay value until
+//! SwiftUI's own value changes, which means the user changed that setting in SwiftUI more
+//! recently; then the overlay entry is dropped and SwiftUI's value wins. Both apps keep the
+//! setting the user last chose in them. Rust's choice simply doesn't propagate to SwiftUI
+//! until SwiftUI gains an external-writer handshake (docs/parity/gap-data-compat.md, D6).
+//! Use [`SwiftDefaults::is_sync_shadowed`] to tell the user in Settings.
 
 #![allow(dead_code)] // Foundation API; consumers land incrementally.
 
@@ -59,9 +74,72 @@ enum Backend {
     },
 }
 
+/// SwiftUI's `UserDefaultsKeys.preferencesICloudEnabled`.
+pub const PREFERENCES_ICLOUD_ENABLED_KEY: &str = "preferences.iCloudEnabled";
+
+/// SwiftUI's `PreferencesSyncService.syncedKeys` (8fce56c6), resolved to their raw key strings.
+/// Keep in sync with SwiftUI.
+pub const SYNCED_KEYS: &[&str] = &[
+    "rawRenderAsHDR", "rawDecodeProfile", "rawDecoderVersionPreference", "showAllFiles",
+    "browserFileVisibility", "browserAlwaysShowSubfolders", "showOriginalThumbnails", "defaultEditDestination",
+    "hiddenDevelopSliders", "developSectionOrder", "thumbnailSortOrder", "thumbnailSortReversed",
+    "previewMode", "metadataWritePreset", "metadataWriteModeNonC2PA", "metadataWriteModeC2PA",
+    "metadataWriteModeRaw", "multiSelectKeywordsMode", "multiSelectPersonShownMode", "addJobIdToKeywords",
+    "variableListSeparators", "captionNameList.directionPhrase", "captionNameList.conjunction", "variableAffixRules",
+    "structuredPersonShown.categoriesAsKeywords", "structuredPersonShown.categoryLanguage", "structuredPersonShown.sportCategoryPaths", "hiddenIPTCMetadataFields",
+    "hiddenStructuredEditorialSections", "iptcMetadataFieldOrder", "metadataRequirementLevels", "metadataMinimumLengths",
+    "faceCleanupPolicy", "faceMinConfidence", "faceMinFaceSize", "faceMinQuality",
+    "faceTiledDetection", "knownPeopleMinConfidence", "exportFormatSDR", "exportFormatHDR",
+    "exportQualitySDR", "exportQualityHDR", "exportResolutionLimit", "exportEditVersionsMode",
+    "exportTIFFCompression", "exportColorGamutSDR", "exportColorGamutHDR", "importVerificationMode",
+    "importBackupVerifyAfterWrite", "importFileTypeFilter", "importConflictPolicy", "importCreateSubFolders",
+    "importSortByDate", "importGroupByYear", "importDateFolderGrouping", "importSkipPreviouslyImported",
+    "importSplitShootsIntoSubfolders", "importAutoDraftMode", "importAutoFaceScan", "importProcessVariables",
+    "c2paDefaultAuthor",
+];
+
+/// True when SwiftUI mirrors `key` through iCloud preference sync.
+pub fn is_synced_key(key: &str) -> bool {
+    SYNCED_KEYS.contains(&key)
+}
+
+/// One overlay entry: the value Rust chose, and the SwiftUI value it shadowed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct OverlayEntry {
+    value: Option<DefaultsValue>,
+    shadowed: Option<DefaultsValue>,
+}
+
 /// Handle to one preferences domain.
 pub struct SwiftDefaults {
     backend: Backend,
+    /// Rust-side overlay for synced keys while iCloud preference sync is on (module docs).
+    overlay: Option<Overlay>,
+}
+
+struct Overlay {
+    path: PathBuf,
+    cache: Mutex<Option<BTreeMap<String, OverlayEntry>>>,
+}
+
+impl Overlay {
+    fn new(path: PathBuf) -> Self {
+        Overlay {
+            path,
+            cache: Mutex::new(None),
+        }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut BTreeMap<String, OverlayEntry>, &Path) -> R) -> R {
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(|| {
+            std::fs::read(&self.path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default()
+        });
+        f(map, &self.path)
+    }
 }
 
 /// The shared store for the SwiftUI app's preferences.
@@ -73,15 +151,18 @@ pub fn shared() -> &'static SwiftDefaults {
     static SHARED: OnceLock<SwiftDefaults> = OnceLock::new();
     SHARED.get_or_init(|| {
         if let Some(dir) = crate::app_paths::data_dir_override() {
-            return SwiftDefaults::json_file(dir.join("defaults.json"));
+            return SwiftDefaults::json_file(dir.join("defaults.json"))
+                .with_sync_overlay(dir.join("rust-state").join("preferences_overlay.json"));
         }
+        let overlay = crate::app_paths::rust_state_dir().join("preferences_overlay.json");
         #[cfg(target_os = "macos")]
         {
-            SwiftDefaults::cf_domain(crate::app_paths::BUNDLE_ID)
+            SwiftDefaults::cf_domain(crate::app_paths::BUNDLE_ID).with_sync_overlay(overlay)
         }
         #[cfg(not(target_os = "macos"))]
         {
             SwiftDefaults::json_file(crate::app_paths::swift_app_support_dir().join("defaults.json"))
+                .with_sync_overlay(overlay)
         }
     })
 }
@@ -94,6 +175,7 @@ impl SwiftDefaults {
             backend: Backend::CfPreferences {
                 domain: domain.to_string(),
             },
+            overlay: None,
         }
     }
 
@@ -104,11 +186,102 @@ impl SwiftDefaults {
                 path: path.into(),
                 cache: Mutex::new(None),
             },
+            overlay: None,
         }
     }
 
-    /// The raw value for `key`, if present.
+    /// Adds the iCloud-sync overlay (module docs), stored at `path`.
+    pub fn with_sync_overlay(mut self, path: impl Into<PathBuf>) -> Self {
+        self.overlay = Some(Overlay::new(path.into()));
+        self
+    }
+
+    /// Re-reads the domain from disk. CFPreferences caches values per process, so call this
+    /// before reading values SwiftUI may have changed while Rust is running (SwiftUI's MCP
+    /// helper does the same before each authorization read).
+    pub fn refresh(&self) {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::CfPreferences { domain } => cf::synchronize(domain),
+            Backend::JsonFile { cache, .. } => {
+                *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        if let Some(overlay) = &self.overlay {
+            *overlay.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    /// True when SwiftUI's iCloud preference sync is on.
+    pub fn preferences_sync_enabled(&self) -> bool {
+        matches!(
+            self.backend_get(PREFERENCES_ICLOUD_ENABLED_KEY),
+            Some(DefaultsValue::Bool(true)) | Some(DefaultsValue::Int(1))
+        )
+    }
+
+    /// True when `key` is a synced key and Rust currently holds its own value for it, which
+    /// SwiftUI won't see until preference sync is turned off. Show a note in Settings.
+    pub fn is_sync_shadowed(&self, key: &str) -> bool {
+        let Some(overlay) = &self.overlay else {
+            return false;
+        };
+        if !is_synced_key(key) || !self.preferences_sync_enabled() {
+            return false;
+        }
+        let current = self.backend_get(key);
+        overlay.with(|map, _| map.get(key).is_some_and(|entry| entry.shadowed == current))
+    }
+
+    /// The value for `key`, if present. Takes the sync overlay into account.
     pub fn get(&self, key: &str) -> Option<DefaultsValue> {
+        if let Some(overlay) = &self.overlay
+            && is_synced_key(key)
+            && self.preferences_sync_enabled()
+        {
+            let current = self.backend_get(key);
+            return overlay.with(|map, path| match map.get(key) {
+                Some(entry) if entry.shadowed == current => entry.value.clone(),
+                Some(_) => {
+                    // SwiftUI changed the setting after Rust did: SwiftUI's choice is newer.
+                    map.remove(key);
+                    let _ = save_json_file(path, map);
+                    current
+                }
+                None => current,
+            });
+        }
+        self.backend_get(key)
+    }
+
+    /// Sets (`Some`) or removes (`None`) `key`, and writes the change through. Writes to
+    /// synced keys go to the overlay while iCloud preference sync is on (module docs).
+    pub fn set(&self, key: &str, value: Option<DefaultsValue>) -> Result<()> {
+        if let Some(overlay) = &self.overlay
+            && is_synced_key(key)
+        {
+            if self.preferences_sync_enabled() {
+                let shadowed = self.backend_get(key);
+                return overlay.with(|map, path| {
+                    if value == shadowed {
+                        map.remove(key);
+                    } else {
+                        map.insert(key.to_string(), OverlayEntry { value, shadowed });
+                    }
+                    save_json_file(path, map)
+                });
+            }
+            // Sync is off: write SwiftUI's value directly and retire any stale overlay entry.
+            overlay.with(|map, path| {
+                if map.remove(key).is_some() {
+                    let _ = save_json_file(path, map);
+                }
+            });
+        }
+        self.backend_set(key, value)
+    }
+
+    fn backend_get(&self, key: &str) -> Option<DefaultsValue> {
         match &self.backend {
             #[cfg(target_os = "macos")]
             Backend::CfPreferences { domain } => cf::copy_app_value(domain, key),
@@ -120,8 +293,7 @@ impl SwiftDefaults {
         }
     }
 
-    /// Sets (`Some`) or removes (`None`) `key`, and writes the change through.
-    pub fn set(&self, key: &str, value: Option<DefaultsValue>) -> Result<()> {
+    fn backend_set(&self, key: &str, value: Option<DefaultsValue>) -> Result<()> {
         match &self.backend {
             #[cfg(target_os = "macos")]
             Backend::CfPreferences { domain } => cf::set_app_value(domain, key, value.as_ref()),
@@ -136,7 +308,7 @@ impl SwiftDefaults {
                         map.remove(key);
                     }
                 }
-                save_json_map(path, map)
+                save_json_file(path, map)
             }
         }
     }
@@ -248,12 +420,12 @@ fn load_json_map(path: &Path) -> BTreeMap<String, DefaultsValue> {
         .unwrap_or_default()
 }
 
-fn save_json_map(path: &Path, map: &BTreeMap<String, DefaultsValue>) -> Result<()> {
+fn save_json_file<T: Serialize>(path: &Path, map: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create {}", parent.display()))?;
     }
-    let json = serde_json::to_vec_pretty(map).context("encode defaults.json")?;
+    let json = serde_json::to_vec_pretty(map).context("encode preferences JSON")?;
     // Self-contained atomic write (temp file + rename) so this module has no crate-internal
     // dependencies and can be `#[path]`-included by the standalone MCP binary.
     let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
@@ -283,6 +455,14 @@ mod cf {
 
     /// Seconds between the Unix epoch and the Core Foundation reference date (2001-01-01).
     const CF_ABSOLUTE_TIME_UNIX_OFFSET: f64 = 978_307_200.0;
+
+    pub(super) fn synchronize(domain: &str) {
+        let domain = CFString::new(domain);
+        // SAFETY: valid CFString for the duration of the call.
+        unsafe {
+            CFPreferencesAppSynchronize(domain.as_concrete_TypeRef());
+        }
+    }
 
     pub(super) fn copy_app_value(domain: &str, key: &str) -> Option<DefaultsValue> {
         let key = CFString::new(key);
@@ -441,6 +621,51 @@ mod tests {
         assert_eq!(
             SwiftDefaults::json_file(dir.join("defaults.json")).int("thumbnailScale"),
             None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn synced_keys_go_to_the_overlay_while_icloud_sync_is_on() {
+        let dir = std::env::temp_dir().join(format!("apa-defaults-overlay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let swift = SwiftDefaults::json_file(dir.join("defaults.json"));
+        swift.set_bool(PREFERENCES_ICLOUD_ENABLED_KEY, true).unwrap();
+        swift.set_string("captionNameList.conjunction", "and").unwrap();
+        let store = SwiftDefaults::json_file(dir.join("defaults.json"))
+            .with_sync_overlay(dir.join("overlay.json"));
+
+        // A Rust write to a synced key leaves SwiftUI's value alone but reads back.
+        store.set_string("captionNameList.conjunction", "og").unwrap();
+        assert_eq!(store.string("captionNameList.conjunction").as_deref(), Some("og"));
+        assert!(store.is_sync_shadowed("captionNameList.conjunction"));
+        let raw = SwiftDefaults::json_file(dir.join("defaults.json"));
+        assert_eq!(raw.string("captionNameList.conjunction").as_deref(), Some("and"));
+
+        // Unsynced keys are written straight through.
+        store.set_bool("sports.modeEnabled", true).unwrap();
+        assert_eq!(
+            SwiftDefaults::json_file(dir.join("defaults.json")).bool("sports.modeEnabled"),
+            Some(true)
+        );
+
+        // The user later changes it in SwiftUI: SwiftUI's newer choice wins in Rust too.
+        raw.set_string("captionNameList.conjunction", "und").unwrap();
+        let store = SwiftDefaults::json_file(dir.join("defaults.json"))
+            .with_sync_overlay(dir.join("overlay.json"));
+        assert_eq!(store.string("captionNameList.conjunction").as_deref(), Some("und"));
+        assert!(!store.is_sync_shadowed("captionNameList.conjunction"));
+
+        // With sync off, writes go to SwiftUI's value directly.
+        raw.set_bool(PREFERENCES_ICLOUD_ENABLED_KEY, false).unwrap();
+        let store = SwiftDefaults::json_file(dir.join("defaults.json"))
+            .with_sync_overlay(dir.join("overlay.json"));
+        store.set_string("captionNameList.conjunction", "og").unwrap();
+        assert_eq!(
+            SwiftDefaults::json_file(dir.join("defaults.json"))
+                .string("captionNameList.conjunction")
+                .as_deref(),
+            Some("og")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

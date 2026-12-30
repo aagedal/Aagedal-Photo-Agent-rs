@@ -20,6 +20,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "jxl-oxide",
+ "libc",
  "ort",
  "pollster",
  "quick-xml",

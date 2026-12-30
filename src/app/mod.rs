@@ -178,6 +178,8 @@ mod compare_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod face_grid_keys;
+mod face_workspace;
 mod faces_core;
 mod faces_teams;
 mod input;
@@ -197,8 +199,10 @@ mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_match_setup;
 mod ui_editor;
+mod ui_face_grid;
 mod ui_face_models;
 mod ui_faces;
+mod ui_review_queue;
 mod ui_inspector;
 mod ui_planning;
 mod ui_sidebars;
@@ -642,6 +646,8 @@ pub struct PhotoApp {
     known_people_selected_ids: HashSet<crate::face_id::PersonId>,
     /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
     faces_core: faces_core::FacesCoreState,
+    /// The face grid and review queue (`face_workspace`).
+    face_ws: face_workspace::FaceWorkspace,
     known_people_rename_buf: TextFieldBuffer,
     known_people_sort_by_samples: bool,
 
@@ -1355,6 +1361,7 @@ impl PhotoApp {
             known_people_search_buf: TextFieldBuffer::single_line(""),
             known_people_selected_ids: HashSet::new(),
             faces_core: Default::default(),
+            face_ws: Default::default(),
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
@@ -3172,6 +3179,7 @@ impl Render for PhotoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
         self.faces_core_tick(cx);
+        self.face_workspace_tick(window, cx);
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }

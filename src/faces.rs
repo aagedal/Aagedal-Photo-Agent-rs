@@ -156,6 +156,31 @@ impl FaceBox {
     pub fn center_x(&self) -> f32 {
         self.x + self.w * 0.5
     }
+
+    /// The stored tight box with portrait framing for display crops: a little room at the
+    /// sides, more above (hair) than below (chin), clamped to the image. `faceRect` itself
+    /// stays tight like SwiftUI's, because torso/jersey estimates and embeddings assume it.
+    pub fn portrait_padded(&self) -> FaceBox {
+        let x0 = (self.x - self.w * PORTRAIT_PAD_X).clamp(0.0, 1.0);
+        let y0 = (self.y - self.h * PORTRAIT_PAD_TOP).clamp(0.0, 1.0);
+        let x1 = (self.x + self.w * (1.0 + PORTRAIT_PAD_X)).clamp(x0, 1.0);
+        let y1 = (self.y + self.h * (1.0 + PORTRAIT_PAD_BOTTOM)).clamp(y0, 1.0);
+        FaceBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    }
+}
+
+/// Portrait framing added around a tight face box for display (fractions of the box size).
+pub const PORTRAIT_PAD_X: f32 = 0.12;
+pub const PORTRAIT_PAD_TOP: f32 = 0.20;
+pub const PORTRAIT_PAD_BOTTOM: f32 = 0.10;
+
+/// A detector's tight box clamped into the unit square (top-left origin), at least 1 % wide.
+pub fn tight_unit_box(x: f32, y: f32, w: f32, h: f32) -> FaceBox {
+    let x0 = x.clamp(0.0, 0.99);
+    let y0 = y.clamp(0.0, 0.99);
+    let x1 = (x + w).clamp(x0 + 0.01, 1.0);
+    let y1 = (y + h).clamp(y0 + 0.01, 1.0);
+    FaceBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /// A single detected face inside a photo (SwiftUI `DetectedFace`).
@@ -878,6 +903,85 @@ impl FaceDatabase {
         changed
     }
 
+    /// SwiftUI `createSeparateGroups(forFaces:)` ("Add N to Separate Groups"): each face leaves
+    /// its group for a user-created group of its own, appended at the end.
+    pub fn create_separate_groups(&mut self, face_ids: &[FaceId]) -> Vec<GroupId> {
+        let mut ids: Vec<FaceId> = Vec::new();
+        for fid in face_ids {
+            if self.detections.iter().any(|d| d.id == *fid) && !ids.contains(fid) {
+                ids.push(*fid);
+            }
+        }
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        self.remove_faces_from_groups(&ids);
+        let mut created = Vec::with_capacity(ids.len());
+        for fid in ids {
+            let mut group = FaceCluster::new(FaceId::new(), None, vec![fid]);
+            group.user_created = true;
+            group.representative_face_id = Some(fid);
+            if let Some(d) = self.detections.iter_mut().find(|d| d.id == fid) {
+                d.cluster_id = group.id;
+            }
+            created.push(group.id);
+            self.clusters.push(group);
+        }
+        self.note_user_edit();
+        created
+    }
+
+    /// SwiftUI `splitAllUnmatchedIntoGroups` ("Add All Faces to Separate Groups"): every
+    /// unnamed, auto-made singleton becomes user-created, so it leaves the Unmatched pool.
+    pub fn split_all_unmatched_into_groups(&mut self) -> bool {
+        let mut changed = false;
+        for c in &mut self.clusters {
+            if c.name.is_none() && !c.user_created && c.face_ids.len() == 1 {
+                c.user_created = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
+    /// SwiftUI `ungroupMultiple` ("Ungroup All"): each group keeps its first face, loses its
+    /// name and user-created flag, and every other face becomes an Unmatched singleton.
+    pub fn ungroup_multiple(&mut self, group_ids: &[GroupId]) -> bool {
+        let mut changed = false;
+        for gid in group_ids {
+            let Some(gi) = self.clusters.iter().position(|c| c.id == *gid) else {
+                continue;
+            };
+            if self.clusters[gi].face_ids.len() <= 1 {
+                continue;
+            }
+            let first = self.clusters[gi].face_ids[0];
+            let remaining: Vec<FaceId> = self.clusters[gi].face_ids.drain(1..).collect();
+            let group = &mut self.clusters[gi];
+            group.name = None;
+            group.user_created = false;
+            if group.representative_face_id.is_some_and(|r| r != first) {
+                group.representative_face_id = Some(first);
+            }
+            for fid in remaining {
+                let mut single = FaceCluster::new(FaceId::new(), None, vec![fid]);
+                single.representative_face_id = Some(fid);
+                if let Some(d) = self.detections.iter_mut().find(|d| d.id == fid) {
+                    d.cluster_id = single.id;
+                }
+                self.clusters.push(single);
+            }
+            changed = true;
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
     /// SwiftUI `confirmMatches` ("This Match Is Right").
     pub fn confirm_matches(&mut self, face_ids: &[FaceId]) -> bool {
         let mut changed = false;
@@ -1127,6 +1231,7 @@ impl FaceDatabase {
     }
 
     /// Merge several groups into `target_id`.
+    #[allow(dead_code)] // the overview's batch merge; groups now merge by drag and drop
     pub fn merge_multiple_clusters(&mut self, source_ids: &[GroupId], target_id: GroupId) -> usize {
         let mut merged = 0;
         for &sid in source_ids {
@@ -1409,7 +1514,9 @@ pub fn detect_faces_in_image_with_options(
                     (arc_emb, EMBEDDING_VERSION_AURAFACE_V1)
                 } else {
                     (
-                        extract_face_embedding(&rgb, bbox),
+                        // The legacy descriptor was always taken from a portrait-padded
+                        // box; keep that input so older legacy vectors stay comparable.
+                        extract_face_embedding(&rgb, bbox.portrait_padded()),
                         EMBEDDING_VERSION_LEGACY,
                     )
                 };
@@ -1783,24 +1890,22 @@ mod apple_vision {
                             if rw < 0.015 || rh < 0.015 {
                                 continue;
                             }
-                            // Vision uses bottom-left normalized coordinates; convert to top-left
-                            let rx = rect.origin.x as f32;
-                            let ry = 1.0 - (rect.origin.y as f32 + rh);
-
-                            // Slight portrait padding around the tight Vision face box
-                            let pad_x = rw * 0.12;
-                            let pad_top = rh * 0.20;
-                            let pad_bot = rh * 0.10;
-                            let x0 = (rx - pad_x).clamp(0.0, 0.96);
-                            let y0 = (ry - pad_top).clamp(0.0, 0.96);
-                            let x1 = (rx + rw + pad_x).clamp(x0 + 0.02, 1.0);
-                            let y1 = (ry + rh + pad_bot).clamp(y0 + 0.02, 1.0);
+                            // Vision uses bottom-left normalized coordinates; convert to top-left.
+                            // The tight `boundingBox` is stored as-is, like SwiftUI's `faceRect`:
+                            // torso/jersey estimates and embedding crops assume it. Display crops
+                            // add their own padding (`FaceBox::portrait_padded`).
+                            let tight = super::tight_unit_box(
+                                rect.origin.x as f32,
+                                1.0 - (rect.origin.y as f32 + rh),
+                                rw,
+                                rh,
+                            );
 
                             out.push(RawFaceDetection {
-                                x: x0,
-                                y: y0,
-                                w: x1 - x0,
-                                h: y1 - y0,
+                                x: tight.x,
+                                y: tight.y,
+                                w: tight.w,
+                                h: tight.h,
                                 confidence: conf.clamp(0.1, 0.99),
                                 landmarks: None,
                             });
@@ -1956,19 +2061,13 @@ fn detect_faces_heuristic(img: &DynamicImage) -> Vec<(FaceBox, f32)> {
                 continue;
             }
 
-            let pad_x = bw * 0.14;
-            let pad_y = face_h * 0.16;
-            let x0 = ((min_x as f32 - pad_x) / w as f32).clamp(0.0, 0.95);
-            let y0 = ((fy0 as f32 - pad_y) / h as f32).clamp(0.0, 0.95);
-            let x1 = ((max_x as f32 + pad_x) / w as f32).clamp(x0 + 0.04, 1.0);
-            let y1 = ((fy1 as f32 + pad_y) / h as f32).clamp(y0 + 0.04, 1.0);
-
-            let bbox = FaceBox {
-                x: x0,
-                y: y0,
-                w: x1 - x0,
-                h: y1 - y0,
-            };
+            // The tight skin-blob box, like Vision's `boundingBox` (no portrait padding).
+            let bbox = tight_unit_box(
+                min_x as f32 / w as f32,
+                fy0 as f32 / h as f32,
+                (max_x - min_x + 1) as f32 / w as f32,
+                (fy1 - fy0 + 1) as f32 / h as f32,
+            );
             let confidence = (0.35 * symmetry
                 + 0.25 * fill_ratio
                 + 0.20 * (variance * 20.0).min(1.0)
@@ -1989,6 +2088,8 @@ pub fn crop_face_avatar(img: &DynamicImage, bbox: FaceBox) -> Option<Arc<RenderI
     if iw == 0 || ih == 0 {
         return None;
     }
+    // Stored boxes are tight (SwiftUI `faceRect`); frame the avatar like a portrait.
+    let bbox = bbox.portrait_padded();
     let x = (bbox.x * iw as f32).round().clamp(0.0, (iw - 1) as f32) as u32;
     let y = (bbox.y * ih as f32).round().clamp(0.0, (ih - 1) as f32) as u32;
     let max_w = (iw - x).max(1) as f32;
@@ -2368,5 +2469,77 @@ mod tests {
             2,
             "taken-out face does not rejoin its old group"
         );
+    }
+
+    #[test]
+    fn separate_groups_split_unmatched_and_ungroup_all() {
+        let mut db = FaceDatabase::new();
+        for (i, p) in ["a.jpg", "b.jpg", "c.jpg"].iter().enumerate() {
+            db.merge_photo_candidates(p, vec![cand(0.1, i as f32, 0.9)], 0.8);
+        }
+        db.merge_photo_candidates("d.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        let big = db.clusters.iter().find(|c| c.face_ids.len() == 3).unwrap().id;
+        db.rename_cluster(big, "Ola");
+        let faces = db.cluster(big).unwrap().face_ids.clone();
+
+        // Add 2 to Separate Groups: two new user-created singletons, rejections noted.
+        let made = db.create_separate_groups(&faces[1..]);
+        assert_eq!(made.len(), 2);
+        for (g, f) in made.iter().zip(&faces[1..]) {
+            let c = db.cluster(*g).unwrap();
+            assert!(c.user_created && c.face_ids == vec![*f]);
+            assert!(db.detection(*f).unwrap().has_rejected(big));
+        }
+
+        // Add All Faces to Separate Groups flips only the auto-made unnamed singletons.
+        let lone = db.clusters.iter().find(|c| c.face_ids.len() == 1 && !c.user_created && c.name.is_none());
+        let lone = lone.unwrap().id;
+        assert!(db.split_all_unmatched_into_groups());
+        assert!(db.cluster(lone).unwrap().user_created);
+        assert!(!db.split_all_unmatched_into_groups());
+
+        // Ungroup All: the first face stays, unnamed; the rest become Unmatched singletons.
+        db.move_detections_to_cluster(&faces[1..], big);
+        db.set_representative_face(big, faces[2]);
+        assert!(db.ungroup_multiple(&[big]));
+        let c = db.cluster(big).unwrap();
+        assert_eq!(c.face_ids, vec![faces[0]]);
+        assert!(c.name.is_none() && !c.user_created);
+        assert_eq!(c.representative_face_id, Some(faces[0]));
+        for f in &faces[1..] {
+            let g = db.cluster(group_of(&db, *f)).unwrap();
+            assert!(g.face_ids.len() == 1 && !g.user_created && g.name.is_none());
+        }
+        assert!(!db.ungroup_multiple(&[big]));
+    }
+
+    #[test]
+    fn detector_boxes_are_stored_tight_and_padded_only_for_display() {
+        // A tight Vision-sized box stays exactly as given (clamped into the image).
+        let tight = tight_unit_box(0.40, 0.30, 0.10, 0.12);
+        assert!((tight.x - 0.40).abs() < 1e-6 && (tight.w - 0.10).abs() < 1e-6);
+        assert!((tight.y - 0.30).abs() < 1e-6 && (tight.h - 0.12).abs() < 1e-6);
+        let clamped = tight_unit_box(-0.05, 0.95, 0.2, 0.2);
+        assert_eq!(clamped.x, 0.0);
+        assert!((clamped.y + clamped.h - 1.0).abs() < 1e-6);
+
+        // Display framing adds room around it, more above than below.
+        let padded = tight.portrait_padded();
+        assert!((padded.x - (0.40 - 0.10 * PORTRAIT_PAD_X)).abs() < 1e-6);
+        assert!((padded.w - 0.10 * (1.0 + 2.0 * PORTRAIT_PAD_X)).abs() < 1e-6);
+        assert!((padded.y - (0.30 - 0.12 * PORTRAIT_PAD_TOP)).abs() < 1e-6);
+        let bottom = padded.y + padded.h;
+        assert!((bottom - (0.42 + 0.12 * PORTRAIT_PAD_BOTTOM)).abs() < 1e-6);
+
+        // Padding never leaves the image.
+        let edge = FaceBox { x: 0.0, y: 0.0, w: 0.2, h: 0.2 }.portrait_padded();
+        assert_eq!((edge.x, edge.y), (0.0, 0.0));
+        let far = FaceBox { x: 0.9, y: 0.9, w: 0.1, h: 0.1 }.portrait_padded();
+        assert!(far.x + far.w <= 1.0 + 1e-6 && far.y + far.h <= 1.0 + 1e-6);
+
+        // Round trip through SwiftUI's Vision rect keeps the tight box.
+        let rect = crate::face_data_store::face_box_to_rect(tight);
+        let back = crate::face_data_store::rect_to_face_box(rect);
+        assert!((back.y - tight.y).abs() < 1e-6 && (back.h - tight.h).abs() < 1e-6);
     }
 }

@@ -655,6 +655,8 @@ pub enum InputFieldId {
     NewTemplateName,
     QuickTemplateFilter,
     RenameFaceCluster(crate::face_id::GroupId),
+    /// The face review queue's name field.
+    FaceReviewName,
     ExpandedFaceSearch,
     TeamSearch,
     TeamNewName,

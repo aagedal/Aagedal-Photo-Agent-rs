@@ -54,6 +54,7 @@ impl PhotoApp {
             InputFieldId::NewTemplateName => &mut self.new_template_name,
             InputFieldId::QuickTemplateFilter => &mut self.quick_template_query,
             InputFieldId::RenameFaceCluster(_) => &mut self.face_rename_buf,
+            InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
             InputFieldId::TeamSearch => &mut self.team_search_buf,
             InputFieldId::TeamNewName => &mut self.team_new_name,
@@ -137,6 +138,7 @@ impl PhotoApp {
                 | InputFieldId::NewTemplateName
                 | InputFieldId::QuickTemplateFilter
                 | InputFieldId::RenameFaceCluster(_)
+                | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
                 | InputFieldId::TeamSearch
                 | InputFieldId::TeamNewName
@@ -658,7 +660,8 @@ impl PhotoApp {
         layer.anon_blur = true;
         layer.anon_mosaic = true;
         for det in &detections {
-            let b = det.bbox;
+            // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
+            let b = det.bbox.portrait_padded();
             let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);
             let cy_f = (b.y + b.h * 0.5).clamp(0.0, 1.0);
             let r = (b.w.max(b.h) * 0.62).clamp(0.04, 0.35);
@@ -1108,6 +1111,10 @@ impl PhotoApp {
 
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Face name fields: suggestion arrows, Return and Escape (`face_grid_keys`).
+            if self.face_name_field_key(field_id, key, mods, window, cx) {
+                return;
+            }
             // Esc dismisses the missing-list mention hint early without unfocusing (PR #169).
             if key == "escape"
                 && !mods.primary

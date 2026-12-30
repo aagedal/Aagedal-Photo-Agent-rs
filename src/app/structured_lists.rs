@@ -350,7 +350,6 @@ impl StructuredListsState {
     }
 
     /// Bumps whenever the installed Person Names tree or its load state changes.
-    #[allow(dead_code)] // Wave 2: the Known People / Teams link resolver keys its cache on this.
     pub(crate) fn person_names_revision(&self) -> u64 {
         self.person_names.revision()
     }
@@ -599,6 +598,19 @@ impl PhotoApp {
                     self.reload_structured_list_file(StructuredListFile::ApprovedKeywords);
                 }
                 Err(err)
+            }
+        }
+    }
+
+    /// Re-reads Person Names or the keyword list files (the list editors' Reload and Discard).
+    pub(crate) fn reload_structured_list(&mut self, list: StructuredListKind) {
+        match list {
+            StructuredListKind::PersonNames => {
+                self.reload_structured_list_file(StructuredListFile::PersonNames);
+            }
+            StructuredListKind::Keywords => {
+                self.reload_structured_list_file(StructuredListFile::MyKeywords);
+                self.reload_structured_list_file(StructuredListFile::Library);
             }
         }
     }

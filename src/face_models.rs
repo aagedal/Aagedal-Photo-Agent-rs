@@ -1140,14 +1140,8 @@ pub fn decode_scrfd_stride(
                     continue;
                 }
 
-                // Slight portrait padding matching Vision & SwiftUI thumbnail framing
-                let pad_x = bw * 0.10;
-                let pad_top = bh * 0.14;
-                let pad_bot = bh * 0.08;
-                let px0 = (x1 - pad_x).clamp(0.0, 0.96);
-                let py0 = (y1 - pad_top).clamp(0.0, 0.96);
-                let px1 = (x2 + pad_x).clamp(px0 + 0.015, 1.0);
-                let py1 = (y2 + pad_bot).clamp(py0 + 0.015, 1.0);
+                // The tight detector box is the stored `faceRect` (SwiftUI stores Vision's tight
+                // `boundingBox`); display crops pad it themselves.
 
                 // distance2kps (5 points: left_eye, right_eye, nose, left_mouth, right_mouth)
                 let landmarks = kps.and_then(|kp| {
@@ -1174,10 +1168,10 @@ pub fn decode_scrfd_stride(
                 });
 
                 out.push(RawFaceDetection {
-                    x: px0,
-                    y: py0,
-                    w: px1 - px0,
-                    h: py1 - py0,
+                    x: x1,
+                    y: y1,
+                    w: bw,
+                    h: bh,
                     confidence: conf.clamp(0.0, 0.999),
                     landmarks,
                 });

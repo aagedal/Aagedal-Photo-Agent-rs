@@ -54,6 +54,7 @@ impl PhotoApp {
             InputFieldId::NewTemplateName => &mut self.new_template_name,
             InputFieldId::QuickTemplateFilter => &mut self.quick_template_query,
             InputFieldId::RenameFaceCluster(_) => &mut self.face_rename_buf,
+            InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
             InputFieldId::TeamSearch => &mut self.team_search_buf,
             InputFieldId::TeamNewName => &mut self.team_new_name,
@@ -126,6 +127,7 @@ impl PhotoApp {
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
             InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
+            InputFieldId::TeamsNames(field) => return self.teams_names.buffer_mut(field),
         })
     }
 
@@ -138,6 +140,7 @@ impl PhotoApp {
                 | InputFieldId::NewTemplateName
                 | InputFieldId::QuickTemplateFilter
                 | InputFieldId::RenameFaceCluster(_)
+                | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
                 | InputFieldId::TeamSearch
                 | InputFieldId::TeamNewName
@@ -210,6 +213,7 @@ impl PhotoApp {
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
                 | InputFieldId::NamePrompt
+                | InputFieldId::TeamsNames(_)
         )
     }
 
@@ -663,7 +667,8 @@ impl PhotoApp {
         layer.anon_blur = true;
         layer.anon_mosaic = true;
         for det in &detections {
-            let b = det.bbox;
+            // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
+            let b = det.bbox.portrait_padded();
             let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);
             let cy_f = (b.y + b.h * 0.5).clamp(0.0, 1.0);
             let r = (b.w.max(b.h) * 0.62).clamp(0.04, 0.35);
@@ -1034,6 +1039,12 @@ impl PhotoApp {
             return;
         }
 
+        // Teams library / Person Names import sheets and their fields (above Match Setup,
+        // which they can open over).
+        if self.handle_teams_names_key(event, window, cx) {
+            return;
+        }
+
         // The Match Setup sheet takes typing and Return / Esc; ⌘ and ⌃ chords pass through.
         if self.handle_match_setup_key(key, key_char, mods.primary || mods.control, cx) {
             return;
@@ -1113,6 +1124,10 @@ impl PhotoApp {
 
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Face name fields: suggestion arrows, Return and Escape (`face_grid_keys`).
+            if self.face_name_field_key(field_id, key, mods, window, cx) {
+                return;
+            }
             // Esc dismisses the missing-list mention hint early without unfocusing (PR #169).
             if key == "escape"
                 && !mods.primary

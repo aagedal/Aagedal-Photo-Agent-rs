@@ -114,7 +114,6 @@ pub struct TeamStaffMember {
 }
 
 impl TeamStaffMember {
-    #[allow(dead_code)] // For the inline team creator's "Coaches" field (S13).
     pub const HEAD_COACH_ROLE: &'static str = "Head coach";
     pub const DEFAULT_ROLE: &'static str = "Coach";
 
@@ -177,17 +176,14 @@ impl KitColor {
         Self::new(r as f64, g as f64, b as f64)
     }
 
-    #[allow(dead_code)] // Hex and float forms for the kit colour editor (S13/S14).
     pub fn to_hex(self) -> u32 {
         kit_rgb_to_hex(self.rgb())
     }
 
-    #[allow(dead_code)]
     pub fn rgb(self) -> [f32; 3] {
         [self.r as f32, self.g as f32, self.b as f32]
     }
 
-    #[allow(dead_code)]
     pub fn from_rgb(rgb: [f32; 3]) -> Self {
         Self::new(rgb[0] as f64, rgb[1] as f64, rgb[2] as f64)
     }
@@ -459,7 +455,6 @@ pub fn kit_hex_to_rgb(hex: u32) -> [f32; 3] {
     ]
 }
 
-#[allow(dead_code)] // See KitColor::to_hex.
 pub fn kit_rgb_to_hex(rgb: [f32; 3]) -> u32 {
     let c = |v: f32| ((v.clamp(0.0, 1.0) * 255.0).round() as u32) & 0xff;
     (c(rgb[0]) << 16) | (c(rgb[1]) << 8) | c(rgb[2])
@@ -756,7 +751,6 @@ impl Team {
 
     /// Editor save rules (SwiftUI `TeamEditorView` save): trim the name, drop players and staff
     /// with blank names, sort the roster by number.
-    #[allow(dead_code)] // For the Teams editor's Save (S14).
     pub fn cleaned_for_save(&self) -> Team {
         let mut t = self.clone();
         t.name = t.name.trim().to_string();

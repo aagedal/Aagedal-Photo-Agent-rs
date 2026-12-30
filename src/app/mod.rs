@@ -167,6 +167,7 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod caption_copy_previous;
 mod caption_faces;
 mod caption_tools;
 mod dictation_ui;
@@ -323,6 +324,8 @@ pub struct PhotoApp {
     /// Caption Workspace "Faces" toggle: numbered overlays of the confirmed people
     /// (SwiftUI `showsConfirmedFaces`, off each launch).
     caption_show_confirmed_faces: bool,
+    /// The Caption Workspace's open "Copy Previous" menu.
+    caption_copy_previous_menu_open: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
     show_quick_template_modal: bool,
@@ -1059,6 +1062,7 @@ impl PhotoApp {
             loupe_entered_simple_fullscreen: false,
             show_face_boxes: ws.show_face_boxes_in_loupe,
             caption_show_confirmed_faces: false,
+            caption_copy_previous_menu_open: false,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
             show_quick_template_modal: false,

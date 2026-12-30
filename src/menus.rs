@@ -322,7 +322,6 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
     for (i, command) in Command::TEMPLATES.iter().enumerate() {
         metadata_items.push(b.cmd(&format!("Apply Template {}", i + 1), *command));
     }
-    let people_only = crate::shortcuts::copy_people_only_mods(os);
     metadata_items.extend([
         MenuItem::separator(),
         b.cmd("Variable Reference", C::ShowVariableReference),
@@ -335,11 +334,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Paste IPTC Metadata", C::PasteIptcMetadata),
         MenuItem::separator(),
         b.cmd("Copy Previous Photo Metadata", C::CopyPreviousMetadata),
-        b.fixed(
-            "Copy People Only",
-            menu_actions::CopyPreviousPeopleOnly,
-            Some(chord("p", people_only)),
-        ),
+        b.cmd("Copy People Only", C::CopyPreviousPeopleOnly),
         b.cmd("Jump to Next Missing Field", C::NextMissingMetadata),
         b.cmd("Template Editor…", C::TemplateEditor),
         b.cmd("Templates", C::TemplatesDrawer),

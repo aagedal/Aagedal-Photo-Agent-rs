@@ -641,7 +641,10 @@ impl SettingsWindow {
                                                                 saved
                                                             });
                                                             match saved {
-                                                                Ok(()) => win.set_banner(true, "Cleared Person Names"),
+                                                                Ok(()) => {
+                                                                    win.structured_editor.drop_draft(EditorTarget::PersonNames);
+                                                                    win.set_banner(true, "Cleared Person Names")
+                                                                }
                                                                 Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                                                             }
                                                             cx.notify();
@@ -930,8 +933,7 @@ impl SettingsWindow {
                                             .justify_between()
                                             .gap_2()
                                             .on_click(cx.listener(move |win, _, _, cx| {
-                                                win.selected_kw_list_index = i;
-                                                cx.notify();
+                                                win.request_keyword_list_switch(i, cx);
                                             }))
                                             .child(
                                                 div()

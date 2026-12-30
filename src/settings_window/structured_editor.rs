@@ -1,22 +1,27 @@
 //! Tree editor shared by Settings › Person Names and Settings › Keywords › Structured
 //! (SwiftUI `StructuredKeywordEditor` @ 8fce56c6): selectable rows that expand and collapse, a
 //! right-click row menu, Move To… / Move to Category… (⇧⌘T) with SwiftUI's picker sheet, and
-//! navigation requests from the inspector chips (show / show entry / add).
+//! navigation requests from the inspector chips (show / show entry / add), Add Name / Add
+//! Category (⌘N), inline rename, and the title and synonym popovers.
 //!
-//! Edits are saved right away through `PhotoApp::update_person_names` /
-//! `update_keyword_lists` (the Rust editor has no draft with Save / Revert yet), so a list that
-//! couldn't be read, or changed elsewhere, refuses the edit with the store's message.
+//! Edits change a draft (see `draft`): the footer shows "Unsaved changes" with Revert and Save
+//! (⌘S), and a save over a list that changed elsewhere asks first. A list that couldn't be read
+//! refuses edits with the store's message.
 
 use super::*;
 use crate::app::{StructuredListKind, StructuredListRequest, StructuredListRequestKind};
 use crate::list_store::ListSaveError;
 use crate::structured_edit::{
-    MoveDestination, NodePath, ancestor_names, filter_destinations, find_by_name, find_path,
-    has_exact_match, leaf_count, move_destinations, move_down, move_into_new_category, move_node,
-    move_up, moved_feedback, new_category_name, node_at, toggle_category, visible_rows,
+    MoveDestination, NodePath, add_child, add_sibling_below, ancestor_names, can_indent,
+    can_outdent, convert_kind, filter_destinations, find_by_name, find_path, has_exact_match,
+    indent, leaf_count, move_destinations, move_down, move_into_new_category, move_node, move_up,
+    moved_feedback, new_category_name, node_at, outdent, visible_rows,
 };
-use gpui::{AnyElement, AppContext as _, ClickEvent, Div, Pixels, Point, Stateful};
+use draft::{EditorAlert, EditorDraft, PopoverKind, RowPopover, added_feedback};
+use gpui::{AnyElement, AppContext as _, ClickEvent, Div, Pixels, Point, Stateful, anchored};
 use std::collections::HashSet;
+
+mod draft;
 
 /// Rows drawn at most; the search narrows a long list.
 const MAX_VISIBLE_ROWS: usize = 400;
@@ -112,6 +117,15 @@ pub(super) struct StructuredEditorState {
     person_feedback: Option<String>,
     keyword_feedback: Option<String>,
     last_request_id: u64,
+    /// Unsaved edits. The keyword draft belongs to one list (by id).
+    person_draft: Option<EditorDraft>,
+    keyword_draft: Option<EditorDraft>,
+    /// The row whose inline rename field is open.
+    renaming: Option<(EditorTarget, NodePath)>,
+    pub(super) rename_buf: TextFieldBuffer,
+    popover: Option<RowPopover>,
+    pub(super) popover_buf: TextFieldBuffer,
+    alert: Option<EditorAlert>,
 }
 
 impl StructuredEditorState {
@@ -171,8 +185,11 @@ impl StructuredEditorState {
 }
 
 impl SettingsWindow {
-    /// The tree being edited.
+    /// The tree being edited: the draft, else the stored list.
     fn editor_roots(&self, target: EditorTarget, cx: &App) -> Vec<StructuredKeywordNode> {
+        if let Some(draft) = self.active_draft(target, cx) {
+            return draft.list.nodes.clone();
+        }
         let app = self.app.read(cx);
         match target {
             EditorTarget::PersonNames => app.structured_person_shown.nodes.clone(),
@@ -184,29 +201,14 @@ impl SettingsWindow {
         }
     }
 
-    /// Applies `edit` to the tree and saves it. The store refuses the save (and leaves the tree
-    /// alone) when the list couldn't be read or changed elsewhere.
+    /// Applies `edit` to the draft. Refused while the list couldn't be read.
     fn edit_tree<R>(
         &mut self,
         target: EditorTarget,
         edit: impl FnOnce(&mut Vec<StructuredKeywordNode>) -> R,
         cx: &mut Context<Self>,
     ) -> Result<R, ListSaveError> {
-        let list_idx = self.selected_kw_list_index;
-        self.app.update(cx, |app, cx| {
-            let result = match target {
-                EditorTarget::PersonNames => app.update_person_names(|list| edit(&mut list.nodes)),
-                EditorTarget::KeywordList => app.update_keyword_lists(|lists| {
-                    let mut scratch = Vec::new();
-                    let nodes = lists
-                        .get_mut(list_idx)
-                        .map_or(&mut scratch, |l| &mut l.nodes);
-                    edit(nodes)
-                }),
-            };
-            cx.notify();
-            result
-        })
+        self.edit_draft_list(target, |list| edit(&mut list.nodes), cx)
     }
 
     fn report_edit_error(&mut self, target: EditorTarget, err: ListSaveError) {
@@ -306,7 +308,7 @@ impl SettingsWindow {
             Ok(path) => {
                 self.select_row(target, path, cx);
                 self.structured_editor
-                    .set_feedback(target, Some(format!("Added \"{name}\".")));
+                    .set_feedback(target, Some(added_feedback(&name)));
             }
             Err(err) => self.report_edit_error(target, err),
         }
@@ -330,13 +332,40 @@ impl SettingsWindow {
             return;
         };
         match action {
-            RowAction::MoveUp | RowAction::MoveDown | RowAction::ToggleCategory => {
+            RowAction::Rename => self.start_rename(target, path, cx),
+            RowAction::EditTitle => self.open_row_popover(target, path, PopoverKind::Title, cx),
+            RowAction::AddSynonym => {
+                self.open_row_popover(target, path, PopoverKind::Synonyms, cx)
+            }
+            RowAction::AddChild { .. } | RowAction::AddSiblingBelow => {
+                self.commit_rename(cx);
+                let result = self.edit_tree(
+                    target,
+                    |nodes| match action {
+                        RowAction::AddChild { category } => add_child(nodes, &path, category),
+                        _ => add_sibling_below(nodes, &path),
+                    },
+                    cx,
+                );
+                match result {
+                    Ok(Some(new_path)) => self.start_rename(target, new_path, cx),
+                    Ok(None) => {}
+                    Err(err) => self.report_edit_error(target, err),
+                }
+            }
+            RowAction::MoveUp
+            | RowAction::MoveDown
+            | RowAction::Indent
+            | RowAction::Outdent
+            | RowAction::ToggleCategory => {
                 let result = self.edit_tree(
                     target,
                     |nodes| match action {
                         RowAction::MoveUp => move_up(nodes, &path),
                         RowAction::MoveDown => move_down(nodes, &path),
-                        _ => toggle_category(nodes, &path).map(|_| path.clone()),
+                        RowAction::Indent => indent(nodes, &path),
+                        RowAction::Outdent => outdent(nodes, &path),
+                        _ => convert_kind(nodes, &path).map(|_| path.clone()),
                     },
                     cx,
                 );
@@ -403,12 +432,8 @@ impl SettingsWindow {
 
     /// ⇧⌘T: Move To… for the selected row of the editor on screen.
     pub(super) fn move_selected_row_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        let target = match self.active_tab {
-            SettingsTab::StructuredPersonShown => EditorTarget::PersonNames,
-            SettingsTab::Keywords if self.keywords_subtab == KeywordsSettingsSubtab::Structured => {
-                EditorTarget::KeywordList
-            }
-            _ => return false,
+        let Some(target) = self.visible_editor_target() else {
+            return false;
         };
         let Some(row) = self.structured_editor.selected(target).cloned() else {
             return false;
@@ -566,6 +591,7 @@ impl SettingsWindow {
         let noun = target.leaf_noun().to_lowercase();
         let total_rows = rows.len();
         let selected_row = state.selected(target).cloned();
+        let renaming_path = self.renaming_path(target).cloned();
 
         let trimmed_search = search.trim().to_string();
         let search_badge = (!trimmed_search.is_empty()).then(|| {
@@ -596,11 +622,34 @@ impl SettingsWindow {
                     .into_any_element()
             }
         });
+        let (add_label, add_help) = match target {
+            EditorTarget::PersonNames => ("Add Name", "Add a top-level name (⌘N)"),
+            EditorTarget::KeywordList => ("Add Keyword", "Add a top-level keyword (⌘N)"),
+        };
         let toolbar = div()
             .flex()
             .items_center()
             .gap_1p5()
             .children(search_badge)
+            .child(
+                Self::small_button(format!("{prefix}-add-leaf"), add_label, true)
+                    .tooltip(move |_, cx| cx.new(|_| TooltipText(add_help)).into())
+                    .on_click(cx.listener(move |win, _, _, cx| {
+                        win.add_top_level_row(target, false, cx);
+                    })),
+            )
+            .child(
+                Self::small_button(format!("{prefix}-add-category"), "Add Category", true)
+                    .tooltip(|_, cx| {
+                        cx.new(|_| {
+                            TooltipText("Add a top-level [bracketed] category that groups keywords without itself being one")
+                        })
+                        .into()
+                    })
+                    .on_click(cx.listener(move |win, _, _, cx| {
+                        win.add_top_level_row(target, true, cx);
+                    })),
+            )
             .child(
                 Self::small_button(format!("{prefix}-move-to"), "Move To…", selected_row.is_some())
                     .tooltip(|_, cx| {
@@ -662,6 +711,10 @@ impl SettingsWindow {
                 let indent = row.depth as f32 * 16.0;
                 let path_click = row.path.clone();
                 let path_menu = row.path.clone();
+                let path_title = row.path.clone();
+                let path_synonyms = row.path.clone();
+                let renaming_here = renaming_path.as_deref() == Some(row.path.as_slice());
+                let titled = target == EditorTarget::PersonNames && !node.non_exportable;
                 let id = format!(
                     "{prefix}-row-{}",
                     row.path
@@ -670,7 +723,7 @@ impl SettingsWindow {
                         .collect::<Vec<_>>()
                         .join("-")
                 );
-                div()
+                let row_el = div()
                     .id(ElementId::Name(SharedString::from(id.clone())))
                     .pl(px(4.0 + indent))
                     .pr_2()
@@ -698,9 +751,26 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .on_click(cx.listener(move |win, _, _, cx| {
-                        let _ = &row_ref_click;
-                        win.select_row(target, path_click.clone(), cx);
+                    .on_click(cx.listener(move |win, ev: &ClickEvent, _, cx| {
+                        let renaming = win.structured_editor.renaming.clone();
+                        if renaming.as_ref().is_some_and(|r| *r == (target, path_click.clone())) {
+                            return;
+                        }
+                        // Clicking another row ends a rename (and drops a row never named),
+                        // which can shift this row's path.
+                        let mut path = path_click.clone();
+                        if renaming.is_some() && win.cancel_rename(cx) {
+                            let roots = win.editor_roots(target, cx);
+                            match row_ref_click.as_ref().and_then(|r| r.resolve(&roots)) {
+                                Some(p) => path = p,
+                                None => return,
+                            }
+                        }
+                        if ev.click_count() >= 2 {
+                            win.start_rename(target, path, cx);
+                        } else {
+                            win.select_row(target, path, cx);
+                        }
                         cx.notify();
                     }))
                     .on_mouse_down(
@@ -736,7 +806,18 @@ impl SettingsWindow {
                                     }))
                             }),
                     )
-                    .child(
+                    .child(if renaming_here {
+                        div()
+                            .flex_1()
+                            .child(self.render_input(
+                                SettingsInputId::StructuredRename,
+                                &state.rename_buf,
+                                "Name",
+                                false,
+                                cx,
+                            ))
+                            .into_any_element()
+                    } else {
                         div()
                             .text_xs()
                             .font_weight(if node.non_exportable {
@@ -744,7 +825,9 @@ impl SettingsWindow {
                             } else {
                                 gpui::FontWeight::NORMAL
                             })
-                            .text_color(if node.non_exportable {
+                            .text_color(if node.name.is_empty() {
+                                rgb(TEXT_MUTED)
+                            } else if node.non_exportable {
                                 rgb(0x93c5fd)
                             } else {
                                 rgb(TEXT_PRIMARY)
@@ -755,24 +838,73 @@ impl SettingsWindow {
                                 format!("[{}]", node.name)
                             } else {
                                 node.name.clone()
-                            }),
-                    )
-                    .when_some(node.title.clone(), |r, t| {
+                            })
+                            .into_any_element()
+                    })
+                    .when_some(node.title.clone().filter(|_| titled), |r, t| {
+                        let help: SharedString = format!("Title: {t} — click to edit").into();
+                        let path = path_title.clone();
                         r.child(
                             div()
+                                .id(ElementId::Name(SharedString::from(format!("{id}-title"))))
                                 .px_1p5()
                                 .rounded_sm()
                                 .bg(rgb(0x2b2342))
                                 .text_size(px(10.0))
                                 .text_color(rgb(0xc4b5fd))
+                                .cursor_pointer()
+                                .tooltip(move |_, cx| cx.new(|_| TooltipOwned(help.clone())).into())
+                                .on_click(cx.listener(move |win, _, _, cx| {
+                                    cx.stop_propagation();
+                                    win.open_row_popover(target, path.clone(), PopoverKind::Title, cx);
+                                }))
                                 .child(format!("@{t}")),
                         )
                     })
-                    .when(!node.synonyms.is_empty(), |r| {
+                    .when(titled && node.title.is_none() && selected && !renaming_here, |r| {
+                        let help: SharedString = format!(
+                            "Add an optional title for {}",
+                            node.name
+                        )
+                        .into();
+                        let path = path_title.clone();
                         r.child(
                             div()
+                                .id(ElementId::Name(SharedString::from(format!("{id}-add-title"))))
+                                .px_1p5()
+                                .rounded_sm()
+                                .bg(rgb(BG_CARD))
+                                .text_size(px(10.0))
+                                .text_color(rgb(TEXT_MUTED))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .tooltip(move |_, cx| cx.new(|_| TooltipOwned(help.clone())).into())
+                                .on_click(cx.listener(move |win, _, _, cx| {
+                                    cx.stop_propagation();
+                                    win.open_row_popover(target, path.clone(), PopoverKind::Title, cx);
+                                }))
+                                .child("+ title"),
+                        )
+                    })
+                    .when(!node.synonyms.is_empty(), |r| {
+                        let help: SharedString = node.synonyms.join(", ").into();
+                        let path = path_synonyms.clone();
+                        r.child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!("{id}-synonyms"))))
                                 .text_size(px(10.0))
                                 .text_color(rgb(0x93c5fd))
+                                .cursor_pointer()
+                                .tooltip(move |_, cx| cx.new(|_| TooltipOwned(help.clone())).into())
+                                .on_click(cx.listener(move |win, _, _, cx| {
+                                    cx.stop_propagation();
+                                    win.open_row_popover(
+                                        target,
+                                        path.clone(),
+                                        PopoverKind::Synonyms,
+                                        cx,
+                                    );
+                                }))
                                 .child(format!("{{{}}}", node.synonyms.join(", "))),
                         )
                     })
@@ -786,7 +918,16 @@ impl SettingsWindow {
                                     .join(" "),
                             ),
                         )
-                    })
+                    });
+                match self.render_row_popover(target, &row.path, &node, cx) {
+                    Some(popover) => div()
+                        .flex()
+                        .flex_col()
+                        .child(row_el)
+                        .child(popover)
+                        .into_any_element(),
+                    None => row_el.into_any_element(),
+                }
             }));
 
         let empty_text = if roots.is_empty() {
@@ -888,9 +1029,7 @@ impl SettingsWindow {
                         .child(format!("Showing {MAX_VISIBLE_ROWS} of {total_rows} rows. Search to narrow the list.")),
                 )
             })
-            .when_some(state.feedback(target).cloned(), |d, feedback| {
-                d.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(feedback))
-            })
+            .child(self.render_structured_footer(target, cx))
             .into_any_element()
     }
 
@@ -906,6 +1045,7 @@ impl SettingsWindow {
         if self.structured_editor.move_sheet.is_some() {
             out.push(self.render_move_sheet(cx));
         }
+        out.extend(self.render_structured_alert(cx));
         out
     }
 
@@ -978,13 +1118,10 @@ impl SettingsWindow {
                     cx.notify();
                 }),
             )
-            .child(
+            .child(anchored().position(pos).snap_to_window_with_margin(px(8.0)).child(
                 div()
                     .id("structured-row-menu")
-                    .absolute()
-                    .left(pos.x)
-                    .top(pos.y)
-                    .w(px(200.0))
+                    .w(px(260.0))
                     .p_1()
                     .rounded_md()
                     .bg(rgb(0x232329))
@@ -995,6 +1132,78 @@ impl SettingsWindow {
                     .flex_col()
                     .gap(px(2.0))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(item(
+                        "structured-menu-rename",
+                        "Rename".into(),
+                        true,
+                        false,
+                        RowAction::Rename,
+                        cx,
+                    ))
+                    .when(target == EditorTarget::PersonNames && !node.non_exportable, |m| {
+                        m.child(item(
+                            "structured-menu-title",
+                            if node.title.is_none() {
+                                "Set Title…".into()
+                            } else {
+                                "Edit Title…".into()
+                            },
+                            true,
+                            false,
+                            RowAction::EditTitle,
+                            cx,
+                        ))
+                    })
+                    .child(item(
+                        "structured-menu-synonym",
+                        "Add Synonym…".into(),
+                        true,
+                        false,
+                        RowAction::AddSynonym,
+                        cx,
+                    ))
+                    .child(separator())
+                    .child(item(
+                        "structured-menu-add-child",
+                        format!("Add Child {}", target.leaf_noun()),
+                        true,
+                        false,
+                        RowAction::AddChild { category: false },
+                        cx,
+                    ))
+                    .child(item(
+                        "structured-menu-add-child-category",
+                        "Add Child Category".into(),
+                        true,
+                        false,
+                        RowAction::AddChild { category: true },
+                        cx,
+                    ))
+                    .child(item(
+                        "structured-menu-add-sibling",
+                        "Add Sibling Below".into(),
+                        true,
+                        false,
+                        RowAction::AddSiblingBelow,
+                        cx,
+                    ))
+                    .child(separator())
+                    .child(item(
+                        "structured-menu-indent",
+                        "Indent (make child of previous sibling)".into(),
+                        can_indent(&path),
+                        false,
+                        RowAction::Indent,
+                        cx,
+                    ))
+                    .child(item(
+                        "structured-menu-outdent",
+                        "Outdent (move out of parent)".into(),
+                        can_outdent(&path),
+                        false,
+                        RowAction::Outdent,
+                        cx,
+                    ))
                     .child(item(
                         "structured-menu-up",
                         "Move Up".into(),
@@ -1037,7 +1246,7 @@ impl SettingsWindow {
                         RowAction::Delete,
                         cx,
                     )),
-            )
+            ))
             .into_any_element()
     }
 
@@ -1258,8 +1467,16 @@ impl SettingsWindow {
     }
 }
 
+/// Row menu entries (SwiftUI `rowMenu(for:)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowAction {
+    Rename,
+    EditTitle,
+    AddSynonym,
+    AddChild { category: bool },
+    AddSiblingBelow,
+    Indent,
+    Outdent,
     MoveUp,
     MoveDown,
     MoveToCategory,
@@ -1267,8 +1484,32 @@ enum RowAction {
     Delete,
 }
 
+/// Tooltip with text built at render time.
+struct TooltipOwned(SharedString);
+
+impl Render for TooltipOwned {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        TooltipText::bubble(self.0.clone())
+    }
+}
+
 /// Plain-text tooltip.
 pub(super) struct TooltipText(pub(super) &'static str);
+
+impl TooltipText {
+    fn bubble(text: SharedString) -> Div {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(rgb(0x232329))
+            .border_1()
+            .border_color(rgb(0x3a3a44))
+            .text_xs()
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(text)
+    }
+}
 
 impl Render for TooltipText {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

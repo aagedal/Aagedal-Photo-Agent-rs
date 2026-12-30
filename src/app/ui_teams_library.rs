@@ -313,8 +313,13 @@ impl PhotoApp {
                             .tooltip(make_tooltip("Remove from staff"))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.commit_library_cell();
-                                if let Some(team) = app.team_store.team_mut(&team_id) {
-                                    team.staff.retain(|s| s.id != staff_id);
+                                let index = app
+                                    .team_store
+                                    .team(&team_id)
+                                    .and_then(|t| t.staff.iter().position(|s| s.id == staff_id));
+                                if let Some(index) = index
+                                    && app.team_store.remove_staff(&team_id, index)
+                                {
                                     app.schedule_team_library_save(cx);
                                 }
                                 cx.notify();

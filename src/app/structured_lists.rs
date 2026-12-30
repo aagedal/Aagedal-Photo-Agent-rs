@@ -603,6 +603,19 @@ impl PhotoApp {
         }
     }
 
+    /// Re-reads Person Names or the keyword list files (the list editors' Reload and Discard).
+    pub(crate) fn reload_structured_list(&mut self, list: StructuredListKind) {
+        match list {
+            StructuredListKind::PersonNames => {
+                self.reload_structured_list_file(StructuredListFile::PersonNames);
+            }
+            StructuredListKind::Keywords => {
+                self.reload_structured_list_file(StructuredListFile::MyKeywords);
+                self.reload_structured_list_file(StructuredListFile::Library);
+            }
+        }
+    }
+
     /// Re-reads one list file. Returns `true` when the installed list or its load state changed;
     /// an unchanged file (including the app's own write) is a no-op.
     pub(crate) fn reload_structured_list_file(&mut self, file: StructuredListFile) -> bool {

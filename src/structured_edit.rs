@@ -302,14 +302,6 @@ pub fn delete(
     (*idx < level.len()).then(|| level.remove(*idx))
 }
 
-/// Toggles a row between keyword and `[category]`.
-pub fn toggle_category(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> Option<bool> {
-    let (idx, parent) = path.split_last()?;
-    let node = children_at_mut(roots, parent)?.get_mut(*idx)?;
-    node.non_exportable = !node.non_exportable;
-    Some(node.non_exportable)
-}
-
 /// Number of non-category rows (SwiftUI's "N names" / "N keywords" count).
 pub fn leaf_count(roots: &[StructuredKeywordNode]) -> usize {
     roots

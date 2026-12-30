@@ -1,7 +1,6 @@
 //! The face review queue's words, from SwiftUI `FaceReviewRow` and `FaceReviewSidebar`:
 //! each question's title and explanation, the answer buttons and their help, the name field's
 //! prompts, and the queue's header and empty texts. UI-free, so the wording is tested.
-#![allow(dead_code)] // the queue UI arrives in the next commits
 
 use crate::face_doubt::FaceMatchDoubt;
 use crate::face_id::GroupId;
@@ -27,7 +26,11 @@ pub fn list(names: &[String]) -> String {
 
 /// `ReviewQueueFilterBadge.questions`: "1 question is", "3 questions are".
 pub fn questions(count: usize) -> String {
-    if count == 1 { "1 question is".to_string() } else { format!("{count} questions are") }
+    if count == 1 {
+        "1 question is".to_string()
+    } else {
+        format!("{count} questions are")
+    }
 }
 
 /// The filter badge's help, with what the filters hide.
@@ -121,9 +124,12 @@ pub fn explanation(item: &FaceReviewItem) -> String {
 pub fn accept_label(item: &FaceReviewItem) -> String {
     match &item.kind {
         FaceReviewKind::AutoNamed { .. } => "Yes".to_string(),
-        FaceReviewKind::KnownPerson(s) => {
-            if s.target_group_id.is_none() { "Yes, name it" } else { "Yes, merge" }.to_string()
+        FaceReviewKind::KnownPerson(s) => if s.target_group_id.is_none() {
+            "Yes, name it"
+        } else {
+            "Yes, merge"
         }
+        .to_string(),
         FaceReviewKind::PossibleMerge { .. } => "Yes, merge".to_string(),
         FaceReviewKind::UncertainFace { doubt, .. } => match doubt {
             FaceMatchDoubt::CouldBe(c) => c.first().map(|c| c.name.clone()).unwrap_or_else(|| "Yes".to_string()),
@@ -143,12 +149,22 @@ pub fn decline_label(item: &FaceReviewItem) -> &'static str {
 }
 
 fn is_could_be(item: &FaceReviewItem) -> bool {
-    matches!(item.kind, FaceReviewKind::UncertainFace { doubt: FaceMatchDoubt::CouldBe(_), .. })
+    matches!(
+        item.kind,
+        FaceReviewKind::UncertainFace {
+            doubt: FaceMatchDoubt::CouldBe(_),
+            ..
+        }
+    )
 }
 
 /// The U answer's button (faces only).
 pub fn unmatched_label(item: &FaceReviewItem) -> &'static str {
-    if is_could_be(item) { "Leave unmatched" } else { "Unmatched" }
+    if is_could_be(item) {
+        "Leave unmatched"
+    } else {
+        "Unmatched"
+    }
 }
 
 pub fn decline_help(item: &FaceReviewItem) -> &'static str {
@@ -172,7 +188,13 @@ pub fn unmatched_help(item: &FaceReviewItem) -> &'static str {
 
 /// Keys 2 and 3: "Move to Kari" for a face closer to someone else, else the name.
 pub fn alternative_label(item: &FaceReviewItem, alternative: &ReviewAlternative) -> String {
-    if matches!(item.kind, FaceReviewKind::UncertainFace { doubt: FaceMatchDoubt::CloserTo { .. }, .. }) {
+    if matches!(
+        item.kind,
+        FaceReviewKind::UncertainFace {
+            doubt: FaceMatchDoubt::CloserTo { .. },
+            ..
+        }
+    ) {
         format!("Move to {}", alternative.name)
     } else {
         alternative.name.clone()
@@ -216,15 +238,32 @@ pub fn naming_help(naming: FaceReviewNaming) -> &'static str {
         FaceReviewNaming::NameFace => {
             "Type who this is. A name another group has moves the face there; a new name gets a group of its own."
         }
-        FaceReviewNaming::OtherName => {
-            "Type who this is instead. A name another group has merges this group into it."
-        }
+        FaceReviewNaming::OtherName => "Type who this is instead. A name another group has merges this group into it.",
     }
 }
 
 /// The name field's Return hint.
 pub fn naming_commit_hint(naming: FaceReviewNaming) -> &'static str {
-    if naming == FaceReviewNaming::MergeAndName { "merge and name" } else { "name" }
+    if naming == FaceReviewNaming::MergeAndName {
+        "merge and name"
+    } else {
+        "name"
+    }
+}
+
+/// What a Yes does to the group the question points at, shown on its card in the grid
+/// (`FaceReviewSidebar.reviewTarget(for:)`).
+pub fn target_note(item: &FaceReviewItem) -> String {
+    match &item.kind {
+        FaceReviewKind::UncertainFace {
+            doubt: FaceMatchDoubt::CouldBe(_),
+            ..
+        } => "+ this face".to_string(),
+        FaceReviewKind::UncertainFace { .. } => "keeps this face".to_string(),
+        FaceReviewKind::AutoNamed { name, .. } => format!("✓ {name}"),
+        FaceReviewKind::KnownPerson(s) if s.target_group_id.is_none() => format!("→ {}", s.person_name),
+        FaceReviewKind::KnownPerson(_) | FaceReviewKind::PossibleMerge { .. } => "+ merges a group".to_string(),
+    }
 }
 
 /// The comparison strip's label for the group a Yes merges into.
@@ -275,6 +314,47 @@ mod tests {
     }
 
     #[test]
+    fn target_notes_say_what_a_yes_does() {
+        let face = |doubt| {
+            FaceReviewItem::new(FaceReviewKind::UncertainFace {
+                face_id: gid(5),
+                group_id: gid(2),
+                doubt,
+            })
+        };
+        assert_eq!(target_note(&face(FaceMatchDoubt::WeakResemblance)), "keeps this face");
+        assert_eq!(
+            target_note(&face(FaceMatchDoubt::CouldBe(vec![DoubtCandidate {
+                name: "Kari".into(),
+                group_id: gid(1)
+            }]))),
+            "+ this face"
+        );
+        let named = FaceReviewItem::new(FaceReviewKind::AutoNamed {
+            group_id: gid(2),
+            name: "Ola".into(),
+        });
+        assert_eq!(target_note(&named), "✓ Ola");
+        assert_eq!(
+            target_note(&FaceReviewItem::new(FaceReviewKind::KnownPerson(suggestion(None, &[])))),
+            "→ Ola"
+        );
+        assert_eq!(
+            target_note(&FaceReviewItem::new(FaceReviewKind::KnownPerson(suggestion(
+                Some(gid(1)),
+                &[]
+            )))),
+            "+ merges a group"
+        );
+        let merge = FaceReviewItem::new(FaceReviewKind::PossibleMerge {
+            group_id: gid(2),
+            other_group_id: gid(1),
+            similarity: 0.8,
+        });
+        assert_eq!(target_note(&merge), "+ merges a group");
+    }
+
+    #[test]
     fn titles_follow_the_question() {
         let weak = FaceReviewItem::new(FaceReviewKind::UncertainFace {
             face_id: gid(5),
@@ -285,7 +365,10 @@ mod tests {
         let closer = FaceReviewItem::new(FaceReviewKind::UncertainFace {
             face_id: gid(5),
             group_id: gid(2),
-            doubt: FaceMatchDoubt::CloserTo { name: "Per".into(), group_id: gid(3) },
+            doubt: FaceMatchDoubt::CloserTo {
+                name: "Per".into(),
+                group_id: gid(3),
+            },
         });
         assert_eq!(title(&closer, &names), "This unnamed group or Per?");
         assert_eq!(accept_label(&closer), "Keep here");
@@ -296,8 +379,14 @@ mod tests {
             face_id: gid(5),
             group_id: gid(2),
             doubt: FaceMatchDoubt::CouldBe(vec![
-                DoubtCandidate { name: "Kari".into(), group_id: gid(1) },
-                DoubtCandidate { name: "Per".into(), group_id: gid(3) },
+                DoubtCandidate {
+                    name: "Kari".into(),
+                    group_id: gid(1),
+                },
+                DoubtCandidate {
+                    name: "Per".into(),
+                    group_id: gid(3),
+                },
             ]),
         });
         assert_eq!(title(&could, &names), "Kari or Per?");

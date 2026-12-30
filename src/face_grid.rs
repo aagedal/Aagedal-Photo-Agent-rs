@@ -8,9 +8,6 @@
 //! Card heights follow from their tile counts alone, so the whole layout is known without
 //! rendering: the view draws only the cards in view and can scroll any card into view exactly.
 
-// The grid UI arrives in the next commits.
-#![allow(dead_code)]
-
 use crate::face_id::{FaceId, GroupId};
 use crate::faces::{FaceCluster, FaceDatabase, FaceDetection};
 use crate::planning::normalize_person_key;
@@ -120,7 +117,12 @@ impl GridCard {
             // As tall as a group with one face.
             CardId::NewGroup => card_height(1, card_width, false, MAX_VISIBLE_FACES),
             CardId::Unmatched => card_height(self.faces.len(), card_width, true, usize::MAX),
-            CardId::Group(_) => card_height(self.faces.len(), card_width, self.is_expanded(expanded), MAX_VISIBLE_FACES),
+            CardId::Group(_) => card_height(
+                self.faces.len(),
+                card_width,
+                self.is_expanded(expanded),
+                MAX_VISIBLE_FACES,
+            ),
         }
     }
 }
@@ -159,7 +161,12 @@ pub fn build_cards(
         if faces.is_empty() {
             continue;
         }
-        let card = GridCard { id: CardId::Group(g.id), name: g.name.clone(), faces, ignored: g.ignored };
+        let card = GridCard {
+            id: CardId::Group(g.id),
+            name: g.name.clone(),
+            faces,
+            ignored: g.ignored,
+        };
         if g.name.is_some() {
             named.push(card);
         } else if g.face_ids.len() > 1 || g.user_created {
@@ -178,12 +185,25 @@ pub fn build_cards(
             .iter()
             .position(|c| name_key(c.name.as_deref().unwrap_or("")) > key)
             .unwrap_or(named.len());
-        named.insert(at, GridCard { id: CardId::NewGroup, name: Some(new_name.to_string()), faces: Vec::new(), ignored: false });
+        named.insert(
+            at,
+            GridCard {
+                id: CardId::NewGroup,
+                name: Some(new_name.to_string()),
+                faces: Vec::new(),
+                ignored: false,
+            },
+        );
     }
     let mut cards = named;
     cards.extend(multiface.into_iter().map(|(_, c)| c));
     if !unmatched.is_empty() {
-        cards.push(GridCard { id: CardId::Unmatched, name: None, faces: unmatched, ignored: false });
+        cards.push(GridCard {
+            id: CardId::Unmatched,
+            name: None,
+            faces: unmatched,
+            ignored: false,
+        });
     }
     cards
 }
@@ -196,12 +216,24 @@ pub fn tile_columns(card_width: f32) -> usize {
 
 /// `FaceGroupCardView.computeHeight`.
 pub fn card_height(face_count: usize, card_width: f32, expanded: bool, max_visible: usize) -> f32 {
-    let visible = if expanded { face_count } else { face_count.min(max_visible) };
+    let visible = if expanded {
+        face_count
+    } else {
+        face_count.min(max_visible)
+    };
     let columns = tile_columns(card_width);
     let rows = visible.div_ceil(columns);
-    let grid = if rows > 0 { rows as f32 * (FACE_TILE + FACE_SPACING) - FACE_SPACING } else { 0.0 };
+    let grid = if rows > 0 {
+        rows as f32 * (FACE_TILE + FACE_SPACING) - FACE_SPACING
+    } else {
+        0.0
+    };
     // A button row when "Show more" is needed or a key face can be picked.
-    let button = if face_count > max_visible || face_count > 1 { CARD_BUTTON_ROW } else { 0.0 };
+    let button = if face_count > max_visible || face_count > 1 {
+        CARD_BUTTON_ROW
+    } else {
+        0.0
+    };
     CARD_HEADER + grid + button + CARD_BOTTOM_PADDING
 }
 
@@ -250,7 +282,12 @@ pub fn waterfall(width: f32, cards: &[GridCard], expanded: &HashSet<GroupId>) ->
         if card.is_unmatched() {
             let y = heights.iter().copied().fold(GRID_PADDING, f32::max);
             let h = card.height(full_width, expanded);
-            rects.push(CardRect { x: GRID_PADDING, y, w: full_width, h });
+            rects.push(CardRect {
+                x: GRID_PADDING,
+                y,
+                w: full_width,
+                h,
+            });
             let bottom = y + h + CARD_SPACING;
             heights.iter_mut().for_each(|c| *c = bottom);
         } else {
@@ -263,12 +300,21 @@ pub fn waterfall(width: f32, cards: &[GridCard], expanded: &HashSet<GroupId>) ->
             let x = GRID_PADDING + col as f32 * (column_width + CARD_SPACING);
             let y = heights[col];
             let h = card.height(column_width, expanded);
-            rects.push(CardRect { x, y, w: column_width, h });
+            rects.push(CardRect {
+                x,
+                y,
+                w: column_width,
+                h,
+            });
             heights[col] = y + h + CARD_SPACING;
         }
     }
     let tallest = heights.iter().copied().fold(GRID_PADDING, f32::max);
-    GridLayout { rects, content_height: GRID_PADDING.max(tallest - CARD_SPACING + GRID_PADDING), column_width }
+    GridLayout {
+        rects,
+        content_height: GRID_PADDING.max(tallest - CARD_SPACING + GRID_PADDING),
+        column_width,
+    }
 }
 
 /// Where tile `index` sits inside its card (card-local coordinates).
@@ -398,7 +444,11 @@ pub fn center_scroll_target(card: CardRect, visible_height: f32, content_height:
 
 /// Where the open review question points, marked in yellow in the grid
 /// (`FaceSelectionState.ReviewTarget`).
+///
+/// The face queue only points at groups; the new-group and new-player targets are for the
+/// jersey queue (SwiftUI `jerseyGroupPlan`), which sets them through `FaceWorkspace::review_target`.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)] // `NewGroup` / `NewPlayer`: set by the jersey queue
 pub enum ReviewTarget {
     /// An existing group, with a short note on what a Yes does to it ("+ this face").
     Group { id: GroupId, note: Option<String> },
@@ -409,6 +459,7 @@ pub enum ReviewTarget {
 }
 
 impl ReviewTarget {
+    #[allow(dead_code)] // for the jersey queue's reveal
     pub fn group(&self) -> Option<GroupId> {
         match self {
             ReviewTarget::Group { id, .. } => Some(*id),
@@ -447,7 +498,10 @@ pub fn card_is_review_target(card: &GridCard, target: Option<&ReviewTarget>, db:
 
 /// The photos the review queue looks at: those the browser's filters show, or all of them
 /// while no filter is active (`setReviewPhotoScope`).
-pub fn review_scope<I: IntoIterator<Item = String>>(filters_active: bool, visible_photos: I) -> Option<HashSet<String>> {
+pub fn review_scope<I: IntoIterator<Item = String>>(
+    filters_active: bool,
+    visible_photos: I,
+) -> Option<HashSet<String>> {
     filters_active.then(|| visible_photos.into_iter().collect())
 }
 
@@ -506,10 +560,19 @@ pub fn name_suggestions(
             dimmed: dimmed.contains(&norm),
             norm,
             badge: e.badge.clone(),
-            codes: e.codes.iter().map(|c| c.to_lowercase()).filter(|c| !c.is_empty()).collect(),
+            codes: e
+                .codes
+                .iter()
+                .map(|c| c.to_lowercase())
+                .filter(|c| !c.is_empty())
+                .collect(),
         });
     }
-    let row = |e: &Entry| NameSuggestion { canonical: e.name.clone(), badge: e.badge.clone(), dimmed: e.dimmed };
+    let row = |e: &Entry| NameSuggestion {
+        canonical: e.name.clone(),
+        badge: e.badge.clone(),
+        dimmed: e.dimmed,
+    };
     let exact_code_hit = !code_query.is_empty() && entries.iter().any(|e| e.codes.contains(&code_query));
 
     let mut results: Vec<NameSuggestion> = if p.is_empty() && code_query.is_empty() {
@@ -562,7 +625,11 @@ pub fn name_suggestions(
                 .into_iter()
                 .chain(substring_hits)
                 .take(remaining)
-                .map(|n| NameSuggestion { canonical: n, badge: None, dimmed: false }),
+                .map(|n| NameSuggestion {
+                    canonical: n,
+                    badge: None,
+                    dimmed: false,
+                }),
         );
     }
     let highlight = (exact_code_hit && !results.is_empty()).then_some(0);
@@ -649,9 +716,16 @@ mod tests {
                 CardId::Unmatched
             ]
         );
-        assert_eq!(c.last().unwrap().faces.len(), 2, "singletons 3 and 7 pool into Unmatched");
+        assert_eq!(
+            c.last().unwrap().faces.len(),
+            2,
+            "singletons 3 and 7 pool into Unmatched"
+        );
         let manual: Vec<CardId> = cards(&db, GroupSortMode::Manual).iter().map(|c| c.id).collect();
-        assert_eq!(&manual[2..5], &[CardId::Group(id(1)), CardId::Group(id(5)), CardId::Group(id(6))]);
+        assert_eq!(
+            &manual[2..5],
+            &[CardId::Group(id(1)), CardId::Group(id(5)), CardId::Group(id(6))]
+        );
     }
 
     #[test]
@@ -659,14 +733,24 @@ mod tests {
         let db = db_with(&[(1, Some("A"), 2, false), (2, Some("B"), 1, false)]);
         let hidden = db.cluster(id(2)).unwrap().face_ids[0];
         let first_of_a = db.cluster(id(1)).unwrap().face_ids[0];
-        let c = build_cards(&db, |d| d.id != hidden && d.id != first_of_a, GroupSortMode::BySize, |_| true, None);
+        let c = build_cards(
+            &db,
+            |d| d.id != hidden && d.id != first_of_a,
+            GroupSortMode::BySize,
+            |_| true,
+            None,
+        );
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].faces.len(), 1);
     }
 
     #[test]
     fn new_group_placeholder_sits_alphabetically_among_named() {
-        let db = db_with(&[(1, Some("Anna"), 1, false), (2, Some("Ola"), 1, false), (3, None, 3, false)]);
+        let db = db_with(&[
+            (1, Some("Anna"), 1, false),
+            (2, Some("Ola"), 1, false),
+            (3, None, 3, false),
+        ]);
         let c = build_cards(&db, |_| true, GroupSortMode::BySize, |_| true, Some("Kari"));
         assert_eq!(c[1].id, CardId::NewGroup);
         let c = build_cards(&db, |_| true, GroupSortMode::BySize, |_| true, Some("Zed"));
@@ -681,8 +765,14 @@ mod tests {
         assert_eq!(card_height(1, 300.0, false, 12), 40.0 + 90.0 + 8.0);
         assert_eq!(card_height(3, 300.0, false, 12), 40.0 + (2.0 * 96.0 - 6.0) + 28.0 + 8.0);
         // Twelve visible faces in two columns: six rows, plus the "Show more" row.
-        assert_eq!(card_height(20, 300.0, false, 12), 40.0 + (6.0 * 96.0 - 6.0) + 28.0 + 8.0);
-        assert_eq!(card_height(20, 300.0, true, 12), 40.0 + (10.0 * 96.0 - 6.0) + 28.0 + 8.0);
+        assert_eq!(
+            card_height(20, 300.0, false, 12),
+            40.0 + (6.0 * 96.0 - 6.0) + 28.0 + 8.0
+        );
+        assert_eq!(
+            card_height(20, 300.0, true, 12),
+            40.0 + (10.0 * 96.0 - 6.0) + 28.0 + 8.0
+        );
     }
 
     #[test]
@@ -699,15 +789,26 @@ mod tests {
         // 2 columns: (w - 32 + 16) / 316 → 2 at w = 700.
         let layout = waterfall(700.0, &c, &none);
         assert_eq!(layout.rects[0].x, GRID_PADDING);
-        assert!(layout.rects[1].x > layout.rects[0].x, "B goes to the empty second column");
-        assert_eq!(layout.rects[2].x, layout.rects[1].x, "C stacks under the short B, not the tall A");
+        assert!(
+            layout.rects[1].x > layout.rects[0].x,
+            "B goes to the empty second column"
+        );
+        assert_eq!(
+            layout.rects[2].x, layout.rects[1].x,
+            "C stacks under the short B, not the tall A"
+        );
         let unmatched = layout.rects[3];
         assert_eq!(unmatched.w, 700.0 - 2.0 * GRID_PADDING);
         assert!(unmatched.y >= layout.rects[0].max_y());
         assert!((layout.content_height - (unmatched.max_y() + GRID_PADDING)).abs() < 0.01);
         // Narrow windows keep one column of at least the minimum width.
         let narrow = waterfall(200.0, &c, &none);
-        assert!(narrow.rects.iter().all(|r| r.x == GRID_PADDING && r.w >= MIN_CARD_WIDTH));
+        assert!(
+            narrow
+                .rects
+                .iter()
+                .all(|r| r.x == GRID_PADDING && r.w >= MIN_CARD_WIDTH)
+        );
     }
 
     #[test]
@@ -721,7 +822,10 @@ mod tests {
         assert_eq!(navigate(&tiles, Some(id(7)), NavDirection::Down), Some(id(8)));
         assert_eq!(navigate(&tiles, Some(id(2)), NavDirection::Up), Some(id(1)));
         assert_eq!(navigate(&[], None, NavDirection::Up), None);
-        assert_eq!(extend_selection(&tiles, Some(id(5)), id(2)), Some(vec![id(2), id(3), id(4), id(5)]));
+        assert_eq!(
+            extend_selection(&tiles, Some(id(5)), id(2)),
+            Some(vec![id(2), id(3), id(4), id(5)])
+        );
         assert_eq!(extend_selection(&tiles, None, id(2)), None);
     }
 
@@ -749,26 +853,46 @@ mod tests {
         assert_eq!(next_unnamed_group(&c, id(2)), Some(id(3)));
         assert_eq!(next_unnamed_group(&c, id(3)), Some(id(4)));
         assert_eq!(next_unnamed_group(&c, id(4)), Some(id(2)), "wraps to the first");
-        assert_eq!(next_unnamed_group(&c, id(1)), Some(id(2)), "a named group starts at the first");
+        assert_eq!(
+            next_unnamed_group(&c, id(1)),
+            Some(id(2)),
+            "a named group starts at the first"
+        );
         let single = db_with(&[(1, Some("A"), 2, false), (2, None, 2, false)]);
         assert_eq!(next_unnamed_group(&cards(&single, GroupSortMode::BySize), id(2)), None);
     }
 
     #[test]
     fn reveal_scrolls_only_when_the_card_is_not_fully_visible() {
-        let card = CardRect { x: 16.0, y: 100.0, w: 300.0, h: 200.0 };
+        let card = CardRect {
+            x: 16.0,
+            y: 100.0,
+            w: 300.0,
+            h: 200.0,
+        };
         assert_eq!(reveal_scroll_target(card, 0.0, 600.0, 2000.0), None);
         // Bottom under the counts overlay: the least scrolling that shows it.
-        assert_eq!(reveal_scroll_target(card, 0.0, 320.0, 2000.0), Some(300.0 + 36.0 - 320.0));
+        assert_eq!(
+            reveal_scroll_target(card, 0.0, 320.0, 2000.0),
+            Some(300.0 + 36.0 - 320.0)
+        );
         // Above the view: its top, with a small gap.
         assert_eq!(reveal_scroll_target(card, 150.0, 600.0, 2000.0), Some(92.0));
         // Taller than the view: from its top.
         let tall = CardRect { h: 900.0, ..card };
         assert_eq!(reveal_scroll_target(tall, 0.0, 600.0, 2000.0), Some(92.0));
         // Never past the end.
-        let late = CardRect { y: 1800.0, h: 150.0, ..card };
+        let late = CardRect {
+            y: 1800.0,
+            h: 150.0,
+            ..card
+        };
         assert_eq!(reveal_scroll_target(late, 0.0, 600.0, 2000.0), Some(1386.0));
-        let last = CardRect { y: 1900.0, h: 100.0, ..card };
+        let last = CardRect {
+            y: 1900.0,
+            h: 100.0,
+            ..card
+        };
         assert_eq!(reveal_scroll_target(last, 0.0, 600.0, 2000.0), Some(1400.0));
     }
 
@@ -780,7 +904,11 @@ mod tests {
         assert!(!card_is_review_target(&c[0], Some(&target), &db));
         assert!(card_is_review_target(&c[1], Some(&target), &db));
         assert_eq!(card_index_for_group(&c, &db, id(2)), Some(1));
-        assert!(card_is_review_target(&c[0], Some(&ReviewTarget::Group { id: id(1), note: None }), &db));
+        assert!(card_is_review_target(
+            &c[0],
+            Some(&ReviewTarget::Group { id: id(1), note: None }),
+            &db
+        ));
         assert!(!card_is_review_target(&c[0], None, &db));
     }
 
@@ -795,16 +923,32 @@ mod tests {
     #[test]
     fn name_suggestions_put_an_exact_code_first_and_highlight_it() {
         let slots = vec![
-            PrioritizedName { name: "Kari Nordmann".into(), badge: Some("1".into()), codes: vec!["1".into()] },
-            PrioritizedName { name: "Per Hansen".into(), badge: Some("2 · vg7".into()), codes: vec!["2".into(), "vg7".into()] },
-            PrioritizedName { name: "Ola Normann".into(), badge: Some("3".into()), codes: vec!["3".into()] },
+            PrioritizedName {
+                name: "Kari Nordmann".into(),
+                badge: Some("1".into()),
+                codes: vec!["1".into()],
+            },
+            PrioritizedName {
+                name: "Per Hansen".into(),
+                badge: Some("2 · vg7".into()),
+                codes: vec!["2".into(), "vg7".into()],
+            },
+            PrioritizedName {
+                name: "Ola Normann".into(),
+                badge: Some("3".into()),
+                codes: vec!["3".into()],
+            },
         ];
         let other = vec!["Peder Ås".to_string(), "Nora Mørk".to_string()];
         let dimmed: HashSet<String> = [normalize_person_key("Kari Nordmann")].into();
 
         let (empty, hl) = name_suggestions("", &slots, &other, &dimmed, 14);
         let names: Vec<&str> = empty.iter().map(|s| s.canonical.as_str()).collect();
-        assert_eq!(names, vec!["Per Hansen", "Ola Normann", "Kari Nordmann"], "assigned names last");
+        assert_eq!(
+            names,
+            vec!["Per Hansen", "Ola Normann", "Kari Nordmann"],
+            "assigned names last"
+        );
         assert!(empty[2].dimmed && hl.is_none());
 
         let (code, hl) = name_suggestions("@vg7", &slots, &other, &dimmed, 14);

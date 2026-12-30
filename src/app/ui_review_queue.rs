@@ -1,0 +1,1189 @@
+//! The review queue sidebar: a shell shared by the face review queue and the jersey review
+//! queue (SwiftUI `FaceReviewSidebar` 13-396 and its pieces 1142-1225), and the face queue's
+//! rows (`FaceReviewRow`).
+//!
+//! # Using the shell for another queue
+//!
+//! Keep a [`ReviewQueueShellState`] (loaded with the queue's own width key, e.g.
+//! `ReviewQueueShellState::load("sportsReviewSidebarWidth", None)`; the expanded width and
+//! flag are shared through `reviewQueueExpandedWidth` / `reviewQueueExpanded`), describe the
+//! queue with a static [`ReviewQueueSpec`], and call [`PhotoApp::render_review_queue_shell`]
+//! each frame with a [`ReviewQueueFrame`], [`ReviewQueueHooks`] and one element per row (the
+//! shell scrolls the active row into view by index: call `state.keep_row_in_view(i)` when the
+//! focus moves and `state.settle_active_row()` from a tick). Keys belong in the queue's own
+//! `ContextKeyLayer`; `state.toggle_expanded()` is the X key. The clean feed follows a queue
+//! through `set_review_preview(path, owner)` / `clear_review_preview(owner)`.
+
+use super::face_workspace::{FaceKeyboardArea, ReviewQueueShellState};
+use super::*;
+use crate::face_id::FaceId;
+use crate::face_review::{FaceReviewItem, FaceReviewNaming};
+use crate::face_review_text as text;
+use gpui::{AnyElement, anchored, deferred};
+
+/// `color` at `alpha`.
+pub(super) fn tint(color: u32, alpha: f32) -> gpui::Rgba {
+    let mut c = rgb(color);
+    c.a = alpha;
+    c
+}
+
+const YELLOW: u32 = 0xfacc15;
+const GREEN: u32 = 0x22c55e;
+
+/// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, dimmed while the keyboard is elsewhere.
+pub(super) fn key_cap(label: &str, size: f32, dimmed: bool) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(size * 0.35))
+        .py(px(0.5))
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(tint(TEXT_SECONDARY, 0.5))
+        .bg(tint(0xffffff, 0.06))
+        .text_size(px(size))
+        .line_height(px(size + 3.0))
+        .text_color(rgb(TEXT_SECONDARY))
+        .when(dimmed, |d| d.opacity(0.4))
+        .child(label.to_string())
+}
+
+/// What a review queue says about itself; static per queue.
+pub(crate) struct ReviewQueueSpec {
+    pub id: &'static str,
+    pub icon: &'static [u8],
+    /// "Face review" / "Review queue".
+    pub title: &'static str,
+    /// "names and groups to check" / "nothing written until confirmed".
+    pub subtitle: &'static str,
+    /// Key hints under the list.
+    pub legend: &'static [(&'static str, &'static str)],
+    /// "Show the face review queue" (the collapsed strip adds "(N to check)").
+    pub show_help: &'static str,
+    pub hide_help: &'static str,
+}
+
+/// This frame's numbers.
+pub(crate) struct ReviewQueueFrame {
+    pub count: usize,
+    /// The browser's filters limit the queue (shows the filter badge).
+    pub scope_active: bool,
+    pub hidden_by_filter: usize,
+    /// The last decision's summary, while it can be undone.
+    pub last_step: Option<String>,
+    pub has_keyboard: bool,
+    pub empty_text: String,
+}
+
+/// How the shell reaches the queue's state and answers.
+#[derive(Clone, Copy)]
+pub(crate) struct ReviewQueueHooks {
+    pub state: fn(&mut PhotoApp) -> &mut ReviewQueueShellState,
+    pub on_undo: fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>),
+    /// A click in the queue: it takes the keyboard.
+    pub on_activate: fn(&mut PhotoApp, &mut Window, &mut Context<PhotoApp>),
+}
+
+pub(crate) const FACE_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
+    id: "face-review-queue",
+    icon: icons::FACE_SCAN,
+    title: "Face review",
+    subtitle: "names and groups to check",
+    legend: &[
+        ("↑↓", "move"),
+        ("⏎", "yes"),
+        ("⌫", "no / new person"),
+        ("2 3", "others"),
+        ("E", "name"),
+        ("U", "unmatched"),
+        ("X", "expand"),
+    ],
+    show_help: "Show the face review queue",
+    hide_help: "Hide the face review queue",
+};
+
+impl PhotoApp {
+    /// The queue sidebar: the collapsed strip, or the resize handle, last-decision bar, header,
+    /// list and legend.
+    pub(crate) fn render_review_queue_shell(
+        &self,
+        spec: &'static ReviewQueueSpec,
+        frame: ReviewQueueFrame,
+        state: &ReviewQueueShellState,
+        hooks: ReviewQueueHooks,
+        rows: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = spec.id;
+        if state.collapsed && frame.count > 0 {
+            let count = frame.count;
+            return div()
+                .id(SharedString::from(format!("{id}-collapsed")))
+                .flex_none()
+                .w(px(30.0))
+                .h_full()
+                .border_l_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .bg(rgb(BG_SIDEBAR))
+                .pt(px(10.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(BG_CARD)))
+                .tooltip(make_tooltip(&format!("{} ({count} to check)", spec.show_help)))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    (hooks.state)(app).set_collapsed(false);
+                    cx.notify();
+                }))
+                .child(icons::icon(spec.icon, 13.0, TEXT_SECONDARY))
+                .child(count_capsule(count))
+                .into_any_element();
+        }
+        let width = state.current_width();
+        let dragging = state.drag.is_some();
+        let expanded = state.expanded;
+        let has_keyboard = frame.has_keyboard;
+
+        let handle = div()
+            .id(SharedString::from(format!("{id}-resize")))
+            .flex_none()
+            .w(px(7.0))
+            .h_full()
+            .flex()
+            .justify_center()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, e: &MouseDownEvent, _, cx| {
+                    let s = (hooks.state)(app);
+                    s.drag = Some((f32::from(e.position.x), s.current_width()));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(div().h_full().w(px(if dragging { 2.0 } else { 1.0 })).bg(if dragging {
+                rgb(ACCENT_BLUE)
+            } else {
+                rgb(BORDER_SUBTLE)
+            }));
+
+        let last_bar = frame.last_step.clone().map(|summary| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .border_b_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .child(icons::icon(icons::CHECK, 11.0, GREEN))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(summary),
+                )
+                .child(
+                    small_button(SharedString::from(format!("{id}-undo")), "Undo", false)
+                        .tooltip(make_tooltip(&format!("Undo this decision ({})", commands_undo_label())))
+                        .on_click(cx.listener(move |app, _, window, cx| (hooks.on_undo)(app, window, cx))),
+                )
+        });
+
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .bg(rgb(BG_SIDEBAR))
+            .border_b_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .child(icons::icon(spec.icon, 10.0, TEXT_SECONDARY))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(spec.title),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(10.0))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(spec.subtitle),
+            )
+            .when(frame.scope_active, |h| {
+                h.child(
+                    div()
+                        .id(SharedString::from(format!("{id}-filter-badge")))
+                        .tooltip(make_tooltip(&text::filter_badge_help(frame.hidden_by_filter)))
+                        .child(icons::icon(icons::META_FILTER_CIRCLE, 12.0, ACCENT_BLUE)),
+                )
+            })
+            .when(frame.count > 0, |h| h.child(count_capsule(frame.count)))
+            .child(
+                icon_button(SharedString::from(format!("{id}-expand")), icons::EXPAND, expanded)
+                    .tooltip(make_tooltip(if expanded {
+                        "Narrow the queue (X)"
+                    } else {
+                        "Widen the queue to show the zoomed crop next to the whole photo (X)"
+                    }))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        (hooks.state)(app).toggle_expanded();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                icon_button(SharedString::from(format!("{id}-hide")), icons::INSPECTOR_RIGHT, false)
+                    .tooltip(make_tooltip(spec.hide_help))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        (hooks.state)(app).set_collapsed(true);
+                        cx.notify();
+                    })),
+            );
+
+        let empty = (frame.count == 0).then(|| {
+            div()
+                .flex_none()
+                .p(px(20.0))
+                .w_full()
+                .flex()
+                .justify_center()
+                .text_size(px(11.0))
+                .text_color(rgb(TEXT_SECONDARY))
+                .child(div().text_center().child(frame.empty_text.clone()))
+        });
+
+        let list = div()
+            .id(SharedString::from(format!("{id}-list")))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&state.scroll)
+            .p(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .children(rows);
+
+        let legend = (frame.count > 0).then(|| {
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .px(px(10.0))
+                .py(px(6.0))
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .when(!has_keyboard, |d| d.opacity(0.45))
+                .children(spec.legend.iter().map(|(k, label)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .child(key_cap(k, 9.0, false))
+                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(*label))
+                }))
+        });
+
+        let panel = div()
+            .id(SharedString::from(format!("{id}-panel")))
+            .w(px(width))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG_CANVAS))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, _, window, cx| (hooks.on_activate)(app, window, cx)),
+            )
+            .children(last_bar)
+            .child(header)
+            .children(empty)
+            .child(list)
+            .children(legend);
+
+        let mut root = div().flex_none().h_full().flex().child(handle).child(panel);
+        if dragging {
+            // While resizing, a window-wide layer follows the pointer.
+            root = root.child(
+                deferred(
+                    anchored().position(point(px(0.0), px(0.0))).child(
+                        div()
+                            .id(SharedString::from(format!("{id}-resize-layer")))
+                            .occlude()
+                            .w(px(10000.0))
+                            .h(px(10000.0))
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .on_mouse_move(cx.listener(move |app, e: &MouseMoveEvent, _, cx| {
+                                (hooks.state)(app).drag_to(f32::from(e.position.x));
+                                cx.notify();
+                            }))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |app, _, _, cx| {
+                                    (hooks.state)(app).end_drag();
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+                )
+                .with_priority(3),
+            );
+        }
+        root.into_any_element()
+    }
+
+    // ── The face queue ──────────────────────────────────────────────────────────────────────
+
+    /// The face review queue, when it has something to show.
+    pub(super) fn render_face_review_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ws = &self.face_ws;
+        let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
+        let last_step = self
+            .faces_core
+            .review
+            .last_step(&self.face_db, scanning)
+            .map(|s| s.summary.clone());
+        if !ws.queue_has_content(last_step.is_some()) {
+            return None;
+        }
+        let has_keyboard = ws.keyboard_area == FaceKeyboardArea::Queue;
+        let hidden = ws.hidden_by_filter();
+        let frame = ReviewQueueFrame {
+            count: ws.items.len(),
+            scope_active: ws.scope_active,
+            hidden_by_filter: hidden,
+            last_step,
+            has_keyboard,
+            empty_text: text::empty_text(hidden),
+        };
+        let rows: Vec<AnyElement> = ws
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| self.render_face_review_row(i, item, has_keyboard, cx))
+            .collect();
+        let hooks = ReviewQueueHooks {
+            state: |app| &mut app.face_ws.queue,
+            on_undo: |app, _, cx| app.undo_face_review(cx),
+            on_activate: |app, _, cx| {
+                if app.face_ws.keyboard_area != FaceKeyboardArea::Queue {
+                    app.face_ws.keyboard_area = FaceKeyboardArea::Queue;
+                    app.reveal_focused_review_group();
+                    cx.notify();
+                }
+            },
+        };
+        Some(self.render_review_queue_shell(&FACE_QUEUE_SPEC, frame, &ws.queue, hooks, rows, cx))
+    }
+
+    fn render_face_review_row(
+        &self,
+        index: usize,
+        item: &FaceReviewItem,
+        has_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ws = &self.face_ws;
+        let item_id = item.id();
+        let is_active = ws.queue_focus.as_deref() == Some(item_id.as_str());
+        let large = is_active && ws.queue.expanded;
+        let name_of = |g| self.face_db.cluster(g).and_then(|c| c.name.clone());
+        let title = text::title(item, &name_of);
+        let explanation = text::explanation(item);
+        let subject = self.review_subject_faces(item);
+        let row_id = SharedString::from(format!("face-review-row-{index}"));
+        let activate_id = item_id.clone();
+
+        let body: AnyElement = if !is_active {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(self.review_thumb(subject.first().copied(), 48.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .line_clamp(2)
+                                        .child(explanation),
+                                ),
+                        ),
+                )
+                .child(self.render_review_actions(item, false, false, has_keyboard, cx))
+                .into_any_element()
+        } else {
+            let text_block = div()
+                .flex()
+                .flex_col()
+                .gap(px(if large { 6.0 } else { 2.0 }))
+                .child(
+                    div()
+                        .text_size(px(if large { 17.0 } else { 12.0 }))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(if large { 12.0 } else { 11.0 }))
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(explanation),
+                );
+            let faces = self.render_review_zoomed_faces(item, &subject, if large { 150.0 } else { 96.0 }, large, cx);
+            let actions = self.render_review_actions(item, true, large, has_keyboard, cx);
+            if large {
+                let focus_face = self.faces_core.review.focus_face_id(&self.face_db, item);
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .w(px(300.0))
+                            .flex_none()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(faces)
+                            .child(text_block)
+                            .child(actions),
+                    )
+                    .children(focus_face.map(|face| {
+                        let open_face = face;
+                        div()
+                            .id(SharedString::from(format!("face-review-photo-{index}")))
+                            .flex_1()
+                            .min_w_0()
+                            .tooltip(make_tooltip("Double-click to open the photo"))
+                            .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
+                                if e.click_count() >= 2 {
+                                    app.open_face_photo(open_face, window, cx);
+                                }
+                            }))
+                            .child(self.render_face_photo_context(face, None, 420.0))
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(faces)
+                    .child(text_block)
+                    .child(actions)
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .id(row_id)
+            .w_full()
+            .p(px(8.0))
+            .rounded(px(8.0))
+            .when(is_active, |d| {
+                d.bg(tint(ACCENT_BLUE, if has_keyboard { 0.15 } else { 0.05 }))
+                    .border(px(1.5))
+                    .border_color(tint(ACCENT_BLUE, if has_keyboard { 1.0 } else { 0.35 }))
+            })
+            .when(!is_active, |d| d.bg(tint(0xffffff, 0.04)))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.face_ws.keyboard_area = FaceKeyboardArea::Queue;
+                app.set_face_queue_focus(Some(activate_id.clone()));
+                cx.notify();
+            }))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A face crop for the queue: the stored thumbnail, or a placeholder.
+    pub(super) fn review_thumb(&self, face: Option<FaceId>, size: f32) -> gpui::Div {
+        let radius = (size * 0.08).max(3.0);
+        let image = face.and_then(|f| self.face_thumb(f));
+        div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(radius))
+            .overflow_hidden()
+            .bg(tint(0xffffff, 0.06))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(match image {
+                Some(image) => img(image)
+                    .size(px(size))
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element(),
+                None => icons::icon(icons::PERSON_PLUS, (size * 0.35).max(8.0), TEXT_MUTED).into_any_element(),
+            })
+    }
+
+    fn person_thumb(&self, person: FaceId, size: f32) -> gpui::Div {
+        let radius = (size * 0.08).max(3.0);
+        div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(radius))
+            .overflow_hidden()
+            .bg(tint(0xffffff, 0.06))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(match self.face_ws.person_thumbs.get(&person).cloned() {
+                Some(image) => img(image)
+                    .size(px(size))
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element(),
+                None => icons::icon(icons::FACE_SCAN, (size * 0.4).max(8.0), TEXT_MUTED).into_any_element(),
+            })
+    }
+
+    /// The zoomed face with the faces it is compared with (`zoomedFaces`).
+    fn render_review_zoomed_faces(
+        &self,
+        item: &FaceReviewItem,
+        subject: &[FaceId],
+        size: f32,
+        large: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focus = self.faces_core.review.focus_face_id(&self.face_db, item);
+        let subject_el = {
+            let open = focus;
+            div()
+                .id("face-review-subject")
+                .cursor_pointer()
+                .tooltip(make_tooltip("Open the photo (Space)"))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if let Some(face) = open {
+                        app.open_face_photo(face, window, cx);
+                    }
+                }))
+                .when(!large, |d| {
+                    d.on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
+                        app.face_ws.queue_hover = match (*hovered, open) {
+                            (true, Some(face)) => Some((face, window.mouse_position())),
+                            _ => None,
+                        };
+                        cx.notify();
+                    }))
+                })
+                .child(self.review_thumb(subject.first().copied(), size))
+                .when(
+                    !large && self.face_ws.queue_hover.is_some_and(|(f, _)| Some(f) == focus),
+                    |d| {
+                        let (face, _) = self
+                            .face_ws
+                            .queue_hover
+                            .unwrap_or((FaceId::new(), point(px(0.0), px(0.0))));
+                        d.child(
+                            deferred(
+                                anchored()
+                                    .anchor(gpui::Anchor::TopRight)
+                                    .offset(point(px(-12.0), px(0.0)))
+                                    .snap_to_window_with_margin(px(8.0))
+                                    .child(
+                                        div()
+                                            .w(px(480.0))
+                                            .p(px(8.0))
+                                            .rounded(px(8.0))
+                                            .bg(rgb(0x232328))
+                                            .border_1()
+                                            .border_color(rgb(BORDER_SUBTLE))
+                                            .shadow_lg()
+                                            .child(self.render_face_photo_context(face, Some(464.0), 380.0)),
+                                    ),
+                            )
+                            .with_priority(2),
+                        )
+                    },
+                )
+        };
+        let people = self.review_item_people(item);
+        let kp_pictures = (!people.is_empty()).then(|| {
+            let mut col = div().flex().flex_col().gap(px(6.0));
+            if let crate::face_review::FaceReviewKind::AutoNamed { .. }
+            | crate::face_review::FaceReviewKind::KnownPerson(_) = item.kind
+                && let Some(first) = people.first()
+            {
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child("Known People"),
+                        )
+                        .child(self.person_thumb(*first, size * 0.45)),
+                );
+            }
+            if let crate::face_review::FaceReviewKind::KnownPerson(s) = &item.kind {
+                for alt in s.alternatives.iter().take(2) {
+                    col = col.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(format!("Or {}", alt.person_name)),
+                            )
+                            .child(self.person_thumb(alt.person_id, size * 0.32)),
+                    );
+                }
+            }
+            col
+        });
+        let comparisons = self.review_comparisons(item);
+        let strips = (subject.len() > 1 || !comparisons.is_empty()).then(|| {
+            let strip = |label: String, faces: &[FaceId]| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(3.0))
+                            .children(faces.iter().map(|f| self.review_thumb(Some(*f), size * 0.32))),
+                    )
+            };
+            let mut col = div().flex().flex_col().gap(px(6.0));
+            if subject.len() > 1 {
+                col = col.child(strip("More from this group".to_string(), &subject[1..]));
+            }
+            for (label, faces) in &comparisons {
+                col = col.child(strip(label.clone(), faces));
+            }
+            col
+        });
+        if large {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(subject_el)
+                        .children(kp_pictures),
+                )
+                .children(strips)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .child(subject_el)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .children(kp_pictures)
+                        .children(strips),
+                )
+                .into_any_element()
+        }
+    }
+
+    /// The answer buttons, or the name field while naming.
+    fn render_review_actions(
+        &self,
+        item: &FaceReviewItem,
+        is_active: bool,
+        large: bool,
+        has_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let naming = self.faces_core.review.naming(&self.face_db, item);
+        let item_id = item.id();
+        if is_active
+            && self.face_ws.queue_naming.as_deref() == Some(item_id.as_str())
+            && let Some(naming) = naming
+        {
+            return self.render_review_name_field(naming, large, has_keyboard, cx);
+        }
+        let key_size = if large { 13.0 } else { 9.0 };
+        let button = |id: String, label: String, icon: &'static [u8], key: &str, prominent: bool| {
+            let mut b = div()
+                .id(SharedString::from(id))
+                .flex()
+                .items_center()
+                .gap(px(if large { 6.0 } else { 4.0 }))
+                .px(px(if large { 10.0 } else { 7.0 }))
+                .py(px(if large { 5.0 } else { 2.5 }))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .text_size(px(if large { 13.0 } else { 11.0 }))
+                .child(icons::icon(
+                    icon,
+                    if large { 13.0 } else { 10.0 },
+                    if prominent { 0xffffff } else { TEXT_PRIMARY },
+                ))
+                .child(div().truncate().child(label));
+            b = if prominent {
+                b.bg(rgb(ACCENT_BLUE))
+                    .text_color(rgb(0xffffff))
+                    .hover(|s| s.bg(rgb(0x2563eb)))
+            } else {
+                b.bg(rgb(BG_CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+            };
+            if is_active {
+                b = b.child(key_cap(key, key_size, !has_keyboard));
+            }
+            b
+        };
+        let row_key = item_id.replace([':', '-'], "_");
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        {
+            let item = item.clone();
+            buttons.push(
+                button(
+                    format!("rq-yes-{row_key}"),
+                    text::accept_label(&item),
+                    icons::CHECK,
+                    "⏎",
+                    true,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.decide_face_review(&item, cx, |r, i| r.accept(i))))
+                .into_any_element(),
+            );
+        }
+        for (n, alt) in item.alternatives().into_iter().take(2).enumerate() {
+            let item = item.clone();
+            let help = text::alternative_help(&alt);
+            let label = text::alternative_label(&item, &alt);
+            buttons.push(
+                button(
+                    format!("rq-alt{n}-{row_key}"),
+                    label,
+                    icons::ARROW_RIGHT,
+                    &(n + 2).to_string(),
+                    false,
+                )
+                .tooltip(make_tooltip(&help))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let alt = alt.clone();
+                    app.decide_face_review(&item, cx, move |r, i| r.choose_alternative(&alt, i))
+                }))
+                .into_any_element(),
+            );
+        }
+        if let Some(naming) = naming {
+            let item = item.clone();
+            buttons.push(
+                button(
+                    format!("rq-name-{row_key}"),
+                    text::naming_label(naming).to_string(),
+                    icons::PEN_LINE,
+                    "E",
+                    false,
+                )
+                .tooltip(make_tooltip(text::naming_help(naming)))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.face_ws.keyboard_area = FaceKeyboardArea::Queue;
+                    app.start_face_queue_naming(&item);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+        {
+            let item = item.clone();
+            let icon = if item.is_about_one_face() {
+                icons::PERSON_PLUS
+            } else {
+                icons::CLOSE_X
+            };
+            buttons.push(
+                button(
+                    format!("rq-no-{row_key}"),
+                    text::decline_label(&item).to_string(),
+                    icon,
+                    "⌫",
+                    false,
+                )
+                .tooltip(make_tooltip(text::decline_help(&item)))
+                .on_click(cx.listener(move |app, _, _, cx| app.decline_review_item(&item, cx)))
+                .into_any_element(),
+            );
+        }
+        if item.is_about_one_face() {
+            let item = item.clone();
+            buttons.push(
+                button(
+                    format!("rq-unm-{row_key}"),
+                    text::unmatched_label(&item).to_string(),
+                    icons::FACE_MORE,
+                    "U",
+                    false,
+                )
+                .tooltip(make_tooltip(text::unmatched_help(&item)))
+                .on_click(cx.listener(move |app, _, _, cx| app.decide_face_review(&item, cx, |r, i| r.reject(i))))
+                .into_any_element(),
+            );
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(buttons)
+            .into_any_element()
+    }
+
+    /// Typing the name in place of the buttons (`nameField`).
+    fn render_review_name_field(
+        &self,
+        naming: FaceReviewNaming,
+        large: bool,
+        has_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key_size = if large { 13.0 } else { 9.0 };
+        let focused = self.active_input == Some(InputFieldId::FaceReviewName);
+        let buf = &self.face_ws.queue_name_buf;
+        let field = div()
+            .id("face-review-name-field")
+            .h(px(if large { 28.0 } else { 22.0 }))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .bg(rgb(BG_INPUT))
+            .border_1()
+            .border_color(if focused { rgb(ACCENT_BLUE) } else { rgb(BORDER_SUBTLE) })
+            .text_size(px(if large { 14.0 } else { 11.0 }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    app.active_input = Some(InputFieldId::FaceReviewName);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(if buf.value.is_empty() && !focused {
+                div().text_color(rgb(TEXT_MUTED)).child("Name").into_any_element()
+            } else if buf.value.is_empty() {
+                div()
+                    .flex()
+                    .child(buf.display_with_caret(true))
+                    .child(div().text_color(rgb(TEXT_MUTED)).child("Name"))
+                    .into_any_element()
+            } else {
+                div().child(buf.display_with_caret(focused)).into_any_element()
+            });
+        let excluding = (naming == FaceReviewNaming::NameGroup)
+            .then(|| self.face_ws.focused_item().map(|i| i.group_id()))
+            .flatten();
+        let suggestions = focused
+            .then(|| self.render_name_suggestions(InputFieldId::FaceReviewName, &buf.value, excluding, cx))
+            .flatten();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(px(if large { 12.0 } else { 10.5 }))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(text::naming_prompt(naming)),
+            )
+            .child(field)
+            .children(suggestions)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(key_cap("⏎", key_size, !has_keyboard && !focused))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(text::naming_commit_hint(naming)),
+                    )
+                    .child(key_cap("esc", key_size, !has_keyboard && !focused))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("cancel"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The suggestion panel under a name field, anchored below it.
+    pub(super) fn render_name_suggestions(
+        &self,
+        field: InputFieldId,
+        value: &str,
+        excluding: Option<crate::face_id::GroupId>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.name_suggestions_visible(value) {
+            return None;
+        }
+        let (rows, highlight) = self.face_name_suggestions(value, excluding);
+        if rows.is_empty() {
+            return None;
+        }
+        let list = div()
+            .id("face-name-suggestions")
+            .occlude()
+            .min_w(px(200.0))
+            .max_w(px(320.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(rgb(0x232328))
+            .border_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(rows.into_iter().enumerate().map(|(i, row)| {
+                let name = row.canonical.clone();
+                div()
+                    .id(SharedString::from(format!("face-name-sugg-{i}")))
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(11.5))
+                    .cursor_pointer()
+                    .when(highlight == Some(i), |d| d.bg(tint(ACCENT_BLUE, 0.6)))
+                    .hover(|s| s.bg(tint(ACCENT_BLUE, 0.35)))
+                    .when_some(row.badge.clone(), |d, badge| {
+                        d.child(
+                            div()
+                                .px(px(4.0))
+                                .rounded(px(3.0))
+                                .bg(tint(0xffffff, 0.1))
+                                .text_size(px(9.5))
+                                .font_family("Menlo")
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(badge),
+                        )
+                    })
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(if row.dimmed { rgb(TEXT_MUTED) } else { rgb(TEXT_PRIMARY) })
+                            .child(row.canonical),
+                    )
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.commit_face_name_field(field, &name, window, cx);
+                        cx.notify();
+                    }))
+            }));
+        Some(
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(div().pt(px(2.0)).child(list)),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    /// The whole photo with the face boxed in yellow and the other faces outlined
+    /// (`FacePhotoContext`). `width` fixes the width; otherwise it fills its container.
+    pub(super) fn render_face_photo_context(&self, face: FaceId, width: Option<f32>, max_height: f32) -> AnyElement {
+        let Some(preview) = self.face_photo_preview(face) else {
+            return div()
+                .h(px(160.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.0))
+                .text_color(rgb(TEXT_MUTED))
+                .child("Loading photo…")
+                .into_any_element();
+        };
+        let aspect = preview.width as f32 / preview.height.max(1) as f32;
+        let w = width.unwrap_or_else(|| {
+            let queue_w = self.face_ws.queue.current_width();
+            (queue_w - 300.0 - 12.0 - 40.0).max(200.0)
+        });
+        let (mut w, mut h) = (w, w / aspect);
+        if h > max_height {
+            h = max_height;
+            w = h * aspect;
+        }
+        let Some(subject) = self.face_db.detection(face) else {
+            return div().into_any_element();
+        };
+        let photo = subject.photo_name.clone();
+        let others: Vec<(crate::faces::FaceBox, Option<String>)> = self
+            .face_db
+            .detections
+            .iter()
+            .filter(|d| d.photo_name == photo && d.id != face)
+            .map(|d| (d.bbox, self.face_db.cluster(d.cluster_id).and_then(|c| c.name.clone())))
+            .collect();
+        let rect_at = |b: crate::faces::FaceBox, min: f32| {
+            let bw = (b.w * w).max(min);
+            let bh = (b.h * h).max(min);
+            let cx_ = (b.x + b.w / 2.0) * w;
+            let cy_ = (b.y + b.h / 2.0) * h;
+            (cx_ - bw / 2.0, cy_ - bh / 2.0, bw, bh)
+        };
+        let mut layer = div()
+            .relative()
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .child(img(preview.image.clone()).absolute().top_0().left_0().w(px(w)).h(px(h)));
+        for (b, name) in others {
+            let (x, y, bw, bh) = rect_at(b, 8.0);
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(bw))
+                    .h(px(bh))
+                    .border(px(1.5))
+                    .border_dashed()
+                    .border_color(tint(0xffffff, 0.7)),
+            );
+            if let Some(name) = name {
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px((y - 16.0).max(0.0)))
+                        .px(px(4.0))
+                        .rounded_full()
+                        .bg(tint(0x000000, 0.65))
+                        .text_size(px(9.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xffffff))
+                        .child(name),
+                );
+            }
+        }
+        let (x, y, bw, bh) = rect_at(subject.bbox, 10.0);
+        layer = layer.child(
+            div()
+                .absolute()
+                .left(px(x - 1.0))
+                .top(px(y - 1.0))
+                .w(px(bw + 2.0))
+                .h(px(bh + 2.0))
+                .border(px(4.0))
+                .border_color(tint(0x000000, 0.7))
+                .child(div().size_full().border(px(2.0)).border_color(rgb(YELLOW))),
+        );
+        layer.into_any_element()
+    }
+}
+
+/// `⌘Z` or `Ctrl+Z`.
+fn commands_undo_label() -> &'static str {
+    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+}
+
+fn count_capsule(count: usize) -> gpui::Div {
+    div()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded_full()
+        .bg(rgb(ACCENT_BLUE))
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(0xffffff))
+        .child(count.to_string())
+}
+
+pub(super) fn small_button(id: SharedString, label: &str, prominent: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .cursor_pointer()
+        .text_size(px(11.0))
+        .when(prominent, |d| {
+            d.bg(rgb(ACCENT_BLUE))
+                .text_color(rgb(0xffffff))
+                .hover(|s| s.bg(rgb(0x2563eb)))
+        })
+        .when(!prominent, |d| {
+            d.bg(rgb(BG_CARD))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+        })
+        .child(label.to_string())
+}
+
+pub(super) fn icon_button(id: SharedString, icon: &'static [u8], active: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .p(px(3.0))
+        .rounded(px(4.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+        .when(active, |d| d.bg(rgb(BG_CARD)))
+        .child(icons::icon(icon, 12.0, TEXT_SECONDARY))
+}

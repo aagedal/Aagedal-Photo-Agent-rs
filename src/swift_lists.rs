@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub const PERSON_SHOWN_REL_PATH: &str = "structured/personShown.txt";
 pub const KEYWORDS_REL_PATH: &str = "structured/keywords.txt";
 pub const LIBRARY_REL_PATH: &str = "structured/library.json";
+/// The approved keywords list (`KeywordListsStore.Key.approved(.keywords)`).
+pub const APPROVED_KEYWORDS_REL_PATH: &str = "approved/keywords.txt";
 
 /// `StructuredKeywordLibraryDocument.legacyID`: "My Keywords", stored in `keywords.txt`.
 pub const MY_KEYWORDS_LIST_ID: &str = "legacy-keywords";
@@ -878,6 +880,61 @@ pub fn migrate_legacy_rust_lists(
     report
 }
 
+// ---------------------------------------------------------------------------
+// Approved lists (ApprovedKeywordPolicyValues.parseString / ApprovedListParser.encodedEntries)
+// ---------------------------------------------------------------------------
+
+/// Entries of an approved list: BOM dropped, no-break spaces as spaces, one entry per line,
+/// blank lines and `#` comments skipped, surrounding quotes stripped, exact repeats dropped.
+pub fn parse_approved_list(raw: &str) -> Vec<String> {
+    let cleaned = raw.replace('\u{FEFF}', "").replace('\u{00A0}', " ");
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in swift_lines(&cleaned) {
+        let trimmed = trim_ws(line);
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let unquoted = trim_ws(strip_surrounding_quotes(trimmed));
+        if !unquoted.is_empty() && seen.insert(unquoted.to_string()) {
+            out.push(unquoted.to_string());
+        }
+    }
+    out
+}
+
+fn strip_surrounding_quotes(s: &str) -> &str {
+    // Straight quotes only, like SwiftUI; a lone `"` is left alone.
+    if s.chars().count() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        return &s[1..s.len() - 1];
+    }
+    s
+}
+
+/// `KeywordListEditorPersistenceService.normalizedEntries`: trimmed, non-empty, first spelling
+/// of each exact repeat.
+pub fn normalized_approved_entries(entries: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    entries
+        .iter()
+        .map(|e| trim_ws(e).to_string())
+        .filter(|e| !e.is_empty() && seen.insert(e.clone()))
+        .collect()
+}
+
+/// The text SwiftUI writes for an approved list: normalized entries, one per line, with a
+/// trailing newline (empty list: empty file).
+pub fn encode_approved_list(entries: &[String]) -> String {
+    let ordered = normalized_approved_entries(entries);
+    if ordered.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", ordered.join("\n"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1219,5 +1276,14 @@ mod tests {
         let text = decode_managed_text(&bytes).unwrap();
         let roots = parse_swift_structured_text(text);
         assert_eq!(serialize_swift_structured(&roots), text);
+    }
+
+    #[test]
+    fn approved_list_parses_and_encodes_like_swiftui() {
+        let raw = "\u{FEFF}# Agency list\nFotball\n\n  \"Håndball\"  \nSki\u{00A0}hopp\nFotball\r\n'Is'\n";
+        assert_eq!(parse_approved_list(raw), ["Fotball", "Håndball", "Ski hopp", "Is"]);
+        let entries: Vec<String> = ["  Fotball ", "", "Ski", "Fotball"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(encode_approved_list(&entries), "Fotball\nSki\n");
+        assert_eq!(encode_approved_list(&[]), "");
     }
 }

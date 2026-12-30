@@ -4,6 +4,7 @@ mod ai_masking;
 mod analysis;
 mod app;
 mod app_paths;
+mod approved_keywords_settings;
 mod c2pa_signing;
 mod conflict_recovery;
 mod deadline;

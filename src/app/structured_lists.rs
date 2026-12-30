@@ -2,9 +2,11 @@
 //! (`app_paths::SharedLibrary::Lists.dir()`, local or iCloud as SwiftUI decides):
 //! - Person Names: `structured/personShown.txt`
 //! - My Keywords: `structured/keywords.txt`; custom lists and active flags: `structured/library.json`
+//! - Approved keywords: `approved/keywords.txt` (switch and mode in `approvedList.keywords.*`, see
+//!   `crate::approved_keywords_settings`)
 //!
 //! Every write goes through `update_person_names` / `update_keyword_lists` /
-//! `clear_person_names`, which refuse to save while a file couldn't be read (including an
+//! `clear_person_names` / `update_approved_keywords`, which refuse to save while a file couldn't be read (including an
 //! evicted iCloud placeholder) or while iCloud lists are on but iCloud Drive is unavailable,
 //! check the file against the bytes last read or written (an outside edit is reloaded instead
 //! of overwritten), write atomically and report errors. See `crate::list_store`.
@@ -15,16 +17,18 @@ use crate::list_store::{ListFileRead, ListFileTracker, ListReload, ListSaveError
 use crate::list_watcher::{LIST_WATCH_INTERVAL, ListWatcher};
 use crate::structured_import::{StructuredKeywordNode, empty_structured_person_shown};
 use crate::swift_lists::{
-    EVICTED_MESSAGE, KEYWORDS_REL_PATH, LIBRARY_REL_PATH, LegacyListMigration, LibraryDocument,
-    MY_KEYWORDS_LIST_ID, PERSON_SHOWN_REL_PATH, decode_managed_text, icloud_placeholder_path,
-    keyword_lists_from_swift, keyword_lists_to_swift, migrate_legacy_rust_lists,
-    normalize_keyword_lists_for_swift, parse_swift_structured_text, read_managed_list_file,
-    request_icloud_download, serialize_swift_structured,
+    APPROVED_KEYWORDS_REL_PATH, EVICTED_MESSAGE, KEYWORDS_REL_PATH, LIBRARY_REL_PATH,
+    LegacyListMigration, LibraryDocument, MY_KEYWORDS_LIST_ID, PERSON_SHOWN_REL_PATH,
+    decode_managed_text, encode_approved_list, icloud_placeholder_path, keyword_lists_from_swift,
+    keyword_lists_to_swift, migrate_legacy_rust_lists, normalize_keyword_lists_for_swift,
+    normalized_approved_entries, parse_approved_list, parse_swift_structured_text,
+    read_managed_list_file, request_icloud_download, serialize_swift_structured,
 };
 
 /// Banner titles used in save error messages.
 pub(crate) const PERSON_NAMES_TITLE: &str = "Person Names";
 pub(crate) const KEYWORD_LISTS_TITLE: &str = "Structured Keywords";
+pub(crate) const APPROVED_KEYWORDS_TITLE: &str = "Approved Keywords";
 
 /// SwiftUI `UserDefaultsKeys.keywordListsDeliberatelyCleared`: relative paths of lists the user
 /// emptied on purpose.
@@ -43,6 +47,28 @@ pub(crate) fn categories_as_keywords_setting(workspace_value: bool) -> bool {
 
 pub(crate) fn save_categories_as_keywords_setting(value: bool) {
     let _ = crate::swift_defaults::shared().set_bool(CATEGORIES_AS_KEYWORDS_KEY, value);
+}
+
+/// The approved keywords mode: SwiftUI's `approvedList.keywords.enabled` / `.mode` when either
+/// is set. Otherwise the Rust workspace mode applies, and is written to SwiftUI's keys once
+/// (when it isn't Off, which is SwiftUI's default anyway).
+pub(crate) fn approved_keywords_mode_setting(
+    workspace_mode: ApprovedKeywordsMode,
+) -> ApprovedKeywordsMode {
+    let defaults = crate::swift_defaults::shared();
+    if let Some(mode) = crate::approved_keywords_settings::load_mode(defaults) {
+        return mode;
+    }
+    if workspace_mode != ApprovedKeywordsMode::Off {
+        crate::approved_keywords_settings::save_mode(defaults, workspace_mode);
+    }
+    workspace_mode
+}
+
+/// Saves the approved keywords mode to SwiftUI's keys. `false` when the write was refused
+/// (SwiftUI or its MCP helper is changing keyword settings right now).
+pub(crate) fn save_approved_keywords_mode_setting(mode: ApprovedKeywordsMode) -> bool {
+    crate::approved_keywords_settings::save_mode(crate::swift_defaults::shared(), mode)
 }
 
 /// Which structured list editor a navigation request is for.
@@ -80,16 +106,23 @@ pub(crate) enum StructuredListFile {
     PersonNames,
     MyKeywords,
     Library,
+    ApprovedKeywords,
 }
 
 impl StructuredListFile {
-    pub(crate) const ALL: [Self; 3] = [Self::PersonNames, Self::MyKeywords, Self::Library];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::PersonNames,
+        Self::MyKeywords,
+        Self::Library,
+        Self::ApprovedKeywords,
+    ];
 
     pub(crate) fn relative_path(self) -> &'static str {
         match self {
             Self::PersonNames => PERSON_SHOWN_REL_PATH,
             Self::MyKeywords => KEYWORDS_REL_PATH,
             Self::Library => LIBRARY_REL_PATH,
+            Self::ApprovedKeywords => APPROVED_KEYWORDS_REL_PATH,
         }
     }
 }
@@ -157,6 +190,11 @@ fn parse_keywords_text(bytes: &[u8]) -> Result<Vec<StructuredKeywordNode>, Strin
     decode_managed_text(bytes).map(parse_swift_structured_text)
 }
 
+/// `KeywordListsStore` reads approved lists as strict UTF-8 through `ApprovedListParser`.
+fn parse_approved_keywords(bytes: &[u8]) -> Result<Vec<String>, String> {
+    decode_managed_text(bytes).map(parse_approved_list)
+}
+
 /// Load state, baselines and revision of the structured list files.
 #[derive(Debug)]
 pub(crate) struct StructuredListsState {
@@ -165,6 +203,7 @@ pub(crate) struct StructuredListsState {
     pub(crate) person_names: ListFileTracker,
     pub(crate) keywords_text: ListFileTracker,
     pub(crate) library: ListFileTracker,
+    pub(crate) approved: ListFileTracker,
     /// `library.json` as last read or written (unknown keys kept for rewrites).
     library_doc: LibraryDocument,
     /// What the one-time legacy Rust JSON migration did at launch.
@@ -182,6 +221,7 @@ impl StructuredListsState {
             person_names: ListFileTracker::default(),
             keywords_text: ListFileTracker::default(),
             library: ListFileTracker::default(),
+            approved: ListFileTracker::default(),
             library_doc: LibraryDocument::default(),
             migration: LegacyListMigration::default(),
             write_generation: 0,
@@ -198,6 +238,7 @@ impl StructuredListsState {
             StructuredListFile::PersonNames => &mut self.person_names,
             StructuredListFile::MyKeywords => &mut self.keywords_text,
             StructuredListFile::Library => &mut self.library,
+            StructuredListFile::ApprovedKeywords => &mut self.approved,
         }
     }
 
@@ -211,8 +252,20 @@ impl StructuredListsState {
         self.library_doc = LibraryDocument::default();
     }
 
-    /// Migrates the legacy Rust JSON lists (once), then reads the SwiftUI files.
-    pub(super) fn load() -> (Self, Vec<StructuredKeywordList>, StructuredKeywordList) {
+    /// Migrates the legacy Rust JSON lists (once), then reads the SwiftUI files. Returns the
+    /// state, the keyword lists, Person Names and the approved keywords.
+    ///
+    /// `legacy_approved_keywords` are the approved keywords from the Rust workspace settings;
+    /// they seed `approved/keywords.txt` when SwiftUI has no approved list yet and nobody
+    /// cleared it on purpose.
+    pub(super) fn load(
+        legacy_approved_keywords: &[String],
+    ) -> (
+        Self,
+        Vec<StructuredKeywordList>,
+        StructuredKeywordList,
+        Vec<String>,
+    ) {
         let mut state = Self::new(lists_root());
         if !lists_storage_unavailable() {
             state.migration = migrate_legacy_rust_lists(
@@ -245,11 +298,44 @@ impl StructuredListsState {
         {
             state.library_doc = doc;
         }
+        let approved = state.load_approved_keywords(legacy_approved_keywords);
         for file in StructuredListFile::ALL {
             request_icloud_download(&state.path(file));
         }
         let lists = state.keyword_lists_with(my_keywords);
-        (state, lists, person_names)
+        (state, lists, person_names, approved)
+    }
+
+    fn load_approved_keywords(&mut self, legacy: &[String]) -> Vec<String> {
+        let path = self.path(StructuredListFile::ApprovedKeywords);
+        match self
+            .approved
+            .apply_read(read_managed_list_file(&path), parse_approved_keywords)
+        {
+            ListReload::Loaded(entries) => entries,
+            ListReload::Missing
+                if !lists_storage_unavailable()
+                    && !deliberately_cleared_paths()
+                        .iter()
+                        .any(|p| p == APPROVED_KEYWORDS_REL_PATH) =>
+            {
+                let entries = normalized_approved_entries(legacy);
+                if entries.is_empty() {
+                    return entries;
+                }
+                let text = encode_approved_list(&entries);
+                if let Err(err) = self.approved.save(&path, text.as_bytes()) {
+                    // Keep them for this session; the next launch tries again.
+                    eprintln!(
+                        "Could not move the approved keywords to {}: {}",
+                        path.display(),
+                        err.message(APPROVED_KEYWORDS_TITLE)
+                    );
+                }
+                entries
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn keyword_lists_with(
@@ -298,6 +384,10 @@ impl PhotoApp {
 
     pub(crate) fn person_names_read_error(&self) -> Option<&str> {
         self.structured_lists.person_names.state.read_error()
+    }
+
+    pub(crate) fn approved_keywords_read_error(&self) -> Option<&str> {
+        self.structured_lists.approved.state.read_error()
     }
 
     pub(crate) fn keyword_lists_read_error(&self) -> Option<&str> {
@@ -471,6 +561,48 @@ impl PhotoApp {
         }
     }
 
+    /// Edits the approved keywords and saves `approved/keywords.txt` the way SwiftUI's editor
+    /// does (trimmed, unique entries, one per line), with the same rules as
+    /// `update_person_names`. An empty list is saved as an empty file and marked as cleared on
+    /// purpose.
+    pub(crate) fn update_approved_keywords<R>(
+        &mut self,
+        edit: impl FnOnce(&mut Vec<String>) -> R,
+    ) -> Result<R, ListSaveError> {
+        let mut next = self.approved_keywords.clone();
+        let out = edit(&mut next);
+        let next = normalized_approved_entries(&next);
+        if next == self.approved_keywords && !self.structured_lists.approved.state.is_read_failed()
+        {
+            return Ok(out);
+        }
+        if lists_storage_unavailable() {
+            return Err(ListSaveError::Unavailable);
+        }
+        let path = self
+            .structured_lists
+            .path(StructuredListFile::ApprovedKeywords);
+        if let Err(err) = refuse_beside_placeholder(&path) {
+            self.reload_structured_list_file(StructuredListFile::ApprovedKeywords);
+            return Err(err);
+        }
+        self.structured_lists.write_generation += 1;
+        let text = encode_approved_list(&next);
+        match self.structured_lists.approved.save(&path, text.as_bytes()) {
+            Ok(()) => {
+                set_deliberately_cleared(APPROVED_KEYWORDS_REL_PATH, next.is_empty());
+                self.approved_keywords = next;
+                Ok(out)
+            }
+            Err(err) => {
+                if err == ListSaveError::Conflict {
+                    self.reload_structured_list_file(StructuredListFile::ApprovedKeywords);
+                }
+                Err(err)
+            }
+        }
+    }
+
     /// Re-reads one list file. Returns `true` when the installed list or its load state changed;
     /// an unchanged file (including the app's own write) is a no-op.
     pub(crate) fn reload_structured_list_file(&mut self, file: StructuredListFile) -> bool {
@@ -551,6 +683,24 @@ impl PhotoApp {
                     .unwrap_or_default();
                 self.structured_keyword_lists = self.structured_lists.keyword_lists_with(my_nodes);
                 true
+            }
+            StructuredListFile::ApprovedKeywords => {
+                match self
+                    .structured_lists
+                    .approved
+                    .apply_read(read, parse_approved_keywords)
+                {
+                    ListReload::Unchanged => false,
+                    ListReload::Loaded(entries) => {
+                        self.approved_keywords = entries;
+                        true
+                    }
+                    ListReload::Missing => {
+                        self.approved_keywords.clear();
+                        true
+                    }
+                    ListReload::ReadFailed(_) => true,
+                }
             }
         }
     }

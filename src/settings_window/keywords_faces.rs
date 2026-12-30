@@ -1,5 +1,9 @@
 use super::*;
 
+/// Shown when SwiftUI (or its MCP helper) holds the keyword-settings reservation.
+const APPROVED_MODE_BUSY_MESSAGE: &str =
+    "Approved keyword settings are being changed elsewhere. Try again in a moment.";
+
 impl SettingsWindow {
     /// Switch to the Keywords tab on a specific subtab (e.g. from the inline `#` missing-list
     /// hint, PR #169).
@@ -83,9 +87,14 @@ impl SettingsWindow {
     }
 
     fn render_approved_keywords_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (mode, approved) = {
+        let (mode, approved, load_error, storage_unavailable) = {
             let a = self.app.read(cx);
-            (a.approved_keywords_mode, a.approved_keywords.clone())
+            (
+                a.approved_keywords_mode,
+                a.approved_keywords.clone(),
+                a.approved_keywords_read_error().map(str::to_string),
+                crate::app::lists_storage_unavailable(),
+            )
         };
         div()
             .flex()
@@ -137,17 +146,41 @@ impl SettingsWindow {
                                                     })
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |win, _, _, cx| {
-                                                        win.app.update(cx, |a, cx| {
+                                                        let saved = win.app.update(cx, |a, cx| {
+                                                            if !crate::app::save_approved_keywords_mode_setting(m) {
+                                                                return false;
+                                                            }
                                                             a.approved_keywords_mode = m;
                                                             a.save_workspace_settings();
                                                             cx.notify();
+                                                            true
                                                         });
+                                                        if !saved {
+                                                            win.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+                                                            cx.notify();
+                                                        }
                                                     }))
                                                     .child(m.label())
                                             })),
                                     ),
                             )
                             .child(Self::hairline())
+                            .when(storage_unavailable, |card| {
+                                card.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0xf59e0b))
+                                        .child("⚠ iCloud Drive is unavailable — changes can't be saved until it's back."),
+                                )
+                            })
+                            .when_some(load_error, |card, err| {
+                                card.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0xf59e0b))
+                                        .child(format!("⚠ {err}")),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex()
@@ -213,11 +246,20 @@ impl SettingsWindow {
                                                     .hover(|s| s.text_color(rgb(ACCENT_RED)))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |win, _, _, cx| {
-                                                        win.app.update(cx, |a, cx| {
-                                                            a.approved_keywords.retain(|k| k != &kw_rm);
-                                                            a.save_workspace_settings();
+                                                        let saved = win.app.update(cx, |a, cx| {
+                                                            let saved = a.update_approved_keywords(|list| {
+                                                                list.retain(|k| k != &kw_rm)
+                                                            });
+                                                            if saved.is_ok() {
+                                                                a.save_workspace_settings();
+                                                            }
                                                             cx.notify();
+                                                            saved
                                                         });
+                                                        if let Err(err) = saved {
+                                                            win.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE));
+                                                            cx.notify();
+                                                        }
                                                     }))
                                                     .child("×"),
                                             )

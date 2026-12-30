@@ -197,8 +197,9 @@ use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedSc
 use self::mention_hint::InlineMentionHintState;
 use self::structured_lists::StructuredListsState;
 pub(crate) use self::structured_lists::{
-    KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, StructuredListKind, StructuredListRequest,
-    StructuredListRequestKind, lists_storage_unavailable, save_categories_as_keywords_setting,
+    APPROVED_KEYWORDS_TITLE, KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, StructuredListKind,
+    StructuredListRequest, StructuredListRequestKind, lists_storage_unavailable,
+    save_approved_keywords_mode_setting, save_categories_as_keywords_setting,
 };
 pub use self::types::SortField;
 use self::types::*;
@@ -911,8 +912,8 @@ impl PhotoApp {
         });
         let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
-        let (structured_lists, structured_keyword_lists, structured_person_shown) =
-            StructuredListsState::load();
+        let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
+            StructuredListsState::load(&ws.approved_keywords);
         let known_people = KnownPeopleDatabase::load();
         let mission_store = load_mission_store();
         let today = chrono::Local::now().date_naive();
@@ -1178,8 +1179,10 @@ impl PhotoApp {
             metadata_field_requirements: ws.metadata_field_requirements.clone(),
             headline_min_len: ws.headline_min_len,
             description_min_len: ws.description_min_len,
-            approved_keywords_mode: ws.approved_keywords_mode,
-            approved_keywords: ws.approved_keywords.clone(),
+            approved_keywords_mode: self::structured_lists::approved_keywords_mode_setting(
+                ws.approved_keywords_mode,
+            ),
+            approved_keywords,
             custom_vars: load_custom_variables(),
             default_creator: ws.default_creator.clone(),
             default_copyright: ws.default_copyright.clone(),

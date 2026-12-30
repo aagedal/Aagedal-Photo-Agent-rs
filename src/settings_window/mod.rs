@@ -22,7 +22,7 @@ use crate::structured_import::{
     export_app_backup, export_structured_keywords_text, import_app_backup,
     import_structured_keyword_file, parse_pm_code_replacements, parse_structured_metadata_file,
 };
-use crate::app::{KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE};
+use crate::app::{APPROVED_KEYWORDS_TITLE, KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE};
 use crate::templates::{
     ApprovedKeywordsMode, FieldApplyMode, MetadataFieldId, MetadataRequirementLevel,
     MetadataTemplate, app_config_dir, assign_template_shortcut, export_templates_to_path,
@@ -1476,24 +1476,32 @@ impl SettingsWindow {
             SettingsInputId::ApprovedKwAdd => {
                 let raw = self.approved_kw_add_buf.value.trim().to_string();
                 if !raw.is_empty() {
-                    let mut added = 0usize;
-                    self.app.update(cx, |app, cx| {
-                        for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                            if !app
-                                .approved_keywords
-                                .iter()
-                                .any(|k| k.eq_ignore_ascii_case(tok))
-                            {
-                                app.approved_keywords.push(tok.to_string());
-                                added += 1;
+                    let saved = self.app.update(cx, |app, cx| {
+                        let saved = app.update_approved_keywords(|list| {
+                            let mut added = 0usize;
+                            for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if !list.iter().any(|k| k.eq_ignore_ascii_case(tok)) {
+                                    list.push(tok.to_string());
+                                    added += 1;
+                                }
+                            }
+                            added
+                        });
+                        if saved.is_ok() {
+                            // Mirror for backups and device sync of the workspace settings.
+                            app.save_workspace_settings();
+                        }
+                        cx.notify();
+                        saved
+                    });
+                    match saved {
+                        Ok(added) => {
+                            self.approved_kw_add_buf.clear();
+                            if added > 0 {
+                                self.set_banner(true, format!("Added {added} approved keyword(s)"));
                             }
                         }
-                        app.save_workspace_settings();
-                        cx.notify();
-                    });
-                    self.approved_kw_add_buf.clear();
-                    if added > 0 {
-                        self.set_banner(true, format!("Added {added} approved keyword(s)"));
+                        Err(err) => self.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE)),
                     }
                 }
             }

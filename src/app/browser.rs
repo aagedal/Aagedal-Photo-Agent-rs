@@ -524,11 +524,9 @@ impl PhotoApp {
         }
     }
 
-    /// Prioritized people for the active folder: explicit mission people first, then attached/active
-    /// Match/Event Roster players, deduplicated case-insensitively.
-    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
-        let mission_people: Vec<MissionPerson> = self
-            .active_folder_mission_context
+    /// The active folder's Mission people (SwiftUI `activeFolderMissionContext.prioritizedPeople`).
+    pub(super) fn folder_mission_people(&self) -> Vec<MissionPerson> {
+        self.active_folder_mission_context
             .as_ref()
             .map(|c| c.prioritized_people.clone())
             .or_else(|| {
@@ -537,20 +535,40 @@ impl PhotoApp {
                     .and_then(|d| self.mission_store.mission_for_folder(d))
                     .map(|m| m.prioritized_people.clone())
             })
-            .unwrap_or_default();
-        // SwiftUI `FolderPrioritizedPeopleMerger.merge`: mission people, then the folder's
-        // Match/Event Roster players and staff.
+            .unwrap_or_default()
+    }
+
+    /// The folder's numbered priority slots (SwiftUI `FolderPrioritizedPeopleMerger.slots`):
+    /// Mission people, then the folder's Match/Event Roster players, then staff. Without a saved
+    /// roster, the Mission's match teams (or, Rust-only, the library's active teams) seed one.
+    pub(super) fn folder_slot_entries(&self) -> Vec<crate::folder_slots::FolderSlot> {
+        let mission_people = self.folder_mission_people();
         if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
-            let (store, team_ids) = roster.snapshot_store();
-            return merge_mission_and_roster_people(&mission_people, &store, &team_ids);
+            return crate::folder_slots::folder_prioritized_slots(&mission_people, Some(roster));
         }
-        let team_ids: Vec<String> = self
+        let mut team_ids: Vec<String> = self
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
             .map(|m| m.match_team_ids.clone())
             .unwrap_or_default();
-        merge_mission_and_roster_people(&mission_people, &self.team_store, &team_ids)
+        if team_ids.is_empty() {
+            team_ids = self.team_store.active_team_ids.clone();
+        }
+        let folder = self.current_dir.clone().unwrap_or_default();
+        let seeded = crate::match_roster::MatchRoster::seeded(&folder, &self.team_store, &team_ids);
+        crate::folder_slots::folder_prioritized_slots(&mission_people, seeded.as_ref())
+    }
+
+    /// Prioritized people for the active folder with their source badge, in slot order.
+    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
+        self.folder_slot_entries()
+            .into_iter()
+            .map(|entry| {
+                let badge = entry.badge();
+                (entry.person, badge)
+            })
+            .collect()
     }
 
     /// Open a folder in an existing tab if already open, or in a new tab (up to 24 tabs) and focus it.

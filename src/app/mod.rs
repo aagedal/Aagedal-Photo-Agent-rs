@@ -88,7 +88,7 @@ use crate::planning::{
     PrioritizedSuggestion, MONTH_NAMES, apply_template_to_mission, calendar_year_options,
     compute_drag_create_range, compute_rolling_seam_boundary, find_day_clip_seams,
     format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
-    load_mission_store, merge_mission_and_roster_people, merge_structured_people_names,
+    load_mission_store, merge_structured_people_names,
     monday_first_month_cells, normalize_person_key, now_unix_ms, parse_mission_hex,
     parse_mission_people_list, place_day_clips, prioritized_suggestions,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,

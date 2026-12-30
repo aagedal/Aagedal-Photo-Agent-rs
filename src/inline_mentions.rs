@@ -650,7 +650,8 @@ pub struct MentionSlot {
 impl MentionSlot {
     pub const STAFF_BADGE: &'static str = "Staff";
 
-    /// A slot with only its number as a code (no roster tags yet).
+    /// A slot with only its number as a code (test fixtures; live slots come from `folder_slots`).
+    #[cfg(test)]
     pub fn numbered(slot_number: usize, name: impl Into<String>, source_badge: &str) -> Self {
         Self {
             slot_number,

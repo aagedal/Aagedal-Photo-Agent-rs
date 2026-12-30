@@ -32,6 +32,7 @@ mod face_grid;
 mod face_review_text;
 mod face_review;
 mod faces;
+mod folder_slots;
 mod known_people;
 mod known_people_match;
 mod swift_codec;

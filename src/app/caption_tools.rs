@@ -35,15 +35,10 @@ impl PhotoApp {
         Vec::new()
     }
 
-    /// The folder priority list as numbered slots: Mission people, then roster players
-    /// (`@1`, `@2`, …). Extension point for work item M7, which adds roster tag codes
-    /// (`vg7`, `h7`), staff rows and the `N · tag` badge.
+    /// The folder priority list as numbered slots with roster codes and staff rows (SwiftUI
+    /// `FolderPrioritizedSlot`).
     pub(super) fn prioritized_folder_slots(&self) -> Vec<MentionSlot> {
-        self.prioritized_folder_people()
-            .into_iter()
-            .enumerate()
-            .map(|(i, (person, source))| MentionSlot::numbered(i + 1, person.name, source))
-            .collect()
+        self.folder_slot_entries().into_iter().map(|entry| entry.slot).collect()
     }
 
     /// Every `@` person candidate for the selected photo, in SwiftUI's source order.

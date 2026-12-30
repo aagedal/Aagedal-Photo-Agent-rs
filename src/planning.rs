@@ -1,5 +1,4 @@
 use crate::metadata::PhotoMetadata;
-use crate::teams::TeamStore;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -479,60 +478,6 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
         });
     }
     result
-}
-
-/// Merge explicit mission prioritized people with players from attached/active Team Rosters.
-pub fn merge_mission_and_roster_people(
-    mission_people: &[MissionPerson],
-    team_store: &TeamStore,
-    team_ids: &[String],
-) -> Vec<(MissionPerson, &'static str)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for person in mission_people {
-        let key = normalize_person_key(&person.name);
-        if !key.is_empty() && seen.insert(key) {
-            out.push((person.clone(), "Mission"));
-        }
-    }
-    let active_ids: Vec<&str> = if !team_ids.is_empty() {
-        team_ids.iter().map(String::as_str).collect()
-    } else {
-        team_store
-            .active_team_ids
-            .iter()
-            .map(String::as_str)
-            .collect()
-    };
-    for team in &team_store.teams {
-        if !active_ids.iter().any(|id| *id == team.id) {
-            continue;
-        }
-        let team_label = team.name.trim();
-        let cat = if team_label.is_empty() {
-            None
-        } else {
-            Some(team_label.to_string())
-        };
-        for member in &team.members {
-            let trimmed = member.name.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = normalize_person_key(trimmed);
-            if seen.insert(key) {
-                let role = if member.number.trim().is_empty() {
-                    cat.clone()
-                } else if team_label.is_empty() {
-                    Some(format!("#{}", member.number.trim()))
-                } else {
-                    Some(format!("#{} {}", member.number.trim(), team_label))
-                };
-                out.push((MissionPerson::new(trimmed, role, cat.clone()), "Roster"));
-            }
-        }
-    }
-    out
 }
 
 /// Match kind for priority-preserving suggestions.

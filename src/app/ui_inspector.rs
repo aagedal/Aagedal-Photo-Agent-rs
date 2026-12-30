@@ -343,7 +343,7 @@ impl PhotoApp {
                         .unwrap_or("memo.wav")
                         .to_string();
                     let linked =
-                        crate::voice_memo_transcript::swift_relationship_record_path(&photo_path)
+                        crate::sidecar_ownership::voice_memo_record_path(&photo_path)
                             .is_some_and(|p| p.is_file());
                     let p_play = wav_path.clone();
                     let p_tx_photo = photo_path;

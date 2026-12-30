@@ -363,36 +363,11 @@ fn cached_identity(path: &Path) -> Result<(i64, String)> {
     Ok(identity)
 }
 
-/// SwiftUI's memo link for a photo: `<folder>/.<filename>.voice-memo.json`.
-pub fn swift_relationship_record_path(photo: &Path) -> Option<PathBuf> {
-    let name = photo.file_name()?.to_str()?;
-    Some(photo.parent()?.join(format!(".{name}.voice-memo.json")))
-}
-
-/// The profile of SwiftUI's memo link for `photo`, when its record names `memo`
-/// (`effectiveMemoFilename`: after a photo rename the memo follows the photo's stem).
+/// The profile of SwiftUI's memo link for `photo`, when the link currently names `memo`
+/// (after a photo rename the memo follows the photo's stem).
 pub fn swift_association_profile(photo: &Path, memo: &Path) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Record {
-        profile_identifier: String,
-        image_filename: String,
-        memo_filename: String,
-    }
-    let bytes = std::fs::read(swift_relationship_record_path(photo)?).ok()?;
-    let record: Record = serde_json::from_slice(&bytes).ok()?;
-    let photo_name = photo.file_name()?.to_str()?;
-    let memo_name = if record.image_filename == photo_name {
-        record.memo_filename.clone()
-    } else {
-        let stem = photo.file_stem()?.to_str()?;
-        match Path::new(&record.memo_filename).extension().and_then(|e| e.to_str()) {
-            Some(ext) => format!("{stem}.{ext}"),
-            None => stem.to_string(),
-        }
-    };
-    let profile = record.profile_identifier.trim();
-    (memo.file_name()?.to_str()? == memo_name && !profile.is_empty()).then(|| profile.to_string())
+    let (link, linked_memo) = crate::sidecar_ownership::voice_memo_link(photo).ok()??;
+    (linked_memo.file_name() == memo.file_name()).then(|| link.profile_identifier.trim().to_string())
 }
 
 /// The association profile a new transcript names: SwiftUI's link when there is one, else
@@ -869,6 +844,47 @@ mod tests {
         // Empty speech never produces a record.
         let empty = TranscriptSource::AppleSpeech { locale: "nb_NO".into(), text: "  ".into() };
         assert!(build_record(&photo, &memo, &identity, DEFAULT_ASSOCIATION_PROFILE, empty).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn transcripts_still_verify_after_a_swiftui_rename() {
+        let folder = temp_folder("vm-renamed");
+        let photo = folder.join("DSC4.JPG");
+        std::fs::write(&photo, b"jpeg").unwrap();
+        let (memo, identity) = write_memo(&folder, "DSC4.WAV", b"RIFF renamed");
+        std::fs::write(
+            folder.join(".DSC4.JPG.voice-memo.json"),
+            r#"{"schemaVersion":2,"profileIdentifier":"sony-dual-card-exact-capture-v1","imageFilename":"DSC4.JPG","memoFilename":"DSC4.WAV"}"#,
+        )
+        .unwrap();
+        let source = TranscriptSource::AppleSpeech { locale: "nb_NO".into(), text: "Mål i andre omgang.".into() };
+        let record = build_record(&photo, &memo, &identity, &association_profile(&photo, &memo), source).unwrap();
+        save_record(&photo, record).unwrap();
+
+        // What SwiftUI's rename moves: photo, memo (new stem), link record and metadata sidecar.
+        let renamed = folder.join("Goal.JPG");
+        let sidecars = folder.join(metadata_sidecar::DIRECTORY_NAME);
+        for (from, to) in [
+            (photo.clone(), renamed.clone()),
+            (memo, folder.join("Goal.WAV")),
+            (folder.join(".DSC4.JPG.voice-memo.json"), folder.join(".Goal.JPG.voice-memo.json")),
+            (sidecars.join("DSC4.JPG.meta.json"), sidecars.join("Goal.JPG.meta.json")),
+        ] {
+            std::fs::rename(from, to).unwrap();
+        }
+        let moved = sidecars.join("Goal.JPG.meta.json");
+        let mut json: Value = serde_json::from_slice(&std::fs::read(&moved).unwrap()).unwrap();
+        json["sourceFile"] = Value::from("Goal.JPG");
+        std::fs::write(&moved, serde_json::to_vec(&json).unwrap()).unwrap();
+        let context = crate::templates::load_voice_memo_transcript_for_photo(&renamed).unwrap();
+        assert_eq!(context.reviewed_text, "Mål i andre omgang.");
+        assert_eq!(context.source_memo_filename.as_deref(), Some("Goal.WAV"));
+        assert_eq!(swift_association_profile(&renamed, &folder.join("Goal.WAV")).as_deref(), Some("sony-dual-card-exact-capture-v1"));
+
+        // A changed memo is still caught through the link.
+        std::fs::write(folder.join("Goal.WAV"), b"RIFF edited").unwrap();
+        assert!(crate::templates::load_voice_memo_transcript_for_photo(&renamed).is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

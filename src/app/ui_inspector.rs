@@ -138,11 +138,11 @@ impl PhotoApp {
                 )
             });
 
-        let active_photo_faces: Vec<(u64, Option<String>, bool)> = self
+        let active_photo_faces: Vec<(crate::face_id::GroupId, Option<String>, bool)> = self
             .primary_index
             .and_then(|i| self.photos.get(i))
             .map(|entry| {
-                let mut rows: Vec<(f32, u64, Option<String>)> = self
+                let mut rows: Vec<(f32, crate::face_id::GroupId, Option<String>)> = self
                     .face_db
                     .detections
                     .iter()
@@ -1440,7 +1440,7 @@ impl PhotoApp {
                                         let av = self.face_avatars.get(&cid).cloned();
                                         let label = name_opt
                                             .clone()
-                                            .unwrap_or_else(|| format!("Unnamed #{cid}"));
+                                            .unwrap_or_else(|| "Unnamed".to_string());
                                         let name_click = name_opt.clone();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(

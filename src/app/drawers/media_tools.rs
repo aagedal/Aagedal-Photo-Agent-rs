@@ -2708,17 +2708,8 @@ impl PhotoApp {
                                                             .text_color(rgb(0x052e16))
                                                             .cursor_pointer()
                                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                                if let Some(cl) = app
-                                                                    .face_db
-                                                                    .clusters
-                                                                    .iter_mut()
-                                                                    .find(|c| c.id == cluster_id)
-                                                                {
-                                                                    cl.name = Some(pname.clone());
-                                                                }
-                                                                if let Some(dir) = app.current_dir.clone() {
-                                                                    let _ = app.face_db.save(&dir);
-                                                                }
+                                                                app.face_db.name_group(cluster_id, &pname, None);
+                                                                app.save_face_db_logged();
                                                                 if let Some(c) = app.jersey_scan_candidates.get_mut(ci) {
                                                                     c.confirmed = true;
                                                                 }

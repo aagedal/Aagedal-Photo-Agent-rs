@@ -1420,10 +1420,8 @@ impl PhotoApp {
                     }
                 }
                 self.rebuild_paired_raw_index();
-                if face_changed
-                    && let Some(dir) = &self.current_dir
-                {
-                    let _ = self.face_db.save(dir);
+                if face_changed {
+                    self.save_face_db_logged();
                 }
                 if upload_changed
                     && let Some(dir) = &self.current_dir

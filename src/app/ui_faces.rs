@@ -25,9 +25,7 @@ impl PhotoApp {
                     .face_db
                     .detections_for_cluster(cid)
                     .into_iter()
-                    .filter(|d| {
-                        self.face_min_quality <= 0.01 || d.quality_score >= self.face_min_quality
-                    })
+                    .filter(|d| self.faces_core.review.is_visible(d))
                     .cloned()
                     .collect();
                 let photo_count = self.face_db.photo_count_for_cluster(cid);
@@ -45,12 +43,23 @@ impl PhotoApp {
                     .as_deref()
                     .map(|n| self.known_people.contains_name(n))
                     .unwrap_or(false);
-                let selected_in_cluster: Vec<u64> = detections
+                let selected_in_cluster: Vec<crate::face_id::FaceId> = detections
                     .iter()
                     .filter(|d| self.selected_face_detections.contains(&d.id))
                     .map(|d| d.id)
                     .collect();
                 let sel_count = selected_in_cluster.len();
+                let doubtful_selected: Vec<crate::face_id::FaceId> = selected_in_cluster
+                    .iter()
+                    .copied()
+                    .filter(|f| self.face_match_doubt(*f).is_some())
+                    .collect();
+                let group_name_trimmed = cluster.name.as_deref().unwrap_or("").trim().to_string();
+                let reject_targets: Vec<crate::face_id::FaceId> = if group_name_trimmed.is_empty() {
+                    doubtful_selected.clone()
+                } else {
+                    selected_in_cluster.clone()
+                };
 
                 // Live Mission + Roster + Structured Person Shown + Known People suggestions (while renaming)
                 let (prio_name_suggestions, roster_code_suggestions) = if is_renaming {
@@ -105,7 +114,7 @@ impl PhotoApp {
                 };
 
                 // Suggested similar clusters ranked by embedding cosine similarity
-                let similar_suggestions: Vec<(u64, String, usize, f32)> = self
+                let similar_suggestions: Vec<(crate::face_id::GroupId, String, usize, f32)> = self
                     .face_db
                     .suggest_similar_clusters(cid, 0.66, 5)
                     .into_iter()
@@ -559,9 +568,7 @@ impl PhotoApp {
                                                 if next && app.filter_face_cluster == Some(cid) {
                                                     app.filter_face_cluster = None;
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = if next {
                                                     "Hidden face group".to_string()
                                                 } else {
@@ -594,9 +601,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message =
                                                     "Deleted face group and detections".to_string();
                                                 cx.notify();
@@ -644,9 +649,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if !indices.is_empty() {
                                                     app.selected_indices = indices;
                                                     app.primary_index =
@@ -727,9 +730,7 @@ impl PhotoApp {
                                                 if app.filter_face_cluster == Some(scid) {
                                                     app.filter_face_cluster = Some(cid);
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if let Some(d) = app.current_dir.clone() {
                                                     app.spawn_cluster_detection_avatars(
                                                         cid, d, window, cx,
@@ -882,7 +883,7 @@ impl PhotoApp {
                                             }),
                                     )
                                     .child({
-                                        let all_ids: Vec<u64> =
+                                        let all_ids: Vec<crate::face_id::FaceId> =
                                             detections.iter().map(|d| d.id).collect();
                                         div()
                                             .id("btn-exp-sel-all")
@@ -917,6 +918,67 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
+                                    // Uncertain matches: vouch for them, or say they're someone else
+                                    // (SwiftUI's face context menu items).
+                                    .when(!doubtful_selected.is_empty(), |row| {
+                                        let ids = doubtful_selected.clone();
+                                        let n = ids.len();
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-confirm-match")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3629))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_GREEN))
+                                                .hover(|s| s.bg(rgb(0x284936)))
+                                                .text_xs()
+                                                .text_color(rgb(0x86efac))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.confirm_face_matches(&ids, cx);
+                                                    app.selected_face_detections.clear();
+                                                }))
+                                                .child(if n > 1 {
+                                                    format!("These {n} Matches Are Right")
+                                                } else {
+                                                    "This Match Is Right".to_string()
+                                                }),
+                                        )
+                                    })
+                                    .when(!reject_targets.is_empty(), |row| {
+                                        let ids = reject_targets.clone();
+                                        let n = ids.len();
+                                        let label = match (group_name_trimmed.as_str(), n > 1) {
+                                            ("", true) => format!("These {n} Are Someone Else"),
+                                            ("", false) => "Not This Person".to_string(),
+                                            (name, true) => format!("These {n} Are Not {name}"),
+                                            (name, false) => format!("Not {name}"),
+                                        };
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-not-person")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.reject_faces_from_group(&ids, cid, cx);
+                                                    app.selected_face_detections.clear();
+                                                    if app.face_db.cluster(cid).is_some() {
+                                                        app.refresh_cluster_avatar(cid, window, cx);
+                                                    }
+                                                }))
+                                                .child(label),
+                                        )
+                                    })
                                     .when(sel_count > 0, |row| {
                                         let split_ids = selected_in_cluster.clone();
                                         let del_ids = selected_in_cluster.clone();
@@ -940,9 +1002,7 @@ impl PhotoApp {
                                                     {
                                                         app.selected_face_detections.clear();
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.refresh_cluster_avatar(cid, window, cx);
                                                         app.open_expanded_face_view(
                                                             Some(new_cid),
@@ -971,24 +1031,9 @@ impl PhotoApp {
                                                 .text_color(rgb(0xfca5a5))
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(move |app, _, window, cx| {
-                                                    let n = app.face_db.delete_detections(&del_ids);
-                                                    app.selected_face_detections.clear();
-                                                    if !app
-                                                        .face_db
-                                                        .clusters
-                                                        .iter()
-                                                        .any(|c| c.id == cid)
-                                                    {
-                                                        app.expanded_face_cluster = None;
-                                                    } else {
-                                                        app.refresh_cluster_avatar(cid, window, cx);
-                                                    }
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
-                                                    app.status_message =
-                                                        format!("Deleted {n} face detection(s)");
-                                                    cx.notify();
+                                                    app.selected_face_detections =
+                                                        del_ids.iter().copied().collect();
+                                                    app.confirm_delete_selected_faces(window, cx);
                                                 }))
                                                 .child(format!("Delete ({sel_count})")),
                                         )
@@ -1091,9 +1136,7 @@ impl PhotoApp {
                                                             let _ = window.drop_image(old);
                                                         }
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.open_expanded_face_view(
                                                             Some(tid),
                                                             window,
@@ -1122,9 +1165,7 @@ impl PhotoApp {
                                                                 cid, window, cx,
                                                             );
                                                         }
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.status_message = format!(
                                                             "Moved {moved} face(s) into '{tlabel_click}'"
                                                         );
@@ -1156,6 +1197,12 @@ impl PhotoApp {
                                 let fname = det.photo_name.clone();
                                 let fname_open = det.photo_name.clone();
                                 let conf_pct = (det.confidence * 100.0).round() as u32;
+                                let doubt_help = self.face_match_doubt(fid).map(|d| {
+                                    format!(
+                                        "{}\nSelect it and choose This Match Is Right if it’s right.",
+                                        d.explanation()
+                                    )
+                                });
 
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
@@ -1226,6 +1273,29 @@ impl PhotoApp {
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xffffff))
                                                         .child("★ Key"),
+                                                )
+                                            })
+                                            // Subtle "double-check" marker for an uncertain match.
+                                            .when_some(doubt_help, |el, help| {
+                                                el.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!(
+                                                            "exp-det-doubt-{fid}"
+                                                        ))))
+                                                        .absolute()
+                                                        .bottom(px(4.0))
+                                                        .left(px(4.0))
+                                                        .size(px(16.0))
+                                                        .rounded_full()
+                                                        .bg(rgba(0xf97316e6))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .tooltip(make_tooltip(help))
+                                                        .child("?"),
                                                 )
                                             })
                                             .when(is_sel, |el| {
@@ -1301,9 +1371,7 @@ impl PhotoApp {
                                                                 .face_db
                                                                 .set_representative_face(cid, fid)
                                                             {
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1362,9 +1430,7 @@ impl PhotoApp {
                                                             {
                                                                 app.selected_face_detections
                                                                     .remove(&fid);
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1413,9 +1479,7 @@ impl PhotoApp {
                                                                         cid, window, cx,
                                                                     );
                                                                 }
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.status_message =
                                                                     "Removed face detection"
                                                                         .to_string();
@@ -1452,15 +1516,12 @@ impl PhotoApp {
                     FaceGroupFilter::Singletons => !c.ignored && c.face_ids.len() == 1,
                     FaceGroupFilter::Hidden => c.ignored,
                 })
+                // Live sharpness filter: only groups with a face sharp enough to show.
                 .filter(|c| {
-                    if self.face_min_quality <= 0.01 {
-                        true
-                    } else {
-                        self.face_db
-                            .detections_for_cluster(c.id)
-                            .iter()
-                            .any(|d| d.quality_score >= self.face_min_quality)
-                    }
+                    self.face_db
+                        .detections_for_cluster(c.id)
+                        .iter()
+                        .any(|d| self.faces_core.review.is_visible(d))
                 })
                 .filter(|c| {
                     if q.is_empty() {
@@ -1476,7 +1537,7 @@ impl PhotoApp {
                 .cloned()
                 .collect();
 
-            let sel_group_ids: Vec<u64> = self
+            let sel_group_ids: Vec<crate::face_id::GroupId> = self
                 .face_db
                 .clusters
                 .iter()
@@ -1779,19 +1840,21 @@ impl PhotoApp {
                                                 .px_1p5()
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Quality:"),
+                                                .child("Sharpness filter"),
                                         )
                                         .children(
                                             [
-                                                (0.0f32, "Any"),
-                                                (0.30, "≥30%"),
-                                                (0.50, "≥50%"),
-                                                (0.70, "≥70%"),
+                                                (0.0f32, "Off"),
+                                                (0.10, "0.10"),
+                                                (0.15, "0.15"),
+                                                (0.25, "0.25"),
+                                                (0.35, "0.35"),
+                                                (0.50, "0.50"),
                                             ]
                                             .into_iter()
                                             .map(|(qval, lbl)| {
                                                 let active =
-                                                    (self.face_min_quality - qval).abs() < 0.05;
+                                                    (self.face_min_quality - qval).abs() < 0.025;
                                                 div()
                                                     .id(ElementId::Name(SharedString::from(
                                                         format!("exp-q-{lbl}"),
@@ -1812,7 +1875,7 @@ impl PhotoApp {
                                                     })
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |app, _, _, cx| {
-                                                        app.face_min_quality = qval;
+                                                        app.set_face_min_quality(qval);
                                                         cx.notify();
                                                     }))
                                                     .child(lbl)
@@ -1887,9 +1950,7 @@ impl PhotoApp {
                                                         .face_db
                                                         .merge_multiple_clusters(&merge_ids, target);
                                                     app.selected_face_groups.clear();
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
+                                                    app.save_face_db_logged();
                                                     if let Some(d) = app.current_dir.clone() {
                                                         app.spawn_all_cluster_avatars(d, window, cx);
                                                     }
@@ -1945,9 +2006,7 @@ impl PhotoApp {
                                                     app.face_db.set_ignored(*cid, true);
                                                 }
                                                 app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = format!(
                                                     "Hidden {} face group(s)",
                                                     hide_ids.len()
@@ -1976,9 +2035,7 @@ impl PhotoApp {
                                                     }
                                                 }
                                                 app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = format!(
                                                     "Deleted {} face group(s)",
                                                     del_ids.len()
@@ -2293,9 +2350,7 @@ impl PhotoApp {
                                                     {
                                                         app.filter_face_cluster = None;
                                                     }
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
+                                                    app.save_face_db_logged();
                                                     cx.notify();
                                                 }))
                                                 .child(if ignored { "Show" } else { "Hide" }),
@@ -2350,15 +2405,15 @@ impl PhotoApp {
             .collect();
         if self.known_people_sort_by_samples {
             people.sort_by(|a, b| {
-                b.sample_count
-                    .cmp(&a.sample_count)
+                b.sample_count()
+                    .cmp(&a.sample_count())
                     .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
             });
         } else {
             people.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
         }
 
-        let sel_ids: Vec<u64> = self
+        let sel_ids: Vec<crate::face_id::PersonId> = self
             .known_people
             .people
             .iter()
@@ -2554,7 +2609,7 @@ impl PhotoApp {
                                         let pname = person.name.clone();
                                         let pname_edit = person.name.clone();
                                         let selected = self.known_people_selected_ids.contains(&pid);
-                                        let samples = person.sample_count;
+                                        let samples = person.sample_count();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "kp-row-{pid}"
@@ -2630,17 +2685,18 @@ impl PhotoApp {
                     // Column 2: Center Detail / Sample Card
                     .child(
                         div()
+                            .id("kp-center-detail")
                             .flex_1()
                             .h_full()
                             .p_6()
+                            .overflow_y_scroll()
                             .flex()
                             .flex_col()
                             .items_center()
-                            .justify_center()
                             .gap_3()
                             .child(match primary_person.as_ref() {
                                 Some(p) => div()
-                                    .w(px(380.0))
+                                    .w(px(420.0))
                                     .p_5()
                                     .rounded_lg()
                                     .bg(rgb(0x1f1f24))
@@ -2687,9 +2743,8 @@ impl PhotoApp {
                                                             .text_xs()
                                                             .text_color(rgb(TEXT_MUTED))
                                                             .child(format!(
-                                                                "{} learned embedding sample(s) · {}-dim vector",
-                                                                p.sample_count,
-                                                                p.embedding.len()
+                                                                "{} face sample(s)",
+                                                                p.sample_count()
                                                             )),
                                                     ),
                                             ),
@@ -2708,6 +2763,7 @@ impl PhotoApp {
                                                 folder_match_count.unwrap_or(0)
                                             )),
                                     )
+                                    .child(self.render_known_person_galleries(p, cx))
                                     .when(sel_ids.len() > 1, |c| {
                                         c.child(
                                             div()
@@ -2815,66 +2871,12 @@ impl PhotoApp {
                                             .text_color(rgb(0xbfdbfe))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                let mut merged_samples = 0usize;
-                                                let mut merged_emb: Option<(Vec<f32>, usize)> =
-                                                    app.known_people
-                                                        .people
-                                                        .iter()
-                                                        .find(|p| p.id == target_id)
-                                                        .map(|p| {
-                                                            (p.embedding.clone(), p.sample_count)
-                                                        });
+                                                // SwiftUI `mergePeople`: samples, negatives and
+                                                // names move to the target; the others are removed.
                                                 for oid in &rest_ids {
-                                                    if let Some(op) = app
-                                                        .known_people
-                                                        .people
-                                                        .iter()
-                                                        .find(|p| p.id == *oid)
-                                                        .cloned()
-                                                    {
-                                                        merged_samples += op.sample_count;
-                                                        if let Some((ref mut dst, ref mut w)) =
-                                                            merged_emb
-                                                            && dst.len() == op.embedding.len()
-                                                            && !dst.is_empty()
-                                                        {
-                                                            let ow = (*w).max(1) as f32;
-                                                            let nw = op.sample_count.max(1) as f32;
-                                                            for (d, s) in
-                                                                dst.iter_mut().zip(&op.embedding)
-                                                            {
-                                                                *d = (*d * ow + *s * nw)
-                                                                    / (ow + nw);
-                                                            }
-                                                            let norm: f32 = dst
-                                                                .iter()
-                                                                .map(|v| v * v)
-                                                                .sum::<f32>()
-                                                                .sqrt();
-                                                            if norm > 1e-6 {
-                                                                for v in dst.iter_mut() {
-                                                                    *v /= norm;
-                                                                }
-                                                            }
-                                                            *w += op.sample_count;
-                                                        }
-                                                        app.known_people.delete_person(*oid);
-                                                    }
+                                                    app.known_people.merge_people(*oid, target_id);
                                                 }
-                                                if let Some(tp) = app
-                                                    .known_people
-                                                    .people
-                                                    .iter_mut()
-                                                    .find(|p| p.id == target_id)
-                                                {
-                                                    if let Some((emb, _)) = merged_emb {
-                                                        tp.embedding = emb;
-                                                    }
-                                                    tp.sample_count = tp
-                                                        .sample_count
-                                                        .saturating_add(merged_samples);
-                                                }
-                                                app.known_people.save();
+                                                app.save_known_people_logged();
                                                 app.known_people_selected_ids.clear();
                                                 app.known_people_selected_ids.insert(target_id);
                                                 app.status_message = format!(
@@ -2902,7 +2904,7 @@ impl PhotoApp {
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.known_people.delete_person(pid);
-                                            app.known_people.save();
+                                            app.save_known_people_logged();
                                             app.known_people_selected_ids.remove(&pid);
                                             if let Some(next) = app.known_people.people.first() {
                                                 app.known_people_selected_ids.insert(next.id);

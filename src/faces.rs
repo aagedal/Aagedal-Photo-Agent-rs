@@ -6,41 +6,109 @@ use crate::face_models::{
 };
 use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView, RgbImage};
-use rayon::prelude::*;
+use crate::face_data_store::{SwiftFaceFields, SwiftFolderFields};
+use crate::face_id::{FaceId, GroupId, PersonId};
+pub use crate::known_people::{KnownPeopleDatabase, KnownPerson};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
-/// Default ArcFace cosine similarity threshold (`1.0 - 0.70 = 0.30`, matching upstream SwiftUI
-/// `FaceRecognitionDefaults.clusteringThreshold = 0.70` cosine distance).
+/// Default ArcFace cosine similarity threshold (`1.0 - 0.65 = 0.35`, SwiftUI
+/// `FaceRecognitionDefaults.clusteringThreshold = 0.65` cosine distance).
 #[allow(dead_code)]
-pub const AURAFACE_DEFAULT_SIMILARITY_THRESHOLD: f32 = 0.30;
-
-/// Minimum similarity gap between the best and second-best Known People match to prevent
-/// ambiguous auto-naming (matching SwiftUI `FaceRecognitionDefaults.knownPeopleMinConfidenceGap`).
-pub const KNOWN_PEOPLE_MIN_SIMILARITY_GAP: f32 = 0.04;
+pub const AURAFACE_DEFAULT_SIMILARITY_THRESHOLD: f32 = 0.35;
 
 /// Map a user's stored similarity threshold into the active embedding space:
-/// - In AuraFace-v1 512-d ArcFace space, similarity `0.24..0.38` (distance `0.62..0.76`) cleanly
-///   separates identities; legacy `0.72..0.88` presets map smoothly onto `0.24..0.38`.
+/// - In AuraFace-v1 512-d ArcFace space, similarity `0.27..0.43` (distance `0.57..0.73`);
+///   legacy `0.72..0.88` presets map onto it with the old default `0.80` landing on SwiftUI's
+///   `0.35` (distance 0.65).
 /// - In legacy 64-d appearance space, uses `0.60..0.95` directly.
 pub fn effective_similarity_threshold(user_threshold: f32, is_auraface: bool) -> f32 {
     if is_auraface {
         if user_threshold <= 0.55 {
             user_threshold.clamp(0.18, 0.55)
         } else {
-            // Map legacy [0.72, 0.88] -> ArcFace [0.24, 0.38] (with 0.80 -> 0.31)
             let t = ((user_threshold - 0.72) / (0.88 - 0.72)).clamp(0.0, 1.0);
-            0.24 + t * (0.38 - 0.24)
+            0.27 + t * (0.43 - 0.27)
         }
     } else if user_threshold <= 0.55 {
-        let t = ((user_threshold - 0.24) / (0.38 - 0.24)).clamp(0.0, 1.0);
+        let t = ((user_threshold - 0.27) / (0.43 - 0.27)).clamp(0.0, 1.0);
         0.72 + t * (0.88 - 0.72)
     } else {
         user_threshold.clamp(0.60, 0.95)
     }
+}
+
+/// Cosine-distance clustering threshold for the user's slider value. The default slider value
+/// (0.80) gives SwiftUI's fixed `FaceRecognitionDefaults.clusteringThreshold` (0.65); SwiftUI
+/// itself has no setting for it (`visionClusteringThreshold` is retired).
+pub fn clustering_distance_threshold(user_threshold: f32) -> f32 {
+    (1.0 - effective_similarity_threshold(user_threshold, true)).clamp(0.3, 0.9)
+}
+
+/// Face detection settings shared with SwiftUI (`detectionConfig`; defaults keys
+/// `faceMinConfidence` Double 0.7, `faceMinFaceSize` Int 50, `faceTiledDetection` Bool false).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceDetectionSettings {
+    /// Minimum Apple Vision face confidence. Only applied to Vision detections: SCRFD scores
+    /// are calibrated differently and keep SCRFD's own 0.5 cut-off.
+    pub min_confidence: f32,
+    /// Minimum face width in original (oriented) image pixels.
+    pub min_face_size: i64,
+    pub tiled: bool,
+}
+
+pub const FACE_MIN_CONFIDENCE_KEY: &str = "faceMinConfidence";
+pub const FACE_MIN_FACE_SIZE_KEY: &str = "faceMinFaceSize";
+pub const FACE_TILED_DETECTION_KEY: &str = "faceTiledDetection";
+pub const FACE_MIN_QUALITY_KEY: &str = "faceMinQuality";
+
+impl FaceDetectionSettings {
+    pub fn current() -> Self {
+        let d = crate::swift_defaults::shared();
+        Self {
+            min_confidence: d.float(FACE_MIN_CONFIDENCE_KEY).map(|v| v as f32).unwrap_or(0.7),
+            min_face_size: d.int(FACE_MIN_FACE_SIZE_KEY).unwrap_or(50),
+            tiled: d.bool(FACE_TILED_DETECTION_KEY).unwrap_or(false),
+        }
+    }
+}
+
+/// The sharpness filter (`displayQualityThreshold`, defaults key `faceMinQuality`).
+pub fn stored_min_face_quality() -> f32 {
+    crate::swift_defaults::shared()
+        .float(FACE_MIN_QUALITY_KEY)
+        .map(|v| v as f32)
+        .unwrap_or(crate::face_clustering::defaults::MIN_FACE_QUALITY)
+        .clamp(0.0, crate::face_clustering::defaults::MIN_FACE_QUALITY_MAX)
+}
+
+/// Width of the visually oriented original image, from its header (the decoded `preview`
+/// tells the orientation). Falls back to the preview width (e.g. RAW files).
+pub fn original_oriented_width(path: &Path, preview: &DynamicImage) -> u32 {
+    let (pw, ph) = preview.dimensions();
+    match image::image_dimensions(path) {
+        Ok((w, h)) if w > 0 && h > 0 => {
+            if (pw >= ph) == (w >= h) {
+                w
+            } else {
+                h
+            }
+        }
+        _ => pw,
+    }
+}
+
+/// SwiftUI's size rule: `faceSize` is the face width in original pixels, and faces narrower
+/// than `min_face_size` are dropped.
+pub fn apply_min_face_size(candidates: &mut Vec<DetectedFaceCandidate>, original_width: u32, min_face_size: i64) {
+    candidates.retain_mut(|c| {
+        let size = (c.bbox.w * original_width as f32).round() as i64;
+        c.face_size = Some(size);
+        size >= min_face_size
+    });
 }
 
 /// Enriched per-face detection candidate produced by `detect_faces_in_image_with_options`.
@@ -52,27 +120,27 @@ pub struct DetectedFaceCandidate {
     pub landmarks: Option<FaceLandmarks>,
     pub embedding: Vec<f32>,
     pub embedding_version: u32,
+    /// Face width in original-image pixels (SwiftUI `faceSize`).
+    pub face_size: Option<i64>,
+    /// SwiftUI-style 120 px face thumbnail JPEG (`.face_data/thumbnails/<id>.jpg`).
+    pub thumbnail_jpeg: Option<Vec<u8>>,
 }
 
-/// Per-folder face-database I/O lock so background face-scan persistence and live face-group
-/// edits / metadata-apply saves never race on `<folder>/.face_data/faces.json`.
-fn folder_face_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn with_folder_face_lock<T>(folder: &Path, f: impl FnOnce() -> T) -> T {
-    let key = folder
-        .canonicalize()
-        .unwrap_or_else(|_| folder.to_path_buf());
-    let lock = {
-        let mut map = folder_face_locks().lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
-    };
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    f()
+#[cfg(test)]
+impl DetectedFaceCandidate {
+    /// A sharp, confident face for store tests.
+    pub fn test_candidate() -> Self {
+        Self {
+            bbox: FaceBox { x: 0.4, y: 0.3, w: 0.2, h: 0.2 },
+            confidence: 0.95,
+            quality_score: 0.9,
+            landmarks: None,
+            embedding: vec![1.0, 0.0, 0.0, 0.0],
+            embedding_version: EMBEDDING_VERSION_LEGACY,
+            face_size: Some(200),
+            thumbnail_jpeg: None,
+        }
+    }
 }
 
 /// Normalized bounding box (`0.0..=1.0`) in image space.
@@ -90,24 +158,34 @@ impl FaceBox {
     }
 }
 
-/// A single detected face inside a photo.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+/// A single detected face inside a photo (SwiftUI `DetectedFace`).
+#[derive(Debug, Clone)]
 pub struct FaceDetection {
-    pub id: u64,
+    pub id: FaceId,
     pub photo_name: String,
+    /// Normalized, top-left origin (SwiftUI stores Vision's bottom-left `faceRect`).
     pub bbox: FaceBox,
     pub confidence: f32,
     pub quality_score: f32,
     pub landmarks: Option<FaceLandmarks>,
     pub embedding: Vec<f32>,
-    pub cluster_id: u64,
+    /// SwiftUI `groupID`. Every face belongs to a group; unnamed, non-user-created singletons
+    /// form the synthetic "Unmatched Faces" pool.
+    pub cluster_id: GroupId,
+    /// SwiftUI `confirmedGroupID`: the user said this face's match is right.
+    pub confirmed_cluster_id: Option<GroupId>,
+    /// SwiftUI `rejectedGroupIDs`: groups the user took this face out of.
+    pub rejected_cluster_ids: Vec<GroupId>,
+    /// Apple capture quality (0…1); drives the "minimum sharpness" filter when present.
+    pub capture_quality: Option<f32>,
+    /// SwiftUI fields this app doesn't model, preserved on save.
+    pub swift: SwiftFaceFields,
 }
 
 impl Default for FaceDetection {
     fn default() -> Self {
         Self {
-            id: 0,
+            id: FaceId::NIL,
             photo_name: String::new(),
             bbox: FaceBox {
                 x: 0.0,
@@ -119,82 +197,229 @@ impl Default for FaceDetection {
             quality_score: 0.0,
             landmarks: None,
             embedding: Vec::new(),
-            cluster_id: 0,
+            cluster_id: FaceId::NIL,
+            confirmed_cluster_id: None,
+            rejected_cluster_ids: Vec::new(),
+            capture_quality: None,
+            swift: SwiftFaceFields::default(),
         }
     }
 }
 
-/// A cluster of visually similar faces representing one person across a folder.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FaceCluster {
-    pub id: u64,
-    pub name: Option<String>,
-    pub face_ids: Vec<u64>,
-    pub ignored: bool,
-    #[serde(default)]
-    pub representative_face_id: Option<u64>,
+impl FaceDetection {
+    /// Whether the user took this face out of `group` before (`hasRejected`).
+    pub fn has_rejected(&self, group: GroupId) -> bool {
+        self.rejected_cluster_ids.contains(&group)
+    }
+
+    /// `noteRejected`.
+    pub fn note_rejected(&mut self, group: GroupId) {
+        if !self.rejected_cluster_ids.contains(&group) {
+            self.rejected_cluster_ids.push(group);
+        }
+    }
+
+    /// `clearRejection(of:)`: putting the face (back) into `group` overrides a rejection.
+    pub fn clear_rejection(&mut self, group: GroupId) {
+        self.rejected_cluster_ids.retain(|g| *g != group);
+    }
 }
 
-/// Folder-local face database persisted in `<folder>/.face_data/faces.json`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+/// A group of faces representing one person across a folder (SwiftUI `FaceGroup`).
+#[derive(Debug, Clone, Default)]
+pub struct FaceCluster {
+    pub id: GroupId,
+    pub name: Option<String>,
+    pub face_ids: Vec<FaceId>,
+    /// Hidden from Person Shown (SwiftUI `excludedFromPersonShown`).
+    pub ignored: bool,
+    pub representative_face_id: Option<FaceId>,
+    /// Created by the user (split, move to new group); kept out of the Unmatched pool.
+    pub user_created: bool,
+    /// The Known People person this group is linked to.
+    pub known_person_id: Option<PersonId>,
+    /// Named automatically from Known People and not yet confirmed by the user.
+    pub auto_named_from_known_people: bool,
+    /// Known People the user said this group is not.
+    pub rejected_known_person_ids: Vec<PersonId>,
+    /// Groups the user said are a different person.
+    pub not_same_person_as_cluster_ids: Vec<GroupId>,
+    /// SwiftUI group fields this app doesn't model (`manualNumber`, Person Shown bookkeeping…).
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl FaceCluster {
+    pub fn new(id: GroupId, name: Option<String>, face_ids: Vec<FaceId>) -> Self {
+        Self {
+            id,
+            name,
+            face_ids,
+            ..Default::default()
+        }
+    }
+
+}
+
+/// Monotonic revision source shared by every face database in the process, so a revision
+/// captured for one folder never matches a different folder's data.
+fn next_face_revision() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Folder-local face database, persisted as SwiftUI's `<folder>/.face_data/face_data.json`.
+#[derive(Debug, Clone, Default)]
 pub struct FaceDatabase {
-    pub version: u32,
     /// Embedding space version (`1` = legacy 64-d, `3` = AuraFace-v1 512-d ArcFace).
     pub embedding_version: u32,
-    pub next_id: u64,
     pub detections: Vec<FaceDetection>,
     pub clusters: Vec<FaceCluster>,
     /// Filenames that completed face detection successfully (failed decodes are excluded so
     /// incremental rescans retry them automatically).
     pub scanned_photos: HashSet<String>,
-    /// Filenames whose last face-detection attempt failed to decode.
+    /// Filenames whose last face-detection attempt failed to decode (not persisted).
     pub failed_photos: HashSet<String>,
+    /// SwiftUI folder fields this app doesn't model, preserved on save.
+    pub swift: SwiftFolderFields,
+    /// Bumped on every change to faces or groups (`faceDataRevision`).
+    pub data_revision: u64,
+    /// Bumped on every user edit (`userEditRevision`).
+    pub user_edit_revision: u64,
+    /// Faces deleted since load whose `.face_data/thumbnails/<id>.jpg` should go on save.
+    pub pending_thumbnail_deletions: Vec<FaceId>,
+    /// 120 px face thumbnails from scans, written to `.face_data/thumbnails/` on save.
+    pub pending_thumbnails: Vec<(FaceId, Vec<u8>)>,
+    /// What this database last read or wrote on disk; saves refuse when the file changed.
+    pub disk_baseline: crate::face_data_store::DiskBaseline,
+}
+
+/// One scanned photo: its detected faces and file signature, or a decode failure.
+pub type ScanPhotoResult = (
+    String,
+    Result<(Vec<DetectedFaceCandidate>, Option<crate::face_scan_signature::FileSignature>), ()>,
+);
+
+/// Merge scan results into `folder`'s face data as one reserved read-modify-write: load the
+/// current file, merge, save, all without releasing the reservation. Returns the saved
+/// database and the number of faces added.
+pub fn persist_scan_results_on_disk(
+    folder: &Path,
+    results: Vec<ScanPhotoResult>,
+    similarity_threshold: f32,
+) -> std::io::Result<(FaceDatabase, usize)> {
+    let reservation = crate::face_data_store::FaceDataReservation::acquire(
+        folder,
+        crate::face_data_store::SAVE_RESERVATION_WAIT,
+    )?;
+    let mut db = match FaceDatabase::load_reserved(&reservation) {
+        FaceDataLoad::Loaded(db) => db,
+        FaceDataLoad::Missing | FaceDataLoad::Corrupt(_) => FaceDatabase::new_for_absent_file(),
+    };
+    let added = db.apply_scan_results(results, similarity_threshold);
+    db.save_reserved(&reservation)?;
+    Ok((db, added))
+}
+
+/// Result of loading a folder's face data.
+pub enum FaceDataLoad {
+    Missing,
+    Loaded(FaceDatabase),
+    /// `face_data.json` was unreadable and moved aside (path, if the move worked).
+    Corrupt(Option<PathBuf>),
 }
 
 impl FaceDatabase {
     pub fn new() -> Self {
         Self {
-            version: 1,
             embedding_version: EMBEDDING_VERSION_LEGACY,
-            next_id: 1,
-            detections: Vec::new(),
-            clusters: Vec::new(),
-            scanned_photos: HashSet::new(),
-            failed_photos: HashSet::new(),
+            data_revision: next_face_revision(),
+            user_edit_revision: next_face_revision(),
+            ..Default::default()
         }
     }
 
-    pub fn is_auraface_space(&self) -> bool {
-        self.embedding_version >= EMBEDDING_VERSION_AURAFACE_V1
-            || self.detections.iter().any(|d| d.embedding.len() >= 256)
+    /// Record a data change (scan results, deletions).
+    pub fn note_data_change(&mut self) {
+        self.data_revision = next_face_revision();
     }
 
-    pub fn db_path(folder: &Path) -> PathBuf {
-        folder.join(".face_data").join("faces.json")
+    /// Record a user edit; also a data change (`commitFaceEdit`).
+    pub fn note_user_edit(&mut self) {
+        self.user_edit_revision = next_face_revision();
+        self.data_revision = next_face_revision();
     }
 
-    pub fn load(folder: &Path) -> Option<Self> {
-        with_folder_face_lock(folder, || {
-            let path = Self::db_path(folder);
-            let text = std::fs::read_to_string(path).ok()?;
-            serde_json::from_str(&text).ok()
-        })
+    /// An empty database for a folder whose `face_data.json` is absent: the first save
+    /// creates the file, unless another app created one meanwhile.
+    pub fn new_for_absent_file() -> Self {
+        Self {
+            disk_baseline: crate::face_data_store::DiskBaseline::Absent,
+            ..Self::new()
+        }
     }
 
-    pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        with_folder_face_lock(folder, || {
-            let dir = folder.join(".face_data");
-            std::fs::create_dir_all(&dir)?;
-            let json = serde_json::to_string_pretty(self)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            crate::metadata::jpeg::atomic_write(&dir.join("faces.json"), json.as_bytes())
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-        })
+    /// Load SwiftUI `face_data.json`, migrating a legacy Rust `faces.json` once when it is
+    /// absent. Loads under the folder reservation like SwiftUI; when SwiftUI or its helper
+    /// holds it (a face scan), reads the atomically written file without recovery side effects.
+    pub fn load_detailed(folder: &Path) -> FaceDataLoad {
+        use crate::face_data_store::{FaceDataReservation, LOAD_RESERVATION_WAIT, load_unreserved};
+        match FaceDataReservation::acquire(folder, LOAD_RESERVATION_WAIT) {
+            Ok(reservation) => Self::load_reserved(&reservation),
+            Err(_) => Self::from_outcome(load_unreserved(folder), None),
+        }
     }
 
-    /// Return the subset of `entries` not yet successfully scanned (always retrying previously
-    /// failed photos unless `force_full` is set, in which case all photos are returned).
+    /// [`load_detailed`](Self::load_detailed) for a caller that already holds the reservation
+    /// (a read-modify-write that must not release it in between).
+    pub fn load_reserved(reservation: &crate::face_data_store::FaceDataReservation) -> FaceDataLoad {
+        Self::from_outcome(crate::face_data_store::load(reservation), Some(reservation))
+    }
+
+    fn from_outcome(
+        outcome: crate::face_data_store::LoadOutcome,
+        reservation: Option<&crate::face_data_store::FaceDataReservation>,
+    ) -> FaceDataLoad {
+        use crate::face_data_store::LoadOutcome;
+        match outcome {
+            LoadOutcome::Missing => FaceDataLoad::Missing,
+            LoadOutcome::Corrupt(p) => FaceDataLoad::Corrupt(p),
+            LoadOutcome::Loaded(db) => FaceDataLoad::Loaded(db),
+            LoadOutcome::MigratedFromLegacy(mut db) => {
+                if let Some(reservation) = reservation
+                    && let Err(e) = db.save_reserved(reservation)
+                {
+                    eprintln!("Couldn't save migrated face data: {e}");
+                }
+                FaceDataLoad::Loaded(db)
+            }
+        }
+    }
+
+    /// Save under the folder reservation (waiting briefly for SwiftUI). Fails with SwiftUI's
+    /// Busy message, or "Face data changed on disk…" when another writer replaced the file
+    /// since this database read it; callers must surface the error.
+    pub fn save(&mut self, folder: &Path) -> std::io::Result<()> {
+        let reservation = crate::face_data_store::FaceDataReservation::acquire(
+            folder,
+            crate::face_data_store::SAVE_RESERVATION_WAIT,
+        )?;
+        self.save_reserved(&reservation)
+    }
+
+    /// [`save`](Self::save) inside a reservation the caller holds.
+    pub fn save_reserved(
+        &mut self,
+        reservation: &crate::face_data_store::FaceDataReservation,
+    ) -> std::io::Result<()> {
+        self.disk_baseline = crate::face_data_store::save(self, reservation)?;
+        self.pending_thumbnails.clear();
+        self.pending_thumbnail_deletions.clear();
+        Ok(())
+    }
+
+    /// Return the subset of `entries` that need detection: never scanned, previously failed,
+    /// or changed since the stored scan signature (SwiftUI `storedFacesAreCurrent`). With
+    /// `force_full`, every entry.
     pub fn photos_needing_scan(
         &self,
         entries: &[(PathBuf, String)],
@@ -203,9 +428,42 @@ impl FaceDatabase {
         if force_full || self.scanned_photos.is_empty() {
             return entries.to_vec();
         }
+        let stored: HashMap<String, crate::face_scan_signature::FileSignature> = self
+            .swift
+            .scanned_files
+            .iter()
+            .filter_map(|(path, sig)| {
+                let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
+                Some((
+                    crate::face_data_store::nfc(&name),
+                    crate::face_scan_signature::FileSignature::from_json(sig)?,
+                ))
+            })
+            .collect();
         entries
             .iter()
-            .filter(|(_, name)| !self.scanned_photos.contains(name))
+            .filter(|(path, name)| {
+                if !self.scanned_photos.contains(name) {
+                    return true;
+                }
+                let Some(stored) = stored.get(&crate::face_data_store::nfc(name)) else {
+                    // Scanned by an older Rust build without signatures: trust it.
+                    return false;
+                };
+                let Some(mut current) = crate::face_scan_signature::read_file_facts(path) else {
+                    return false;
+                };
+                if stored.has_same_file_facts(&current) {
+                    return false;
+                }
+                if stored.content_fingerprint.is_some() {
+                    current.content_fingerprint = crate::face_scan_signature::content_fingerprint(path);
+                }
+                !crate::face_scan_signature::FileSignature::stored_faces_are_current(
+                    Some(stored),
+                    Some(&current),
+                )
+            })
             .cloned()
             .collect()
     }
@@ -215,456 +473,453 @@ impl FaceDatabase {
     pub fn record_scan_failure(&mut self, photo_name: &str) {
         self.scanned_photos.remove(photo_name);
         self.failed_photos.insert(photo_name.to_string());
+        self.swift.fresh_signatures.remove(photo_name);
     }
 
-    /// Incrementally merge newly detected faces for a single photo into `self` while preserving
-    /// all live user edits (renames, merges, splits, manual boxes, ignored flags).
-    /// Returns the number of newly added face detections.
-    #[allow(dead_code)]
-    pub fn merge_photo_detections(
+    /// Remember the scan signature (`scannedFiles`) captured for `photo_name`.
+    pub fn record_scan_signature(
         &mut self,
         photo_name: &str,
-        candidates: Vec<(FaceBox, f32, Vec<f32>)>,
-        similarity_threshold: f32,
-        known_people: Option<&KnownPeopleDatabase>,
-    ) -> usize {
-        let enriched = candidates
-            .into_iter()
-            .map(|(bbox, confidence, embedding)| {
-                let embedding_version = if embedding.len() >= 256 {
-                    EMBEDDING_VERSION_AURAFACE_V1
-                } else {
-                    EMBEDDING_VERSION_LEGACY
-                };
-                DetectedFaceCandidate {
-                    bbox,
-                    confidence,
-                    quality_score: confidence,
-                    landmarks: None,
-                    embedding,
-                    embedding_version,
-                }
-            })
-            .collect();
-        self.merge_photo_candidates(photo_name, enriched, similarity_threshold, known_people)
+        signature: crate::face_scan_signature::FileSignature,
+    ) {
+        self.swift
+            .fresh_signatures
+            .insert(photo_name.to_string(), signature);
     }
 
-    /// Incrementally merge enriched face candidates (with quality scores & 5-pt landmarks) into `self`.
+    /// Merge one batch of scan results (see [`ScanPhotoResult`]). Returns faces added.
+    pub fn apply_scan_results(&mut self, results: Vec<ScanPhotoResult>, similarity_threshold: f32) -> usize {
+        let mut added = 0;
+        for (name, result) in results {
+            match result {
+                Ok((candidates, signature)) => {
+                    added += self.merge_photo_candidates(&name, candidates, similarity_threshold);
+                    if let Some(signature) = signature {
+                        self.record_scan_signature(&name, signature);
+                    }
+                }
+                Err(()) => self.record_scan_failure(&name),
+            }
+        }
+        added
+    }
+
+    /// Mark the end of a completed scan pass (`scanComplete`, `lastScanDate`).
+    pub fn mark_scan_complete(&mut self, complete: bool) {
+        self.swift.scan_complete = complete;
+        self.swift.last_scan_date = crate::swift_codec::apple_now();
+    }
+
+    /// Incrementally add newly detected faces for one photo and group them with SwiftUI's
+    /// pipeline (`clusterFacesWithAlgorithm`: average-linkage assignment to existing groups,
+    /// then quality-gated clustering of the rest). Existing groups, names and user decisions
+    /// are never changed. Known People never joins or names groups here; naming from Known
+    /// People is a separate, reviewable step.
+    ///
+    /// `similarity_threshold` is the user's slider value (see [`clustering_distance_threshold`]).
+    /// Returns the number of newly added face detections.
     pub fn merge_photo_candidates(
         &mut self,
         photo_name: &str,
         candidates: Vec<DetectedFaceCandidate>,
         similarity_threshold: f32,
-        known_people: Option<&KnownPeopleDatabase>,
     ) -> usize {
-        if self.version == 0 {
-            self.version = 1;
-        }
-        let min_next_id = self
-            .detections
-            .iter()
-            .map(|d| d.id)
-            .chain(self.clusters.iter().map(|c| c.id))
-            .max()
-            .unwrap_or(0)
-            + 1;
-        if self.next_id < min_next_id {
-            self.next_id = min_next_id;
-        }
         self.failed_photos.remove(photo_name);
         self.scanned_photos.insert(photo_name.to_string());
+        let threshold = clustering_distance_threshold(similarity_threshold);
 
-        // Precompute running unnormalized embedding sum per cluster in O(D) once;
-        // cosine_similarity is scale-invariant, so updating on match is O(dim) instead of O(C*D).
-        let mut cluster_sums: HashMap<u64, Vec<f32>> = if candidates.is_empty() {
-            HashMap::new()
-        } else {
-            self.all_cluster_embedding_sums()
-        };
-
-        let mut added = 0usize;
+        let mut new_ids = Vec::new();
+        let mut changed = false;
         for cand in candidates {
             let is_neural = cand.embedding_version >= EMBEDDING_VERSION_AURAFACE_V1
                 || cand.embedding.len() >= 256;
             if is_neural {
                 self.embedding_version = EMBEDDING_VERSION_AURAFACE_V1;
             }
-            let eff_threshold = effective_similarity_threshold(similarity_threshold, is_neural);
-
-            // Skip if an existing detection on this photo already covers the same face region
-            // (unless upgrading a legacy 64-d embedding to a 512-d AuraFace embedding in-place!)
+            // An existing face on this photo already covers the region: keep it (and its
+            // group), upgrading a legacy 64-d embedding in place.
             if let Some(existing) = self
                 .detections
                 .iter_mut()
                 .find(|d| d.photo_name == photo_name && face_box_iou(d.bbox, cand.bbox) >= 0.45)
             {
                 if is_neural && existing.embedding.len() < 256 {
-                    let upgraded_cid = existing.cluster_id;
                     existing.embedding = cand.embedding;
                     existing.quality_score = cand.quality_score;
                     existing.landmarks = cand.landmarks;
                     existing.confidence = cand.confidence;
-                    // Refresh upgraded cluster's sum vector
-                    if let Some(cent) = self.cluster_centroid(upgraded_cid) {
-                        cluster_sums.insert(upgraded_cid, cent);
-                    }
+                    existing.swift.embedding_provenance =
+                        Some(crate::face_data_store::current_provenance());
+                    changed = true;
                 }
                 continue;
             }
-
-            // Find best matching existing cluster centroid (only compares matching embedding dims)
-            let mut best_cid: Option<(u64, f32)> = None;
-            if !cand.embedding.is_empty() {
-                for cluster in &self.clusters {
-                    if let Some(sum_vec) = cluster_sums.get(&cluster.id) {
-                        if sum_vec.len() != cand.embedding.len() {
-                            continue;
-                        }
-                        let sim = cosine_similarity(&cand.embedding, sum_vec);
-                        if sim >= eff_threshold
-                            && best_cid.map(|(_, b)| sim > b).unwrap_or(true)
-                        {
-                            best_cid = Some((cluster.id, sim));
-                        }
-                    }
-                }
+            let id = FaceId::new();
+            if let Some(jpeg) = cand.thumbnail_jpeg {
+                self.pending_thumbnails.push((id, jpeg));
             }
-
-            let face_id = self.next_id;
-            self.next_id += 1;
-
-            let cluster_id = if let Some((cid, _)) = best_cid {
-                if let Some(c) = self.clusters.iter_mut().find(|c| c.id == cid) {
-                    c.face_ids.push(face_id);
-                }
-                cid
-            } else {
-                // Check Known People library with ambiguity-gap guard
-                let known_name = known_people.and_then(|kp| {
-                    if cand.embedding.is_empty() {
-                        None
-                    } else {
-                        let kp_thr = if is_neural {
-                            eff_threshold.max(0.32)
-                        } else {
-                            eff_threshold
-                        };
-                        kp.find_best_match(&cand.embedding, kp_thr)
-                            .map(|(p, _)| p.name.clone())
-                    }
-                });
-
-                if let Some(ref matched_name) = known_name
-                    && let Some(existing_cid) = self
-                        .clusters
-                        .iter()
-                        .find(|c| {
-                            !c.ignored
-                                && c.name
-                                    .as_deref()
-                                    .map(|n| n.eq_ignore_ascii_case(matched_name))
-                                    .unwrap_or(false)
-                        })
-                        .map(|c| c.id)
-                {
-                    if let Some(c) = self.clusters.iter_mut().find(|c| c.id == existing_cid) {
-                        c.face_ids.push(face_id);
-                    }
-                    existing_cid
-                } else {
-                    let cid = self.next_id;
-                    self.next_id += 1;
-                    self.clusters.push(FaceCluster {
-                        id: cid,
-                        name: known_name,
-                        face_ids: vec![face_id],
-                        ignored: false,
-                        representative_face_id: None,
-                    });
-                    cid
-                }
-            };
-
-            if !cand.embedding.is_empty() {
-                cluster_sums
-                    .entry(cluster_id)
-                    .and_modify(|sum| {
-                        if sum.len() == cand.embedding.len() {
-                            for (dst, &src) in sum.iter_mut().zip(cand.embedding.iter()) {
-                                *dst += src;
-                            }
-                        } else {
-                            *sum = cand.embedding.clone();
-                        }
-                    })
-                    .or_insert_with(|| cand.embedding.clone());
-            }
-
-            self.detections.push(FaceDetection {
-                id: face_id,
+            let mut det = FaceDetection {
+                id,
                 photo_name: photo_name.to_string(),
                 bbox: cand.bbox,
                 confidence: cand.confidence,
                 quality_score: cand.quality_score,
                 landmarks: cand.landmarks,
                 embedding: cand.embedding,
-                cluster_id,
-            });
-            added += 1;
+                cluster_id: FaceId::NIL,
+                ..Default::default()
+            };
+            det.swift.detected_at = Some(crate::swift_codec::apple_now());
+            det.swift.face_size = cand.face_size;
+            det.swift.embedding_mode = Some("vision".to_string());
+            if det.embedding.len() == 512 {
+                det.swift.embedding_provenance = Some(crate::face_data_store::current_provenance());
+            }
+            self.detections.push(det);
+            new_ids.push(id);
         }
-
-        if added > 0 {
-            self.clusters.sort_by(|a, b| {
-                b.name
-                    .is_some()
-                    .cmp(&a.name.is_some())
-                    .then_with(|| b.face_ids.len().cmp(&a.face_ids.len()))
-            });
+        if !new_ids.is_empty() {
+            crate::face_clustering::cluster_faces_with_algorithm(self, &new_ids, threshold);
+            changed = true;
         }
-        added
+        if changed {
+            self.note_data_change();
+        }
+        new_ids.len()
     }
 
-    /// Rename a cluster; if another non-ignored cluster already has that exact name,
-    /// automatically merge them into one person identity. Returns the surviving `cluster_id`.
-    pub fn rename_cluster(&mut self, cluster_id: u64, raw_name: &str) -> u64 {
-        let trimmed = raw_name.trim();
-        let new_name = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+    /// Name (or with an empty name, unname) a group — SwiftUI `nameGroup`. Never merges.
+    ///
+    /// The Known People flag clears when the name changes or a person is given; a given person
+    /// links the group, a typed rename drops the link, an unchanged name keeps it.
+    /// Returns whether anything changed.
+    pub fn name_group(&mut self, group: GroupId, name: &str, person: Option<PersonId>) -> bool {
+        let Some(c) = self.clusters.iter_mut().find(|c| c.id == group) else {
+            return false;
         };
-
-        if let Some(target_name) = &new_name
-            && let Some(existing_id) = self
-                .clusters
-                .iter()
-                .find(|c| {
-                    c.id != cluster_id
-                        && !c.ignored
-                        && c.name
-                            .as_deref()
-                            .map(|n| n.eq_ignore_ascii_case(target_name))
-                            .unwrap_or(false)
-                })
-                .map(|c| c.id)
-        {
-            self.merge_clusters(cluster_id, existing_id);
-            return existing_id;
+        let new_name = (!name.is_empty()).then(|| name.to_string());
+        let previous = c.name.clone();
+        let before = (c.name.clone(), c.auto_named_from_known_people, c.known_person_id);
+        c.name = new_name.clone();
+        if new_name != previous || person.is_some() {
+            c.auto_named_from_known_people = false;
         }
-
-        if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == cluster_id) {
-            cluster.name = new_name;
+        if let Some(p) = person {
+            c.known_person_id = Some(p);
+        } else if new_name != previous {
+            c.known_person_id = None;
         }
+        let changed = before != (c.name.clone(), c.auto_named_from_known_people, c.known_person_id);
+        self.note_user_edit();
+        changed
+    }
+
+    /// Rename a group from a typed name (trimmed). Same as SwiftUI: no merge with a same-named
+    /// group. Returns the group id.
+    pub fn rename_cluster(&mut self, cluster_id: GroupId, raw_name: &str) -> GroupId {
+        self.name_group(cluster_id, raw_name.trim(), None);
         cluster_id
     }
 
-    /// Manually add a face bounding box on `photo_name` (and optionally attach it to a named person).
-    /// Returns the cluster ID of the created/matched cluster.
+    /// Manually add a face box on `photo_name` (optionally attached to a named person's group).
+    /// Returns the group id.
     pub fn add_manual_face(
         &mut self,
         photo_name: String,
         bbox: FaceBox,
         person_name: Option<&str>,
-    ) -> u64 {
-        let next_face_id = self
-            .detections
-            .iter()
-            .map(|d| d.id)
-            .chain(self.clusters.iter().map(|c| c.id))
-            .max()
-            .unwrap_or(0)
-            .max(self.next_id.saturating_sub(1))
-            + 1;
-        self.next_id = next_face_id + 1;
+    ) -> GroupId {
+        let face_id = FaceId::new();
         let trimmed_name = person_name.map(str::trim).filter(|s| !s.is_empty());
-
         let cluster_id = if let Some(name) = trimmed_name
             && let Some(existing) = self.clusters.iter_mut().find(|c| {
                 !c.ignored
                     && c.name
                         .as_deref()
-                        .map(|n| n.eq_ignore_ascii_case(name))
-                        .unwrap_or(false)
+                        .is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
             }) {
-            existing.face_ids.push(next_face_id);
+            existing.face_ids.push(face_id);
             existing.id
         } else {
-            let cid = self.next_id;
-            self.next_id += 1;
-            self.clusters.push(FaceCluster {
-                id: cid,
-                name: trimmed_name.map(str::to_string),
-                face_ids: vec![next_face_id],
-                ignored: false,
-                representative_face_id: None,
-            });
-            cid
+            let mut c = FaceCluster::new(
+                FaceId::new(),
+                trimmed_name.map(str::to_string),
+                vec![face_id],
+            );
+            c.user_created = true;
+            c.representative_face_id = Some(face_id);
+            let id = c.id;
+            self.clusters.push(c);
+            id
         };
-
-        self.detections.push(FaceDetection {
-            id: next_face_id,
+        let mut det = FaceDetection {
+            id: face_id,
             photo_name,
             bbox,
             confidence: 1.0,
             quality_score: 0.8,
-            landmarks: None,
             cluster_id,
-            embedding: Vec::new(),
-        });
+            confirmed_cluster_id: Some(cluster_id),
+            ..Default::default()
+        };
+        det.swift.detected_at = Some(crate::swift_codec::apple_now());
+        self.detections.push(det);
+        self.note_user_edit();
         cluster_id
     }
 
-    /// Remove a single face detection (e.g. false positive) and prune its cluster if empty.
-    pub fn delete_detection(&mut self, face_id: u64) -> bool {
-        let Some(pos) = self.detections.iter().position(|d| d.id == face_id) else {
-            return false;
-        };
-        let det = self.detections.remove(pos);
-        if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == det.cluster_id) {
-            cluster.face_ids.retain(|&id| id != face_id);
-            if cluster.representative_face_id == Some(face_id) {
-                cluster.representative_face_id = None;
+    fn remove_faces_internal(&mut self, face_ids: &HashSet<FaceId>) -> usize {
+        let before = self.detections.len();
+        self.detections.retain(|d| !face_ids.contains(&d.id));
+        let removed = before - self.detections.len();
+        if removed == 0 {
+            return 0;
+        }
+        for c in &mut self.clusters {
+            c.face_ids.retain(|f| !face_ids.contains(f));
+            if c.representative_face_id.is_some_and(|r| face_ids.contains(&r)) {
+                c.representative_face_id = c.face_ids.first().copied();
             }
         }
         self.clusters.retain(|c| !c.face_ids.is_empty());
-        true
+        self.pending_thumbnail_deletions.extend(face_ids.iter().copied());
+        removed
     }
 
-    /// Delete multiple detections at once and prune any emptied clusters.
-    pub fn delete_detections(&mut self, face_ids: &[u64]) -> usize {
-        let mut removed = 0;
-        for &fid in face_ids {
-            if self.delete_detection(fid) {
-                removed += 1;
-            }
+    /// Remove a single face detection (false positive) and prune its group if empty.
+    pub fn delete_detection(&mut self, face_id: FaceId) -> bool {
+        self.delete_detections(&[face_id]) > 0
+    }
+
+    /// Delete faces (SwiftUI `deleteFaces`): groups lose them, emptied groups go.
+    pub fn delete_detections(&mut self, face_ids: &[FaceId]) -> usize {
+        let set: HashSet<FaceId> = face_ids.iter().copied().collect();
+        let removed = self.remove_faces_internal(&set);
+        if removed > 0 {
+            self.note_user_edit();
         }
         removed
     }
 
-    /// Delete an entire face cluster and all of its detections.
-    pub fn delete_cluster(&mut self, cluster_id: u64) -> bool {
-        let before = self.clusters.len();
-        self.clusters.retain(|c| c.id != cluster_id);
-        if self.clusters.len() == before {
+    /// Delete a group and all of its faces.
+    pub fn delete_cluster(&mut self, cluster_id: GroupId) -> bool {
+        let Some(c) = self.clusters.iter().find(|c| c.id == cluster_id) else {
             return false;
-        }
-        self.detections.retain(|d| d.cluster_id != cluster_id);
+        };
+        let faces: HashSet<FaceId> = c.face_ids.iter().copied().collect();
+        self.remove_faces_internal(&faces);
+        self.clusters.retain(|c| c.id != cluster_id);
+        self.note_user_edit();
         true
     }
 
-    /// Pin a specific detection as the key representative avatar for `cluster_id`.
-    pub fn set_representative_face(&mut self, cluster_id: u64, face_id: u64) -> bool {
+    /// Pin a face as the group's key photo (`setRepresentativeFace`).
+    pub fn set_representative_face(&mut self, cluster_id: GroupId, face_id: FaceId) -> bool {
         if let Some(cluster) = self.clusters.iter_mut().find(|c| c.id == cluster_id)
             && cluster.face_ids.contains(&face_id)
         {
             cluster.representative_face_id = Some(face_id);
+            self.note_user_edit();
             return true;
         }
         false
     }
 
-    /// Split a misclustered detection out into a brand-new unnamed cluster.
-    pub fn split_detection_to_new_cluster(&mut self, face_id: u64) -> Option<u64> {
-        self.split_detections_to_new_cluster(&[face_id])
-    }
-
-    /// Split one or more selected detections into a single new unnamed cluster.
-    pub fn split_detections_to_new_cluster(&mut self, face_ids: &[u64]) -> Option<u64> {
-        let valid_ids: Vec<u64> = face_ids
-            .iter()
-            .copied()
-            .filter(|fid| self.detections.iter().any(|d| d.id == *fid))
-            .collect();
-        if valid_ids.is_empty() {
-            return None;
+    /// SwiftUI `removeFacesFromGroups`: take faces out of their groups, noting the rejection
+    /// when the group still had other faces at that moment. Emptied groups are removed.
+    fn remove_faces_from_groups(&mut self, face_ids: &[FaceId]) -> Vec<GroupId> {
+        for fid in face_ids {
+            let Some(fi) = self.detections.iter().position(|d| d.id == *fid) else {
+                continue;
+            };
+            let old = self.detections[fi].cluster_id;
+            let Some(gi) = self.clusters.iter().position(|c| c.id == old) else {
+                continue;
+            };
+            if self.clusters[gi].face_ids.len() > 1 {
+                self.detections[fi].note_rejected(old);
+            }
+            self.clusters[gi].face_ids.retain(|f| f != fid);
+            if !self.clusters[gi].face_ids.is_empty()
+                && self.clusters[gi].representative_face_id == Some(*fid)
+            {
+                self.clusters[gi].representative_face_id = self.clusters[gi].face_ids.first().copied();
+            }
         }
-        let valid_set: HashSet<u64> = valid_ids.iter().copied().collect();
-        let new_cid = self
+        let emptied: Vec<GroupId> = self
             .clusters
             .iter()
+            .filter(|c| c.face_ids.is_empty())
             .map(|c| c.id)
-            .chain(self.detections.iter().map(|d| d.id))
-            .max()
-            .unwrap_or(0)
-            .max(self.next_id.saturating_sub(1))
-            + 1;
-        self.next_id = new_cid + 1;
-
-        for cluster in &mut self.clusters {
-            cluster.face_ids.retain(|id| !valid_set.contains(id));
-            if let Some(rep) = cluster.representative_face_id
-                && valid_set.contains(&rep)
-            {
-                cluster.representative_face_id = None;
-            }
-        }
-        for det in &mut self.detections {
-            if valid_set.contains(&det.id) {
-                det.cluster_id = new_cid;
-            }
-        }
-        let mut deduped = Vec::new();
-        for fid in valid_ids {
-            if !deduped.contains(&fid) {
-                deduped.push(fid);
-            }
-        }
-        self.clusters.push(FaceCluster {
-            id: new_cid,
-            name: None,
-            face_ids: deduped,
-            ignored: false,
-            representative_face_id: None,
-        });
+            .collect();
         self.clusters.retain(|c| !c.face_ids.is_empty());
-        Some(new_cid)
+        emptied
     }
 
-    /// Move one or more detections into an existing `target_cluster_id`.
-    /// Returns the number of detections moved.
-    pub fn move_detections_to_cluster(&mut self, face_ids: &[u64], target_cluster_id: u64) -> usize {
+    /// Split one face into a new group of its own.
+    pub fn split_detection_to_new_cluster(&mut self, face_id: FaceId) -> Option<GroupId> {
+        self.create_new_group(&[face_id])
+    }
+
+    /// Split faces into one new group.
+    pub fn split_detections_to_new_cluster(&mut self, face_ids: &[FaceId]) -> Option<GroupId> {
+        self.create_new_group(face_ids)
+    }
+
+    /// SwiftUI `createNewGroup(withFaces:)`: a new user-created group, inserted after the last
+    /// source group.
+    pub fn create_new_group(&mut self, face_ids: &[FaceId]) -> Option<GroupId> {
+        let mut ids: Vec<FaceId> = Vec::new();
+        for fid in face_ids {
+            if self.detections.iter().any(|d| d.id == *fid) && !ids.contains(fid) {
+                ids.push(*fid);
+            }
+        }
+        let first = *ids.first()?;
+        let source_groups: HashSet<GroupId> = ids
+            .iter()
+            .filter_map(|f| self.detections.iter().find(|d| d.id == *f).map(|d| d.cluster_id))
+            .collect();
+        let max_source_index = self
+            .clusters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| source_groups.contains(&c.id))
+            .map(|(i, _)| i as isize)
+            .max()
+            .unwrap_or(-1);
+        let emptied = self.remove_faces_from_groups(&ids);
+        let mut group = FaceCluster::new(FaceId::new(), None, ids.clone());
+        group.user_created = true;
+        group.representative_face_id = Some(first);
+        let insertion = if max_source_index >= 0 {
+            let removed = source_groups.iter().filter(|g| emptied.contains(g)).count() as isize;
+            ((max_source_index - removed + 1).max(0) as usize).min(self.clusters.len())
+        } else {
+            self.clusters.len()
+        };
+        let gid = group.id;
+        self.clusters.insert(insertion, group);
+        for d in &mut self.detections {
+            if ids.contains(&d.id) {
+                d.cluster_id = gid;
+            }
+        }
+        self.note_user_edit();
+        Some(gid)
+    }
+
+    /// SwiftUI `moveFaces(_:toGroup:)`: the faces join `target`, which counts as confirming
+    /// them there. Returns the number moved.
+    pub fn move_detections_to_cluster(&mut self, face_ids: &[FaceId], target_cluster_id: GroupId) -> usize {
         if !self.clusters.iter().any(|c| c.id == target_cluster_id) {
             return 0;
         }
-        let move_set: HashSet<u64> = face_ids.iter().copied().collect();
-        let mut moved_ids = Vec::new();
-
-        for det in &mut self.detections {
-            if move_set.contains(&det.id) && det.cluster_id != target_cluster_id {
-                det.cluster_id = target_cluster_id;
-                moved_ids.push(det.id);
-            }
-        }
-        if moved_ids.is_empty() {
+        let ids: Vec<FaceId> = face_ids
+            .iter()
+            .copied()
+            .filter(|f| {
+                self.detections
+                    .iter()
+                    .any(|d| d.id == *f && d.cluster_id != target_cluster_id)
+            })
+            .collect();
+        if ids.is_empty() {
             return 0;
         }
-        let moved_set: HashSet<u64> = moved_ids.iter().copied().collect();
-        for cluster in &mut self.clusters {
-            if cluster.id == target_cluster_id {
-                for &fid in &moved_ids {
-                    if !cluster.face_ids.contains(&fid) {
-                        cluster.face_ids.push(fid);
-                    }
-                }
-            } else {
-                cluster.face_ids.retain(|id| !moved_set.contains(id));
-                if let Some(rep) = cluster.representative_face_id
-                    && moved_set.contains(&rep)
-                {
-                    cluster.representative_face_id = None;
-                }
+        self.remove_faces_from_groups(&ids);
+        let Some(target) = self.clusters.iter_mut().find(|c| c.id == target_cluster_id) else {
+            return 0;
+        };
+        for fid in &ids {
+            target.face_ids.push(*fid);
+        }
+        for d in &mut self.detections {
+            if ids.contains(&d.id) {
+                d.cluster_id = target_cluster_id;
+                d.confirmed_cluster_id = Some(target_cluster_id);
+                d.clear_rejection(target_cluster_id);
             }
         }
-        self.clusters.retain(|c| !c.face_ids.is_empty());
-        moved_ids.len()
+        self.note_user_edit();
+        ids.len()
     }
 
-    /// Update stored `photo_name` keys after a Batch Rename so face boxes stay attached.
+    /// SwiftUI `moveToUnmatched`: each face leaves its group for a new (not user-created)
+    /// singleton in the Unmatched pool, remembering that it doesn't belong to the old group.
+    pub fn move_to_unmatched(&mut self, face_ids: &[FaceId]) -> bool {
+        let mut changed = false;
+        for fid in face_ids {
+            let Some(fi) = self.detections.iter().position(|d| d.id == *fid) else {
+                continue;
+            };
+            let old = self.detections[fi].cluster_id;
+            let Some(gi) = self.clusters.iter().position(|c| c.id == old) else {
+                continue;
+            };
+            if self.clusters[gi].face_ids.len() == 1 {
+                self.clusters[gi].user_created = false;
+            } else {
+                self.detections[fi].note_rejected(old);
+                self.clusters[gi].face_ids.retain(|f| f != fid);
+                if self.clusters[gi].representative_face_id == Some(*fid) {
+                    self.clusters[gi].representative_face_id = self.clusters[gi].face_ids.first().copied();
+                }
+                let mut single = FaceCluster::new(FaceId::new(), None, vec![*fid]);
+                single.representative_face_id = Some(*fid);
+                self.detections[fi].cluster_id = single.id;
+                self.clusters.push(single);
+            }
+            changed = true;
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
+    /// SwiftUI `confirmMatches` ("This Match Is Right").
+    pub fn confirm_matches(&mut self, face_ids: &[FaceId]) -> bool {
+        let mut changed = false;
+        for d in &mut self.detections {
+            if face_ids.contains(&d.id) && d.confirmed_cluster_id != Some(d.cluster_id) {
+                d.confirmed_cluster_id = Some(d.cluster_id);
+                changed = true;
+            }
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
+    /// SwiftUI `markNotSamePerson`.
+    #[allow(dead_code)] // review queue ("Kept groups apart")
+    pub fn mark_not_same_person(&mut self, a: GroupId, b: GroupId) -> bool {
+        if a == b
+            || !self.clusters.iter().any(|c| c.id == a)
+            || !self.clusters.iter().any(|c| c.id == b)
+        {
+            return false;
+        }
+        for (g, other) in [(a, b), (b, a)] {
+            if let Some(c) = self.clusters.iter_mut().find(|c| c.id == g)
+                && !c.not_same_person_as_cluster_ids.contains(&other)
+            {
+                c.not_same_person_as_cluster_ids.push(other);
+            }
+        }
+        self.note_user_edit();
+        true
+    }
+
+    /// Update stored photo names after a Batch Rename so faces stay attached.
     pub fn rename_photo_references(&mut self, old_name: &str, new_name: &str) -> bool {
         let mut changed = false;
         for det in &mut self.detections {
             if det.photo_name == old_name {
                 det.photo_name = new_name.to_string();
+                det.swift.image_url = None;
                 changed = true;
             }
         }
@@ -676,15 +931,42 @@ impl FaceDatabase {
             self.failed_photos.insert(new_name.to_string());
             changed = true;
         }
+        if let Some(sig) = self.swift.fresh_signatures.remove(old_name) {
+            self.swift.fresh_signatures.insert(new_name.to_string(), sig);
+        }
+        let renamed_keys: Vec<(String, serde_json::Value)> = self
+            .swift
+            .scanned_files
+            .iter()
+            .filter(|(p, _)| Path::new(p).file_name().is_some_and(|n| n.to_string_lossy() == old_name))
+            .map(|(p, v)| (p.clone(), v.clone()))
+            .collect();
+        for (path, sig) in renamed_keys {
+            self.swift.scanned_files.remove(&path);
+            let new_path = Path::new(&path).with_file_name(new_name);
+            self.swift
+                .scanned_files
+                .insert(new_path.to_string_lossy().into_owned(), sig);
+        }
+        // Per-photo applied Person Shown records follow the renamed file.
+        for c in &mut self.clusters {
+            if let Some(serde_json::Value::Object(applied)) = c.extra.get_mut("appliedPersonShownNames")
+                && let Some(v) = applied.remove(old_name)
+            {
+                applied.insert(new_name.to_string(), v);
+                changed = true;
+            }
+        }
+        if changed {
+            self.note_data_change();
+        }
         changed
     }
 
-    /// Merge `source_id` into `target_id`.
-    pub fn merge_clusters(&mut self, source_id: u64, target_id: u64) {
-        if source_id == target_id {
-            return;
-        }
-        if !self.clusters.iter().any(|c| c.id == target_id) {
+    /// SwiftUI `mergeGroups(sourceID:into:)`: the target keeps its own name and Known People
+    /// link; the user's earlier "no" answers about the source still hold for the merged group.
+    pub fn merge_clusters(&mut self, source_id: GroupId, target_id: GroupId) {
+        if source_id == target_id || !self.clusters.iter().any(|c| c.id == target_id) {
             return;
         }
         let Some(src_pos) = self.clusters.iter().position(|c| c.id == source_id) else {
@@ -697,32 +979,44 @@ impl FaceDatabase {
             }
         }
         if let Some(dst) = self.clusters.iter_mut().find(|c| c.id == target_id) {
-            for fid in src.face_ids {
-                if !dst.face_ids.contains(&fid) {
-                    dst.face_ids.push(fid);
+            for fid in &src.face_ids {
+                if !dst.face_ids.contains(fid) {
+                    dst.face_ids.push(*fid);
                 }
             }
-            if dst.name.is_none() && src.name.is_some() {
-                dst.name = src.name;
+            inherit_applied_name(dst, &src);
+            for id in &src.rejected_known_person_ids {
+                if Some(*id) != dst.known_person_id && !dst.rejected_known_person_ids.contains(id) {
+                    dst.rejected_known_person_ids.push(*id);
+                }
+            }
+            for id in &src.not_same_person_as_cluster_ids {
+                if *id != target_id && !dst.not_same_person_as_cluster_ids.contains(id) {
+                    dst.not_same_person_as_cluster_ids.push(*id);
+                }
             }
         }
+        self.note_user_edit();
     }
 
-    pub fn set_ignored(&mut self, cluster_id: u64, ignored: bool) {
-        if let Some(c) = self.clusters.iter_mut().find(|c| c.id == cluster_id) {
+    /// Hide a group from Person Shown (`setExcludedFromPersonShown`).
+    pub fn set_ignored(&mut self, cluster_id: GroupId, ignored: bool) {
+        if let Some(c) = self.clusters.iter_mut().find(|c| c.id == cluster_id)
+            && c.ignored != ignored
+        {
             c.ignored = ignored;
+            self.note_user_edit();
         }
     }
 
-    /// Return all named persons detected in `photo_name`, strictly ordered left-to-right.
+    /// All named persons detected in `photo_name`, left to right.
     pub fn named_persons_left_to_right(&self, photo_name: &str) -> Vec<String> {
-        let cluster_names: HashMap<u64, &str> = self
+        let cluster_names: HashMap<GroupId, &str> = self
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .filter_map(|c| c.name.as_deref().map(|n| (c.id, n)))
             .collect();
-
         let mut found: Vec<(f32, String)> = self
             .detections
             .iter()
@@ -733,23 +1027,18 @@ impl FaceDatabase {
                     .map(|&name| (d.bbox.center_x(), name.to_string()))
             })
             .collect();
-
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        let mut deduped = Vec::new();
+        let mut deduped: Vec<String> = Vec::new();
         for (_, name) in found {
-            if !deduped
-                .iter()
-                .any(|existing: &String| existing.eq_ignore_ascii_case(&name))
-            {
+            if !deduped.iter().any(|existing| existing.eq_ignore_ascii_case(&name)) {
                 deduped.push(name);
             }
         }
         deduped
     }
 
-    /// Return set of photo file names that contain at least one face in `cluster_id`.
-    pub fn photos_for_cluster(&self, cluster_id: u64) -> HashSet<String> {
+    /// Photo names containing at least one face of `cluster_id`.
+    pub fn photos_for_cluster(&self, cluster_id: GroupId) -> HashSet<String> {
         self.detections
             .iter()
             .filter(|d| d.cluster_id == cluster_id)
@@ -757,8 +1046,8 @@ impl FaceDatabase {
             .collect()
     }
 
-    /// Return all detections belonging to `cluster_id`, ordered by photo name then left-to-right.
-    pub fn detections_for_cluster(&self, cluster_id: u64) -> Vec<&FaceDetection> {
+    /// Faces of `cluster_id`, ordered by photo name then left to right.
+    pub fn detections_for_cluster(&self, cluster_id: GroupId) -> Vec<&FaceDetection> {
         let mut out: Vec<&FaceDetection> = self
             .detections
             .iter()
@@ -772,12 +1061,19 @@ impl FaceDatabase {
         out
     }
 
-    /// Count distinct photos containing at least one face from `cluster_id`.
-    pub fn photo_count_for_cluster(&self, cluster_id: u64) -> usize {
+    pub fn photo_count_for_cluster(&self, cluster_id: GroupId) -> usize {
         self.photos_for_cluster(cluster_id).len()
     }
 
-    pub fn representative_detection(&self, cluster_id: u64) -> Option<&FaceDetection> {
+    pub fn detection(&self, face_id: FaceId) -> Option<&FaceDetection> {
+        self.detections.iter().find(|d| d.id == face_id)
+    }
+
+    pub fn cluster(&self, cluster_id: GroupId) -> Option<&FaceCluster> {
+        self.clusters.iter().find(|c| c.id == cluster_id)
+    }
+
+    pub fn representative_detection(&self, cluster_id: GroupId) -> Option<&FaceDetection> {
         if let Some(rep_id) = self
             .clusters
             .iter()
@@ -794,130 +1090,16 @@ impl FaceDatabase {
             .iter()
             .filter(|d| d.cluster_id == cluster_id)
             .max_by(|a, b| {
-                let qa = if a.quality_score > 0.01 {
-                    a.quality_score
-                } else {
-                    a.confidence
-                };
-                let qb = if b.quality_score > 0.01 {
-                    b.quality_score
-                } else {
-                    b.confidence
-                };
+                let qa = if a.quality_score > 0.01 { a.quality_score } else { a.confidence };
+                let qb = if b.quality_score > 0.01 { b.quality_score } else { b.confidence };
                 let score_a = qa * (a.bbox.w * a.bbox.h).sqrt();
                 let score_b = qb * (b.bbox.w * b.bbox.h).sqrt();
                 score_a.total_cmp(&score_b)
             })
     }
 
-    /// Build a fresh clustered database from raw per-photo face candidates while preserving
-    /// existing cluster names if a previous database exists.
-    #[allow(dead_code)]
-    pub fn build_from_candidates(
-        candidates: Vec<(String, FaceBox, f32, Vec<f32>)>,
-        similarity_threshold: f32,
-        previous: Option<&FaceDatabase>,
-    ) -> Self {
-        let mut db = Self::new();
-
-        // Remember previously named prototypes so re-scanning preserves assigned names
-        let named_prototypes: Vec<(String, Vec<f32>)> = previous
-            .map(|prev| {
-                prev.clusters
-                    .iter()
-                    .filter(|c| !c.ignored)
-                    .filter_map(|c| {
-                        let name = c.name.as_ref()?;
-                        let embs: Vec<&[f32]> = prev
-                            .detections
-                            .iter()
-                            .filter(|d| d.cluster_id == c.id && !d.embedding.is_empty())
-                            .map(|d| d.embedding.as_slice())
-                            .collect();
-                        if embs.is_empty() {
-                            return None;
-                        }
-                        Some((name.clone(), average_embedding(&embs)))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        // Greedy centroid clustering with cosine similarity
-        let mut centroids: Vec<(u64, Vec<f32>)> = Vec::new();
-
-        for (photo_name, bbox, confidence, embedding) in candidates {
-            let mut best_cluster: Option<(usize, f32)> = None;
-            for (idx, (_, centroid)) in centroids.iter().enumerate() {
-                let sim = cosine_similarity(&embedding, centroid);
-                if sim >= similarity_threshold
-                    && best_cluster.map(|(_, b)| sim > b).unwrap_or(true)
-                {
-                    best_cluster = Some((idx, sim));
-                }
-            }
-
-            let face_id = db.next_id;
-            db.next_id += 1;
-
-            let cluster_id = if let Some((c_idx, _)) = best_cluster {
-                let cid = centroids[c_idx].0;
-                // Update running centroid
-                let n = db.clusters[c_idx].face_ids.len() as f32;
-                for (c, &e) in centroids[c_idx].1.iter_mut().zip(embedding.iter()) {
-                    *c = (*c * n + e) / (n + 1.0);
-                }
-                normalize_vec(&mut centroids[c_idx].1);
-                db.clusters[c_idx].face_ids.push(face_id);
-                cid
-            } else {
-                let cid = db.next_id;
-                db.next_id += 1;
-                // Check if this matches a previously named person prototype
-                let matched_name = named_prototypes
-                    .iter()
-                    .map(|(name, proto)| (name, cosine_similarity(&embedding, proto)))
-                    .filter(|(_, sim)| *sim >= similarity_threshold)
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(name, _)| name.clone());
-
-                db.clusters.push(FaceCluster {
-                    id: cid,
-                    name: matched_name,
-                    face_ids: vec![face_id],
-                    ignored: false,
-                    representative_face_id: None,
-                });
-                centroids.push((cid, embedding.clone()));
-                cid
-            };
-
-            db.detections.push(FaceDetection {
-                id: face_id,
-                photo_name,
-                bbox,
-                confidence,
-                quality_score: confidence,
-                landmarks: None,
-                embedding,
-                cluster_id,
-            });
-        }
-
-        // Sort clusters: named people first, then largest clusters first
-        db.clusters.sort_by(|a, b| {
-            b.name
-                .is_some()
-                .cmp(&a.name.is_some())
-                .then_with(|| b.face_ids.len().cmp(&a.face_ids.len()))
-        });
-
-        db
-    }
-
-    /// Compute unnormalized embedding sums for every cluster in a single O(D) pass.
-    fn all_cluster_embedding_sums(&self) -> HashMap<u64, Vec<f32>> {
-        let mut sums: HashMap<u64, Vec<f32>> = HashMap::with_capacity(self.clusters.len());
+    fn all_cluster_embedding_sums(&self) -> HashMap<GroupId, Vec<f32>> {
+        let mut sums: HashMap<GroupId, Vec<f32>> = HashMap::with_capacity(self.clusters.len());
         for d in &self.detections {
             if d.embedding.is_empty() {
                 continue;
@@ -935,8 +1117,8 @@ impl FaceDatabase {
         sums
     }
 
-    /// Compute normalized average embedding centroids for all clusters in a single O(D) pass.
-    pub fn all_cluster_centroids(&self) -> HashMap<u64, Vec<f32>> {
+    /// Normalized average embedding per group.
+    pub fn all_cluster_centroids(&self) -> HashMap<GroupId, Vec<f32>> {
         let mut sums = self.all_cluster_embedding_sums();
         for v in sums.values_mut() {
             normalize_vec(v);
@@ -944,30 +1126,8 @@ impl FaceDatabase {
         sums
     }
 
-    /// Compute the normalized average embedding centroid for `cluster_id`.
-    pub fn cluster_centroid(&self, cluster_id: u64) -> Option<Vec<f32>> {
-        let mut acc: Vec<f32> = Vec::new();
-        for d in &self.detections {
-            if d.cluster_id != cluster_id || d.embedding.is_empty() {
-                continue;
-            }
-            if acc.is_empty() {
-                acc = d.embedding.clone();
-            } else if acc.len() == d.embedding.len() {
-                for (dst, &src) in acc.iter_mut().zip(d.embedding.iter()) {
-                    *dst += src;
-                }
-            }
-        }
-        if acc.is_empty() {
-            return None;
-        }
-        normalize_vec(&mut acc);
-        Some(acc)
-    }
-
-    /// Merge multiple clusters into `target_id` in one batch operation.
-    pub fn merge_multiple_clusters(&mut self, source_ids: &[u64], target_id: u64) -> usize {
+    /// Merge several groups into `target_id`.
+    pub fn merge_multiple_clusters(&mut self, source_ids: &[GroupId], target_id: GroupId) -> usize {
         let mut merged = 0;
         for &sid in source_ids {
             if sid != target_id && self.clusters.iter().any(|c| c.id == sid) {
@@ -978,29 +1138,31 @@ impl FaceDatabase {
         merged
     }
 
-    /// Suggest visually similar non-ignored clusters for `cluster_id` sorted by descending similarity.
+    /// Visually similar groups for `cluster_id`, best first, leaving out groups the user told
+    /// apart from it.
     pub fn suggest_similar_clusters(
         &self,
-        cluster_id: u64,
+        cluster_id: GroupId,
         min_similarity: f32,
         limit: usize,
-    ) -> Vec<(u64, f32)> {
+    ) -> Vec<(GroupId, f32)> {
         let centroids = self.all_cluster_centroids();
         let Some(ref_centroid) = centroids.get(&cluster_id) else {
             return Vec::new();
         };
-        let mut scored: Vec<(u64, f32)> = self
+        let Some(this) = self.cluster(cluster_id) else {
+            return Vec::new();
+        };
+        let faces: HashMap<FaceId, &FaceDetection> = self.detections.iter().map(|d| (d.id, d)).collect();
+        let mut scored: Vec<(GroupId, f32)> = self
             .clusters
             .iter()
             .filter(|c| c.id != cluster_id && !c.ignored)
+            .filter(|c| !crate::face_clustering::merge_is_ruled_out(this, c, &faces))
             .filter_map(|c| {
                 let cent = centroids.get(&c.id)?;
                 let sim = cosine_similarity(ref_centroid, cent);
-                if sim >= min_similarity {
-                    Some((c.id, sim))
-                } else {
-                    None
-                }
+                (sim >= min_similarity).then_some((c.id, sim))
             })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1008,662 +1170,133 @@ impl FaceDatabase {
         scored
     }
 
-    /// Re-cluster all non-ignored UNNAMED faces using a deterministic two-pass quality-gated
-    /// average-linkage agglomerative algorithm (mirroring upstream SwiftUI `FaceDetectionService`),
-    /// leaving all named and hidden/ignored clusters untouched!
+    /// Re-group the faces of groups the user hasn't touched, with SwiftUI's pipeline.
     ///
-    /// - **Pass 1**: Cluster high-quality faces (`quality_score >= 0.45`, or all faces when legacy
-    ///   quality scores are absent) via average-linkage agglomerative clustering, picking the
-    ///   highest-quality face as representative.
-    /// - **Pass 2**: Assign lower-quality faces to their nearest high-quality cluster (without
-    ///   overriding the high-quality representative), or create singletons.
+    /// Eligible groups: unnamed, not hidden, not user-created, no rejected Known People, no
+    /// "not the same person" marks, no confirmed or taken-out faces, and no face taken out of
+    /// them. (Rust-only: SwiftUI has no re-cluster command.) Their faces are re-assigned to the
+    /// other groups (average linkage, honoring the once-per-photo and taken-out rules) and the
+    /// rest re-clustered. Group ids are kept for the new group that overlaps an old one most.
+    /// Returns the number of groups after re-clustering that came from eligible faces.
     pub fn recluster_unnamed(&mut self, similarity_threshold: f32) -> usize {
-        let unnamed_cids: HashSet<u64> = self
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored && c.name.is_none())
-            .map(|c| c.id)
-            .collect();
-        if unnamed_cids.is_empty() {
-            return 0;
-        }
-
-        // Remove old unnamed clusters
-        self.clusters.retain(|c| !unnamed_cids.contains(&c.id));
-
-        let eff_thresh =
-            effective_similarity_threshold(similarity_threshold, self.is_auraface_space());
-        let det_indices: Vec<usize> = self
+        let threshold = clustering_distance_threshold(similarity_threshold);
+        // Groups some face was taken out of: the user split them, so they stay as they are.
+        let taken_out_of: HashSet<GroupId> = self
             .detections
             .iter()
-            .enumerate()
-            .filter(|(_, d)| unnamed_cids.contains(&d.cluster_id))
-            .map(|(i, _)| i)
+            .flat_map(|d| d.rejected_cluster_ids.iter().copied())
             .collect();
-        if det_indices.is_empty() {
-            return 0;
-        }
-
-        let has_quality = det_indices
+        let eligible: Vec<GroupId> = self
+            .clusters
             .iter()
-            .any(|&i| self.detections[i].quality_score > 0.01);
-        const QUALITY_GATE: f32 = 0.45;
-
-        let mut high_q: Vec<usize> = Vec::new();
-        let mut low_q: Vec<usize> = Vec::new();
-        for &i in &det_indices {
-            if !has_quality || self.detections[i].quality_score >= QUALITY_GATE {
-                high_q.push(i);
-            } else {
-                low_q.push(i);
-            }
-        }
-        if high_q.is_empty() {
-            std::mem::swap(&mut high_q, &mut low_q);
-        }
-
-        // Pass 1: Deterministic UPGMA (average-linkage agglomerative) clustering on high-quality faces.
-        // Uses Lance-Williams recurrence + nearest-neighbor cache for O(N^2) total complexity.
-        let m = high_q.len();
-        let mut sim_mat = vec![0.0f32; m * m];
-        if m >= 32 {
-            let dets = &self.detections;
-            let hq = &high_q;
-            sim_mat
-                .par_chunks_mut(m)
-                .enumerate()
-                .for_each(|(a, row)| {
-                    let ea = &dets[hq[a]].embedding;
-                    if ea.is_empty() {
-                        return;
-                    }
-                    for b in 0..m {
-                        if a == b {
-                            continue;
-                        }
-                        let eb = &dets[hq[b]].embedding;
-                        if ea.len() == eb.len() {
-                            row[b] = cosine_similarity(ea, eb);
-                        }
-                    }
-                });
-        } else {
-            for a in 0..m {
-                let ea = &self.detections[high_q[a]].embedding;
-                for b in (a + 1)..m {
-                    let eb = &self.detections[high_q[b]].embedding;
-                    let s = if !ea.is_empty() && ea.len() == eb.len() {
-                        cosine_similarity(ea, eb)
-                    } else {
-                        0.0
-                    };
-                    sim_mat[a * m + b] = s;
-                    sim_mat[b * m + a] = s;
-                }
-            }
-        }
-
-        // Maintain active cluster slots (0..m), their members, and cached best active neighbor.
-        let mut hq_groups: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
-        let mut active: Vec<bool> = vec![true; m];
-        let mut active_list: Vec<usize> = (0..m).collect();
-        let mut best_nbr: Vec<(usize, f32)> = vec![(usize::MAX, f32::NEG_INFINITY); m];
-
-        let find_best_nbr = |i: usize, active_list: &[usize], sim_mat: &[f32]| -> (usize, f32) {
-            let row = i * m;
-            let mut best_j = usize::MAX;
-            let mut best_s = f32::NEG_INFINITY;
-            for &j in active_list {
-                if j == i {
-                    continue;
-                }
-                let s = sim_mat[row + j];
-                if s > best_s || (s == best_s && j < best_j) {
-                    best_s = s;
-                    best_j = j;
-                }
-            }
-            (best_j, best_s)
-        };
-
-        for &i in &active_list {
-            best_nbr[i] = find_best_nbr(i, &active_list, &sim_mat);
-        }
-
-        while active_list.len() > 1 {
-            let mut best_pair: Option<(usize, usize, f32)> = None;
-            for &ga in &active_list {
-                let (gb, avg) = best_nbr[ga];
-                if gb == usize::MAX || !active[gb] || avg < eff_thresh {
-                    continue;
-                }
-                let (lo, hi) = if ga < gb { (ga, gb) } else { (gb, ga) };
-                let better = match best_pair {
-                    None => true,
-                    Some((prev_lo, prev_hi, prev_s)) => {
-                        avg > prev_s || (avg == prev_s && (lo, hi) < (prev_lo, prev_hi))
-                    }
-                };
-                if better {
-                    best_pair = Some((lo, hi, avg));
-                }
-            }
-
-            let Some((ga, gb, _)) = best_pair else {
-                break;
-            };
-
-            let na = hq_groups[ga].len() as f32;
-            let nb = hq_groups[gb].len() as f32;
-            let inv_n = 1.0 / (na + nb);
-
-            let merged = std::mem::take(&mut hq_groups[gb]);
-            hq_groups[ga].extend(merged);
-            active[gb] = false;
-            if let Some(pos) = active_list.iter().position(|&x| x == gb) {
-                active_list.swap_remove(pos);
-            }
-
-            // Lance-Williams exact average-linkage update: O(active_list.len())
-            let row_a = ga * m;
-            let row_b = gb * m;
-            let mut ga_best_j = usize::MAX;
-            let mut ga_best_s = f32::NEG_INFINITY;
-            for &k in &active_list {
-                if k == ga {
-                    continue;
-                }
-                let new_s = (sim_mat[row_a + k] * na + sim_mat[row_b + k] * nb) * inv_n;
-                sim_mat[row_a + k] = new_s;
-                sim_mat[k * m + ga] = new_s;
-                if new_s > ga_best_s || (new_s == ga_best_s && k < ga_best_j) {
-                    ga_best_s = new_s;
-                    ga_best_j = k;
-                }
-            }
-            best_nbr[ga] = (ga_best_j, ga_best_s);
-
-            // Refresh affected nearest neighbors
-            for &k in &active_list {
-                if k == ga {
-                    continue;
-                }
-                let (cur_j, cur_s) = best_nbr[k];
-                let s_ga = sim_mat[k * m + ga];
-                if cur_j == ga || cur_j == gb {
-                    best_nbr[k] = find_best_nbr(k, &active_list, &sim_mat);
-                } else if s_ga > cur_s || (s_ga == cur_s && ga < cur_j) {
-                    best_nbr[k] = (ga, s_ga);
-                }
-            }
-        }
-
-        let mut groups: Vec<Vec<usize>> = Vec::with_capacity(active_list.len());
-        for (slot, g) in hq_groups.into_iter().enumerate() {
-            if active[slot] && !g.is_empty() {
-                groups.push(g.into_iter().map(|local_i| high_q[local_i]).collect());
-            }
-        }
-
-        // Compute normalized centroid & pick highest-quality representative for each Pass-1 group
-        let mut group_centroids: Vec<Vec<f32>> = groups
-            .iter()
-            .map(|members| {
-                let embs: Vec<&[f32]> = members
-                    .iter()
-                    .filter(|&&i| !self.detections[i].embedding.is_empty())
-                    .map(|&i| self.detections[i].embedding.as_slice())
-                    .collect();
-                if embs.is_empty() {
-                    Vec::new()
-                } else {
-                    average_embedding(&embs)
-                }
-            })
-            .collect();
-        let mut group_reps: Vec<Option<u64>> = groups
-            .iter()
-            .map(|members| {
-                members
-                    .iter()
-                    .max_by(|&&a, &&b| {
-                        self.detections[a]
-                            .quality_score
-                            .total_cmp(&self.detections[b].quality_score)
+            .filter(|c| {
+                c.name.is_none()
+                    && !c.ignored
+                    && !c.user_created
+                    && c.rejected_known_person_ids.is_empty()
+                    && c.not_same_person_as_cluster_ids.is_empty()
+                    && !taken_out_of.contains(&c.id)
+                    && !c.face_ids.iter().any(|f| {
+                        self.detections.iter().any(|d| {
+                            d.id == *f && (d.confirmed_cluster_id == Some(c.id) || !d.rejected_cluster_ids.is_empty())
+                        })
                     })
-                    .map(|&i| self.detections[i].id)
-            })
-            .collect();
-
-        // Pass 2: Assign lower-quality faces to nearest Pass-1 group or singleton
-        let pass2_thresh = eff_thresh * 0.94;
-        for idx in low_q {
-            let emb = &self.detections[idx].embedding;
-            let best_g = if emb.is_empty() {
-                None
-            } else {
-                group_centroids
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| !c.is_empty() && c.len() == emb.len())
-                    .map(|(gi, c)| (gi, cosine_similarity(emb, c)))
-                    .filter(|(_, s)| *s >= pass2_thresh)
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-            };
-            if let Some((gi, _)) = best_g {
-                groups[gi].push(idx);
-            } else {
-                groups.push(vec![idx]);
-                group_centroids.push(emb.clone());
-                group_reps.push(Some(self.detections[idx].id));
-            }
-        }
-
-        let mut next_cid = self
-            .clusters
-            .iter()
-            .map(|c| c.id)
-            .chain(self.detections.iter().map(|d| d.id))
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let mut new_clusters = Vec::with_capacity(groups.len());
-        for (gi, members) in groups.into_iter().enumerate() {
-            let cid = next_cid;
-            next_cid += 1;
-            let mut face_ids = Vec::with_capacity(members.len());
-            for idx in members {
-                self.detections[idx].cluster_id = cid;
-                face_ids.push(self.detections[idx].id);
-            }
-            new_clusters.push(FaceCluster {
-                id: cid,
-                name: None,
-                face_ids,
-                ignored: false,
-                representative_face_id: group_reps[gi],
-            });
-        }
-        self.next_id = self.next_id.max(next_cid);
-
-        let created = new_clusters.len();
-        self.clusters.extend(new_clusters);
-        self.clusters.sort_by(|a, b| {
-            b.name
-                .is_some()
-                .cmp(&a.name.is_some())
-                .then_with(|| b.face_ids.len().cmp(&a.face_ids.len()))
-        });
-        created
-    }
-
-    /// Match unnamed, non-ignored clusters against the global `KnownPeopleDatabase`.
-    /// Returns the number of clusters automatically named/merged.
-    pub fn match_against_known_people(
-        &mut self,
-        known: &KnownPeopleDatabase,
-        threshold: f32,
-    ) -> usize {
-        if known.people.is_empty() {
-            return 0;
-        }
-        let unnamed_ids: Vec<u64> = self
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored && c.name.is_none())
-            .map(|c| c.id)
-            .collect();
-        if unnamed_ids.is_empty() {
-            return 0;
-        }
-
-        let centroids = self.all_cluster_centroids();
-        let mut matches: Vec<(u64, String)> = Vec::new();
-        for cid in unnamed_ids {
-            let Some(cent) = centroids.get(&cid) else {
-                continue;
-            };
-            if let Some((person, _sim)) = known.find_best_match(cent, threshold) {
-                matches.push((cid, person.name.clone()));
-            }
-        }
-
-        let count = matches.len();
-        for (cid, name) in matches {
-            self.rename_cluster(cid, &name);
-        }
-        count
-    }
-}
-
-/// A saved identity in the global Known People database (persisted across all folders).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct KnownPerson {
-    pub id: u64,
-    pub name: String,
-    pub aliases: Vec<String>,
-    pub embedding: Vec<f32>,
-    pub sample_count: usize,
-    pub notes: String,
-}
-
-/// Portable archive container for Known People backup & cross-device migration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KnownPeopleArchive {
-    pub schema_version: u32,
-    pub exported_at_utc: String,
-    pub people: Vec<KnownPerson>,
-}
-
-/// Embedding-space migration report for the Known People library.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct KnownPeopleMigrationSummary {
-    pub total_people: usize,
-    pub total_samples: usize,
-    pub auraface_v1_people: usize,
-    pub legacy_64d_people: usize,
-    pub no_embedding_people: usize,
-}
-
-/// Global Known People library stored in `app_config_dir()/known_people.json`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct KnownPeopleDatabase {
-    pub version: u32,
-    pub next_id: u64,
-    pub people: Vec<KnownPerson>,
-}
-
-impl KnownPeopleDatabase {
-    pub fn load() -> Self {
-        let path = crate::templates::app_config_dir().join("known_people.json");
-        if let Ok(text) = std::fs::read_to_string(&path)
-            && let Ok(db) = serde_json::from_str::<Self>(&text)
-        {
-            return db;
-        }
-        Self {
-            version: 1,
-            next_id: 1,
-            people: Vec::new(),
-        }
-    }
-
-    pub fn save(&self) {
-        let dir = crate::templates::app_config_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = crate::metadata::jpeg::atomic_write(&dir.join("known_people.json"), json.as_bytes());
-        }
-    }
-
-    /// Add or update a known person from a named cluster's centroid embedding.
-    pub fn upsert_from_cluster(&mut self, name: &str, embedding: Vec<f32>, sample_count: usize) -> u64 {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return 0;
-        }
-        if let Some(existing) = self
-            .people
-            .iter_mut()
-            .find(|p| p.name.eq_ignore_ascii_case(trimmed))
-        {
-            if !embedding.is_empty() {
-                if existing.embedding.len() == embedding.len() {
-                    let old_w = existing.sample_count.max(1) as f32;
-                    let new_w = sample_count.max(1) as f32;
-                    for (dst, &src) in existing.embedding.iter_mut().zip(embedding.iter()) {
-                        *dst = (*dst * old_w + src * new_w) / (old_w + new_w);
-                    }
-                    normalize_vec(&mut existing.embedding);
-                    existing.sample_count = existing.sample_count.saturating_add(sample_count.max(1));
-                } else if embedding.len() > existing.embedding.len() {
-                    // Upgrade legacy 64-d embedding to 512-d AuraFace (never downgrade 512-d -> 64-d)
-                    existing.embedding = embedding;
-                    existing.sample_count = sample_count.max(1);
-                }
-            }
-            return existing.id;
-        }
-
-        let id = self.next_id.max(self.people.iter().map(|p| p.id).max().unwrap_or(0) + 1);
-        self.next_id = id + 1;
-        self.people.push(KnownPerson {
-            id,
-            name: trimmed.to_string(),
-            aliases: Vec::new(),
-            embedding,
-            sample_count: sample_count.max(1),
-            notes: String::new(),
-        });
-        self.people
-            .sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
-        id
-    }
-
-    pub fn rename_person(&mut self, id: u64, new_name: &str) -> bool {
-        let trimmed = new_name.trim();
-        if trimmed.is_empty() {
-            return false;
-        }
-        if let Some(p) = self.people.iter_mut().find(|p| p.id == id) {
-            p.name = trimmed.to_string();
-            self.people
-                .sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
-            return true;
-        }
-        false
-    }
-
-    pub fn delete_person(&mut self, id: u64) -> bool {
-        let before = self.people.len();
-        self.people.retain(|p| p.id != id);
-        self.people.len() != before
-    }
-
-    /// Merge `source_id` identity into `target_id` (combining aliases, sample counts, and weighted
-    /// embeddings when dimensions match).
-    pub fn merge_people(&mut self, source_id: u64, target_id: u64) -> bool {
-        if source_id == target_id {
-            return false;
-        }
-        let Some(src_pos) = self.people.iter().position(|p| p.id == source_id) else {
-            return false;
-        };
-        if !self.people.iter().any(|p| p.id == target_id) {
-            return false;
-        }
-        let src = self.people.remove(src_pos);
-        if let Some(dst) = self.people.iter_mut().find(|p| p.id == target_id) {
-            if !src.name.eq_ignore_ascii_case(&dst.name)
-                && !dst
-                    .aliases
-                    .iter()
-                    .any(|a| a.eq_ignore_ascii_case(&src.name))
-            {
-                dst.aliases.push(src.name.clone());
-            }
-            for al in src.aliases {
-                if !dst.aliases.iter().any(|a| a.eq_ignore_ascii_case(&al)) {
-                    dst.aliases.push(al);
-                }
-            }
-            if !src.embedding.is_empty() {
-                if dst.embedding.len() == src.embedding.len() {
-                    let dw = dst.sample_count.max(1) as f32;
-                    let sw = src.sample_count.max(1) as f32;
-                    for (d, s) in dst.embedding.iter_mut().zip(src.embedding.iter()) {
-                        *d = (*d * dw + *s * sw) / (dw + sw);
-                    }
-                    normalize_vec(&mut dst.embedding);
-                } else if src.embedding.len() > dst.embedding.len() {
-                    // Prefer higher-dimensional AuraFace-v1 512-d over legacy 64-d
-                    dst.embedding = src.embedding;
-                }
-            }
-            dst.sample_count = dst.sample_count.saturating_add(src.sample_count);
-            return true;
-        }
-        false
-    }
-
-    /// Summarize embedding-space migration status (AuraFace-v1 512-d vs legacy 64-d vs empty).
-    pub fn migration_summary(&self) -> KnownPeopleMigrationSummary {
-        let mut s = KnownPeopleMigrationSummary {
-            total_people: self.people.len(),
-            ..Default::default()
-        };
-        for p in &self.people {
-            s.total_samples += p.sample_count;
-            if p.embedding.len() >= 256 {
-                s.auraface_v1_people += 1;
-            } else if !p.embedding.is_empty() {
-                s.legacy_64d_people += 1;
-            } else {
-                s.no_embedding_people += 1;
-            }
-        }
-        s
-    }
-
-    /// Export a portable Known People archive JSON (`.apa-people.json`) for backup or device migration.
-    pub fn export_archive_to(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let archive = KnownPeopleArchive {
-            schema_version: 2,
-            exported_at_utc: chrono::Utc::now().to_rfc3339(),
-            people: self.people.clone(),
-        };
-        let json = serde_json::to_string_pretty(&archive)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
-    }
-
-    /// Import a Known People archive JSON, either merging into existing identities or replacing them.
-    pub fn import_archive_from(&mut self, path: &Path, merge: bool) -> anyhow::Result<usize> {
-        let text = std::fs::read_to_string(path)?;
-        let archive: KnownPeopleArchive = serde_json::from_str(&text)?;
-        if !merge {
-            self.people.clear();
-            self.next_id = 1;
-        }
-        let mut imported = 0usize;
-        for person in archive.people {
-            self.upsert_from_cluster(&person.name, person.embedding, person.sample_count);
-            if let Some(dst) = self
-                .people
-                .iter_mut()
-                .find(|p| p.name.eq_ignore_ascii_case(&person.name))
-            {
-                for al in person.aliases {
-                    if !dst.aliases.iter().any(|a| a.eq_ignore_ascii_case(&al)) {
-                        dst.aliases.push(al);
-                    }
-                }
-                if dst.notes.is_empty() && !person.notes.is_empty() {
-                    dst.notes = person.notes;
-                }
-            }
-            imported += 1;
-        }
-        Ok(imported)
-    }
-
-    /// Privacy lifecycle action: strip legacy 64-d embeddings (forcing fresh AuraFace-v1 enrollment).
-    pub fn prune_legacy_embeddings(&mut self) -> usize {
-        let mut pruned = 0usize;
-        for p in &mut self.people {
-            if !p.embedding.is_empty() && p.embedding.len() < 256 {
-                p.embedding.clear();
-                pruned += 1;
-            }
-        }
-        pruned
-    }
-
-    /// Privacy lifecycle action: permanently purge all biometric face embeddings (retaining or
-    /// clearing names based on `clear_names`).
-    pub fn purge_biometric_data(&mut self, clear_names: bool) -> usize {
-        let count = self.people.len();
-        if clear_names {
-            self.people.clear();
-        } else {
-            for p in &mut self.people {
-                p.embedding.clear();
-                p.sample_count = 0;
-            }
-        }
-        count
-    }
-
-    pub fn contains_name(&self, name: &str) -> bool {
-        let trimmed = name.trim();
-        self.people
-            .iter()
-            .any(|p| p.name.eq_ignore_ascii_case(trimmed))
-    }
-
-    pub fn find_best_match(&self, embedding: &[f32], threshold: f32) -> Option<(&KnownPerson, f32)> {
-        if embedding.is_empty() {
-            return None;
-        }
-        let is_neural = embedding.len() >= 256;
-        let eff_thresh = effective_similarity_threshold(threshold, is_neural);
-
-        let mut best: Option<(&KnownPerson, f32)> = None;
-        let mut second_sim: Option<f32> = None;
-        for p in &self.people {
-            if p.embedding.is_empty() || p.embedding.len() != embedding.len() {
-                continue;
-            }
-            let sim = cosine_similarity(embedding, &p.embedding);
-            match best {
-                None => best = Some((p, sim)),
-                Some((_, best_sim)) if sim > best_sim => {
-                    second_sim = Some(best_sim);
-                    best = Some((p, sim));
-                }
-                _ => {
-                    if second_sim.is_none_or(|s| sim > s) {
-                        second_sim = Some(sim);
-                    }
-                }
-            }
-        }
-
-        let (best_person, best_sim) = best?;
-        if best_sim < eff_thresh {
-            return None;
-        }
-        // Ambiguity-gap guard (matching SwiftUI FaceRecognitionDefaults.knownPeopleMinConfidenceGap = 0.04)
-        if let Some(sec) = second_sim
-            && (best_sim - sec) < KNOWN_PEOPLE_MIN_SIMILARITY_GAP
-        {
-            return None;
-        }
-        Some((best_person, best_sim))
-    }
-
-    /// Search known people by name or alias for inline face-rename autocomplete.
-    pub fn search(&self, query: &str, limit: usize) -> Vec<&KnownPerson> {
-        let q = query.trim().to_ascii_lowercase();
-        self.people
-            .iter()
-            .filter(|p| {
-                q.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&q)
-                    || p.aliases
+                    // Other groups pointing at this one keep it as is.
+                    && !self
+                        .clusters
                         .iter()
-                        .any(|a| a.to_ascii_lowercase().contains(&q))
+                        .any(|o| o.not_same_person_as_cluster_ids.contains(&c.id))
             })
-            .take(limit)
-            .collect()
+            .map(|c| c.id)
+            .collect();
+        if eligible.is_empty() {
+            return 0;
+        }
+        let eligible_set: HashSet<GroupId> = eligible.iter().copied().collect();
+        let old_membership: HashMap<GroupId, HashSet<FaceId>> = self
+            .clusters
+            .iter()
+            .filter(|c| eligible_set.contains(&c.id))
+            .map(|c| (c.id, c.face_ids.iter().copied().collect()))
+            .collect();
+        let face_ids: Vec<FaceId> = self
+            .clusters
+            .iter()
+            .filter(|c| eligible_set.contains(&c.id))
+            .flat_map(|c| c.face_ids.iter().copied())
+            .collect();
+        self.clusters.retain(|c| !eligible_set.contains(&c.id));
+        // Stable, deterministic input order: by photo, then left to right.
+        let mut ordered = face_ids.clone();
+        ordered.sort_by(|a, b| {
+            let da = self.detections.iter().find(|d| d.id == *a);
+            let db = self.detections.iter().find(|d| d.id == *b);
+            match (da, db) {
+                (Some(x), Some(y)) => x
+                    .photo_name
+                    .cmp(&y.photo_name)
+                    .then_with(|| x.bbox.center_x().total_cmp(&y.bbox.center_x())),
+                _ => std::cmp::Ordering::Equal,
+            }
+        });
+        for d in &mut self.detections {
+            if eligible_set.contains(&d.cluster_id) {
+                d.cluster_id = FaceId::NIL;
+            }
+        }
+        let created = crate::face_clustering::cluster_faces_with_algorithm(self, &ordered, threshold);
+        // Keep old ids where a new group mostly continues an old one.
+        let mut used: HashSet<GroupId> = HashSet::new();
+        for gid in &created {
+            let Some(pos) = self.clusters.iter().position(|c| c.id == *gid) else {
+                continue;
+            };
+            let members: HashSet<FaceId> = self.clusters[pos].face_ids.iter().copied().collect();
+            let best = old_membership
+                .iter()
+                .filter(|(old, _)| !used.contains(*old))
+                .map(|(old, set)| (*old, set.intersection(&members).count()))
+                .filter(|(_, n)| *n > 0)
+                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+            if let Some((old, _)) = best {
+                used.insert(old);
+                self.clusters[pos].id = old;
+                for d in &mut self.detections {
+                    if d.cluster_id == *gid {
+                        d.cluster_id = old;
+                    }
+                }
+            }
+        }
+        self.note_user_edit();
+        created.len()
+    }
+}
+
+/// `FaceGroup.inheritAppliedName(from:)`: keep the source's per-photo Person Shown records
+/// whose name the surviving group also shows.
+fn inherit_applied_name(target: &mut FaceCluster, source: &FaceCluster) {
+    let Some(shown) = target.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let shown = shown.to_string();
+    let Some(serde_json::Value::Object(src)) = source.extra.get("appliedPersonShownNames") else {
+        return;
+    };
+    let src = src.clone();
+    let entry = target
+        .extra
+        .entry("appliedPersonShownNames")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if let serde_json::Value::Object(dst) = entry {
+        for (photo, applied) in src {
+            if applied.as_str() == Some(shown.as_str()) && !dst.contains_key(&photo) {
+                dst.insert(photo, applied);
+            }
+        }
+        if dst.is_empty() {
+            target.extra.remove("appliedPersonShownNames");
+        }
     }
 }
 
@@ -1713,7 +1346,10 @@ pub fn detect_faces_in_image_with_options(
         #[cfg(target_os = "macos")]
         {
             match apple_vision::detect_faces_vision(&work, tiled) {
-                Some(dets) => dets,
+                Some(dets) => {
+                    let min_confidence = FaceDetectionSettings::current().min_confidence;
+                    dets.into_iter().filter(|d| d.confidence >= min_confidence).collect()
+                }
                 None => detect_faces_heuristic(&work)
                     .into_iter()
                     .map(|(b, c)| RawFaceDetection {
@@ -1785,6 +1421,8 @@ pub fn detect_faces_in_image_with_options(
                 landmarks: raw.landmarks,
                 embedding,
                 embedding_version,
+                face_size: Some((raw.w * img.width() as f32).round() as i64),
+                thumbnail_jpeg: crate::face_data_store::thumbnail_jpeg(&work, bbox, 120),
             }
         })
         .collect();
@@ -2565,431 +2203,170 @@ fn normalize_vec(v: &mut [f32]) {
     }
 }
 
-fn average_embedding(embs: &[&[f32]]) -> Vec<f32> {
-    let len = embs.first().map(|e| e.len()).unwrap_or(0);
-    let mut avg = vec![0.0f32; len];
-    for e in embs {
-        for (dst, &src) in avg.iter_mut().zip(e.iter()) {
-            *dst += src;
-        }
-    }
-    normalize_vec(&mut avg);
-    avg
-}
-
 #[cfg(test)]
 mod tests {
+    //! Edit semantics ported from SwiftUI `FaceRecognitionViewModel` (and its tests).
     use super::*;
 
-    #[test]
-    fn clusters_faces_and_orders_left_to_right() {
-        let emb_a = vec![1.0, 0.0, 0.0, 0.0];
-        let emb_a2 = vec![0.98, 0.15, 0.0, 0.0];
-        let emb_b = vec![0.0, 0.0, 1.0, 0.0];
-
-        let candidates = vec![
-            (
-                "group.jpg".to_string(),
-                FaceBox {
-                    x: 0.65,
-                    y: 0.2,
-                    w: 0.15,
-                    h: 0.2,
-                },
-                0.9,
-                emb_b,
-            ),
-            (
-                "group.jpg".to_string(),
-                FaceBox {
-                    x: 0.15,
-                    y: 0.2,
-                    w: 0.15,
-                    h: 0.2,
-                },
-                0.92,
-                emb_a,
-            ),
-            (
-                "solo.jpg".to_string(),
-                FaceBox {
-                    x: 0.4,
-                    y: 0.2,
-                    w: 0.2,
-                    h: 0.25,
-                },
-                0.88,
-                emb_a2,
-            ),
-        ];
-
-        let mut db = FaceDatabase::build_from_candidates(candidates, 0.85, None);
-        assert_eq!(db.clusters.len(), 2);
-
-        let id_a = db.detections[1].cluster_id;
-        let id_b = db.detections[0].cluster_id;
-        assert_eq!(db.detections[2].cluster_id, id_a);
-
-        db.rename_cluster(id_a, "Anna Berg");
-        db.rename_cluster(id_b, "Jonathan Holm");
-
-        // In group.jpg, Anna is at x=0.15 (left) and Jonathan is at x=0.65 (right)
-        let ordered = db.named_persons_left_to_right("group.jpg");
-        assert_eq!(ordered, vec!["Anna Berg", "Jonathan Holm"]);
+    fn unit(deg: f32) -> Vec<f32> {
+        let r = deg.to_radians();
+        vec![r.cos(), r.sin(), 0.0, 0.0]
     }
 
-    #[test]
-    fn manual_face_split_delete_and_ignored_rename_work() {
-        let mut db = FaceDatabase::default();
-        let cid1 = db.add_manual_face(
-            "img01.jpg".to_string(),
-            FaceBox {
-                x: 0.1,
-                y: 0.2,
-                w: 0.2,
-                h: 0.2,
-            },
-            Some("Alice"),
-        );
-        let cid2 = db.add_manual_face(
-            "img01.jpg".to_string(),
-            FaceBox {
-                x: 0.6,
-                y: 0.2,
-                w: 0.2,
-                h: 0.2,
-            },
-            Some("Alice"),
-        );
-        assert_eq!(cid1, cid2);
-        assert_eq!(db.detections.len(), 2);
-
-        // Split the second detection into its own cluster
-        let second_face_id = db.detections[1].id;
-        let split_cid = db
-            .split_detection_to_new_cluster(second_face_id)
-            .expect("split should succeed");
-        assert_ne!(split_cid, cid1);
-
-        // Ignore an old cluster named "Bob" and verify renaming split_cid to "Bob" doesn't merge into ignored
-        let ignored_cid = db.add_manual_face(
-            "img02.jpg".to_string(),
-            FaceBox {
-                x: 0.2,
-                y: 0.2,
-                w: 0.2,
-                h: 0.2,
-            },
-            Some("Bob"),
-        );
-        db.set_ignored(ignored_cid, true);
-        let surviving = db.rename_cluster(split_cid, "Bob");
-        assert_eq!(surviving, split_cid);
-        assert_eq!(
-            db.named_persons_left_to_right("img01.jpg"),
-            vec!["Alice", "Bob"]
-        );
-
-        // Delete the first detection
-        assert!(db.delete_detection(db.detections[0].id));
-        assert_eq!(db.named_persons_left_to_right("img01.jpg"), vec!["Bob"]);
+    fn bx(x: f32) -> FaceBox {
+        FaceBox { x, y: 0.2, w: 0.1, h: 0.1 }
     }
 
-    #[test]
-    fn expanded_group_key_face_move_batch_split_and_delete_cluster_work() {
-        let mut db = FaceDatabase::default();
-        let b = FaceBox {
-            x: 0.2,
-            y: 0.2,
-            w: 0.2,
-            h: 0.2,
-        };
-        let cid_a = db.add_manual_face("p1.jpg".into(), b, Some("Alice"));
-        db.add_manual_face("p2.jpg".into(), b, Some("Alice"));
-        db.add_manual_face("p3.jpg".into(), b, Some("Alice"));
-        let cid_b = db.add_manual_face("p4.jpg".into(), b, Some("Bob"));
-
-        assert_eq!(db.photo_count_for_cluster(cid_a), 3);
-        let dets_a: Vec<u64> = db.detections_for_cluster(cid_a).iter().map(|d| d.id).collect();
-        assert_eq!(dets_a.len(), 3);
-
-        // Pin key representative face
-        assert!(db.set_representative_face(cid_a, dets_a[1]));
-        assert_eq!(db.representative_detection(cid_a).map(|d| d.id), Some(dets_a[1]));
-
-        // Move pinned face to Bob's cluster — Alice's pin clears, Bob gets the detection
-        let moved = db.move_detections_to_cluster(&[dets_a[1]], cid_b);
-        assert_eq!(moved, 1);
-        assert_eq!(db.detections_for_cluster(cid_a).len(), 2);
-        assert_eq!(db.detections_for_cluster(cid_b).len(), 2);
-        assert_eq!(
-            db.clusters.iter().find(|c| c.id == cid_a).unwrap().representative_face_id,
-            None
-        );
-
-        // Batch split remaining 2 faces of Alice into a new unnamed cluster (pruning empty cid_a)
-        let new_cid = db
-            .split_detections_to_new_cluster(&[dets_a[0], dets_a[2]])
-            .expect("batch split succeeds");
-        assert!(db.clusters.iter().all(|c| c.id != cid_a));
-        assert_eq!(db.detections_for_cluster(new_cid).len(), 2);
-
-        // Delete entire cluster
-        assert!(db.delete_cluster(new_cid));
-        assert!(db.detections_for_cluster(new_cid).is_empty());
-        assert_eq!(db.detections.len(), 2);
-    }
-
-    #[test]
-    fn rejects_skin_colored_walls_and_uniform_wood_backgrounds() {
-        // Warm beige/wooden gradient that previously triggered naive skin-blob false positives
-        let mut buf = image::RgbImage::new(320, 240);
-        for y in 0..240 {
-            for x in 0..320 {
-                let r = (195 + ((x + y) % 12)) as u8;
-                let g = (145 + ((x / 4) % 10)) as u8;
-                let b = (110 + ((y / 4) % 8)) as u8;
-                buf.put_pixel(x, y, image::Rgb([r, g, b]));
-            }
+    fn cand(x: f32, deg: f32, q: f32) -> DetectedFaceCandidate {
+        DetectedFaceCandidate {
+            bbox: bx(x),
+            confidence: 0.9,
+            quality_score: q,
+            landmarks: None,
+            embedding: unit(deg),
+            embedding_version: EMBEDDING_VERSION_LEGACY,
+            face_size: Some(120),
+            thumbnail_jpeg: None,
         }
-        let img = DynamicImage::ImageRgb8(buf);
-        let faces = detect_faces_in_image(&img);
-        assert!(
-            faces.is_empty(),
-            "Uniform warm/wooden background should not produce false-positive faces, got {}",
-            faces.len()
-        );
+    }
+
+    fn group_of(db: &FaceDatabase, face: FaceId) -> GroupId {
+        db.detection(face).unwrap().cluster_id
     }
 
     #[test]
-    fn known_people_matching_similarity_suggestions_and_recluster_work() {
-        let b = FaceBox {
-            x: 0.2,
-            y: 0.2,
-            w: 0.2,
-            h: 0.2,
-        };
-        let candidates = vec![
-            ("p1.jpg".into(), b, 0.9, vec![1.0, 0.0, 0.0, 0.0]),
-            ("p2.jpg".into(), b, 0.9, vec![0.92, 0.39, 0.0, 0.0]),
-            ("p3.jpg".into(), b, 0.9, vec![0.0, 0.0, 1.0, 0.0]),
-        ];
-        // Strict threshold splits p1 and p2 into separate unnamed clusters
-        let mut db = FaceDatabase::build_from_candidates(candidates, 0.96, None);
-        assert_eq!(db.clusters.len(), 3);
-
-        // Suggest similar clusters finds p2 as top match for p1
-        let c1 = db.detections[0].cluster_id;
-        let c2 = db.detections[1].cluster_id;
-        let sims = db.suggest_similar_clusters(c1, 0.80, 5);
-        assert_eq!(sims.len(), 1);
-        assert_eq!(sims[0].0, c2);
-
-        // Known People matching automatically names matching clusters
-        let mut known = KnownPeopleDatabase::default();
-        known.upsert_from_cluster("Erling Haaland", vec![0.99, 0.14, 0.0, 0.0], 2);
-        let matched = db.match_against_known_people(&known, 0.90);
-        assert_eq!(matched, 2);
-        // Both matching clusters auto-merged into one named cluster
-        assert_eq!(db.clusters.len(), 2);
-        assert!(db
-            .clusters
-            .iter()
-            .any(|c| c.name.as_deref() == Some("Erling Haaland") && c.face_ids.len() == 2));
-
-        // Re-cluster unnamed leaves named cluster untouched
-        let created = db.recluster_unnamed(0.75);
-        assert_eq!(created, 1);
-        assert_eq!(db.clusters.len(), 2);
-    }
-
-    #[test]
-    fn incremental_merge_preserves_live_edits_and_retries_failed_photos() {
-        let b1 = FaceBox {
-            x: 0.1,
-            y: 0.1,
-            w: 0.2,
-            h: 0.2,
-        };
-        let b2 = FaceBox {
-            x: 0.5,
-            y: 0.1,
-            w: 0.2,
-            h: 0.2,
-        };
+    fn scan_groups_faces_and_orders_names_left_to_right() {
         let mut db = FaceDatabase::new();
-
-        // Batch 1 detects photo 1 and fails photo 2
-        let added1 = db.merge_photo_detections(
-            "p1.jpg",
-            vec![(b1, 0.92, vec![1.0, 0.0, 0.0, 0.0])],
-            0.85,
-            None,
-        );
-        assert_eq!(added1, 1);
-        db.record_scan_failure("p2.jpg");
-
-        // User renames cluster live while scan is still running
-        let cid = db.clusters[0].id;
-        db.rename_cluster(cid, "Martin Ødegaard");
-        assert_eq!(db.clusters[0].name.as_deref(), Some("Martin Ødegaard"));
-
-        // Batch 2 detects matching face in photo 3 -> merges directly into the live-named cluster!
-        let added3 = db.merge_photo_detections(
-            "p3.jpg",
-            vec![(b2, 0.90, vec![0.98, 0.19, 0.0, 0.0])],
-            0.85,
-            None,
-        );
-        assert_eq!(added3, 1);
-        assert_eq!(db.clusters.len(), 1);
-        assert_eq!(db.clusters[0].name.as_deref(), Some("Martin Ødegaard"));
-        assert_eq!(db.clusters[0].face_ids.len(), 2);
-
-        // Re-merging p1.jpg with overlapping box does NOT duplicate detection
-        let dup = db.merge_photo_detections(
-            "p1.jpg",
-            vec![(b1, 0.91, vec![1.0, 0.0, 0.0, 0.0])],
-            0.85,
-            None,
-        );
-        assert_eq!(dup, 0);
-
-        // Incremental scan eligibility includes failed p2.jpg and new p4.jpg, skips p1/p3
-        let all = vec![
-            (PathBuf::from("/tmp/p1.jpg"), "p1.jpg".to_string()),
-            (PathBuf::from("/tmp/p2.jpg"), "p2.jpg".to_string()),
-            (PathBuf::from("/tmp/p3.jpg"), "p3.jpg".to_string()),
-            (PathBuf::from("/tmp/p4.jpg"), "p4.jpg".to_string()),
-        ];
-        let todo = db.photos_needing_scan(&all, false);
-        let todo_names: Vec<&str> = todo.iter().map(|(_, n)| n.as_str()).collect();
-        assert_eq!(todo_names, vec!["p2.jpg", "p4.jpg"]);
+        db.merge_photo_candidates("a.jpg", vec![cand(0.6, 0.0, 0.9), cand(0.1, 90.0, 0.9)], 0.8);
+        db.merge_photo_candidates("b.jpg", vec![cand(0.3, 3.0, 0.9)], 0.8);
+        assert_eq!(db.detections.len(), 3);
+        let ola_face = db.detections.iter().find(|d| d.photo_name == "a.jpg" && d.bbox.x > 0.5).unwrap().id;
+        let kari_face = db.detections.iter().find(|d| d.photo_name == "a.jpg" && d.bbox.x < 0.5).unwrap().id;
+        let b_face = db.detections.iter().find(|d| d.photo_name == "b.jpg").unwrap().id;
+        assert_eq!(group_of(&db, ola_face), group_of(&db, b_face));
+        assert_ne!(group_of(&db, ola_face), group_of(&db, kari_face));
+        let ola = group_of(&db, ola_face);
+        let kari = group_of(&db, kari_face);
+        db.rename_cluster(ola, " Ola ");
+        db.rename_cluster(kari, "Kari");
+        assert_eq!(db.named_persons_left_to_right("a.jpg"), vec!["Kari".to_string(), "Ola".to_string()]);
+        // Rescanning the same photo doesn't duplicate faces.
+        assert_eq!(db.merge_photo_candidates("a.jpg", vec![cand(0.6, 0.0, 0.9)], 0.8), 0);
     }
 
     #[test]
-    fn quality_gated_agglomerative_clustering_and_known_people_ambiguity_gap_work() {
-        // Construct 512-dim ArcFace-like unit vectors for two distinct people
-        let mut p1_a = vec![0.0f32; 512];
-        p1_a[0] = 0.90;
-        p1_a[1] = 0.43589;
-        let mut p1_b = vec![0.0f32; 512];
-        p1_b[0] = 0.85;
-        p1_b[1] = 0.52678;
-        let mut p1_blur = vec![0.0f32; 512];
-        p1_blur[0] = 0.80;
-        p1_blur[1] = 0.60;
-        let mut p2 = vec![0.0f32; 512];
-        p2[10] = 1.0;
-
-        let b = FaceBox {
-            x: 0.2,
-            y: 0.2,
-            w: 0.2,
-            h: 0.2,
-        };
+    fn typed_rename_never_merges_and_tracks_known_people_link() {
         let mut db = FaceDatabase::new();
-        db.embedding_version = EMBEDDING_VERSION_AURAFACE_V1;
-        // Start each as its own singleton unnamed cluster with differing quality scores
-        for (i, (emb, q)) in [
-            (p1_a.clone(), 0.90f32),
-            (p1_b.clone(), 0.75),
-            (p1_blur.clone(), 0.20), // low-quality face -> Pass 2
-            (p2.clone(), 0.88),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let id = (i + 1) as u64;
-            let cid = (i + 10) as u64;
-            db.detections.push(FaceDetection {
-                id,
-                photo_name: format!("p{id}.jpg"),
-                bbox: b,
-                confidence: 0.95,
-                quality_score: q,
-                landmarks: None,
-                embedding: emb,
-                cluster_id: cid,
-            });
-            db.clusters.push(FaceCluster {
-                id: cid,
-                name: None,
-                face_ids: vec![id],
-                ignored: false,
-                representative_face_id: None,
-            });
+        db.merge_photo_candidates("a.jpg", vec![cand(0.1, 0.0, 0.9)], 0.8);
+        db.merge_photo_candidates("b.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        let (g1, g2) = (db.clusters[0].id, db.clusters[1].id);
+        let person = FaceId::new();
+        db.name_group(g1, "Ola", Some(person));
+        db.clusters[0].auto_named_from_known_people = true;
+        // Same name typed on another group: two groups named Ola, no merge.
+        assert_eq!(db.rename_cluster(g2, "ola"), g2);
+        assert_eq!(db.clusters.len(), 2);
+        // Committing the unchanged name keeps the link and the auto flag.
+        db.name_group(g1, "Ola", None);
+        assert_eq!(db.cluster(g1).unwrap().known_person_id, Some(person));
+        assert!(db.cluster(g1).unwrap().auto_named_from_known_people);
+        // A different typed name drops both.
+        db.name_group(g1, "Ola N", None);
+        let c = db.cluster(g1).unwrap();
+        assert_eq!(c.known_person_id, None);
+        assert!(!c.auto_named_from_known_people);
+        // Empty name unnames.
+        db.rename_cluster(g1, "  ");
+        assert!(db.cluster(g1).unwrap().name.is_none());
+    }
+
+    #[test]
+    fn moving_faces_records_rejections_and_confirmations() {
+        let mut db = FaceDatabase::new();
+        for (i, p) in ["a.jpg", "b.jpg", "c.jpg"].iter().enumerate() {
+            db.merge_photo_candidates(p, vec![cand(0.1, i as f32, 0.9)], 0.8);
         }
-        db.next_id = 100;
+        db.merge_photo_candidates("d.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        let big = db.clusters.iter().find(|c| c.face_ids.len() == 3).unwrap().id;
+        let other = db.clusters.iter().find(|c| c.face_ids.len() == 1).unwrap().id;
+        let moved = db.cluster(big).unwrap().face_ids[0];
+        let rev = db.user_edit_revision;
+        assert_eq!(db.move_detections_to_cluster(&[moved], other), 1);
+        assert_ne!(db.user_edit_revision, rev);
+        let d = db.detection(moved).unwrap();
+        assert!(d.has_rejected(big));
+        assert_eq!(d.confirmed_cluster_id, Some(other));
+        // Moving back clears that rejection.
+        db.move_detections_to_cluster(&[moved], big);
+        let d = db.detection(moved).unwrap();
+        assert!(!d.has_rejected(big));
+        assert!(d.has_rejected(other));
 
-        // Recluster using AuraFace default similarity (0.30 -> cosine distance 0.70)
-        let created = db.recluster_unnamed(AURAFACE_DEFAULT_SIMILARITY_THRESHOLD);
-        assert_eq!(created, 2, "p1_a + p1_b + p1_blur should form 1 cluster, p2 another");
-        let big = db.clusters.iter().find(|c| c.face_ids.len() == 3).unwrap();
-        // High-quality face #1 (quality 0.90) must be chosen as representative, NOT blurry face #3
-        assert_eq!(big.representative_face_id, Some(1));
+        // Move to Unmatched: a new non-user-created singleton.
+        db.move_to_unmatched(&[moved]);
+        let g = group_of(&db, moved);
+        let single = db.cluster(g).unwrap();
+        assert!(single.name.is_none() && !single.user_created && single.face_ids.len() == 1);
+        assert!(db.detection(moved).unwrap().has_rejected(big));
 
-        // Known People ambiguity-gap guard: two nearly tied candidates (gap < 0.04) must NOT auto-assign
-        let mut kp = KnownPeopleDatabase::default();
-        let mut twin_a = vec![0.0f32; 512];
-        twin_a[0] = 0.80;
-        twin_a[1] = 0.60;
-        let mut twin_b = vec![0.0f32; 512];
-        twin_b[0] = 0.78;
-        twin_b[1] = 0.62578;
-        kp.upsert_from_cluster("Twin A", twin_a, 1);
-        kp.upsert_from_cluster("Twin B", twin_b, 1);
-        let mut query = vec![0.0f32; 512];
-        query[0] = 0.79;
-        query[1] = 0.61311;
-        assert!(
-            kp.find_best_match(&query, 0.30).is_none(),
-            "ambiguous match with gap < 0.04 must be rejected"
-        );
-
-        // Clear winner (distinct person p2) matches cleanly
-        kp.upsert_from_cluster("Distinct Person", p2.clone(), 1);
-        let (matched, sim) = kp.find_best_match(&p2, 0.30).expect("clear match accepted");
-        assert_eq!(matched.name, "Distinct Person");
-        assert!(sim > 0.99);
+        // New group: user-created, after the source group.
+        let f2 = db.cluster(big).unwrap().face_ids[0];
+        let ng = db.create_new_group(&[f2]).unwrap();
+        let c = db.cluster(ng).unwrap();
+        assert!(c.user_created);
+        let big_pos = db.clusters.iter().position(|c| c.id == big).unwrap();
+        assert_eq!(db.clusters[big_pos + 1].id, ng);
     }
 
     #[test]
-    fn known_people_archive_merge_migration_and_privacy_purge_work() {
-        let mut db = KnownPeopleDatabase::default();
-        let id_a = db.upsert_from_cluster("Erling Haaland", vec![0.1; 512], 4);
-        let id_b = db.upsert_from_cluster("E. Haaland", vec![0.2; 64], 2);
-        let id_c = db.upsert_from_cluster("Martin Ødegaard", vec![0.3; 64], 3);
+    fn merge_carries_user_answers_and_delete_prunes_groups() {
+        let mut db = FaceDatabase::new();
+        db.merge_photo_candidates("a.jpg", vec![cand(0.1, 0.0, 0.9)], 0.8);
+        db.merge_photo_candidates("b.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        db.merge_photo_candidates("c.jpg", vec![cand(0.1, 180.0, 0.9)], 0.8);
+        let (src, dst, third) = (db.clusters[0].id, db.clusters[1].id, db.clusters[2].id);
+        let (p1, p2) = (FaceId::new(), FaceId::new());
+        db.name_group(dst, "Ola", Some(p1));
+        db.clusters[0].rejected_known_person_ids = vec![p1, p2];
+        db.mark_not_same_person(src, third);
+        db.merge_clusters(src, dst);
+        let c = db.cluster(dst).unwrap();
+        assert_eq!(c.face_ids.len(), 2);
+        assert_eq!(c.rejected_known_person_ids, vec![p2], "the target's own person is not rejected");
+        assert!(c.not_same_person_as_cluster_ids.contains(&third));
+        assert_eq!(c.name.as_deref(), Some("Ola"));
 
-        let sum = db.migration_summary();
-        assert_eq!(sum.total_people, 3);
-        assert_eq!(sum.auraface_v1_people, 1);
-        assert_eq!(sum.legacy_64d_people, 2);
+        let f = c.face_ids[0];
+        assert_eq!(db.delete_detections(&[f]), 1);
+        assert!(db.pending_thumbnail_deletions.contains(&f));
+        assert!(db.delete_cluster(third));
+        assert!(db.cluster(third).is_none());
+    }
 
-        // Merge duplicate into primary identity
-        assert!(db.merge_people(id_b, id_a));
-        assert_eq!(db.people.len(), 2);
-        let erling = db.people.iter().find(|p| p.id == id_a).unwrap();
-        assert_eq!(erling.sample_count, 6);
-        assert!(erling.aliases.iter().any(|a| a == "E. Haaland"));
-
-        // Export & re-import archive
-        let tmp = std::env::temp_dir().join("apa_known_people_archive_test.json");
-        db.export_archive_to(&tmp).unwrap();
-        let mut restored = KnownPeopleDatabase::default();
-        let imported = restored.import_archive_from(&tmp, false).unwrap();
-        assert_eq!(imported, 2);
-        let _ = std::fs::remove_file(&tmp);
-
-        // Prune legacy 64-d embeddings, keeping AuraFace-v1 512-d intact
-        let pruned = db.prune_legacy_embeddings();
-        assert_eq!(pruned, 1);
-        assert!(db.people.iter().find(|p| p.id == id_c).unwrap().embedding.is_empty());
-        assert_eq!(db.people.iter().find(|p| p.id == id_a).unwrap().embedding.len(), 512);
-
-        // Privacy lifecycle biometric purge clears all embeddings while retaining names
-        let purged = db.purge_biometric_data(false);
-        assert_eq!(purged, 2);
-        assert!(db.people.iter().all(|p| p.embedding.is_empty() && p.sample_count == 0));
+    #[test]
+    fn confirm_matches_and_recluster_keep_user_decisions() {
+        let mut db = FaceDatabase::new();
+        for (i, p) in ["a.jpg", "b.jpg"].iter().enumerate() {
+            db.merge_photo_candidates(p, vec![cand(0.1, i as f32, 0.9)], 0.8);
+        }
+        db.merge_photo_candidates("c.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        db.merge_photo_candidates("d.jpg", vec![cand(0.1, 92.0, 0.9)], 0.8);
+        let pair = db.clusters.iter().find(|c| c.face_ids.len() == 2).unwrap().id;
+        let face = db.cluster(pair).unwrap().face_ids[0];
+        assert!(db.confirm_matches(&[face]));
+        assert_eq!(db.detection(face).unwrap().confirmed_cluster_id, Some(pair));
+        // Split the second pair apart by hand; the split face must stay out after recluster.
+        let other_pair = db.clusters.iter().find(|c| c.id != pair).unwrap().id;
+        let taken = db.cluster(other_pair).unwrap().face_ids[1];
+        db.move_to_unmatched(&[taken]);
+        db.recluster_unnamed(0.8);
+        assert!(db.cluster(pair).is_some(), "a group with a confirmed face is untouched");
+        let remaining = db.detection(taken).unwrap().cluster_id;
+        assert_ne!(remaining, other_pair);
+        assert_ne!(
+            db.cluster(remaining).unwrap().face_ids.len(),
+            2,
+            "taken-out face does not rejoin its old group"
+        );
     }
 }

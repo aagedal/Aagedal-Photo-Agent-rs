@@ -272,9 +272,10 @@ impl SettingsWindow {
     /// there (the cards check `active_tab`, which follows the search's pick).
     pub(super) fn render_settings_pane(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> AnyElement {
         match tab {
-            SettingsTab::General | SettingsTab::RawDecoding | SettingsTab::Automation => {
+            SettingsTab::General | SettingsTab::RawDecoding => {
                 self.render_general_tab(cx).into_any_element()
             }
+            SettingsTab::Automation => self.render_automation_pane(cx),
             SettingsTab::Transcription | SettingsTab::DescriptionAssistant => {
                 self.render_transcription_tab(cx).into_any_element()
             }
@@ -324,7 +325,7 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
 
     /// SwiftUI's `LabeledContent`: a label on the left, the value on the right.
-    fn labeled_row(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+    pub(super) fn labeled_row(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
         div()
             .py_1p5()
             .flex()
@@ -355,7 +356,7 @@ impl SettingsWindow {
             .child(text.into())
     }
 
-    fn pane_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    pub(super) fn pane_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         div()
             .id(id)
             .flex_shrink_0()
@@ -373,7 +374,7 @@ impl SettingsWindow {
     }
 
     /// A row of buttons, right-aligned like SwiftUI's form buttons.
-    fn button_row() -> Div {
+    pub(super) fn button_row() -> Div {
         div().pt_1p5().pb_1().flex().justify_end().gap_2()
     }
 

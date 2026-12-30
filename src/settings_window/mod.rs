@@ -53,6 +53,7 @@ mod develop;
 mod general_meta;
 mod import;
 mod keywords_faces;
+mod automation;
 mod panes;
 mod sections;
 mod shortcuts;
@@ -300,6 +301,7 @@ pub struct SettingsWindow {
     kb_category: Option<crate::keyboard::Category>,
     /// The Keyboard Shortcuts window: only the shortcut editor.
     standalone_shortcuts: bool,
+    automation: automation::AutomationPaneState,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -469,6 +471,7 @@ impl SettingsWindow {
             kb_pane: shortcuts::KbPane::default(),
             kb_category: None,
             standalone_shortcuts: false,
+            automation: Default::default(),
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -519,6 +522,8 @@ impl SettingsWindow {
             self.refresh_import_preview(cx);
         } else if tab == SettingsTab::FaceRecognition {
             self.neural_face_status = NeuralFaceStatus::probe();
+        } else if tab == SettingsTab::Automation {
+            self.automation_pane_shown();
         }
     }
 

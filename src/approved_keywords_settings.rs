@@ -95,6 +95,59 @@ fn save_mode_with(
     })
 }
 
+/// "Always allow keywords from a structured list" (`ApprovedListService.allowStructuredBypass`):
+/// on until SwiftUI stores a value.
+pub fn allow_structured_bypass(defaults: &SwiftDefaults) -> bool {
+    defaults.bool(ALLOW_STRUCTURED_BYPASS_KEY).unwrap_or(true)
+}
+
+/// Saves the switch like `ApprovedListService.setAllowStructuredBypass`. Returns `false` when
+/// the write was refused (the settings reservation is busy or the domain couldn't be written).
+pub fn save_allow_structured_bypass(defaults: &SwiftDefaults, allow: bool) -> bool {
+    save_allow_structured_bypass_with(defaults, RESERVATION_ID, allow)
+}
+
+fn save_allow_structured_bypass_with(
+    defaults: &SwiftDefaults,
+    reservation_id: &str,
+    allow: bool,
+) -> bool {
+    let value = DefaultsValue::Bool(allow);
+    defaults.get(ALLOW_STRUCTURED_BYPASS_KEY).as_ref() == Some(&value)
+        || set_keyword_setting(defaults, reservation_id, ALLOW_STRUCTURED_BYPASS_KEY, value)
+}
+
+/// SwiftUI's approved keyword checks for one keyword (`ApprovedKeywordPolicy.validate` with its
+/// `KeywordSource`): strict mode with a non-empty list rejects keywords outside the list,
+/// except ones picked from a structured list while the bypass is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovedPolicy {
+    /// `isStrict`: the list is on, strict, and not empty.
+    pub strict: bool,
+    pub allow_structured_bypass: bool,
+}
+
+impl ApprovedPolicy {
+    pub fn new(mode: ApprovedKeywordsMode, list_is_empty: bool, allow_structured_bypass: bool) -> Self {
+        Self {
+            strict: mode == ApprovedKeywordsMode::Strict && !list_is_empty,
+            allow_structured_bypass,
+        }
+    }
+
+    /// Whether structured-list keywords are offered and added without checking the list
+    /// (SwiftUI's `!approvedStrict || allowStructuredBypass`).
+    pub fn structured_unchecked(self) -> bool {
+        !self.strict || self.allow_structured_bypass
+    }
+
+    /// Whether a keyword may be added. `approved` says whether it is in the list;
+    /// `from_structured_list` marks a pick from a structured keyword tree.
+    pub fn allows(self, approved: bool, from_structured_list: bool) -> bool {
+        approved || !self.strict || (from_structured_list && self.allow_structured_bypass)
+    }
+}
+
 /// `MCPKeywordSettingsHistory.Settings`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeywordSettings {
@@ -319,6 +372,46 @@ mod tests {
         // Saving the mode that is already stored writes nothing.
         assert!(save_mode_with(&defaults, &id, ApprovedKeywordsMode::Off));
         assert_eq!(history(&defaults).generation, off.generation);
+    }
+
+    #[test]
+    fn structured_bypass_defaults_on_and_writes_history() {
+        let (_dir, defaults) = temp_defaults();
+        assert!(allow_structured_bypass(&defaults));
+        let id = reservation_id();
+        assert!(save_allow_structured_bypass_with(&defaults, &id, false));
+        assert!(!allow_structured_bypass(&defaults));
+        let ready = history(&defaults);
+        assert!(!ready.pending);
+        assert!(!ready.settings.allow_structured_bypass);
+        // Unchanged: nothing is written.
+        assert!(save_allow_structured_bypass_with(&defaults, &id, false));
+        assert_eq!(history(&defaults).generation, ready.generation);
+        assert!(save_allow_structured_bypass_with(&defaults, &id, true));
+        assert!(allow_structured_bypass(&defaults));
+        assert!(history(&defaults).settings.allow_structured_bypass);
+    }
+
+    #[test]
+    fn approved_policy_matches_swiftui_validation() {
+        use ApprovedKeywordsMode::*;
+        // Not strict, or strict with an empty list: everything goes.
+        for policy in [
+            ApprovedPolicy::new(Warn, false, false),
+            ApprovedPolicy::new(Strict, true, false),
+        ] {
+            assert!(policy.allows(false, false));
+            assert!(policy.structured_unchecked());
+        }
+        let bypass = ApprovedPolicy::new(Strict, false, true);
+        assert!(bypass.allows(true, false));
+        assert!(!bypass.allows(false, false));
+        assert!(bypass.allows(false, true));
+        assert!(bypass.structured_unchecked());
+        let checked = ApprovedPolicy::new(Strict, false, false);
+        assert!(!checked.allows(false, true));
+        assert!(checked.allows(true, true));
+        assert!(!checked.structured_unchecked());
     }
 
     #[test]

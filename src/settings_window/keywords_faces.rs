@@ -66,6 +66,18 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// "Always allow keywords from a structured list" (SwiftUI's
+    /// `approvedList.keywords.allowStructuredBypass`, written with its settings history).
+    fn set_allow_structured_bypass(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let defaults = crate::swift_defaults::shared();
+        if !crate::approved_keywords_settings::save_allow_structured_bypass(defaults, allow) {
+            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+        }
+        // The main window's `#` suggestions read the switch on their next lookup.
+        self.app.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Switch to the Keywords tab on a specific subtab (e.g. from the inline `#` missing-list
     /// hint, PR #169).
     pub fn select_keywords_subtab(&mut self, subtab: KeywordsSettingsSubtab, cx: &mut Context<Self>) {
@@ -158,6 +170,8 @@ impl SettingsWindow {
             )
         };
         let enabled = mode != ApprovedKeywordsMode::Off;
+        let allow_structured_bypass =
+            crate::approved_keywords_settings::allow_structured_bypass(crate::swift_defaults::shared());
         let picker_mode = approved_picker_mode(
             mode,
             crate::swift_defaults::shared()
@@ -256,6 +270,23 @@ impl SettingsWindow {
                                             .text_color(rgb(TEXT_MUTED))
                                             .child(approved_mode_description(picker_mode)),
                                     ),
+                            )
+                            // SwiftUI disables the switch while the list is off.
+                            .child(
+                                div()
+                                    .when(!enabled, |d| d.opacity(0.5))
+                                    .child(self.render_toggle_row(
+                                        "appkw-structured-bypass",
+                                        "Always allow keywords from a structured list",
+                                        "When on, keywords picked from the structured-keywords tree bypass approved-list validation. When off, they are validated like any other source.",
+                                        allow_structured_bypass,
+                                        move |win, cx| {
+                                            if enabled {
+                                                win.set_allow_structured_bypass(!allow_structured_bypass, cx);
+                                            }
+                                        },
+                                        cx,
+                                    )),
                             )
                             .child(Self::hairline())
                             .when(storage_unavailable, |card| {

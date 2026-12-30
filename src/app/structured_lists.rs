@@ -356,6 +356,26 @@ impl StructuredListsState {
 }
 
 impl PhotoApp {
+    /// SwiftUI's approved keyword checks right now: the mode, whether the list has entries, and
+    /// "Always allow keywords from a structured list".
+    pub(crate) fn approved_keyword_policy(&self) -> crate::approved_keywords_settings::ApprovedPolicy {
+        crate::approved_keywords_settings::ApprovedPolicy::new(
+            self.approved_keywords_mode,
+            self.approved_keywords.is_empty(),
+            crate::approved_keywords_settings::allow_structured_bypass(
+                crate::swift_defaults::shared(),
+            ),
+        )
+    }
+
+    /// Whether the approved list has `keyword` (compared like SwiftUI's normalized keys).
+    pub(crate) fn keyword_is_approved(&self, keyword: &str) -> bool {
+        let key = crate::structured_import::canonical_keyword_key(keyword);
+        self.approved_keywords
+            .iter()
+            .any(|k| crate::structured_import::canonical_keyword_key(k) == key)
+    }
+
     /// Opens Settings on Person Names or the keyword lists and asks the editor to show or add an
     /// entry. The editor applies the request once (by id), so a repeat request works too.
     pub(crate) fn request_structured_list(

@@ -2166,6 +2166,20 @@ impl PhotoApp {
         }
         let inc_parents = self.include_parent_keyword;
         let inc_syns = self.include_keyword_synonyms;
+        // Strict approved lists check structured picks unless the bypass is on; removing a
+        // keyword is always allowed.
+        let policy = self.approved_keyword_policy();
+        let adding = !targets.iter().any(|&i| {
+            self.photos
+                .get(i)
+                .and_then(|p| self.metadata_map.get(&p.path))
+                .is_some_and(|m| m.keywords.iter().any(|k| k.eq_ignore_ascii_case(&entry.name)))
+        });
+        if adding && !policy.allows(self.keyword_is_approved(&entry.name), true) {
+            self.status_message = format!("“{}” is not in the approved keywords list", entry.name);
+            cx.notify();
+            return;
+        }
         let mut added_any = false;
         for idx in &targets {
             if let Some(photo) = self.photos.get(*idx) {
@@ -2607,13 +2621,8 @@ impl PhotoApp {
             }
             InlineMentionTriggerKind::Keyword => {
                 // SwiftUI's policy is only active with a non-empty list (`isActive`).
-                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
-                    && !self.approved_keywords.is_empty();
-                let approved_set: HashSet<String> = self
-                    .approved_keywords
-                    .iter()
-                    .map(|k| crate::structured_import::canonical_keyword_key(k))
-                    .collect();
+                let policy = self.approved_keyword_policy();
+                let strict_approved = policy.strict;
 
                 // 0: Approved Keywords
                 for kw in &self.approved_keywords {
@@ -2625,17 +2634,15 @@ impl PhotoApp {
                     ));
                     order += 1;
                 }
-                // 1: Structured Keywords
-                for list in self.structured_keyword_lists.iter().filter(|l| l.enabled) {
+                // 1: Structured Keywords (strict mode offers them only while "Always allow
+                // keywords from a structured list" is on)
+                let structured_lists = self
+                    .structured_keyword_lists
+                    .iter()
+                    .filter(|l| l.enabled && policy.structured_unchecked());
+                for list in structured_lists {
                     for entry in list.flatten() {
                         if entry.non_exportable {
-                            continue;
-                        }
-                        if strict_approved
-                            && !approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(&entry.name),
-                            )
-                        {
                             continue;
                         }
                         let mut c = InlineMentionCandidate::keyword(
@@ -2683,7 +2690,7 @@ impl PhotoApp {
         let missing_list_kind = match query.kind {
             InlineMentionTriggerKind::Person => InlineMentionMissingListKind::PersonNames,
             InlineMentionTriggerKind::Keyword
-                if self.approved_keywords_mode == ApprovedKeywordsMode::Strict =>
+                if !self.approved_keyword_policy().structured_unchecked() =>
             {
                 InlineMentionMissingListKind::ApprovedKeywords
             }
@@ -2768,32 +2775,21 @@ impl PhotoApp {
                     }
                 }
                 InlineMentionTriggerKind::Keyword => {
-                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
-                        && !self.approved_keywords.is_empty();
-                    let approved_set: HashSet<String> = self
-                        .approved_keywords
-                        .iter()
-                        .map(|k| crate::structured_import::canonical_keyword_key(k))
-                        .collect();
+                    let policy = self.approved_keyword_policy();
+                    // Expansion values and related keywords come from a structured list
+                    // (SwiftUI's `KeywordSource.structuredTree`).
+                    let from_structured = matched.expansion_values.is_some();
                     let to_add: Vec<String> = matched
                         .expansion_values
                         .clone()
                         .unwrap_or_else(|| vec![matched.canonical_value.clone()]);
                     for kw in to_add {
-                        if !strict
-                            || approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(&kw),
-                            )
-                        {
+                        if policy.allows(self.keyword_is_approved(&kw), from_structured) {
                             self.form.add_keyword_in_form(&kw);
                         }
                     }
                     for rk in &matched.related_keywords {
-                        if !strict
-                            || approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(rk),
-                            )
-                        {
+                        if policy.allows(self.keyword_is_approved(rk), true) {
                             self.form.add_keyword_in_form(rk);
                         }
                     }

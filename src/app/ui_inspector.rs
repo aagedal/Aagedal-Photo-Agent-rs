@@ -1891,11 +1891,14 @@ impl PhotoApp {
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(format!("From {list_name}: {label}")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
+                                        let policy = app.approved_keyword_policy();
                                         for tag in entry_apply.resolved_tags(
                                             app.include_parent_keyword,
                                             app.include_keyword_synonyms,
                                         ) {
-                                            app.form.add_keyword_in_form(&tag);
+                                            if policy.allows(app.keyword_is_approved(&tag), true) {
+                                                app.form.add_keyword_in_form(&tag);
+                                            }
                                         }
                                         app.form.add_keyword.clear();
                                         cx.notify();

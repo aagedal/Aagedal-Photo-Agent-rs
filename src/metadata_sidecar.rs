@@ -239,6 +239,9 @@ pub enum SidecarError {
     NewerSchema(i64),
     /// `sourceFile` names another photo.
     Foreign(String),
+    /// Valid JSON this app cannot model (for example a field of an unexpected type). SwiftUI
+    /// may still read it, so it is left alone rather than quarantined.
+    Unsupported(String),
     Io(std::io::Error),
     Json(serde_json::Error),
 }
@@ -253,6 +256,10 @@ impl std::fmt::Display for SidecarError {
                 "This photo's metadata sidecar was written by a newer Photo Agent (schema {v}) and is read-only here."
             ),
             Self::Foreign(name) => write!(f, "The metadata sidecar belongs to {name}."),
+            Self::Unsupported(e) => write!(
+                f,
+                "This photo's metadata sidecar has content this app cannot edit safely ({e})."
+            ),
             Self::Io(e) => write!(f, "{e}"),
             Self::Json(e) => write!(f, "{e}"),
         }
@@ -294,6 +301,9 @@ fn belongs_to(sidecar: &MetadataSidecar, filename: &str) -> bool {
 enum Read {
     Missing,
     Parsed(MetadataSidecar),
+    /// A JSON object that does not fit the model.
+    Unsupported(String),
+    /// Not a JSON object at all; SwiftUI quarantines these too.
     Unreadable,
 }
 
@@ -303,9 +313,13 @@ fn read_at(path: &Path) -> std::io::Result<Read> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::Missing),
         Err(e) => return Err(e),
     };
-    Ok(match serde_json::from_slice::<MetadataSidecar>(&bytes) {
+    let value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(value @ Value::Object(_)) => value,
+        _ => return Ok(Read::Unreadable),
+    };
+    Ok(match serde_json::from_value::<MetadataSidecar>(value) {
         Ok(sidecar) => Read::Parsed(sidecar),
-        Err(_) => Read::Unreadable,
+        Err(e) => Read::Unsupported(e.to_string()),
     })
 }
 
@@ -313,19 +327,35 @@ fn read_at(path: &Path) -> std::io::Result<Read> {
 /// parsed, or it belongs to another photo.
 pub fn load(photo: &Path) -> Result<Option<MetadataSidecar>, SidecarError> {
     let filename = photo_filename(photo).ok_or(SidecarError::InvalidPath)?;
-    for path in [sidecar_path(photo), legacy_sidecar_path(photo)].into_iter().flatten() {
-        match read_at(&path)? {
-            Read::Missing => continue,
-            Read::Unreadable => return Ok(None),
-            Read::Parsed(sidecar) => {
-                if sidecar.effective_schema_version() > CURRENT_SCHEMA_VERSION {
-                    return Err(SidecarError::NewerSchema(sidecar.effective_schema_version()));
-                }
-                return Ok(belongs_to(&sidecar, &filename).then_some(sidecar));
+    match read_at(&sidecar_path(photo).ok_or(SidecarError::InvalidPath)?)? {
+        Read::Missing => {}
+        Read::Unreadable | Read::Unsupported(_) => return Ok(None),
+        Read::Parsed(sidecar) => {
+            if sidecar.effective_schema_version() > CURRENT_SCHEMA_VERSION {
+                return Err(SidecarError::NewerSchema(sidecar.effective_schema_version()));
             }
+            return Ok(belongs_to(&sidecar, &filename).then_some(sidecar));
         }
     }
-    Ok(None)
+    Ok(read_legacy(photo, &filename)?)
+}
+
+/// The legacy `<basename>.meta.json`, when it is readable and describes this photo (a RAW and
+/// its JPEG share the basename).
+fn read_legacy(photo: &Path, filename: &str) -> std::io::Result<Option<MetadataSidecar>> {
+    let Some(path) = legacy_sidecar_path(photo) else { return Ok(None) };
+    if Some(&path) == sidecar_path(photo).as_ref() {
+        return Ok(None);
+    }
+    Ok(match read_at(&path)? {
+        Read::Parsed(sidecar)
+            if sidecar.effective_schema_version() <= CURRENT_SCHEMA_VERSION
+                && belongs_to(&sidecar, filename) =>
+        {
+            Some(sidecar)
+        }
+        _ => None,
+    })
 }
 
 /// Reads, mutates and atomically rewrites the photo's sidecar under its reservation. A missing
@@ -342,14 +372,13 @@ pub fn modify<R>(
 
     let mut sidecar = match read_at(&path)? {
         Read::Parsed(sidecar) => sidecar,
+        Read::Unsupported(e) => return Err(SidecarError::Unsupported(e)),
         Read::Unreadable => {
             quarantine(&path)?;
             MetadataSidecar::new(&filename)
         }
-        Read::Missing => match legacy_sidecar_path(photo).map(|p| read_at(&p)).transpose()? {
-            Some(Read::Parsed(legacy)) => legacy,
-            _ => MetadataSidecar::new(&filename),
-        },
+        Read::Missing => read_legacy(photo, &filename)?
+            .unwrap_or_else(|| MetadataSidecar::new(&filename)),
     };
     if sidecar.effective_schema_version() > CURRENT_SCHEMA_VERSION {
         return Err(SidecarError::NewerSchema(sidecar.effective_schema_version()));
@@ -727,6 +756,35 @@ pub(crate) mod tests {
         // Case and normalization differences still match.
         std::fs::write(&path, r#"{"version": 1, "sourceFile": "img_1.JPG"}"#).unwrap();
         assert!(load(&photo).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn valid_json_this_app_cannot_model_is_left_alone() {
+        let folder = temp_folder("unsupported");
+        let photo = folder.join("IMG_1.jpg");
+        let path = sidecar_path(&photo).unwrap();
+        let odd = r#"{"version": 1, "sourceFile": "IMG_1.jpg", "pendingChanges": "yes"}"#;
+        std::fs::write(&path, odd).unwrap();
+        assert!(load(&photo).unwrap().is_none());
+        assert!(matches!(modify(&photo, |s| s.pending_changes = true), Err(SidecarError::Unsupported(_))));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), odd);
+        assert_eq!(std::fs::read_dir(folder.join(DIRECTORY_NAME)).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_legacy_basename_sidecar_for_the_raw_is_not_used_for_the_jpeg() {
+        let folder = temp_folder("legacyname");
+        let jpeg = folder.join("IMG_1.jpg");
+        let legacy = legacy_sidecar_path(&jpeg).unwrap();
+        std::fs::write(&legacy, r#"{"version": 1, "sourceFile": "IMG_1.CR3", "pendingChanges": true}"#).unwrap();
+        assert!(load(&jpeg).unwrap().is_none());
+        modify(&jpeg, |s| s.orientation_draft = Some(Value::from(6))).unwrap();
+        let written = load(&jpeg).unwrap().unwrap();
+        assert_eq!(written.source_file, "IMG_1.jpg");
+        assert!(!written.pending_changes);
+        assert!(load(&folder.join("IMG_1.CR3")).unwrap().unwrap().pending_changes);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

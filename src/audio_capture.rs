@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn resampling_48k_to_16k_keeps_duration_and_shape() {
-        let input: Vec<f32> = (0..48_000).map(|i| (i as f32 / 48_000.0)).collect();
+        let input: Vec<f32> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
         let out = resample_linear(&input, 48_000, 16_000);
         assert_eq!(out.len(), 16_000);
         assert!((out[8_000] - 0.5).abs() < 1e-3);

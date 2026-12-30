@@ -126,6 +126,7 @@ pub mod menu_actions {
             SaveMetadata,
             SaveAndExpandMetadata,
             CopyPreviousMetadata,
+            CopyPreviousPeopleOnly,
             FixNextMetadataIssue,
             ToggleVariables,
             ToggleTemplates,
@@ -245,6 +246,14 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Save Metadata", SaveMetadata),
             MenuItem::action("Save & Expand {Variables}", SaveAndExpandMetadata),
             MenuItem::action("Copy Previous Photo Metadata", CopyPreviousMetadata),
+            MenuItem::action(
+                if cfg!(target_os = "macos") {
+                    "Copy People Only (⌃⇧P)"
+                } else {
+                    "Copy People Only (Ctrl+Alt+Shift+P)"
+                },
+                CopyPreviousPeopleOnly,
+            ),
             MenuItem::action("Jump to Next Missing Field", FixNextMetadataIssue),
             MenuItem::separator(),
             MenuItem::action("Variables { }...", ToggleVariables),

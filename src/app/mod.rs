@@ -169,6 +169,7 @@ mod batch_ops;
 mod browser;
 mod caption_tools;
 mod dictation_ui;
+mod previous_people;
 mod provenance_anchors;
 mod clean_feed;
 mod detached_scope;
@@ -3481,6 +3482,9 @@ impl Render for PhotoApp {
             )
             .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousMetadata, _, cx| {
                 app.copy_previous_photo_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousPeopleOnly, _, cx| {
+                app.copy_previous_people_only(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::FixNextMetadataIssue, window, cx| {
                 app.jump_to_next_metadata_issue(window, cx);

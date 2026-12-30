@@ -1075,6 +1075,17 @@ impl PhotoApp {
             return;
         }
 
+        // SwiftUI ⌃⇧P (Ctrl+Alt+Shift+P off macOS) copies only the previous photo's people, even
+        // while typing. Checked first: Control also counts as primary, so ⌃⇧P would otherwise
+        // run the full Copy Previous below.
+        if crate::shortcuts::is_copy_previous_people_only_chord(key, mods)
+            && !event.keystroke.modifiers.platform
+        {
+            if !event.is_held {
+                self.copy_previous_people_only(cx);
+            }
+            return;
+        }
         // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
         // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
         if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
@@ -1851,6 +1862,7 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::CopyPreviousMetadata => self.copy_previous_photo_metadata(cx),
+            ShortcutAction::CopyPreviousPeopleOnly => self.copy_previous_people_only(cx),
             ShortcutAction::FixNextMetadataIssue => self.jump_to_next_metadata_issue(window, cx),
             ShortcutAction::CopyImagePaths => self.copy_selected_image_paths(false, cx),
             ShortcutAction::PasteMetadata => {

@@ -2755,6 +2755,7 @@ impl PhotoApp {
                     )
                 },
             )
+            .children(self.render_previous_photo_people_strip(cx))
             // Copyright
             .child(field_header("Copyright", Some(InputFieldId::Copyright), None, cx))
             .child(self.render_text_box(

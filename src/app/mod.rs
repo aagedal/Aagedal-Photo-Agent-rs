@@ -102,9 +102,10 @@ use crate::settings_window::{
     DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
     SettingsWindow,
 };
+use crate::keyboard::{KeyOs, Keymap};
 use crate::shortcuts::{
-    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
-    load_shortcut_profile, resolve_shortcut_with_profile,
+    DevelopGesture, ResolveContext, ShortcutAction, ShortcutContext, ShortcutModifiers,
+    resolve_key, shortcut_groups,
 };
 use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
@@ -172,9 +173,12 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+mod commands;
+mod compare_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod faces_core;
 mod faces_teams;
 mod input;
 mod known_people_window;
@@ -183,6 +187,7 @@ mod map_geo;
 mod mention_hint;
 mod mention_popover;
 mod scopes_workspace;
+mod sports;
 mod structured_lists;
 mod types;
 mod ui_analysis;
@@ -190,6 +195,7 @@ mod ui_browser;
 mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
+mod ui_match_setup;
 mod ui_editor;
 mod ui_face_models;
 mod ui_faces;
@@ -264,8 +270,6 @@ pub struct PhotoApp {
     web_import_candidates: Vec<crate::web_import::WebImportCandidate>,
     web_import_history: crate::web_import::WebImportHistory,
     web_import_busy: bool,
-    show_jersey_scan_modal: bool,
-    jersey_scan_candidates: Vec<crate::ai_masking::JerseyScanCandidate>,
     pub(crate) show_c2pa_detail_modal: bool,
     pub(crate) whisper_ffmpeg_path: String,
     pub(crate) whisper_model_path: String,
@@ -375,7 +379,7 @@ pub struct PhotoApp {
     filter_colors: HashSet<ColorLabel>,
     filter_min_rating: u8,
     star_filter_mode: StarFilterMode,
-    filter_face_cluster: Option<u64>,
+    filter_face_cluster: Option<crate::face_id::GroupId>,
     filter_person_shown: PersonShownFilter,
     filter_required_meta: RequiredMetadataFilter,
     filter_missing_fields: HashSet<MissingFieldKind>,
@@ -400,7 +404,14 @@ pub struct PhotoApp {
     active_tab_index: usize,
     browser_split_mode: BrowserSplitMode,
     secondary_pane: SecondaryBrowserPane,
-    pub(crate) shortcut_profile: ShortcutProfile,
+    /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
+    context_key_layers: Vec<commands::ContextKeyLayer>,
+    compare_delete_prompt_open: bool,
+    /// Set while handling a key press that nothing used, so the press reaches the menu bar.
+    key_unhandled: bool,
+    /// Toggle HDR: show HDR photos tone-mapped to SDR.
+    /// The quit / close warning is on screen.
+    quit_prompt_open: bool,
     pub(crate) photos: Vec<PhotoEntry>,
     paired_raw_indices: HashSet<usize>,
     paired_jpeg_indices: HashSet<usize>,
@@ -606,8 +617,8 @@ pub struct PhotoApp {
     hovered_layer_card: Option<u64>,
     /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
     layer_strip_scroll: ScrollHandle,
-    face_avatars: HashMap<u64, Arc<RenderImage>>,
-    face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
+    face_avatars: HashMap<crate::face_id::GroupId, Arc<RenderImage>>,
+    face_detection_avatars: HashMap<crate::face_id::FaceId, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
     is_scanning_faces: bool,
     face_scan_dir: Option<PathBuf>,
@@ -618,23 +629,25 @@ pub struct PhotoApp {
     manual_face_draw_mode: bool,
     manual_face_drag_start: Option<(f32, f32)>,
     manual_face_drag_curr: Option<(f32, f32)>,
-    merge_source_cluster: Option<u64>,
-    expanded_face_cluster: Option<u64>,
+    merge_source_cluster: Option<crate::face_id::GroupId>,
+    expanded_face_cluster: Option<crate::face_id::GroupId>,
     expanded_face_filter: FaceGroupFilter,
     expanded_face_search: TextFieldBuffer,
     face_min_quality: f32,
-    selected_face_detections: HashSet<u64>,
-    selected_face_groups: HashSet<u64>,
+    selected_face_detections: HashSet<crate::face_id::FaceId>,
+    selected_face_groups: HashSet<crate::face_id::GroupId>,
     face_move_picker_open: bool,
     // Known People full-workspace state
     known_people_search_buf: TextFieldBuffer,
-    known_people_selected_ids: HashSet<u64>,
+    known_people_selected_ids: HashSet<crate::face_id::PersonId>,
+    /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
+    faces_core: faces_core::FacesCoreState,
     known_people_rename_buf: TextFieldBuffer,
     known_people_sort_by_samples: bool,
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
-    match_setup: crate::teams::MatchSetupConfig,
+    sports: sports::SportsState,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -918,7 +931,6 @@ impl PhotoApp {
                 None
             }
         });
-        let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
             StructuredListsState::load(&ws.approved_keywords);
@@ -1001,8 +1013,6 @@ impl PhotoApp {
             web_import_candidates: Vec::new(),
             web_import_history: crate::web_import::WebImportHistory::default(),
             web_import_busy: false,
-            show_jersey_scan_modal: false,
-            jersey_scan_candidates: Vec::new(),
             show_c2pa_detail_modal: false,
             whisper_ffmpeg_path: ws.whisper_ffmpeg_path.clone(),
             whisper_model_path: ws.whisper_model_path.clone(),
@@ -1118,7 +1128,10 @@ impl PhotoApp {
             active_tab_index: restored_tab_idx,
             browser_split_mode: BrowserSplitMode::Single,
             secondary_pane: SecondaryBrowserPane::new(),
-            shortcut_profile,
+            context_key_layers: compare_keys::builtin_context_key_layers(),
+            compare_delete_prompt_open: false,
+            key_unhandled: false,
+            quit_prompt_open: false,
             photos: Vec::new(),
             paired_raw_indices: HashSet::new(),
             paired_jpeg_indices: HashSet::new(),
@@ -1303,7 +1316,9 @@ impl PhotoApp {
             known_people,
             face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
             auto_match_known_people: ws.auto_match_known_people,
-            face_tiled_detection: ws.face_tiled_detection,
+            face_tiled_detection: crate::swift_defaults::shared()
+                .bool(crate::faces::FACE_TILED_DETECTION_KEY)
+                .unwrap_or(ws.face_tiled_detection),
             face_model_download: FaceModelDownloadState::new(
                 NeuralFaceStatus::probe(),
                 ws.face_models_user_removed,
@@ -1332,16 +1347,17 @@ impl PhotoApp {
             expanded_face_cluster: None,
             expanded_face_filter: FaceGroupFilter::All,
             expanded_face_search: TextFieldBuffer::single_line(""),
-            face_min_quality: 0.0,
+            face_min_quality: crate::faces::stored_min_face_quality(),
             selected_face_detections: HashSet::new(),
             selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
             known_people_search_buf: TextFieldBuffer::single_line(""),
             known_people_selected_ids: HashSet::new(),
+            faces_core: Default::default(),
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
-            match_setup: crate::teams::MatchSetupConfig::default(),
+            sports: sports::SportsState::default(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),
@@ -2071,8 +2087,9 @@ impl PhotoApp {
             save_team_store(&self.team_store);
         }
         if !bundle.known_people.people.is_empty() {
-            self.known_people = bundle.known_people;
-            self.known_people.save();
+            // Merged into the shared library (SwiftUI's); restoring never removes anyone.
+            self.known_people.import_people(bundle.known_people.people);
+            self.save_known_people_logged();
         }
         if !bundle.export_presets.is_empty() {
             self.export_presets = bundle.export_presets;
@@ -2104,73 +2121,11 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(crate) fn save_cluster_to_known_people(
-        &mut self,
-        cluster_id: u64,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cluster_id) else {
-            return false;
-        };
-        let Some(name) = cluster.name.clone() else {
-            return false;
-        };
-        let emb = self
-            .face_db
-            .cluster_centroid(cluster_id)
-            .unwrap_or_default();
-        let count = cluster.face_ids.len().max(1);
-        self.known_people.upsert_from_cluster(&name, emb, count);
-        self.known_people.save();
-        self.status_message = format!("Saved '{name}' to global Known People library");
-        cx.notify();
-        true
-    }
-
-    pub(crate) fn save_all_named_clusters_to_known_people(&mut self, cx: &mut Context<Self>) -> usize {
-        let named: Vec<(u64, String, usize)> = self
-            .face_db
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored)
-            .filter_map(|c| c.name.clone().map(|n| (c.id, n, c.face_ids.len())))
-            .collect();
-        let mut saved = 0usize;
-        for (cid, name, count) in named {
-            let emb = self.face_db.cluster_centroid(cid).unwrap_or_default();
-            self.known_people.upsert_from_cluster(&name, emb, count.max(1));
-            saved += 1;
-        }
-        if saved > 0 {
-            self.known_people.save();
-            self.status_message = format!("Saved {saved} named person(s) to Known People library");
-            cx.notify();
-        }
-        saved
-    }
-
-    pub(crate) fn match_folder_against_known_people(&mut self, cx: &mut Context<Self>) -> usize {
-        let matched = self
-            .face_db
-            .match_against_known_people(&self.known_people, self.face_similarity_threshold);
-        if matched > 0 {
-            if let Some(d) = &self.current_dir {
-                let _ = self.face_db.save(d);
-            }
-            self.status_message = format!("Auto-matched {matched} face group(s) from Known People");
-            self.log_activity(self.status_message.clone(), false);
-            cx.notify();
-        }
-        matched
-    }
-
     pub(crate) fn recluster_unnamed_faces(&mut self, cx: &mut Context<Self>) -> usize {
         let created = self
             .face_db
             .recluster_unnamed(self.face_similarity_threshold);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.selected_face_groups.clear();
         self.status_message = format!(
             "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",
@@ -3213,8 +3168,9 @@ impl PhotoApp {
 }
 
 impl Render for PhotoApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
+        self.faces_core_tick(cx);
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }
@@ -3245,8 +3201,8 @@ impl Render for PhotoApp {
             .bg(rgb(BG_CANVAS))
             .text_color(rgb(TEXT_PRIMARY))
             // Native macOS / Cross-Platform Application Menu Bar Actions
-            .on_action(cx.listener(|app, _: &menu_actions::Quit, _, cx| {
-                app.request_quit(cx);
+            .on_action(cx.listener(|app, _: &menu_actions::Quit, window, cx| {
+                app.quit_with_warning(false, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
                 app.open_folder_picker(window, cx);
@@ -3447,9 +3403,6 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelRed, window, cx| {
                 app.set_color_for_selection(ColorLabel::Red, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelOrange, window, cx| {
-                app.set_color_for_selection(ColorLabel::Orange, window, cx);
-            }))
             .on_action(cx.listener(|app, _: &menu_actions::LabelYellow, window, cx| {
                 app.set_color_for_selection(ColorLabel::Yellow, window, cx);
             }))
@@ -3465,11 +3418,11 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelPurple, window, cx| {
                 app.set_color_for_selection(ColorLabel::Purple, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelPink, window, cx| {
-                app.set_color_for_selection(ColorLabel::Pink, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelBrown, window, cx| {
+                app.set_color_for_selection(ColorLabel::Brown, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelGray, window, cx| {
-                app.set_color_for_selection(ColorLabel::Gray, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelTrash, window, cx| {
+                app.set_color_for_selection(ColorLabel::Trash, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleAutoAdvance, _, cx| {
                 app.auto_advance = !app.auto_advance;
@@ -3582,7 +3535,13 @@ impl Render for PhotoApp {
                 }),
             )
             .on_key_down(cx.listener(|app, ev, window, cx| {
+                // A press the app used must not also fire the menu item that shows the same
+                // chord (macOS sends unhandled key equivalents on to the menu bar).
+                app.key_unhandled = false;
                 app.handle_key_down(ev, window, cx);
+                if !app.key_unhandled {
+                    cx.stop_propagation();
+                }
             }))
             .on_key_up(cx.listener(|app, ev, window, cx| {
                 app.handle_key_up(ev, window, cx);
@@ -4335,7 +4294,7 @@ impl Render for PhotoApp {
             .children(self.render_voice_transcription_modal(cx))
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
-            .children(self.render_jersey_scan_modal(cx))
+            .children(self.render_match_setup_sheet(window, cx))
     }
 }
 

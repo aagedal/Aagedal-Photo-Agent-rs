@@ -48,6 +48,10 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_dir.as_deref() != Some(dir.as_path()) {
+            crate::recent_folders::track(crate::swift_defaults::shared(), &dir);
+            crate::menus::refresh(cx);
+        }
         for (_, thumb) in self.thumbnails.drain() {
             let _ = window.drop_image(thumb.image);
         }
@@ -167,7 +171,19 @@ impl PhotoApp {
 
         self.subfolders = list_subdirectories(&dir);
         self.locations = list_system_locations();
-        self.face_db = FaceDatabase::load(&dir).unwrap_or_else(FaceDatabase::new);
+        self.face_db = match FaceDatabase::load_detailed(&dir) {
+            crate::faces::FaceDataLoad::Loaded(db) => db,
+            crate::faces::FaceDataLoad::Missing => FaceDatabase::new_for_absent_file(),
+            crate::faces::FaceDataLoad::Corrupt(moved) => {
+                // SwiftUI moves an unreadable face_data.json aside and starts fresh.
+                let msg = match moved {
+                    Some(p) => format!("Face data was unreadable and was moved to {}", p.display()),
+                    None => "Face data was unreadable; faces will be rescanned".to_string(),
+                };
+                self.log_activity(msg, true);
+                FaceDatabase::new_for_absent_file()
+            }
+        };
         self.uploaded_tracker = UploadedTracker::load(&dir);
         self.folder_trash_items = list_folder_trash(&dir);
         self.confirm_empty_trash = false;
@@ -177,6 +193,8 @@ impl PhotoApp {
         self.deliver_scope = DeliverSelectionScope::Selected;
         self.tab_context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
+        self.load_folder_match_roster(&dir);
+        self.load_folder_jersey_state(dir.clone(), window, cx);
 
         match scan_directory(&dir) {
             Ok(entries) => {
@@ -209,6 +227,14 @@ impl PhotoApp {
                     raw_count,
                     dir.display()
                 );
+                if crate::trash::uses_system_trash() && !self.folder_trash_items.is_empty() {
+                    // Photos trashed by an older version still sit in `.apa_trash/`; offer them back.
+                    self.status_message.push_str(&format!(
+                        " — {} photo(s) from an older version are in this folder's .apa_trash. \
+                         Open Legacy Trash in the sidebar to restore or empty them.",
+                        self.folder_trash_items.len()
+                    ));
+                }
                 self.current_dir = Some(dir.clone());
                 if self.browser_tabs.is_empty() {
                     self.browser_tabs.push(dir.clone());
@@ -481,21 +507,8 @@ impl PhotoApp {
         if let Some((loaded, owner)) = load_folder_mission_context_with_owner(dir) {
             let reconciled = self.mission_store.reconcile_opened_folder(&owner, loaded);
             save_mission_store(&self.mission_store);
-            // Auto-activate any match team rosters linked to this mission
-            if let Some(m) = self.mission_store.mission(&reconciled.mission_id)
-                && !m.match_team_ids.is_empty()
-            {
-                let mut changed = false;
-                for tid in &m.match_team_ids {
-                    if !self.team_store.active_team_ids.contains(tid) {
-                        self.team_store.active_team_ids.push(tid.clone());
-                        changed = true;
-                    }
-                }
-                if changed {
-                    save_team_store(&self.team_store);
-                }
-            }
+            // Mission teams reach the folder through its match setup (see
+            // `load_folder_match_roster`), not by activating teams library-wide.
             self.active_folder_mission_context = Some(reconciled);
             self.active_folder_mission_owner = Some(owner);
         } else if let Some(m) = self.mission_store.mission_for_folder(dir).cloned() {
@@ -523,6 +536,12 @@ impl PhotoApp {
                     .map(|m| m.prioritized_people.clone())
             })
             .unwrap_or_default();
+        // SwiftUI `FolderPrioritizedPeopleMerger.merge`: mission people, then the folder's
+        // Match/Event Roster players and staff.
+        if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
+            let (store, team_ids) = roster.snapshot_store();
+            return merge_mission_and_roster_people(&mission_people, &store, &team_ids);
+        }
         let team_ids: Vec<String> = self
             .active_folder_mission_context
             .as_ref()
@@ -1633,6 +1652,11 @@ impl PhotoApp {
             }
             self.refresh_scope_from_selection(window);
             cx.notify();
+            return;
+        }
+
+        // A loupe opened on a multi-selection steps through the selected photos only.
+        if self.loupe_step_within_selection(delta, extend, &visible, window, cx) {
             return;
         }
 

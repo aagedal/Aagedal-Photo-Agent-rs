@@ -1011,14 +1011,9 @@ impl PhotoApp {
         }
         save_mission_store(&self.mission_store);
         if let Some(m) = self.mission_store.mission(mission_id).cloned() {
-            // Activate any attached match teams in TeamStore so jersey codes resolve immediately
+            // SwiftUI saves the mission's match setup into a newly linked folder.
             if !m.match_team_ids.is_empty() {
-                for tid in &m.match_team_ids {
-                    if !self.team_store.active_team_ids.contains(tid) {
-                        self.team_store.active_team_ids.push(tid.clone());
-                    }
-                }
-                save_team_store(&self.team_store);
+                self.seed_match_roster_from_mission(&dir, &m.match_team_ids);
             }
             let title = m.display_title();
             self.refresh_active_folder_mission_context(&dir);

@@ -22,7 +22,7 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KpInput {
     Search,
-    Rename(u64),
+    Rename(crate::face_id::PersonId),
 }
 
 pub struct ExpandedKnownPeopleWindow {
@@ -32,7 +32,7 @@ pub struct ExpandedKnownPeopleWindow {
     search_buf: TextFieldBuffer,
     rename_buf: TextFieldBuffer,
     active_input: Option<KpInput>,
-    merge_source_id: Option<u64>,
+    merge_source_id: Option<crate::face_id::PersonId>,
     confirm_purge_all: bool,
     banner: Option<(bool, String)>,
 }
@@ -66,8 +66,8 @@ impl ExpandedKnownPeopleWindow {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
-        if cmd && key.eq_ignore_ascii_case("w") {
+        if crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             window.remove_window();
             return;
         }
@@ -82,6 +82,9 @@ impl ExpandedKnownPeopleWindow {
             if let Some(item) = pending {
                 cx.write_to_clipboard(item);
             }
+            if !matches!(act, TextKeyAction::Ignored) {
+                cx.stop_propagation();
+            }
             match act {
                 TextKeyAction::Changed | TextKeyAction::CursorMoved => cx.notify(),
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
@@ -90,7 +93,7 @@ impl ExpandedKnownPeopleWindow {
                         if !next_name.is_empty() {
                             self.app.update(cx, |app, cx| {
                                 if app.known_people.rename_person(pid, &next_name) {
-                                    app.known_people.save();
+                                    app.save_known_people_logged();
                                     cx.notify();
                                 }
                             });
@@ -109,6 +112,7 @@ impl ExpandedKnownPeopleWindow {
             return;
         }
         if key == "escape" {
+            cx.stop_propagation();
             if self.merge_source_id.take().is_some() || self.confirm_purge_all {
                 self.confirm_purge_all = false;
                 cx.notify();
@@ -353,7 +357,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     let res = win.app.update(cx, |app, cx| {
                                                         let r = app.known_people.import_archive_from(&path, true);
                                                         if r.is_ok() {
-                                                            app.known_people.save();
+                                                            app.save_known_people_logged();
                                                             cx.notify();
                                                         }
                                                         r
@@ -389,7 +393,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                         .on_click(cx.listener(|w, _, _, cx| {
                                             let n = w.app.update(cx, |app, cx| {
                                                 let pruned = app.known_people.prune_legacy_embeddings();
-                                                app.known_people.save();
+                                                app.save_known_people_logged();
                                                 cx.notify();
                                                 pruned
                                             });
@@ -422,7 +426,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                         if w.confirm_purge_all {
                                             let n = w.app.update(cx, |app, cx| {
                                                 let c = app.known_people.purge_biometric_data(false);
-                                                app.known_people.save();
+                                                app.save_known_people_logged();
                                                 cx.notify();
                                                 c
                                             });
@@ -506,12 +510,15 @@ impl Render for ExpandedKnownPeopleWindow {
                     .children(filtered.into_iter().map(|p| {
                         let pid = p.id;
                         let is_renaming = self.active_input == Some(KpInput::Rename(pid));
-                        let is_aura = p.embedding.len() >= 256;
-                        let has_emb = !p.embedding.is_empty();
+                        let is_aura = p
+                            .embeddings
+                            .iter()
+                            .any(|e| e.is_comparable() && e.feature_print_data.len() >= 8 + 256 * 4);
+                        let has_emb = !p.embeddings.is_empty();
                         let badge = if is_aura {
                             ("AuraFace-v1 512-d", 0x166534u32, 0x86efacu32)
                         } else if has_emb {
-                            ("Legacy 64-d", 0x78350fu32, 0xfde68au32)
+                            ("Older Model", 0x78350fu32, 0xfde68au32)
                         } else {
                             ("No Embedding", 0x2a2a32u32, TEXT_MUTED)
                         };
@@ -577,7 +584,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                             .text_color(rgb(TEXT_MUTED))
                                             .child(format!(
                                                 "{} sample(s){}",
-                                                p.sample_count,
+                                                p.sample_count(),
                                                 if p.aliases.is_empty() {
                                                     String::new()
                                                 } else {
@@ -608,7 +615,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     let ok = w.app.update(cx, |app, cx| {
                                                         let r = app.known_people.merge_people(src_id, pid);
                                                         if r {
-                                                            app.known_people.save();
+                                                            app.save_known_people_logged();
                                                             cx.notify();
                                                         }
                                                         r
@@ -676,7 +683,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                                 .on_click(cx.listener(move |w, _, _, cx| {
                                                     w.app.update(cx, |app, cx| {
                                                         if app.known_people.delete_person(pid) {
-                                                            app.known_people.save();
+                                                            app.save_known_people_logged();
                                                             cx.notify();
                                                         }
                                                     });

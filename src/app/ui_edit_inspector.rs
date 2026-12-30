@@ -719,28 +719,16 @@ impl PhotoApp {
                             } else {
                                 rgb(TEXT_SECONDARY)
                             })
-                            .tooltip(make_tooltip(
-                                "Toggle Float32 HDR Editing (unbounded linear highlights above 203 nits)",
-                            ))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                let next = !app.current_edits().hdr_enabled;
-                                if next && app.scope_scale == ScopeScale::Sdr {
-                                    app.scope_scale = ScopeScale::HdrStops;
-                                } else if !next {
-                                    app.hdr_visualize_headroom = false;
-                                }
-                                app.update_current_edits(
-                                    |s| s.hdr_enabled = next,
-                                    true,
-                                    window,
+                            .tooltip(make_tooltip(format!(
+                                "{} — unbounded linear highlights above 203 nits",
+                                commands::with_shortcut(
                                     cx,
-                                );
-                                app.status_message = if next {
-                                    "HDR Editing ON — float32 headroom & HDR scopes active"
-                                        .to_string()
-                                } else {
-                                    "HDR Editing OFF (SDR 0–100%)".to_string()
-                                };
+                                    "Toggle Float32 HDR Editing",
+                                    crate::keyboard::Command::ToggleHdr,
+                                )
+                            )))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.toggle_hdr_editing(window, cx);
                             }))
                             .child(icons::icon(
                                 icons::HDR_SUN,

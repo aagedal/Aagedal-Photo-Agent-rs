@@ -5,8 +5,13 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A single photo (plus any associated sidecars) moved into `<folder>/.apa_trash/` so it can be
-/// cleanly restored with `Cmd/Ctrl + Z`.
+/// Where trashed photos go. On macOS that is the system Trash, as in the SwiftUI app; elsewhere
+/// it is `<folder>/.apa_trash/`. Either way the move is recorded so `Cmd/Ctrl + Z` can restore it.
+pub fn uses_system_trash() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// A single photo (plus the sidecars it owns) moved to the Trash, restorable with `Cmd/Ctrl + Z`.
 #[derive(Debug, Clone)]
 pub struct TrashedPhoto {
     pub entry: PhotoEntry,
@@ -23,7 +28,84 @@ pub struct TrashBatch {
     pub items: Vec<TrashedPhoto>,
 }
 
-/// Move a photo and any existing `.xmp` / `.edits.json` sidecars into `<parent>/.apa_trash/`.
+/// The sidecars a photo owns, decided before it leaves the folder (SwiftUI
+/// `exclusivelyOwnedSidecars`): the shared `<stem>.xmp` unless another photo with that stem stays,
+/// `<name>.xmp`, Rust's `.edits.json`, and `.photo_metadata` records whose `sourceFile` names it.
+fn owned_sidecars(photo: &Path, parent: &Path) -> Vec<PathBuf> {
+    let mut owned = Vec::new();
+    let shared_xmp = sidecar_xmp_path(photo);
+    if shared_xmp != photo && !has_other_photo_with_same_stem(parent, photo) {
+        owned.push(shared_xmp);
+    }
+    owned.push(alt_sidecar_xmp_path(photo));
+    owned.push(EditSettings::sidecar_path(photo));
+    let file_name = photo.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    for record in [
+        crate::metadata_sidecar::sidecar_path(photo),
+        crate::metadata_sidecar::legacy_sidecar_path(photo),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let belongs = std::fs::read(&record)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|json| json.get("sourceFile").and_then(|v| v.as_str()) == Some(file_name));
+        if belongs && !owned.contains(&record) {
+            owned.push(record);
+        }
+    }
+    owned.retain(|p| p != photo && p.is_file());
+    owned
+}
+
+/// Moves files to the Trash for one photo.
+enum Mover {
+    #[cfg(target_os = "macos")]
+    System,
+    Folder { trash_dir: PathBuf, stamp: u128 },
+}
+
+impl Mover {
+    fn new(parent: &Path) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = parent;
+            Mover::System
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Mover::folder(parent)
+        }
+    }
+
+    #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+    fn folder(parent: &Path) -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        Mover::Folder { trash_dir: parent.join(".apa_trash"), stamp }
+    }
+
+    fn trash(&self, path: &Path) -> Result<PathBuf> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Mover::System => macos::trash_item(path),
+            Mover::Folder { trash_dir, stamp } => {
+                std::fs::create_dir_all(trash_dir)
+                    .with_context(|| format!("create trash dir {}", trash_dir.display()))?;
+                let dest = unique_trash_dest(trash_dir, path, *stamp);
+                std::fs::rename(path, &dest)
+                    .with_context(|| format!("move {} to trash {}", path.display(), dest.display()))?;
+                Ok(dest)
+            }
+        }
+    }
+}
+
+/// Move a photo and the sidecars it owns to the Trash, holding the photo's cross-process
+/// reservation so the SwiftUI app or the MCP helper can't write it meanwhile.
 pub fn move_photo_to_trash(
     entry: &PhotoEntry,
     metadata: Option<PhotoMetadata>,
@@ -34,44 +116,31 @@ pub fn move_photo_to_trash(
         .path
         .parent()
         .context("photo has no parent directory")?;
-    let trash_dir = parent.join(".apa_trash");
-    std::fs::create_dir_all(&trash_dir)
-        .with_context(|| format!("create trash dir {}", trash_dir.display()))?;
+    let _lease = crate::reservation_lock::acquire_photo_waiting(
+        &entry.path,
+        std::time::Duration::from_secs(2),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    move_photo_with(Mover::new(parent), entry, parent, metadata, technical, edits)
+}
 
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-
-    let dest = unique_trash_dest(&trash_dir, &entry.path, stamp);
-    std::fs::rename(&entry.path, &dest)
-        .with_context(|| format!("move {} to trash {}", entry.path.display(), dest.display()))?;
-
-    // Only trash the shared `<stem>.xmp` sidecar if no remaining sibling photo in the folder
-    // shares the same stem (e.g. trashing only the JPEG of a RAW+JPEG pair keeps `<stem>.xmp`).
-    let shared_xmp = sidecar_xmp_path(&entry.path);
-    let has_remaining_stem_sibling = has_other_photo_with_same_stem(parent, &entry.path);
+fn move_photo_with(
+    mover: Mover,
+    entry: &PhotoEntry,
+    parent: &Path,
+    metadata: Option<PhotoMetadata>,
+    technical: Option<TechnicalMeta>,
+    edits: Option<EditSettings>,
+) -> Result<TrashedPhoto> {
+    let owned = owned_sidecars(&entry.path, parent);
+    let dest = mover.trash(&entry.path)?;
     let mut sidecars = Vec::new();
-    for candidate in [
-        if has_remaining_stem_sibling {
-            None
-        } else {
-            Some(shared_xmp)
-        },
-        Some(alt_sidecar_xmp_path(&entry.path)),
-        Some(EditSettings::sidecar_path(&entry.path)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if candidate.exists() {
-            let s_dest = unique_trash_dest(&trash_dir, &candidate, stamp);
-            if std::fs::rename(&candidate, &s_dest).is_ok() {
-                sidecars.push((candidate, s_dest));
-            }
+    for candidate in owned {
+        // The photo is already in the Trash; a stranded sidecar doesn't undo that.
+        if let Ok(s_dest) = mover.trash(&candidate) {
+            sidecars.push((candidate, s_dest));
         }
     }
-
     Ok(TrashedPhoto {
         entry: entry.clone(),
         trash_path: dest,
@@ -80,6 +149,53 @@ pub fn move_photo_to_trash(
         technical,
         edits,
     })
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use anyhow::{Result, anyhow};
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSError, NSString, NSURL};
+    use std::path::{Path, PathBuf};
+
+    /// `-[NSFileManager trashItemAtURL:resultingItemURL:error:]`, returning where it went.
+    pub fn trash_item(path: &Path) -> Result<PathBuf> {
+        let path_str = path.to_str().ok_or_else(|| anyhow!("{} is not a UTF-8 path", path.display()))?;
+        autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
+            let mut resulting: *mut NSURL = std::ptr::null_mut();
+            let mut error: *mut NSError = std::ptr::null_mut();
+            // SAFETY: NSFileManager's documented API; the out-pointers are valid for the call and
+            // their autoreleased results are read inside this pool.
+            unsafe {
+                let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+                let ok: Bool = msg_send![
+                    manager,
+                    trashItemAtURL: &*url,
+                    resultingItemURL: &mut resulting,
+                    error: &mut error
+                ];
+                if !ok.as_bool() {
+                    let reason = if error.is_null() {
+                        "unknown error".to_string()
+                    } else {
+                        (*error).localizedDescription().to_string()
+                    };
+                    return Err(anyhow!("Could not move {} to the Trash: {reason}", path.display()));
+                }
+                if resulting.is_null() {
+                    return Err(anyhow!("The Trash did not report where {} went", path.display()));
+                }
+                let trashed: *mut NSString = msg_send![resulting, path];
+                if trashed.is_null() {
+                    return Err(anyhow!("The Trash did not report where {} went", path.display()));
+                }
+                Ok(PathBuf::from((*trashed).to_string()))
+            }
+        })
+    }
 }
 
 /// Restore a previously trashed photo and its sidecars back to their original paths.
@@ -99,6 +215,11 @@ pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
             item.entry.path.display()
         ));
     }
+    let _lease = crate::reservation_lock::acquire_photo_waiting(
+        &item.entry.path,
+        std::time::Duration::from_secs(2),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     std::fs::rename(&item.trash_path, &item.entry.path).with_context(|| {
         format!(
             "restore {} -> {}",
@@ -108,6 +229,9 @@ pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
     })?;
     for (orig, trashed) in &item.sidecars {
         if trashed.exists() && !orig.exists() {
+            if let Some(dir) = orig.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
             let _ = std::fs::rename(trashed, orig);
         }
     }
@@ -194,7 +318,16 @@ fn split_trash_prefix(file_name: &str) -> (u128, String) {
 
 fn is_trash_sidecar_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with(".xmp") || lower.ends_with(".edits.json")
+    lower.ends_with(".xmp") || lower.ends_with(".edits.json") || lower.ends_with(".meta.json")
+}
+
+/// Where a sidecar trashed under `sidecar_name` belongs when restored into `folder`.
+fn sidecar_restore_path(folder: &Path, sidecar_name: &str) -> PathBuf {
+    if sidecar_name.to_ascii_lowercase().ends_with(".meta.json") {
+        folder.join(crate::metadata_sidecar::DIRECTORY_NAME).join(sidecar_name)
+    } else {
+        folder.join(sidecar_name)
+    }
 }
 
 /// Inspect `<folder>/.apa_trash/` and list all trashed photos paired with their sidecars,
@@ -250,7 +383,9 @@ pub fn list_folder_trash(folder: &Path) -> Vec<DiskTrashedItem> {
                 .to_ascii_lowercase();
             sc_lower == format!("{photo_lower}.xmp")
                 || sc_lower == format!("{photo_lower}.edits.json")
+                || sc_lower == format!("{photo_lower}.meta.json")
                 || (!stem_lower.is_empty() && sc_lower == format!("{stem_lower}.xmp"))
+                || (!stem_lower.is_empty() && sc_lower == format!("{stem_lower}.meta.json"))
         });
         if let Some(item) = matched {
             item.sidecars.push((sc_orig, sc_path));
@@ -286,8 +421,11 @@ pub fn restore_disk_trashed_item(folder: &Path, item: &DiskTrashedItem) -> Resul
         format!("restore {} -> {}", item.trash_path.display(), dest.display())
     })?;
     for (sc_orig, sc_trash) in &item.sidecars {
-        let sc_dest = folder.join(sc_orig);
+        let sc_dest = sidecar_restore_path(folder, sc_orig);
         if sc_trash.exists() && !sc_dest.exists() {
+            if let Some(dir) = sc_dest.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
             let _ = std::fs::rename(sc_trash, sc_dest);
         }
     }
@@ -335,6 +473,81 @@ fn cleanup_empty_trash_dir(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `.apa_trash` path, so tests never put files in the user's real Trash on macOS.
+    fn move_photo_to_trash(
+        entry: &PhotoEntry,
+        metadata: Option<PhotoMetadata>,
+        technical: Option<TechnicalMeta>,
+        edits: Option<EditSettings>,
+    ) -> Result<TrashedPhoto> {
+        let parent = entry.path.parent().unwrap();
+        move_photo_with(Mover::folder(parent), entry, parent, metadata, technical, edits)
+    }
+
+    /// Puts a scratch file in the user's real Trash and takes it straight back out; run by hand
+    /// with `cargo test system_trash -- --ignored`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn system_trash_reports_where_the_file_went() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_system_trash_{}.txt",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::write(&tmp, b"scratch").unwrap();
+        let trashed = macos::trash_item(&tmp).unwrap();
+        assert!(!tmp.exists());
+        assert_eq!(std::fs::read(&trashed).unwrap(), b"scratch");
+        std::fs::rename(&trashed, &tmp).unwrap();
+        std::fs::remove_file(&tmp).unwrap();
+    }
+
+    #[test]
+    fn photo_metadata_records_travel_with_their_photo_and_come_back() {
+        let tmp = std::env::temp_dir().join(format!(
+            "apa_trash_meta_{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let records = tmp.join(crate::metadata_sidecar::DIRECTORY_NAME);
+        std::fs::create_dir_all(&records).unwrap();
+        let photo = tmp.join("IMG_1.JPG");
+        let other = tmp.join("IMG_2.JPG");
+        std::fs::write(&photo, b"jpg").unwrap();
+        std::fs::write(&other, b"jpg").unwrap();
+        let own = records.join("IMG_1.JPG.meta.json");
+        std::fs::write(&own, br#"{"sourceFile":"IMG_1.JPG"}"#).unwrap();
+        // A legacy stem record that names a different file stays put.
+        let foreign = records.join("IMG_1.meta.json");
+        std::fs::write(&foreign, br#"{"sourceFile":"IMG_1.CR3"}"#).unwrap();
+        let entry = PhotoEntry {
+            path: photo.clone(),
+            file_name: "IMG_1.JPG".to_string(),
+            extension: "JPG".to_string(),
+            is_raw: false,
+            file_size_bytes: 3,
+            date_added_secs: 0,
+        };
+
+        let trashed = move_photo_to_trash(&entry, None, None, None).unwrap();
+        assert!(!photo.exists() && !own.exists());
+        assert!(foreign.exists() && other.exists());
+        assert_eq!(trashed.sidecars.len(), 1);
+
+        let listed = list_folder_trash(&tmp);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].sidecars[0].0, "IMG_1.JPG.meta.json");
+        restore_disk_trashed_item(&tmp, &listed[0]).unwrap();
+        assert!(photo.exists() && own.exists());
+
+        // The undo record restores it too, recreating `.photo_metadata/` if it went away.
+        let trashed = move_photo_to_trash(&entry, None, None, None).unwrap();
+        std::fs::remove_file(&foreign).unwrap();
+        std::fs::remove_dir(&records).unwrap();
+        restore_trashed_photo(&trashed).unwrap();
+        assert!(photo.exists() && own.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn move_to_trash_and_restore_preserves_photo_and_xmp_sidecar() {

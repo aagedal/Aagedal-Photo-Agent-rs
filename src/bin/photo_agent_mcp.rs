@@ -3,6 +3,33 @@
 
 #[path = "../mcp.rs"]
 mod mcp;
+// Team tools share the app's Teams library code and SwiftUI interop helpers.
+#[allow(dead_code)]
+#[path = "../app_paths.rs"]
+mod app_paths;
+#[path = "../mcp_teams.rs"]
+mod mcp_teams;
+#[allow(dead_code)]
+#[path = "../pdf.rs"]
+mod pdf;
+#[allow(dead_code)]
+#[path = "../swift_defaults.rs"]
+mod swift_defaults;
+#[allow(dead_code)]
+#[path = "../swift_json.rs"]
+mod swift_json;
+#[allow(dead_code)]
+#[path = "../reservation_lock.rs"]
+mod reservation_lock;
+#[allow(dead_code)]
+#[path = "../swift_url.rs"]
+mod swift_url;
+#[allow(dead_code)]
+#[path = "../team_storage.rs"]
+mod team_storage;
+#[allow(dead_code)]
+#[path = "../teams.rs"]
+mod teams;
 
 use serde_json::Value;
 use std::io::{self, BufRead, Write};

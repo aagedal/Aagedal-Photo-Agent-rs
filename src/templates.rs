@@ -3002,7 +3002,7 @@ mod tests {
         raw_edit.temperature = 18.0;
         raw_edit.tint = -6.0;
         let raw_xmp = serialize_xmp(&PhotoMetadata::default(), Some(&raw_edit));
-        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"18\""));
+        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"+18\""));
         let raw_saved = parse_xmp(&raw_xmp).edits.expect("edits in sidecar");
         assert_eq!(wb(&raw_saved), (18.0, -6.0));
         let mut jpeg = EditSettings::default();

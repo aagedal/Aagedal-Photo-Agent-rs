@@ -245,6 +245,8 @@ impl PhotoApp {
                     self.active_tab_index = idx;
                 }
                 self.save_workspace_settings();
+                // SwiftUI's Open Recent list (`recentFolders`) is already updated at the
+                // start of `load_directory` via `recent_folders::track`.
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
                 self.prune_selection_to_visible(window);

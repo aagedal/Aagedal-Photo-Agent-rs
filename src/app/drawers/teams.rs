@@ -209,7 +209,7 @@ impl PhotoApp {
                                                     if let Some(text) =
                                                         cx.read_from_clipboard().and_then(|c| c.text())
                                                     {
-                                                        match app.team_store.import_bundle_json(&text, false) {
+                                                        match app.team_store.import_bundle_json(&text, crate::team_storage::ImportConflictStrategy::SkipExisting) {
                                                             Ok((imp, skip)) => {
                                                                 save_team_store(&app.team_store);
                                                                 app.status_message = format!(
@@ -239,7 +239,7 @@ impl PhotoApp {
                                                         let text = std::fs::read_to_string(&path);
                                                         let _ = this.update(cx, |app, cx| {
                                                             match text {
-                                                                Ok(t) => match app.team_store.import_bundle_json(&t, false) {
+                                                                Ok(t) => match app.team_store.import_bundle_json(&t, crate::team_storage::ImportConflictStrategy::SkipExisting) {
                                                                     Ok((imp, skip)) => {
                                                                         save_team_store(&app.team_store);
                                                                         app.status_message = format!(

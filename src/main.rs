@@ -32,6 +32,8 @@ mod shortcuts;
 mod similarity;
 mod structured_import;
 mod swift_defaults;
+mod swift_json;
+mod team_storage;
 mod teams;
 mod template_autocomplete;
 mod template_preview;

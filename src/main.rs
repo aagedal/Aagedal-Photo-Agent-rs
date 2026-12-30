@@ -53,6 +53,7 @@ mod lightroom;
 mod list_store;
 mod list_watcher;
 mod macos_edr;
+mod mask_raster;
 mod mcp;
 mod match_roster;
 mod match_setup;

@@ -672,6 +672,8 @@ impl PhotoApp {
                 hardness: 0.55,
                 flow: 1.0,
                 erase: false,
+                stroke: 0,
+                density: 1.0,
             });
         }
         self.update_current_edits(
@@ -785,6 +787,8 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
         if dist < 1e-4 {
@@ -796,13 +800,21 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
 
         self.update_current_edits(
             |s| {
                 if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
-                    layer.dabs.extend(new_dabs);
+                    // One stroke per mouse-down (SwiftUI `BrushStroke`): its dabs share an id.
+                    let last = layer.dabs.iter().map(|d| d.stroke).max().unwrap_or(0);
+                    let stroke = if is_first_dab || last == 0 { last + 1 } else { last };
+                    layer.dabs.extend(new_dabs.into_iter().map(|mut d| {
+                        d.stroke = stroke;
+                        d
+                    }));
                 }
             },
             false,

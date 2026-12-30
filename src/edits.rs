@@ -731,6 +731,17 @@ pub struct BrushDab {
     /// Opacity/flow per dab (`0.05..=1.0`).
     pub flow: f32,
     pub erase: bool,
+    /// Stroke (mouse-down … mouse-up) this dab belongs to; dabs of one stroke form one
+    /// envelope, strokes build up (SwiftUI `BrushStroke`). 0 = older Rust dab, its own stroke.
+    #[serde(default)]
+    pub stroke: u32,
+    /// Accumulated-opacity ceiling of the stroke (SwiftUI `BrushStroke.density`, ACR `MaskValue`).
+    #[serde(default = "default_dab_density")]
+    pub density: f32,
+}
+
+fn default_dab_density() -> f32 {
+    1.0
 }
 
 /// Maximum number of local/global/LUT adjustment layers per photo (matches SwiftUI PR #153).
@@ -787,6 +798,13 @@ pub struct MaskLayer {
     /// Spatial matte feather (`0.0..=1.0`) applied to the luminance range matte at full resolution
     /// for low/medium blur radii.
     pub lum_range_feather: f32,
+    /// SwiftUI's separate low/high luminance feathers (`LuminanceRangeMask.featherLow/High`).
+    /// When set, the gate and `lum_range_feather` follow SwiftUI's semantics; otherwise the
+    /// symmetric `lum_range_smoothness` gate of older Rust builds applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_feather_low: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_feather_high: Option<f32>,
 
     // Brush dabs (for MaskKind::Brush)
     pub dabs: Vec<BrushDab>,
@@ -799,6 +817,11 @@ pub struct MaskLayer {
     pub feather: f32,
     /// Normalized rounded corner radius for `MaskKind::Box` (`0.0` = sharp rectangle, `1.0` = full pill/ellipse).
     pub corner_radius: f32,
+    /// Shape rotation in degrees, clockwise on screen (SwiftUI `EllipseMaskGeometry.rotation`).
+    /// `rx`/`ry` are the true semi-axes along the rotated axes, as fractions of the frame's
+    /// width and height.
+    #[serde(default)]
+    pub rotation: f32,
 
     // Linear gradient endpoints (for MaskKind::Linear)
     pub x0: f32,
@@ -878,6 +901,8 @@ impl Default for MaskLayer {
             lum_range_max: 1.0,
             lum_range_smoothness: 0.15,
             lum_range_feather: 0.0,
+            lum_feather_low: None,
+            lum_feather_high: None,
             dabs: Vec::new(),
             cx: 0.5,
             cy: 0.5,
@@ -885,6 +910,7 @@ impl Default for MaskLayer {
             ry: 0.22,
             feather: 0.45,
             corner_radius: 0.0,
+            rotation: 0.0,
             x0: 0.5,
             y0: 0.15,
             x1: 0.5,
@@ -991,6 +1017,7 @@ impl MaskLayer {
         self.ry = src.ry;
         self.feather = src.feather;
         self.corner_radius = src.corner_radius;
+        self.rotation = src.rotation;
         self.x0 = src.x0;
         self.y0 = src.y0;
         self.x1 = src.x1;
@@ -1154,6 +1181,17 @@ impl MaskLayer {
         let lo = self.lum_range_min.clamp(0.0, 1.0);
         let hi = self.lum_range_max.clamp(lo, 1.0);
         let sm = self.lum_range_smoothness.clamp(0.0, 0.5).max(0.004);
+        // SwiftUI's asymmetric gate when this range came from (or is written for) SwiftUI.
+        let swift = self.lum_feather_low.is_some() || self.lum_feather_high.is_some();
+        let fl = self.lum_feather_low.unwrap_or(sm).clamp(0.0, 0.5);
+        let fh = self.lum_feather_high.unwrap_or(sm).clamp(0.0, 0.5);
+        let gate = move |y: f32| {
+            if swift {
+                crate::mask_raster::swift_lum_gate(y, lo, hi, fl, fh)
+            } else {
+                eval_lum_range_gate(y, lo, hi, sm)
+            }
+        };
         let mut lum_matte = vec![1.0f32; w * h];
         if let Some(lin) = linear_rgb
             && lin.len() >= w * h * 3
@@ -1164,7 +1202,7 @@ impl MaskLayer {
                     (0.2126 * lin[o] + 0.7152 * lin[o + 1] + 0.0722 * lin[o + 2]).clamp(0.0, 1.0);
                 // Perceptual gamma (~sRGB) so 0.5 maps cleanly to middle gray
                 let y = y_lin.powf(1.0 / 2.2);
-                *dst = eval_lum_range_gate(y, lo, hi, sm);
+                *dst = gate(y);
             });
         } else if let Some(px) = bgra
             && px.len() >= w * h * 4
@@ -1175,13 +1213,15 @@ impl MaskLayer {
                 let g = px[o + 1] as f32 / 255.0;
                 let b = px[o] as f32 / 255.0;
                 let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-                *dst = eval_lum_range_gate(y, lo, hi, sm);
+                *dst = gate(y);
             });
         } else {
             return mask;
         }
 
-        if self.lum_range_feather > 0.005 {
+        if swift {
+            crate::mask_raster::swift_spatial_feather(&mut lum_matte, w, h, self.lum_range_feather);
+        } else if self.lum_range_feather > 0.005 {
             // Keep full resolution for low/medium feather radii to eliminate pixelation (PR #156)
             let max_sigma = (w.max(h) as f32 * 0.025).clamp(2.0, 24.0);
             let radius = (self.lum_range_feather.clamp(0.0, 1.0) * max_sigma).round() as usize;
@@ -1199,30 +1239,60 @@ impl MaskLayer {
     }
 
     fn rasterize_geometry_raw(&self, w: usize, h: usize, inverted: bool, opacity: f32) -> Vec<f32> {
-        let total = w * h;
-        let mut mask = vec![0.0f32; total];
         if w == 0 || h == 0 || opacity <= 1e-4 {
-            return mask;
+            return vec![0.0f32; w * h];
         }
-        let wf = w as f32;
-        let hf = h as f32;
-        let inv_w = 1.0 / wf;
-        let inv_h = 1.0 / hf;
+        let key = crate::mask_raster::geometry_key(self, w, h, inverted, opacity);
+        let cached = crate::mask_raster::cached(key, || {
+            self.rasterize_geometry_uncached(w, h, inverted, opacity)
+        });
+        (*cached).clone()
+    }
 
-        match self.kind {
+    /// Coverage with SwiftUI's semantics (see `mask_raster`).
+    fn rasterize_geometry_uncached(&self, w: usize, h: usize, inverted: bool, opacity: f32) -> Vec<f32> {
+        let total = w * h;
+        let mut mask = match self.kind {
+            MaskKind::Radial => crate::mask_raster::shape_mask(
+                w,
+                h,
+                self.cx,
+                self.cy,
+                self.rx.max(0.001),
+                self.ry.max(0.001),
+                self.rotation,
+                1.0,
+                self.feather,
+            ),
+            MaskKind::Box => crate::mask_raster::shape_mask(
+                w,
+                h,
+                self.cx,
+                self.cy,
+                self.rx.max(0.001),
+                self.ry.max(0.001),
+                self.rotation,
+                self.corner_radius,
+                self.feather,
+            ),
+            MaskKind::Linear => {
+                crate::mask_raster::linear_mask(w, h, self.x0, self.y0, self.x1, self.y1)
+            }
+            MaskKind::Global | MaskKind::Lut => vec![1.0f32; total],
             MaskKind::Brush | MaskKind::AiMask => {
+                let mut m = vec![0.0f32; total];
                 if self.kind == MaskKind::AiMask
                     && let Some(ref ai) = self.ai_mask
                 {
-                    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let (inv_w, inv_h) = (1.0 / w as f32, 1.0 / h as f32);
+                    m.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
                         let ny = (y as f32 + 0.5) * inv_h;
                         for (x, slot) in row.iter_mut().enumerate() {
-                            let nx = (x as f32 + 0.5) * inv_w;
-                            *slot = ai.sample(nx, ny);
+                            *slot = ai.sample((x as f32 + 0.5) * inv_w, ny);
                         }
                     });
                     crate::ai_masking::apply_ai_matte_refinement(
-                        &mut mask,
+                        &mut m,
                         w,
                         h,
                         self.ai_black_point,
@@ -1230,159 +1300,10 @@ impl MaskLayer {
                         self.ai_blur_radius,
                     );
                 }
-                if !self.dabs.is_empty() {
-                    let ref_dim = wf.min(hf).max(1.0);
-                    // Precompute pixel-space dab geometry once, then rasterize rows in parallel with Rayon
-                    struct PxDab {
-                        cx: f32,
-                        cy: f32,
-                        r: f32,
-                        r2: f32,
-                        inner: f32,
-                        flow: f32,
-                        erase: bool,
-                        y0: usize,
-                        y1: usize,
-                        x0: usize,
-                        x1: usize,
-                    }
-                    let px_dabs: Vec<PxDab> = self
-                        .dabs
-                        .iter()
-                        .map(|dab| {
-                            let r = (dab.radius * ref_dim).max(2.0);
-                            let cx = dab.x * wf;
-                            let cy = dab.y * hf;
-                            PxDab {
-                                cx,
-                                cy,
-                                r,
-                                r2: r * r,
-                                inner: dab.hardness.clamp(0.0, 0.98),
-                                flow: dab.flow.clamp(0.02, 1.0),
-                                erase: dab.erase,
-                                x0: ((cx - r).floor() as isize).max(0) as usize,
-                                x1: ((cx + r).ceil() as isize).min(w as isize) as usize,
-                                y0: ((cy - r).floor() as isize).max(0) as usize,
-                                y1: ((cy + r).ceil() as isize).min(h as isize) as usize,
-                            }
-                        })
-                        .collect();
-
-                    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                        let py = y as f32 + 0.5;
-                        for dab in &px_dabs {
-                            if y < dab.y0 || y >= dab.y1 {
-                                continue;
-                            }
-                            let dy = py - dab.cy;
-                            let dy2 = dy * dy;
-                            let inv_r = 1.0 / dab.r;
-                            let inv_outer = 1.0 / (1.0 - dab.inner);
-                            for x in dab.x0..dab.x1 {
-                                let dx = (x as f32 + 0.5) - dab.cx;
-                                let d2 = dx * dx + dy2;
-                                if d2 >= dab.r2 {
-                                    continue;
-                                }
-                                let dist = d2.sqrt() * inv_r;
-                                let falloff = if dist <= dab.inner {
-                                    1.0
-                                } else {
-                                    let t = (dist - dab.inner) * inv_outer;
-                                    let s = 1.0 - t;
-                                    s * s * (3.0 - 2.0 * s)
-                                };
-                                let strength = falloff * dab.flow;
-                                let slot = &mut row[x];
-                                if dab.erase {
-                                    *slot = (*slot * (1.0 - strength)).clamp(0.0, 1.0);
-                                } else {
-                                    *slot = (*slot + (1.0 - *slot) * strength).clamp(0.0, 1.0);
-                                }
-                            }
-                        }
-                    });
-                }
+                crate::mask_raster::brush_into(&mut m, w, h, &self.dabs);
+                m
             }
-            MaskKind::Radial => {
-                let rx = self.rx.max(0.01);
-                let ry = self.ry.max(0.01);
-                let inner = (1.0 - self.feather.clamp(0.02, 1.0)).clamp(0.0, 0.98);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    let dy = (ny - self.cy) / ry;
-                    let dy2 = dy * dy;
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let dx = (nx - self.cx) / rx;
-                        let d = (dx * dx + dy2).sqrt();
-                        if d >= 1.0 {
-                            *slot = 0.0;
-                        } else if d <= inner {
-                            *slot = 1.0;
-                        } else {
-                            let t = (d - inner) / (1.0 - inner);
-                            let s = 1.0 - t;
-                            *slot = s * s * (3.0 - 2.0 * s);
-                        }
-                    }
-                });
-            }
-            MaskKind::Linear => {
-                let vx = self.x1 - self.x0;
-                let vy = self.y1 - self.y0;
-                let len2 = (vx * vx + vy * vy).max(1e-5);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let t = (((nx - self.x0) * vx + (ny - self.y0) * vy) / len2).clamp(0.0, 1.0);
-                        let s = 1.0 - t;
-                        *slot = s * s * (3.0 - 2.0 * s);
-                    }
-                });
-            }
-            MaskKind::Global | MaskKind::Lut => {
-                mask.fill(1.0);
-            }
-            MaskKind::Box => {
-                let rx = self.rx.max(0.01);
-                let ry = self.ry.max(0.01);
-                let inner = (1.0 - self.feather.clamp(0.01, 0.95)).clamp(0.0, 0.99);
-                let cr = self.corner_radius.clamp(0.0, 1.0);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    let dy = ((ny - self.cy) / ry).abs();
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let dx = ((nx - self.cx) / rx).abs();
-                        // Rounded-box SDF in normalized [-1, 1] box coordinates
-                        let d = if cr <= 1e-4 {
-                            dx.max(dy)
-                        } else {
-                            let qx = dx - (1.0 - cr);
-                            let qy = dy - (1.0 - cr);
-                            if qx > 0.0 && qy > 0.0 {
-                                (1.0 - cr) + (qx * qx + qy * qy).sqrt()
-                            } else {
-                                dx.max(dy)
-                            }
-                        };
-                        if d >= 1.0 {
-                            *slot = 0.0;
-                        } else if d <= inner {
-                            *slot = 1.0;
-                        } else {
-                            let t = (d - inner) / (1.0 - inner);
-                            let s = 1.0 - t;
-                            *slot = s * s * (3.0 - 2.0 * s);
-                        }
-                    }
-                });
-            }
-        }
-
+        };
         let op = opacity.clamp(0.0, 1.0);
         if inverted || (op - 1.0).abs() > 1e-3 {
             mask.par_iter_mut().for_each(|v| {
@@ -1390,7 +1311,6 @@ impl MaskLayer {
                 *v = (m * op).clamp(0.0, 1.0);
             });
         }
-
         mask
     }
 }
@@ -7625,6 +7545,8 @@ mod tests {
             hardness: 0.8,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
         brush.exposure = 1.5;
 
@@ -7677,6 +7599,8 @@ mod tests {
             hardness: 1.0,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
 
         let mut layer2 = layer1.clone();
@@ -7688,6 +7612,8 @@ mod tests {
             hardness: 1.0,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
 
         let out1 = lin.render_bgra8(&EditSettings {

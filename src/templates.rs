@@ -397,15 +397,73 @@ struct SwiftSidecarTranscriptRecord {
     reviewed_text: Option<String>,
 }
 
-/// Loads a photo's reviewed voice-memo transcript from Swift-compatible sidecar storage
-/// (`<folder>/.photo_metadata/<filename>.metadata.json` or `<stem>.transcript.txt`) and
-/// verifies linked audio memo integrity (byte count & SHA-256) when recorded.
+/// Checks a transcript record against its linked audio memo (byte count and SHA-256, when
+/// recorded) and returns the trimmed reviewed text, like SwiftUI's `readyVariableContext`.
+fn verified_transcript_context(
+    folder: &Path,
+    rec: SwiftSidecarTranscriptRecord,
+) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError> {
+    if let Some(ref memo_name) = rec.source_memo_filename {
+        let memo_path = folder.join(memo_name);
+        if let Ok(fs_meta) = std::fs::metadata(&memo_path) {
+            if let Some(expected_len) = rec.memo_byte_count
+                && fs_meta.len() != expected_len
+            {
+                return Err(VoiceMemoTranscriptError::SourceChanged);
+            }
+            if let Some(ref expected_sha) = rec.memo_sha256
+                && !expected_sha.trim().is_empty()
+            {
+                let Ok(actual_digest) = crate::ingest::sha256_file(&memo_path) else {
+                    return Err(VoiceMemoTranscriptError::SourceChanged);
+                };
+                let actual_hex = crate::ingest::sha256_hex(&actual_digest);
+                if !actual_hex.eq_ignore_ascii_case(expected_sha.trim()) {
+                    return Err(VoiceMemoTranscriptError::SourceChanged);
+                }
+            }
+        } else if rec.memo_byte_count.is_some() || rec.memo_sha256.is_some() {
+            return Err(VoiceMemoTranscriptError::SourceChanged);
+        }
+    }
+    let text = rec.reviewed_text.unwrap_or_default();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(VoiceMemoTranscriptError::Empty);
+    }
+    Ok(VoiceMemoTranscriptContext {
+        reviewed_text: trimmed.to_string(),
+        source_memo_filename: rec.source_memo_filename,
+        memo_byte_count: rec.memo_byte_count,
+        memo_sha256: rec.memo_sha256,
+        association_profile: rec.association_profile_identifier,
+    })
+}
+
+/// Loads a photo's reviewed voice-memo transcript and verifies the linked audio memo
+/// (byte count and SHA-256) when recorded. Sources, in order:
+/// - SwiftUI's `voiceMemoTranscript` in `<folder>/.photo_metadata/<filename>.meta.json`;
+/// - the `<filename>.metadata.json` name older Rust builds read;
+/// - a plain `<stem>.transcript.txt`.
 pub fn load_voice_memo_transcript_for_photo(
     photo_path: &Path,
 ) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError> {
     let Some(folder) = photo_path.parent() else {
         return Err(VoiceMemoTranscriptError::Missing);
     };
+    if let Ok(Some(sidecar)) = crate::metadata_sidecar::load(photo_path)
+        && let Some(rec) = sidecar.voice_memo_transcript
+    {
+        let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
+        let rec = SwiftSidecarTranscriptRecord {
+            source_memo_filename: non_empty(rec.source_memo_filename),
+            memo_byte_count: u64::try_from(rec.memo_byte_count).ok().filter(|n| *n > 0),
+            memo_sha256: non_empty(rec.memo_sha256),
+            association_profile_identifier: non_empty(rec.association_profile_identifier),
+            reviewed_text: Some(rec.reviewed_text),
+        };
+        return verified_transcript_context(folder, rec);
+    }
     let meta_dir = folder.join(".photo_metadata");
     if let Some(fname) = photo_path.file_name().and_then(|s| s.to_str()) {
         let sidecar = meta_dir.join(format!("{fname}.metadata.json"));
@@ -413,42 +471,7 @@ pub fn load_voice_memo_transcript_for_photo(
             && let Ok(env) = serde_json::from_slice::<SwiftSidecarTranscriptEnvelope>(&bytes)
             && let Some(rec) = env.voice_memo_transcript
         {
-            // Revalidate linked audio file integrity if byte count or SHA-256 was recorded
-            if let Some(ref memo_name) = rec.source_memo_filename {
-                let memo_path = folder.join(memo_name);
-                if let Ok(fs_meta) = std::fs::metadata(&memo_path) {
-                    if let Some(expected_len) = rec.memo_byte_count
-                        && fs_meta.len() != expected_len
-                    {
-                        return Err(VoiceMemoTranscriptError::SourceChanged);
-                    }
-                    if let Some(ref expected_sha) = rec.memo_sha256
-                        && !expected_sha.trim().is_empty()
-                    {
-                        let Ok(actual_digest) = crate::ingest::sha256_file(&memo_path) else {
-                            return Err(VoiceMemoTranscriptError::SourceChanged);
-                        };
-                        let actual_hex = crate::ingest::sha256_hex(&actual_digest);
-                        if !actual_hex.eq_ignore_ascii_case(expected_sha.trim()) {
-                            return Err(VoiceMemoTranscriptError::SourceChanged);
-                        }
-                    }
-                } else if rec.memo_byte_count.is_some() || rec.memo_sha256.is_some() {
-                    return Err(VoiceMemoTranscriptError::SourceChanged);
-                }
-            }
-            let text = rec.reviewed_text.unwrap_or_default();
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                return Err(VoiceMemoTranscriptError::Empty);
-            }
-            return Ok(VoiceMemoTranscriptContext {
-                reviewed_text: trimmed.to_string(),
-                source_memo_filename: rec.source_memo_filename,
-                memo_byte_count: rec.memo_byte_count,
-                memo_sha256: rec.memo_sha256,
-                association_profile: rec.association_profile_identifier,
-            });
+            return verified_transcript_context(folder, rec);
         }
     }
 
@@ -3141,6 +3164,48 @@ mod tests {
             }
         });
         assert_eq!(refused, Err(VoiceMemoTranscriptError::SourceChanged));
+    }
+
+    #[test]
+    fn voice_memo_transcript_is_read_from_the_swift_metadata_sidecar() {
+        let folder = crate::metadata_sidecar::tests::temp_folder("vm-transcript");
+        let photo = folder.join("DSC00123.ARW");
+        let memo_bytes = b"RIFF-fake-wav-payload-2026";
+        std::fs::write(folder.join("DSC00123.WAV"), memo_bytes).unwrap();
+        let sha = crate::ingest::sha256_hex(&crate::ingest::sha256_bytes(memo_bytes));
+        let sidecar = serde_json::json!({
+            "schemaVersion": 1, "version": 1, "sourceFile": "DSC00123.ARW",
+            "pendingChanges": false,
+            "voiceMemoTranscript": {
+                "schemaVersion": 1,
+                "sourceImageFilename": "DSC00123.ARW",
+                "sourceMemoFilename": "DSC00123.WAV",
+                "memoByteCount": memo_bytes.len(),
+                "memoSHA256": sha,
+                "associationProfileIdentifier": "sony-dual-card-exact-capture-v1",
+                "localeIdentifier": "nb_NO",
+                "provider": "Apple Speech",
+                "providerModel": "on-device",
+                "generatedAt": "2026-10-04T18:15:59Z",
+                "generatedText": "dette er bilde to",
+                "reviewedText": "  Dette er bilde to.  "
+            }
+        });
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, serde_json::to_vec_pretty(&sidecar).unwrap()).unwrap();
+        // A stale plain-text transcript must not win over SwiftUI's record.
+        std::fs::write(folder.join(".photo_metadata/DSC00123.transcript.txt"), "old").unwrap();
+
+        let loaded = load_voice_memo_transcript_for_photo(&photo).unwrap();
+        assert_eq!(loaded.reviewed_text, "Dette er bilde to.");
+        assert_eq!(loaded.association_profile.as_deref(), Some("sony-dual-card-exact-capture-v1"));
+
+        std::fs::write(folder.join("DSC00123.WAV"), b"RIFF-changed-audio-bytes!!").unwrap();
+        assert_eq!(
+            load_voice_memo_transcript_for_photo(&photo),
+            Err(VoiceMemoTranscriptError::SourceChanged)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

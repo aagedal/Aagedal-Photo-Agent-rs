@@ -1144,4 +1144,57 @@ mod tests {
         assert!(is_changed_on_disk(&first.save(&dir).unwrap_err()));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Real-data check: `APA_FACE_FIXTURE_DIR=<folder> cargo test real_face_data -- --ignored`.
+    /// Copies `<folder>/.face_data/face_data.json` into a temp folder (the original is only
+    /// read), then checks that decoding and re-encoding keeps every face, group and key, and
+    /// that a second round trip changes nothing.
+    #[test]
+    #[ignore]
+    fn real_face_data_round_trips_without_losing_fields() {
+        use serde_json::Value;
+        let Some(source) = std::env::var_os("APA_FACE_FIXTURE_DIR") else {
+            return;
+        };
+        let dir = temp_folder("fixture");
+        let folder = dir.clone();
+        std::fs::create_dir_all(face_data_dir(&folder)).unwrap();
+        std::fs::copy(data_file_path(Path::new(&source)), data_file_path(&folder)).expect("face_data.json");
+        let original = std::fs::read(data_file_path(&folder)).unwrap();
+        let db = decode(&original, &folder).expect("decodes");
+        let once = encode(&db, &folder).unwrap();
+        let twice = encode(&decode(&once, &folder).unwrap(), &folder).unwrap();
+        assert_eq!(once, twice, "second round trip changed the file");
+
+        fn keys(v: &Value) -> std::collections::BTreeSet<String> {
+            v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
+        }
+        fn by_id(v: &Value, list: &str) -> BTreeMap<String, Value> {
+            v[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| (item["id"].as_str().unwrap_or_default().to_string(), item.clone()))
+                .collect()
+        }
+        let before: Value = serde_json::from_slice(&original).unwrap();
+        let after: Value = serde_json::from_slice(&once).unwrap();
+        let missing_top: Vec<_> = keys(&before).difference(&keys(&after)).cloned().collect();
+        assert!(missing_top.is_empty(), "lost top-level keys {missing_top:?}");
+        for list in ["faces", "groups"] {
+            let (b, a) = (by_id(&before, list), by_id(&after, list));
+            assert_eq!(b.len(), a.len(), "{list} count");
+            for (id, item) in &b {
+                let other = a.get(id).unwrap_or_else(|| panic!("{list} {id} missing"));
+                let lost: Vec<_> = keys(item).difference(&keys(other)).cloned().collect();
+                assert!(lost.is_empty(), "{list} {id} lost {lost:?}");
+            }
+        }
+        eprintln!(
+            "{} faces, {} groups round-tripped",
+            by_id(&after, "faces").len(),
+            by_id(&after, "groups").len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

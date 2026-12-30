@@ -697,14 +697,32 @@ impl FieldVariableProvenance {
     /// - Edits strictly outside a span shift its range cleanly.
     /// - Edits touching inside a non-empty span detach that span (manual edits are never overwritten).
     /// - Deleting across a span or empty anchor drops its binding.
+    #[cfg(test)]
     pub fn apply_text_change(&mut self, old_text: &str, new_text: &str) {
+        self.apply_text_change_with_slot(old_text, new_text, None);
+    }
+
+    /// [`Self::apply_text_change`] with SwiftUI's `emptyAnchorInsertionIndex`. `slot` is
+    /// `(byte offset, index)`: a pure insertion at that offset keeps the first `index` empty
+    /// anchors there on the left and shifts the rest right. Without it every anchor at the
+    /// insertion point shifts right.
+    ///
+    /// After a pure deletion, returns the deletion start and how many empty anchors were already
+    /// there. That is the slot to type into next (SwiftUI `postDeleteAnchorSlot`), so deleting
+    /// and retyping keeps the anchors on their original sides.
+    pub fn apply_text_change_with_slot(
+        &mut self,
+        old_text: &str,
+        new_text: &str,
+        slot: Option<(usize, usize)>,
+    ) -> Option<(usize, usize)> {
         if old_text == new_text {
-            return;
+            return None;
         }
         if !self.is_valid(old_text) {
             self.spans.clear();
             self.last_resolved_text = new_text.to_string();
-            return;
+            return None;
         }
 
         // Compute minimal single char-boundary UTF-8 diff range between old_text and new_text.
@@ -732,6 +750,17 @@ impl FieldVariableProvenance {
         let edit_len = edit_end - edit_start;
         let repl_len = new_text.len() - prefix - suffix;
         let delta = repl_len as isize - edit_len as isize;
+        let is_pure_insertion = edit_len == 0 && repl_len > 0;
+        let insertion_index = slot.filter(|(at, _)| *at == edit_start).map(|(_, index)| index);
+        let post_delete_slot = (edit_len > 0 && repl_len == 0).then(|| {
+            let here = self
+                .spans
+                .iter()
+                .filter(|s| s.is_empty_anchor() && s.location == edit_start)
+                .count();
+            (edit_start, here)
+        });
+        let mut stack_index = 0usize;
 
         let mut updated = Vec::with_capacity(self.spans.len());
         for span in &self.spans {
@@ -741,6 +770,14 @@ impl FieldVariableProvenance {
                 if edit_len > 0 && edit_start < anchor && edit_end > anchor {
                     // Deleted across anchor — drop binding.
                     continue;
+                } else if is_pure_insertion && anchor == edit_start {
+                    // The caret sat after the first `insertion_index` anchors here.
+                    let index = stack_index;
+                    stack_index += 1;
+                    if insertion_index.is_none_or(|left| index >= left) {
+                        copy.location = (anchor as isize + delta).max(0) as usize;
+                    }
+                    updated.push(copy);
                 } else if edit_end <= anchor {
                     copy.location = (anchor as isize + delta).max(0) as usize;
                     updated.push(copy);
@@ -773,12 +810,110 @@ impl FieldVariableProvenance {
             })
             .collect();
         self.last_resolved_text = new_text.to_string();
+        post_delete_slot
     }
 
     pub fn detach_span(&mut self, id: &str) -> bool {
         let before = self.spans.len();
         self.spans.retain(|s| s.id != id);
         self.spans.len() != before
+    }
+
+    /// Moves an empty anchor to byte offset `target` without changing the text (SwiftUI
+    /// `moveEmptyAnchor`). The target is clamped to the text and snapped out of the interior of
+    /// a non-empty span to its nearer boundary. The anchor goes after the spans before the
+    /// target and after anchors already there, but before a non-empty span starting there.
+    /// Returns whether it moved.
+    pub fn move_empty_anchor(&mut self, id: &str, target: usize, current_text: &str) -> bool {
+        if !self.is_valid(current_text) {
+            return false;
+        }
+        let Some(index) = self.spans.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        if !self.spans[index].is_empty_anchor() {
+            return false;
+        }
+        let mut target = target.min(current_text.len());
+        while !current_text.is_char_boundary(target) {
+            target -= 1;
+        }
+        if let Some(span) = self
+            .spans
+            .iter()
+            .find(|s| s.id != id && !s.is_empty_anchor() && s.location < target && target < s.end_location())
+        {
+            target = if target - span.location <= span.end_location() - target {
+                span.location
+            } else {
+                span.end_location()
+            };
+        }
+        if self.spans[index].location == target {
+            return false;
+        }
+        let mut moving = self.spans.remove(index);
+        moving.location = target;
+        // Insert by hand: `new` would re-sort, and the order among co-located anchors matters.
+        let insert_at = self
+            .spans
+            .iter()
+            .position(|s| {
+                if s.location != target {
+                    s.location > target
+                } else {
+                    !s.is_empty_anchor()
+                }
+            })
+            .unwrap_or(self.spans.len());
+        self.spans.insert(insert_at, moving);
+        true
+    }
+
+    /// Swaps an empty anchor with the co-located empty anchor before (`direction < 0`) or
+    /// after it, or else moves it one grapheme that way (SwiftUI `nudgeEmptyAnchor`, which
+    /// steps by composed character sequence). Returns whether anything changed.
+    pub fn nudge_empty_anchor(&mut self, id: &str, direction: i32, current_text: &str) -> bool {
+        use unicode_segmentation::UnicodeSegmentation;
+        if direction == 0 || !self.is_valid(current_text) {
+            return false;
+        }
+        let Some(index) = self.spans.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        if !self.spans[index].is_empty_anchor() {
+            return false;
+        }
+        let location = self.spans[index].location;
+        let neighbour = if direction < 0 { index.checked_sub(1) } else { Some(index + 1) };
+        if let Some(n) = neighbour
+            && self
+                .spans
+                .get(n)
+                .is_some_and(|s| s.is_empty_anchor() && s.location == location)
+        {
+            self.spans.swap(index, n);
+            return true;
+        }
+        let target = if direction < 0 {
+            if location == 0 {
+                return false;
+            }
+            current_text[..location]
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        } else {
+            if location >= current_text.len() {
+                return false;
+            }
+            location
+                + current_text[location..]
+                    .graphemes(true)
+                    .next()
+                    .map_or(0, str::len)
+        };
+        self.move_empty_anchor(id, target, current_text)
     }
 }
 
@@ -2068,6 +2203,100 @@ mod tests {
         assert!(defaults.get(LIST_SEPARATORS_KEY).is_none());
         assert!(load_variable_list_separators_from(&defaults, &dir).is_default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn anchor(token: &str, location: usize) -> VariableProvenanceSpan {
+        VariableProvenanceSpan {
+            location,
+            variable_token: token.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn ids(field: &FieldVariableProvenance) -> Vec<String> {
+        field.spans.iter().map(|s| s.id.clone()).collect()
+    }
+
+    /// SwiftUI `emptyAnchorCaretSlotPreservesOrder`.
+    #[test]
+    fn empty_anchor_caret_slot_preserves_order() {
+        let a = anchor("{persons}", 0);
+        let b = anchor("{field:event}", 3);
+        let mut prov = FieldVariableProvenance::new("foo".to_string(), vec![a.clone(), b.clone()]);
+
+        // Delete "foo": both anchors collapse to 0 in their original order, and the caret's
+        // slot is after A, the one anchor that was already at the deletion start.
+        let slot = prov.apply_text_change_with_slot("foo", "", None);
+        assert_eq!(ids(&prov), vec![a.id.clone(), b.id.clone()]);
+        assert_eq!(prov.spans.iter().map(|s| s.location).collect::<Vec<_>>(), vec![0, 0]);
+        assert_eq!(slot, Some((0, 1)));
+
+        // Retype "bar" between A and B: A stays at 0, B shifts to 3.
+        assert_eq!(prov.apply_text_change_with_slot("", "bar", Some((0, 1))), None);
+        assert_eq!(ids(&prov), vec![a.id.clone(), b.id.clone()]);
+        assert_eq!(prov.spans[0].location, 0);
+        assert_eq!(prov.spans[1].location, 3);
+
+        // Type "!" after B (slot 1 at offset 3): B stays at 3.
+        prov.apply_text_change_with_slot("bar", "bar!", Some((3, 1)));
+        assert_eq!(prov.spans[0].location, 0);
+        assert_eq!(prov.spans[1].location, 3);
+        assert!(prov.is_valid("bar!"));
+
+        // Without a slot an insertion at an anchor pushes it right, as before.
+        prov.apply_text_change("bar!", "Xbar!");
+        assert_eq!(prov.spans[0].location, 1);
+    }
+
+    /// SwiftUI `moveAndNudgeEmptyAnchors`.
+    #[test]
+    fn move_and_nudge_empty_anchors() {
+        let city = VariableProvenanceSpan {
+            location: 0,
+            length: 4,
+            variable_token: "{field:city}".to_string(),
+            resolved_value: "Oslo".to_string(),
+            rendered_text: "Oslo".to_string(),
+            ..Default::default()
+        };
+        let a = anchor("{persons}", 6);
+        let b = anchor("{field:event}", 6);
+        let text = "Oslo: test";
+        let mut prov =
+            FieldVariableProvenance::new(text.to_string(), vec![city.clone(), a.clone(), b.clone()]);
+
+        // Nudging B left swaps it with the co-located A.
+        assert!(prov.nudge_empty_anchor(&b.id, -1, text));
+        assert_eq!(ids(&prov), vec![city.id.clone(), b.id.clone(), a.id.clone()]);
+        assert!(prov.is_valid(text));
+
+        // Moving A into "Oslo" snaps it to the nearer boundary, 0, ahead of the city span.
+        assert!(prov.move_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans.iter().find(|s| s.id == a.id).unwrap().location, 0);
+        assert_eq!(ids(&prov), vec![a.id.clone(), city.id.clone(), b.id.clone()]);
+        assert!(prov.is_valid(text));
+
+        // To the end of the text.
+        assert!(prov.move_empty_anchor(&a.id, 10, text));
+        assert_eq!(prov.spans.last().unwrap().id, a.id);
+        assert_eq!(prov.spans.last().unwrap().location, 10);
+        assert!(prov.is_valid(text));
+        assert!(!prov.move_empty_anchor(&a.id, 99, text), "already at the clamped end");
+    }
+
+    #[test]
+    fn nudging_steps_over_whole_graphemes() {
+        // "e" + combining acute, then a flag (two regional indicators).
+        let text = "e\u{301}🇳🇴";
+        let a = anchor("{persons}", 0);
+        let mut prov = FieldVariableProvenance::new(text.to_string(), vec![a.clone()]);
+        assert!(prov.nudge_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans[0].location, "e\u{301}".len());
+        assert!(prov.nudge_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans[0].location, text.len());
+        assert!(!prov.nudge_empty_anchor(&a.id, 1, text));
+        assert!(prov.nudge_empty_anchor(&a.id, -1, text));
+        assert_eq!(prov.spans[0].location, "e\u{301}".len());
     }
 
     #[test]

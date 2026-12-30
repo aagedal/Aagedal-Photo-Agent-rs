@@ -1209,6 +1209,30 @@ impl PhotoApp {
                             let sid_upd = span.id.clone();
                             let fk_det = fk.clone();
                             let sid_det = span.id.clone();
+                            let is_anchor = span.is_empty_anchor();
+                            let can_move_to_caret = is_anchor
+                                && self
+                                    .provenance_caret_location(fk)
+                                    .is_some_and(|caret| caret != span.location);
+                            let anchor_button = |id: String, label: &'static str, tip: &'static str, how: provenance_anchors::AnchorMove| {
+                                let fk = fk.clone();
+                                let sid = span.id.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(id)))
+                                    .px_1()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.move_provenance_span(&fk, &sid, how, cx);
+                                    }))
+                                    .child(label)
+                            };
                             let current_preview = if span.rendered_text.is_empty() {
                                 "(empty anchor)".to_string()
                             } else {
@@ -1267,6 +1291,28 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
+                                                .when(is_anchor, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-left-{si}"),
+                                                        "←",
+                                                        "Move anchor left (or swap order with previous anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(-1),
+                                                    ))
+                                                    .child(anchor_button(
+                                                        format!("prov-right-{si}"),
+                                                        "→",
+                                                        "Move anchor right (or swap order with next anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(1),
+                                                    ))
+                                                })
+                                                .when(can_move_to_caret, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-caret-{si}"),
+                                                        "Move to Caret",
+                                                        "Move this empty anchor to the current text cursor position",
+                                                        provenance_anchors::AnchorMove::ToCaret,
+                                                    ))
+                                                })
                                                 .when(is_stale, |r| {
                                                     r.child(
                                                         div()
@@ -1303,9 +1349,11 @@ impl PhotoApp {
                                                         .text_size(px(9.5))
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip(
-                                                            "Detach variable (keep current plain text)",
-                                                        ))
+                                                        .tooltip(make_tooltip(if is_anchor {
+                                                            "Remove this empty variable anchor"
+                                                        } else {
+                                                            "Keep the text as manual text and stop tracking this variable"
+                                                        }))
                                                         .on_click(cx.listener(
                                                             move |app, _, _, cx| {
                                                                 app.detach_single_provenance_span(
@@ -1313,7 +1361,7 @@ impl PhotoApp {
                                                                 );
                                                             },
                                                         ))
-                                                        .child("Detach"),
+                                                        .child(if is_anchor { "Remove Anchor" } else { "Detach" }),
                                                 ),
                                         ),
                                 )
@@ -1329,6 +1377,14 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(0xfdba74))
                                             .child(dp),
+                                    )
+                                })
+                                .when(is_anchor && !is_stale, |c| {
+                                    c.child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(provenance_anchors::EMPTY_ANCHOR_HELP),
                                     )
                                 })
                         })),

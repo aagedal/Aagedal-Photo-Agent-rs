@@ -169,6 +169,7 @@ mod batch_ops;
 mod browser;
 mod caption_tools;
 mod dictation_ui;
+mod provenance_anchors;
 mod clean_feed;
 mod detached_scope;
 mod drawers;
@@ -274,6 +275,7 @@ pub struct PhotoApp {
     pub(crate) inline_mention_memory: InlineMentionMemoryStore,
     /// Description dictation (mic button and popover).
     pub(crate) dictation: dictation_ui::DictationState,
+    pub(crate) provenance_anchors: provenance_anchors::ProvenanceAnchorState,
     pub(crate) inline_mention_cursor: usize,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
     /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
@@ -1003,6 +1005,7 @@ impl PhotoApp {
             show_variable_provenance_overlay: false,
             inline_mention_memory: InlineMentionMemoryStore::load(),
             dictation: dictation_ui::DictationState::new(),
+            provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),
             inline_mention_cursor: 0,
             inline_mention_dismissed_key: None,
             inline_mention_hint: None,
@@ -2341,13 +2344,18 @@ impl PhotoApp {
         let Some(path) = self.primary_photo_path() else {
             return;
         };
-        if let Some(prov) = self.variable_provenance_map.get_mut(&path)
-            && let Some(fp) = prov.fields.get_mut(field_key)
+        let Some(mut fp) = self
+            .variable_provenance_map
+            .get_mut(&path)
+            .and_then(|prov| prov.fields.remove(field_key))
+        else {
+            return;
+        };
+        self.apply_provenance_edit(field_key, &mut fp, old_text, new_text);
+        if !fp.spans.is_empty()
+            && let Some(prov) = self.variable_provenance_map.get_mut(&path)
         {
-            fp.apply_text_change(old_text, new_text);
-            if fp.spans.is_empty() {
-                prov.fields.remove(field_key);
-            }
+            prov.fields.insert(field_key.to_string(), fp);
         }
     }
 

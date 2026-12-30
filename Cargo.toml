@@ -24,6 +24,7 @@ flate2 = "1.1"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 hound = "3.5"
+unicode-segmentation = "1"
 image = "0.25"
 jxl-oxide = "0.12"
 libc = "0.2"

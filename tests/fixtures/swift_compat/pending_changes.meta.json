@@ -1,0 +1,65 @@
+{
+  "futureSidecarKey" : {
+    "kept" : true
+  },
+  "history" : [
+    {
+      "eventID" : "9B0C1D2E-3F40-4A5B-8C6D-7E8F90A1B2C3",
+      "fieldID" : "title",
+      "fieldName" : "Headline",
+      "newValue" : "Pending headline from the Mac",
+      "timestamp" : "2026-12-01T09:30:00Z",
+      "valueStorage" : "exact"
+    }
+  ],
+  "lastModified" : "2026-12-01T09:30:00Z",
+  "metadata" : {
+    "captureDate" : "2026-11-30T18:04:11",
+    "city" : "Bergen",
+    "creator" : "Synthetic Photographer",
+    "creators" : [
+      "Synthetic Photographer"
+    ],
+    "digitalSourceType" : "computationalCapture",
+    "genres" : [
+
+    ],
+    "imageSuppliers" : [
+
+    ],
+    "keywords" : [
+      "harbour",
+      "rain"
+    ],
+    "locationsCreated" : [
+
+    ],
+    "locationsShown" : [
+
+    ],
+    "mediaTopics" : [
+
+    ],
+    "organisationsShownCodes" : [
+
+    ],
+    "organisationsShownNames" : [
+
+    ],
+    "personShown" : [
+
+    ],
+    "rating" : 3,
+    "sceneCodes" : [
+
+    ],
+    "subjectCodes" : [
+
+    ],
+    "title" : "Pending headline from the Mac"
+  },
+  "pendingChanges" : true,
+  "schemaVersion" : 1,
+  "sourceFile" : "IMG_2001.JPG",
+  "version" : 1
+}

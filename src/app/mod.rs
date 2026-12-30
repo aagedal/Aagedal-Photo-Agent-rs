@@ -178,6 +178,7 @@ mod loupe_compare;
 mod map_geo;
 mod mention_hint;
 mod scopes_workspace;
+mod sports;
 mod types;
 mod ui_analysis;
 mod ui_browser;
@@ -616,7 +617,7 @@ pub struct PhotoApp {
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
-    match_setup: crate::teams::MatchSetupConfig,
+    sports: sports::SportsState,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -1315,7 +1316,7 @@ impl PhotoApp {
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
-            match_setup: crate::teams::MatchSetupConfig::default(),
+            sports: sports::SportsState::default(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),

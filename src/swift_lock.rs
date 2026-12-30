@@ -7,7 +7,7 @@
 //! where `key = "folder:" + NFC-lowercased realpath(folder)`. Taking the same lock here keeps the
 //! Rust app, the Rust MCP binary and the SwiftUI app from interleaving writes.
 //!
-//! Depends only on std (and CoreFoundation on macOS), so the MCP binary can include it.
+//! Depends only on std and [`crate::swift_url`], so the MCP binary can include it.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -100,40 +100,7 @@ pub fn canonical_path(path: &Path) -> Result<String, ReservationError> {
 /// `precomposedStringWithCanonicalMapping.lowercased(with: en_US_POSIX)`. Exact on macOS via
 /// CoreFoundation; elsewhere only lowercased (paths there are rarely decomposed).
 pub fn normalize_key_component(path: &str) -> String {
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(s) = cf_nfc_lowercase(path) {
-            return s;
-        }
-    }
-    path.to_lowercase()
-}
-
-#[cfg(target_os = "macos")]
-fn cf_nfc_lowercase(s: &str) -> Option<String> {
-    use core_foundation::base::TCFType;
-    use core_foundation::string::CFString;
-    use core_foundation_sys::locale::CFLocaleCreate;
-    use core_foundation_sys::string::{
-        CFStringCreateMutableCopy, CFStringLowercase, CFStringNormalize,
-        kCFStringNormalizationFormC,
-    };
-    unsafe {
-        let source = CFString::new(s);
-        let mutable = CFStringCreateMutableCopy(std::ptr::null(), 0, source.as_concrete_TypeRef());
-        if mutable.is_null() {
-            return None;
-        }
-        CFStringNormalize(mutable, kCFStringNormalizationFormC);
-        let locale_id = CFString::new("en_US_POSIX");
-        let locale = CFLocaleCreate(std::ptr::null(), locale_id.as_concrete_TypeRef());
-        CFStringLowercase(mutable, locale);
-        if !locale.is_null() {
-            core_foundation_sys::base::CFRelease(locale as _);
-        }
-        let result = CFString::wrap_under_create_rule(mutable as _);
-        Some(result.to_string())
-    }
+    crate::swift_url::nfc_lowercase(path)
 }
 
 #[cfg(unix)]

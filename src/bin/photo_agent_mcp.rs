@@ -22,6 +22,9 @@ mod swift_json;
 #[path = "../swift_lock.rs"]
 mod swift_lock;
 #[allow(dead_code)]
+#[path = "../swift_url.rs"]
+mod swift_url;
+#[allow(dead_code)]
 #[path = "../team_storage.rs"]
 mod team_storage;
 #[allow(dead_code)]

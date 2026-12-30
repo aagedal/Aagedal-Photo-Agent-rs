@@ -19,8 +19,7 @@ use crate::team_storage::{
     team_file_path, teams_dir,
 };
 use crate::teams::{
-    KitColor, Team, TeamMember, TeamSport, TeamStaffMember, is_uuid, new_uuid,
-    preserving_face_links,
+    KitColor, Team, TeamMember, TeamSport, TeamStaffMember, is_uuid, preserving_face_links,
 };
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -1155,6 +1154,7 @@ fn write_result(team: &Team, flag: &str, value: bool, revision: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::teams::new_uuid;
 
     fn library(tag: &str, auth: McpAuthorization) -> McpTeamLibrary {
         let root = std::env::temp_dir().join(format!("apa_mcp_teams_{tag}_{}", std::process::id()));

@@ -1,9 +1,8 @@
 use crate::pdf::{PdfDocument, PdfFont, PdfPageFormat};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
 
 /// A single roster player (SwiftUI `RosterPlayer`).
 ///
@@ -1679,17 +1678,11 @@ Ståle Solbakken (Head Coach)
     }
 
     #[test]
-    fn match_setup_validation_persistence_and_roster_pdf_export_work() {
+    fn roster_pdf_export_works() {
         let mut store = TeamStore::default();
         let home_id = store.create_team(
             "Bodø/Glimt".into(),
             "BG".into(),
-            "Football".into(),
-            "Eliteserien".into(),
-        );
-        let away_id = store.create_team(
-            "Rosenborg".into(),
-            "RBK".into(),
             "Football".into(),
             "Eliteserien".into(),
         );
@@ -1699,34 +1692,6 @@ Ståle Solbakken (Head Coach)
             lines.push_str(&format!("{n}\tPlayer {n}\tMidfielder\n"));
         }
         store.import_roster_text(&home_id, &lines);
-
-        // Same team for Home & Away must be rejected
-        let bad = MatchSetupConfig {
-            mode: MatchSetupMode::TeamMatch,
-            home_team_id: Some(home_id.clone()),
-            away_team_id: Some(home_id.clone()),
-            event_team_id: None,
-        };
-        assert!(bad.validate(&store).is_err());
-
-        let good = MatchSetupConfig {
-            mode: MatchSetupMode::TeamMatch,
-            home_team_id: Some(home_id.clone()),
-            away_team_id: Some(away_id.clone()),
-            event_team_id: None,
-        };
-        good.validate(&store).unwrap();
-        good.apply_active_teams(&mut store);
-        assert_eq!(store.active_team_ids, vec![home_id.clone(), away_id.clone()]);
-
-        // Per-folder persistence round-trip
-        let tmp = std::env::temp_dir().join("apa_match_setup_test");
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        save_folder_match_setup(&tmp, &good).unwrap();
-        let loaded = load_folder_match_setup(&tmp).unwrap();
-        assert_eq!(loaded, good);
-        let _ = std::fs::remove_dir_all(&tmp);
 
         // Multi-page A4 2-column Roster PDF with embedded face thumbnail
         let thumb = RgbImage::from_fn(24, 24, |_, _| image::Rgb([210, 175, 145]));
@@ -1740,108 +1705,6 @@ Ståle Solbakken (Head Coach)
         assert!(s.contains("/Subtype /Image"));
         assert!(s.ends_with("%%EOF\n"));
     }
-}
-
-// =============================================================================
-// Per-Folder Match Setup (matching SwiftUI MatchSetupView)
-// =============================================================================
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum MatchSetupMode {
-    #[default]
-    TeamMatch,
-    IndividualEvent,
-}
-
-impl MatchSetupMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TeamMatch => "Team Match",
-            Self::IndividualEvent => "Individual Event",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MatchSetupConfig {
-    pub mode: MatchSetupMode,
-    pub home_team_id: Option<String>,
-    pub away_team_id: Option<String>,
-    pub event_team_id: Option<String>,
-}
-
-impl MatchSetupConfig {
-    pub fn validate(&self, store: &TeamStore) -> Result<()> {
-        let valid = |id: &Option<String>| {
-            id.as_deref()
-                .is_some_and(|tid| store.teams.iter().any(|t| t.id == tid))
-        };
-        match self.mode {
-            MatchSetupMode::TeamMatch => {
-                let h = valid(&self.home_team_id);
-                let a = valid(&self.away_team_id);
-                if !h && !a {
-                    return Err(anyhow!("Select at least one Home or Away team"));
-                }
-                if h && a && self.home_team_id == self.away_team_id {
-                    return Err(anyhow!("Home and Away must be different teams"));
-                }
-                Ok(())
-            }
-            MatchSetupMode::IndividualEvent => {
-                if !valid(&self.event_team_id) {
-                    return Err(anyhow!("Select a startlist for the individual event"));
-                }
-                Ok(())
-            }
-        }
-    }
-
-    pub fn apply_active_teams(&self, store: &mut TeamStore) {
-        let mut active = Vec::new();
-        match self.mode {
-            MatchSetupMode::TeamMatch => {
-                if let Some(ref h) = self.home_team_id
-                    && store.teams.iter().any(|t| &t.id == h)
-                {
-                    active.push(h.clone());
-                }
-                if let Some(ref a) = self.away_team_id
-                    && store.teams.iter().any(|t| &t.id == a)
-                    && !active.contains(a)
-                {
-                    active.push(a.clone());
-                }
-            }
-            MatchSetupMode::IndividualEvent => {
-                if let Some(ref e) = self.event_team_id
-                    && store.teams.iter().any(|t| &t.id == e)
-                {
-                    active.push(e.clone());
-                }
-            }
-        }
-        store.active_team_ids = active;
-    }
-}
-
-pub fn load_folder_match_setup(folder: &Path) -> Option<MatchSetupConfig> {
-    let path = folder.join(".photo_metadata").join("match_setup.json");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-}
-
-pub fn save_folder_match_setup(folder: &Path, cfg: &MatchSetupConfig) -> Result<()> {
-    let dir = folder.join(".photo_metadata");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("match_setup.json");
-    let json = serde_json::to_string_pretty(cfg)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
 }
 
 // =============================================================================

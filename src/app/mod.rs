@@ -181,6 +181,7 @@ mod compare_keys;
 mod context_menu;
 mod context_menus;
 mod develop_keys;
+mod thumbnail_controls;
 mod video_keys;
 pub(crate) mod whats_new_window;
 mod detached_scope;

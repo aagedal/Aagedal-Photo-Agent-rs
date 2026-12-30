@@ -2088,13 +2088,15 @@ impl PhotoApp {
                             .child(self.status_message.clone()),
                     ),
             )
-            // Right: Continuous Thumbnail Size Slider (split-pane icons live in tab bar)
+            // Right: layout buttons and display options, then the continuous thumbnail size
+            // slider (SwiftUI's BrowserThumbnailScaleSlider; split-pane icons live in tab bar)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
+                    .child(self.render_thumbnail_layout_controls(cx))
                     .child(
                         div()
                             .id("btn-grid-smaller")

@@ -1143,51 +1143,7 @@ impl PhotoApp {
                             cx.notify();
                         }),
                     ))
-                    .child(pop_item(
-                        "pop-f-proprows",
-                        "Proportional Rows Layout".to_string(),
-                        "",
-                        self.browser_proportional_rows,
-                        Box::new(|app, _, cx| {
-                            app.browser_proportional_rows = !app.browser_proportional_rows;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
                     .child(pop_sep())
-                    .child(pop_item(
-                        "pop-f-name",
-                        "Show Filenames".to_string(),
-                        "",
-                        self.show_filename,
-                        Box::new(|app, _, cx| {
-                            app.show_filename = !app.show_filename;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-f-color-border",
-                        "Color Label Borders".to_string(),
-                        "",
-                        self.thumb_color_border,
-                        Box::new(|app, _, cx| {
-                            app.thumb_color_border = !app.thumb_color_border;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-f-compact-stars",
-                        "Compact Star Badges".to_string(),
-                        "",
-                        self.thumb_compact_stars,
-                        Box::new(|app, _, cx| {
-                            app.thumb_compact_stars = !app.thumb_compact_stars;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
                     .child(pop_item(
                         "pop-f-ext",
                         "Show Format Badges".to_string(),

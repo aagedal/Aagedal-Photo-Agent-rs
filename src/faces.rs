@@ -156,6 +156,31 @@ impl FaceBox {
     pub fn center_x(&self) -> f32 {
         self.x + self.w * 0.5
     }
+
+    /// The stored tight box with portrait framing for display crops: a little room at the
+    /// sides, more above (hair) than below (chin), clamped to the image. `faceRect` itself
+    /// stays tight like SwiftUI's, because torso/jersey estimates and embeddings assume it.
+    pub fn portrait_padded(&self) -> FaceBox {
+        let x0 = (self.x - self.w * PORTRAIT_PAD_X).clamp(0.0, 1.0);
+        let y0 = (self.y - self.h * PORTRAIT_PAD_TOP).clamp(0.0, 1.0);
+        let x1 = (self.x + self.w * (1.0 + PORTRAIT_PAD_X)).clamp(x0, 1.0);
+        let y1 = (self.y + self.h * (1.0 + PORTRAIT_PAD_BOTTOM)).clamp(y0, 1.0);
+        FaceBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    }
+}
+
+/// Portrait framing added around a tight face box for display (fractions of the box size).
+pub const PORTRAIT_PAD_X: f32 = 0.12;
+pub const PORTRAIT_PAD_TOP: f32 = 0.20;
+pub const PORTRAIT_PAD_BOTTOM: f32 = 0.10;
+
+/// A detector's tight box clamped into the unit square (top-left origin), at least 1 % wide.
+pub fn tight_unit_box(x: f32, y: f32, w: f32, h: f32) -> FaceBox {
+    let x0 = x.clamp(0.0, 0.99);
+    let y0 = y.clamp(0.0, 0.99);
+    let x1 = (x + w).clamp(x0 + 0.01, 1.0);
+    let y1 = (y + h).clamp(y0 + 0.01, 1.0);
+    FaceBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /// A single detected face inside a photo (SwiftUI `DetectedFace`).
@@ -1409,7 +1434,9 @@ pub fn detect_faces_in_image_with_options(
                     (arc_emb, EMBEDDING_VERSION_AURAFACE_V1)
                 } else {
                     (
-                        extract_face_embedding(&rgb, bbox),
+                        // The legacy descriptor was always taken from a portrait-padded
+                        // box; keep that input so older legacy vectors stay comparable.
+                        extract_face_embedding(&rgb, bbox.portrait_padded()),
                         EMBEDDING_VERSION_LEGACY,
                     )
                 };
@@ -1783,24 +1810,22 @@ mod apple_vision {
                             if rw < 0.015 || rh < 0.015 {
                                 continue;
                             }
-                            // Vision uses bottom-left normalized coordinates; convert to top-left
-                            let rx = rect.origin.x as f32;
-                            let ry = 1.0 - (rect.origin.y as f32 + rh);
-
-                            // Slight portrait padding around the tight Vision face box
-                            let pad_x = rw * 0.12;
-                            let pad_top = rh * 0.20;
-                            let pad_bot = rh * 0.10;
-                            let x0 = (rx - pad_x).clamp(0.0, 0.96);
-                            let y0 = (ry - pad_top).clamp(0.0, 0.96);
-                            let x1 = (rx + rw + pad_x).clamp(x0 + 0.02, 1.0);
-                            let y1 = (ry + rh + pad_bot).clamp(y0 + 0.02, 1.0);
+                            // Vision uses bottom-left normalized coordinates; convert to top-left.
+                            // The tight `boundingBox` is stored as-is, like SwiftUI's `faceRect`:
+                            // torso/jersey estimates and embedding crops assume it. Display crops
+                            // add their own padding (`FaceBox::portrait_padded`).
+                            let tight = super::tight_unit_box(
+                                rect.origin.x as f32,
+                                1.0 - (rect.origin.y as f32 + rh),
+                                rw,
+                                rh,
+                            );
 
                             out.push(RawFaceDetection {
-                                x: x0,
-                                y: y0,
-                                w: x1 - x0,
-                                h: y1 - y0,
+                                x: tight.x,
+                                y: tight.y,
+                                w: tight.w,
+                                h: tight.h,
                                 confidence: conf.clamp(0.1, 0.99),
                                 landmarks: None,
                             });
@@ -1956,19 +1981,13 @@ fn detect_faces_heuristic(img: &DynamicImage) -> Vec<(FaceBox, f32)> {
                 continue;
             }
 
-            let pad_x = bw * 0.14;
-            let pad_y = face_h * 0.16;
-            let x0 = ((min_x as f32 - pad_x) / w as f32).clamp(0.0, 0.95);
-            let y0 = ((fy0 as f32 - pad_y) / h as f32).clamp(0.0, 0.95);
-            let x1 = ((max_x as f32 + pad_x) / w as f32).clamp(x0 + 0.04, 1.0);
-            let y1 = ((fy1 as f32 + pad_y) / h as f32).clamp(y0 + 0.04, 1.0);
-
-            let bbox = FaceBox {
-                x: x0,
-                y: y0,
-                w: x1 - x0,
-                h: y1 - y0,
-            };
+            // The tight skin-blob box, like Vision's `boundingBox` (no portrait padding).
+            let bbox = tight_unit_box(
+                min_x as f32 / w as f32,
+                fy0 as f32 / h as f32,
+                (max_x - min_x + 1) as f32 / w as f32,
+                (fy1 - fy0 + 1) as f32 / h as f32,
+            );
             let confidence = (0.35 * symmetry
                 + 0.25 * fill_ratio
                 + 0.20 * (variance * 20.0).min(1.0)
@@ -1989,6 +2008,8 @@ pub fn crop_face_avatar(img: &DynamicImage, bbox: FaceBox) -> Option<Arc<RenderI
     if iw == 0 || ih == 0 {
         return None;
     }
+    // Stored boxes are tight (SwiftUI `faceRect`); frame the avatar like a portrait.
+    let bbox = bbox.portrait_padded();
     let x = (bbox.x * iw as f32).round().clamp(0.0, (iw - 1) as f32) as u32;
     let y = (bbox.y * ih as f32).round().clamp(0.0, (ih - 1) as f32) as u32;
     let max_w = (iw - x).max(1) as f32;
@@ -2368,5 +2389,35 @@ mod tests {
             2,
             "taken-out face does not rejoin its old group"
         );
+    }
+
+    #[test]
+    fn detector_boxes_are_stored_tight_and_padded_only_for_display() {
+        // A tight Vision-sized box stays exactly as given (clamped into the image).
+        let tight = tight_unit_box(0.40, 0.30, 0.10, 0.12);
+        assert!((tight.x - 0.40).abs() < 1e-6 && (tight.w - 0.10).abs() < 1e-6);
+        assert!((tight.y - 0.30).abs() < 1e-6 && (tight.h - 0.12).abs() < 1e-6);
+        let clamped = tight_unit_box(-0.05, 0.95, 0.2, 0.2);
+        assert_eq!(clamped.x, 0.0);
+        assert!((clamped.y + clamped.h - 1.0).abs() < 1e-6);
+
+        // Display framing adds room around it, more above than below.
+        let padded = tight.portrait_padded();
+        assert!((padded.x - (0.40 - 0.10 * PORTRAIT_PAD_X)).abs() < 1e-6);
+        assert!((padded.w - 0.10 * (1.0 + 2.0 * PORTRAIT_PAD_X)).abs() < 1e-6);
+        assert!((padded.y - (0.30 - 0.12 * PORTRAIT_PAD_TOP)).abs() < 1e-6);
+        let bottom = padded.y + padded.h;
+        assert!((bottom - (0.42 + 0.12 * PORTRAIT_PAD_BOTTOM)).abs() < 1e-6);
+
+        // Padding never leaves the image.
+        let edge = FaceBox { x: 0.0, y: 0.0, w: 0.2, h: 0.2 }.portrait_padded();
+        assert_eq!((edge.x, edge.y), (0.0, 0.0));
+        let far = FaceBox { x: 0.9, y: 0.9, w: 0.1, h: 0.1 }.portrait_padded();
+        assert!(far.x + far.w <= 1.0 + 1e-6 && far.y + far.h <= 1.0 + 1e-6);
+
+        // Round trip through SwiftUI's Vision rect keeps the tight box.
+        let rect = crate::face_data_store::face_box_to_rect(tight);
+        let back = crate::face_data_store::rect_to_face_box(rect);
+        assert!((back.y - tight.y).abs() < 1e-6 && (back.h - tight.h).abs() < 1e-6);
     }
 }

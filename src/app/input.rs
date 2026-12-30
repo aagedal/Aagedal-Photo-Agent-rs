@@ -658,7 +658,8 @@ impl PhotoApp {
         layer.anon_blur = true;
         layer.anon_mosaic = true;
         for det in &detections {
-            let b = det.bbox;
+            // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
+            let b = det.bbox.portrait_padded();
             let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);
             let cy_f = (b.y + b.h * 0.5).clamp(0.0, 1.0);
             let r = (b.w.max(b.h) * 0.62).clamp(0.04, 0.35);

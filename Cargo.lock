@@ -10,6 +10,8 @@ dependencies = [
  "brotli-decompressor",
  "bytemuck",
  "chrono",
+ "core-foundation",
+ "core-foundation-sys",
  "dirs",
  "flate2",
  "gpui",

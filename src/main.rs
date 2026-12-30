@@ -73,6 +73,7 @@ mod structured_import;
 mod swift_c2pa;
 mod swift_codable;
 mod swift_lists;
+mod swift_deadline;
 mod swift_defaults;
 mod swift_ftp;
 mod swift_json;

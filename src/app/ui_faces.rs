@@ -64,11 +64,7 @@ impl PhotoApp {
                 // Live Mission + Roster + Structured Person Shown + Known People suggestions (while renaming)
                 let (prio_name_suggestions, roster_code_suggestions) = if is_renaming {
                     let rename_query = self.face_rename_buf.value.as_str();
-                    let prioritized_pairs: Vec<(String, Option<String>)> = self
-                        .prioritized_folder_people()
-                        .into_iter()
-                        .map(|(p, src)| (p.name, Some(src.to_string())))
-                        .collect();
+                    let prioritized_entries = self.prioritized_typeahead_entries();
                     let mut other_names: Vec<String> = self
                         .known_people
                         .people
@@ -86,9 +82,9 @@ impl PhotoApp {
                         .filter_map(|c| c.name.as_deref())
                         .map(normalize_person_key)
                         .collect();
-                    let prio = prioritized_suggestions(
+                    let prio = prioritized_suggestions_with_codes(
                         rename_query,
-                        &prioritized_pairs,
+                        &prioritized_entries,
                         &other_names,
                         &HashSet::new(),
                         &assigned_other,

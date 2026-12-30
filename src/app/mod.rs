@@ -90,7 +90,7 @@ use crate::planning::{
     format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
     load_mission_store, merge_structured_people_names,
     monday_first_month_cells, normalize_person_key, now_unix_ms, parse_mission_hex,
-    parse_mission_people_list, place_day_clips, prioritized_suggestions,
+    parse_mission_people_list, place_day_clips, prioritized_suggestions_with_codes,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };

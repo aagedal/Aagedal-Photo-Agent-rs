@@ -560,14 +560,12 @@ impl PhotoApp {
         crate::folder_slots::folder_prioritized_slots(&mission_people, seeded.as_ref())
     }
 
-    /// Prioritized people for the active folder with their source badge, in slot order.
-    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
+    /// The slots as SwiftUI's `prioritizedWithCodes` typeahead entries: name, slot badge
+    /// (`"3 · vg7"`) and shortcut codes.
+    pub(super) fn prioritized_typeahead_entries(&self) -> Vec<(String, Option<String>, Vec<String>)> {
         self.folder_slot_entries()
             .into_iter()
-            .map(|entry| {
-                let badge = entry.badge();
-                (entry.person, badge)
-            })
+            .map(|entry| (entry.person.name, Some(entry.slot.slot_badge()), entry.slot.shortcut_codes))
             .collect()
     }
 

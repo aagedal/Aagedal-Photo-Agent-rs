@@ -171,7 +171,7 @@ impl PhotoApp {
                     .collect()
             })
             .unwrap_or_default();
-        let prioritized_folder_people = self.prioritized_folder_people();
+        let prioritized_for_typeahead = self.prioritized_typeahead_entries();
         let active_mission_title: Option<String> = self
             .active_folder_mission_context
             .as_ref()
@@ -199,11 +199,7 @@ impl PhotoApp {
         let priority_strip = self.render_priority_people_strip(cx);
         let has_priority_strip = priority_strip.is_some();
         let person_shown_suggestions: Vec<PrioritizedSuggestion> =
-            if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
-                let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
-                    .iter()
-                    .map(|(p, src)| (p.name.clone(), Some((*src).to_string())))
-                    .collect();
+            if add_person_focused || !add_person_query.is_empty() || !prioritized_for_typeahead.is_empty() {
                 let mut other_people: Vec<String> = self.structured_person_shown.all_searchable_names();
                 for kp in &self.known_people.people {
                     other_people.push(kp.name.clone());
@@ -217,13 +213,14 @@ impl PhotoApp {
                     .iter()
                     .map(|p| normalize_person_key(p))
                     .collect();
-                prioritized_suggestions(
+                // SwiftUI MetadataPanel `personShownEditor`: slot badges, codes, 16 rows.
+                prioritized_suggestions_with_codes(
                     add_person_query,
-                    &prioritized_pairs,
+                    &prioritized_for_typeahead,
                     &other_people,
                     &excl,
                     &HashSet::new(),
-                    12,
+                    16,
                 )
             } else {
                 Vec::new()

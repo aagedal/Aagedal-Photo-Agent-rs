@@ -54,7 +54,9 @@ impl PhotoApp {
         self.teams_names.face_picker = None;
         self.teams_names.color_picker = None;
         self.teams_names.confirm_delete_team = None;
-        if matches!(self.active_input, Some(InputFieldId::TeamsNames(_))) {
+        self.teams_names.roster_menu = None;
+        self.team_show_bulk_import = false;
+        if matches!(self.active_input, Some(InputFieldId::TeamsNames(_) | InputFieldId::TeamBulkImport)) {
             self.active_input = None;
         }
         if let Some(before) = sheet.ids_before
@@ -75,7 +77,7 @@ impl PhotoApp {
         self.active_input = Some(InputFieldId::TeamsNames(TnField::Cell));
     }
 
-    fn commit_library_cell(&mut self) {
+    pub(super) fn commit_library_cell(&mut self) {
         if self.teams_names.cell.is_some() {
             self.write_library_cell();
             self.teams_names.cell = None;
@@ -829,6 +831,7 @@ impl PhotoApp {
                         }))
                     }),
             )
+            .when(confirm.is_none(), |d| d.child(div().flex_1()).child(self.render_team_bundle_buttons(cx)))
             .when_some(confirm, |d, id| {
                 let name = self.team_store.team(&id).map(|t| t.display_name().to_string()).unwrap_or_default();
                 d.child(div().flex_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("Delete “{name}”?")))
@@ -935,6 +938,7 @@ impl PhotoApp {
                             .child(lib::row_subtitle(team, shows_sport)),
                     ),
             )
+            .child(self.render_team_active_star(&team.id, cx))
             .child(
                 div()
                     .id(ElementId::Name(format!("tl-row-sport-{}", team.id).into()))
@@ -1208,7 +1212,8 @@ impl PhotoApp {
                         cx.notify();
                     }))
                     .child("+ Add player"),
-            );
+            )
+            .child(self.render_roster_transfer(team, cx));
 
         div()
             .id(ElementId::Name(format!("tl-editor-{}", team.id).into()))

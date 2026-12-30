@@ -178,6 +178,7 @@ mod compare_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod file_commands;
 mod faces_core;
 mod faces_teams;
 mod input;

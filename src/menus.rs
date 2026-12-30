@@ -108,11 +108,6 @@ impl Builder<'_> {
         MenuItem::action(title.to_string(), action)
     }
 
-    /// A SwiftUI command this version doesn't implement yet: shown, with its chord, but disabled.
-    fn unavailable(&mut self, title: &str, command: Command) -> MenuItem {
-        self.cmd(title, command).disabled(true)
-    }
-
     /// An item for a fixed key.
     fn fixed<A: Action + Clone>(&mut self, title: &str, action: A, chord: Option<KeyChord>) -> MenuItem {
         if let Some(c) = chord {
@@ -188,11 +183,11 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Advanced Export Selected...", C::AdvancedExportSelected),
         b.cmd("Render All", C::RenderAll),
         MenuItem::separator(),
-        b.unavailable("Save as JPEG", C::SaveAsJpeg),
-        b.unavailable("Save as PNG", C::SaveAsPng),
+        b.cmd("Save as JPEG", C::SaveAsJpeg),
+        b.cmd("Save as PNG", C::SaveAsPng),
         MenuItem::separator(),
         b.cmd("Rename...", C::RenameSelected),
-        b.unavailable("Duplicate", C::DuplicateSelected),
+        b.cmd("Duplicate", C::DuplicateSelected),
         b.cmd("Open in Editor", C::OpenInEditor),
         MenuItem::separator(),
         b.fixed("Close", CloseWindow, Some(chord("w", CMD))),
@@ -224,7 +219,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.press("Select All", "a", CMD, Some(OsAction::SelectAll)),
         MenuItem::separator(),
         b.cmd("Move to Trash", C::DeleteSelected),
-        b.unavailable("Move Rejected to Folder", C::MoveRejectedToFolder),
+        b.cmd("Move Rejected to Folder", C::MoveRejectedToFolder),
         MenuItem::separator(),
         b.cmd("Rotate Right", C::RotateClockwise),
         b.cmd("Rotate Left", C::RotateCounterclockwise),
@@ -233,7 +228,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::separator(),
         b.cmd("Auto Draft", C::AutoDraft),
         b.cmd("Reset All Edits", C::ResetAllEdits),
-        b.unavailable("Remove All IPTC Metadata", C::RemoveAllIptc),
+        b.cmd("Remove All IPTC Metadata", C::RemoveAllIptc),
         MenuItem::separator(),
         b.cmd("Deselect Others", C::DeselectOthers),
         b.cmd("Copy Develop Settings", C::CopyDevelopSettings),

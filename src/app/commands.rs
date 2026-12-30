@@ -204,14 +204,11 @@ impl PhotoApp {
                     self.switch_browser_tab(next, window, cx);
                 }
             }
-            Command::SaveAsJpeg
-            | Command::SaveAsPng
-            | Command::DuplicateSelected
-            | Command::MoveRejectedToFolder
-            | Command::RemoveAllIptc => {
-                self.status_message = format!("{} is not available in this version yet", command.title());
-                cx.notify();
-            }
+            Command::SaveAsJpeg => self.save_selected_as(super::file_commands::SaveAsFormat::Jpeg, window, cx),
+            Command::SaveAsPng => self.save_selected_as(super::file_commands::SaveAsFormat::Png, window, cx),
+            Command::DuplicateSelected => self.duplicate_selected(window, cx),
+            Command::MoveRejectedToFolder => self.move_rejected_to_folder(window, cx),
+            Command::RemoveAllIptc => self.confirm_remove_all_iptc(window, cx),
             other => {
                 // Every other command maps to a ShortcutAction (crate::shortcuts::command_action).
                 let action = crate::shortcuts::command_action(other, self.mode.shortcut_context());

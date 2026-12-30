@@ -754,12 +754,17 @@ impl SettingsWindow {
                     .on_click(cx.listener(move |win, ev: &ClickEvent, _, cx| {
                         let renaming = win.structured_editor.renaming.clone();
                         if renaming.as_ref().is_some_and(|r| *r == (target, path_click.clone())) {
-                            return;
+                            // Clicks inside this row's open rename field stay in the field; a
+                            // rename that lost focus just ends.
+                            if win.renaming_path(target).is_some() {
+                                return;
+                            }
+                            win.commit_rename(cx);
                         }
                         // Clicking another row ends a rename (and drops a row never named),
                         // which can shift this row's path.
                         let mut path = path_click.clone();
-                        if renaming.is_some() && win.cancel_rename(cx) {
+                        if win.structured_editor.renaming.is_some() && win.cancel_rename(cx) {
                             let roots = win.editor_roots(target, cx);
                             match row_ref_click.as_ref().and_then(|r| r.resolve(&roots)) {
                                 Some(p) => path = p,

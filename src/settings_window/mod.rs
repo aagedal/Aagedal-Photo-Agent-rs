@@ -1036,14 +1036,11 @@ impl SettingsWindow {
 
     /// Left-to-Right Names phrase and conjunction (SwiftUI c143b45c).
     fn commit_caption_name_list(&mut self, cx: &mut Context<Self>) {
-        let mut settings = crate::caption_names::current_settings();
-        settings.direction_phrase = self.caption_name_phrase_buf.value.clone();
-        settings.conjunction = self.caption_name_conjunction_buf.value.clone();
-        crate::caption_names::install_settings(settings);
-        self.app.update(cx, |app, cx| {
-            app.save_workspace_settings();
-            cx.notify();
-        });
+        crate::caption_names::save_custom_words(
+            &self.caption_name_phrase_buf.value,
+            &self.caption_name_conjunction_buf.value,
+        );
+        self.app.update(cx, |_, cx| cx.notify());
     }
 
     fn is_var_sep_field(id: SettingsInputId) -> bool {

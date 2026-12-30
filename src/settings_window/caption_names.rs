@@ -75,9 +75,9 @@ impl SettingsWindow {
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_MUTED))
                         .child(format!(
-                            "Used when you type @lr in a caption and by {{personsLeftToRight}}. \
-                             Leave the fields empty to follow the caption language, now {} \
-                             (from the system language).",
+                            "Used when you type @lr in a caption and by the Description \
+                             Assistant. Leave the fields empty to follow the assistant's caption \
+                             language, now {}.",
                             language.label()
                         )),
                 ),

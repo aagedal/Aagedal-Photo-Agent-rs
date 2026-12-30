@@ -2598,8 +2598,6 @@ pub struct WorkspaceSettings {
     pub whisper_auto_associate_wav: bool,
     // Photographer initials for `{initials}` variable (Settings -> Metadata -> Variables)
     pub user_initials: String,
-    /// Left-to-Right Names phrase and conjunction (Settings -> Metadata -> Variables, c143b45c).
-    pub caption_name_list: crate::caption_names::CaptionNameListSettings,
 }
 
 impl Default for WorkspaceSettings {
@@ -2672,7 +2670,6 @@ impl Default for WorkspaceSettings {
             whisper_language: "auto".to_string(),
             whisper_auto_associate_wav: true,
             user_initials: String::new(),
-            caption_name_list: Default::default(),
         }
     }
 }

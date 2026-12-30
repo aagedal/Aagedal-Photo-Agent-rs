@@ -877,7 +877,6 @@ impl PhotoApp {
         let export_presets = load_export_presets();
         let export_preset = export_presets.first().cloned().unwrap_or_default();
         let ws = load_workspace_settings();
-        crate::caption_names::install_settings(ws.caption_name_list.clone());
         let mut ingest_config = IngestConfig::default();
         ingest_config.process_variables_on_import = ws.process_variables_on_import;
         let upload_destinations = load_upload_destinations();
@@ -1673,7 +1672,6 @@ impl PhotoApp {
             whisper_language: self.whisper_language.clone(),
             whisper_auto_associate_wav: self.whisper_auto_associate_wav,
             user_initials: self.user_initials.clone(),
-            caption_name_list: crate::caption_names::current_settings(),
         }
     }
 
@@ -2079,7 +2077,6 @@ impl PhotoApp {
         self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.18, 0.96);
         self.auto_match_known_people = ws.auto_match_known_people;
         self.face_tiled_detection = ws.face_tiled_detection;
-        crate::caption_names::install_settings(ws.caption_name_list);
         self.save_workspace_settings();
         self.status_message = "Restored complete Aagedal Photo Agent backup".to_string();
         self.log_activity(self.status_message.clone(), false);

@@ -1,21 +1,18 @@
 //! Left-to-right name lists in captions: the caption language, the words around a list of names
 //! ("Fra venstre:", "A, B og C"), and the photographer's custom phrase from
-//! Settings > Metadata > Variables > Left-to-Right Names.
+//! Settings > Metadata > Variables > Left-to-Right Names, stored under SwiftUI's preference keys.
 //!
 //! Mirrors SwiftUI c143b45c: `CaptionNameListStyle`, `CaptionConfirmedPersonFormatter`
 //! (`Models/CaptionWorkspaceSpeedTools.swift`) and `DescriptionAssistantLanguage.captionDefault()`
 //! (`Models/DescriptionAssistantRequest.swift`).
 
 use crate::structured_import::canonical_keyword_key;
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::sync::RwLock;
 
-/// The language captions are written in. Swift keeps it as the Description Assistant's
-/// caption language; Rust has no Description Assistant yet, so the saved value in
-/// [`CaptionNameListSettings::caption_language`] stays `None` and the system language is used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// The language captions are written in: the Description Assistant's caption language
+/// (`descriptionAssistant.language`, chosen in the SwiftUI app; Rust has no Description
+/// Assistant yet), otherwise the system language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CaptionLanguage {
     Bokmal,
     Nynorsk,
@@ -81,45 +78,62 @@ impl CaptionLanguage {
     }
 }
 
-/// Persisted Left-to-Right Names preferences (`captionNameList.directionPhrase` /
-/// `captionNameList.conjunction`). Stored in `settings.json`, which device sync already carries.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+/// SwiftUI `UserDefaultsKeys.captionDirectionPhrase`.
+pub const DIRECTION_PHRASE_KEY: &str = "captionNameList.directionPhrase";
+/// SwiftUI `UserDefaultsKeys.captionNameConjunction`.
+pub const CONJUNCTION_KEY: &str = "captionNameList.conjunction";
+/// SwiftUI `UserDefaultsKeys.descriptionAssistantLanguage` (raw values "Bokmål", "Nynorsk",
+/// "English").
+pub const DESCRIPTION_ASSISTANT_LANGUAGE_KEY: &str = "descriptionAssistant.language";
+
+/// The Left-to-Right Names preferences, read from the SwiftUI app's preference keys so both
+/// apps share them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaptionNameListSettings {
     /// Custom direction phrase; empty follows the caption language.
     pub direction_phrase: String,
     /// Custom word before the last name; empty follows the caption language.
     pub conjunction: String,
-    /// The Description Assistant's caption language once Rust has one. `None` = system language.
+    /// The Description Assistant's caption language, when one was chosen.
     pub caption_language: Option<CaptionLanguage>,
 }
 
-static CURRENT_SETTINGS: RwLock<Option<CaptionNameListSettings>> = RwLock::new(None);
-
-/// Installs the settings the app loaded or the user just edited, so template variables and
-/// mention rows deep in the stack format names the same way (Swift reads `UserDefaults`).
-pub fn install_settings(settings: CaptionNameListSettings) {
-    if let Ok(mut guard) = CURRENT_SETTINGS.write() {
-        *guard = Some(settings);
+impl CaptionLanguage {
+    /// SwiftUI's `DescriptionAssistantLanguage` raw value.
+    pub fn from_raw_value(raw: &str) -> Option<Self> {
+        match raw {
+            "Bokmål" => Some(Self::Bokmal),
+            "Nynorsk" => Some(Self::Nynorsk),
+            "English" => Some(Self::English),
+            _ => None,
+        }
     }
 }
 
-/// The installed settings. Unit tests never read the user's `settings.json`.
+/// The current preferences. Unit tests never read the user's real preferences.
 pub fn current_settings() -> CaptionNameListSettings {
-    if let Ok(guard) = CURRENT_SETTINGS.read()
-        && let Some(settings) = guard.as_ref()
-    {
-        return settings.clone();
-    }
     if cfg!(test) {
         return CaptionNameListSettings {
             caption_language: Some(CaptionLanguage::English),
             ..Default::default()
         };
     }
-    let loaded = crate::templates::load_workspace_settings().caption_name_list;
-    install_settings(loaded.clone());
-    loaded
+    let defaults = crate::swift_defaults::shared();
+    CaptionNameListSettings {
+        direction_phrase: defaults.string(DIRECTION_PHRASE_KEY).unwrap_or_default(),
+        conjunction: defaults.string(CONJUNCTION_KEY).unwrap_or_default(),
+        caption_language: defaults
+            .string(DESCRIPTION_ASSISTANT_LANGUAGE_KEY)
+            .as_deref()
+            .and_then(CaptionLanguage::from_raw_value),
+    }
+}
+
+/// Saves the custom phrase and conjunction the way SwiftUI's `@AppStorage` text fields do.
+pub fn save_custom_words(direction_phrase: &str, conjunction: &str) {
+    let defaults = crate::swift_defaults::shared();
+    let _ = defaults.set_string(DIRECTION_PHRASE_KEY, direction_phrase);
+    let _ = defaults.set_string(CONJUNCTION_KEY, conjunction);
 }
 
 /// The words around a list of names in a caption. They follow the caption language unless the
@@ -303,4 +317,16 @@ mod tests {
             CaptionLanguage::English
         );
     }
+
+    #[test]
+    fn description_assistant_language_uses_swift_raw_values() {
+        assert_eq!(CaptionLanguage::from_raw_value("Bokmål"), Some(CaptionLanguage::Bokmal));
+        assert_eq!(CaptionLanguage::from_raw_value("Nynorsk"), Some(CaptionLanguage::Nynorsk));
+        assert_eq!(CaptionLanguage::from_raw_value("English"), Some(CaptionLanguage::English));
+        assert_eq!(CaptionLanguage::from_raw_value("nb"), None);
+        for lang in [CaptionLanguage::Bokmal, CaptionLanguage::Nynorsk, CaptionLanguage::English] {
+            assert_eq!(CaptionLanguage::from_raw_value(lang.label()), Some(lang));
+        }
+    }
+
 }

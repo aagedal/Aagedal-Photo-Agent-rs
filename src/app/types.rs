@@ -654,7 +654,7 @@ pub enum InputFieldId {
     NewVarValue,
     NewTemplateName,
     QuickTemplateFilter,
-    RenameFaceCluster(u64),
+    RenameFaceCluster(crate::face_id::GroupId),
     ExpandedFaceSearch,
     TeamSearch,
     TeamNewName,

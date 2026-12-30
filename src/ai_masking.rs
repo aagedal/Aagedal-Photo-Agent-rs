@@ -3135,8 +3135,8 @@ pub struct RosterJerseyMatch {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JerseyScanCandidate {
     pub photo_path: PathBuf,
-    pub face_id: u64,
-    pub cluster_id: u64,
+    pub face_id: crate::face_id::FaceId,
+    pub cluster_id: crate::face_id::GroupId,
     pub torso_box: FaceBox,
     pub detected_number: String,
     pub confidence: f32,

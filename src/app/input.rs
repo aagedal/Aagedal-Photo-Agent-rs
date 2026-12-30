@@ -1806,6 +1806,12 @@ impl PhotoApp {
                         self.planning_confirm_delete_id = Some(mid);
                         cx.notify();
                     }
+                } else if self.mode == ViewMode::Faces
+                    && matches!(key, "backspace" | "delete")
+                    && !self.selected_face_detections.is_empty()
+                {
+                    // Selected faces: confirm, then delete them from the face data (not photos).
+                    self.confirm_delete_selected_faces(window, cx);
                 } else if self.mode == ViewMode::Compare
                     && self.compare_sub_mode == CompareSubMode::MultiFrame
                     && let Some(idx) = self.primary_index
@@ -2368,7 +2374,7 @@ impl PhotoApp {
                 {
                     let new_name = self.known_people_rename_buf.value.trim().to_string();
                     if !new_name.is_empty() && self.known_people.rename_person(pid, &new_name) {
-                        self.known_people.save();
+                        self.save_known_people_logged();
                         self.status_message = format!("Renamed known person to '{new_name}'");
                     }
                 }

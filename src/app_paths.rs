@@ -163,15 +163,87 @@ impl SharedLibrary {
         if self.icloud_enabled()
             && let Some(dir) = self.icloud_dir()
         {
+            if self == SharedLibrary::KnownPeople {
+                return known_people_cloud_storage_dir(&dir).unwrap_or_else(|| self.local_dir());
+            }
             return dir;
         }
         self.local_dir()
     }
 }
 
+/// `KnownPeopleCloudGenerationPointer.fileName`: points the iCloud Known People root at one
+/// immutable generation directory.
+pub const KNOWN_PEOPLE_GENERATION_POINTER: &str = "current-generation.json";
+/// `KnownPeopleManagedStoreState.fileName`: marks a managed (digest-verified) Known People root.
+pub const KNOWN_PEOPLE_MANAGED_STATE: &str = ".aagedal-known-people-state.json";
+
+/// SwiftUI `ICloudSyncCoordinator.storageURL(syncEnabled:)` for Known People.
+///
+/// - No `current-generation.json` in the cloud root: the cloud root itself.
+/// - A readable pointer whose `generations/<lowercase id>` directory exists: that generation.
+/// - A pointer that can't be resolved: the generation this Mac last resolved
+///   (`knownPeople.iCloudGenerationID`) if its directory exists, else `None` (use the local
+///   library), so retired root records are never reactivated.
+///
+/// SwiftUI additionally verifies the generation's managed-store digests; this only checks the
+/// pointer's shape and that the directory exists.
+fn known_people_cloud_storage_dir(cloud: &std::path::Path) -> Option<PathBuf> {
+    let pointer = cloud.join(KNOWN_PEOPLE_GENERATION_POINTER);
+    if !pointer.exists() {
+        return Some(cloud.to_path_buf());
+    }
+    let generations = cloud.join("generations");
+    let from_pointer = std::fs::read(&pointer)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|v| {
+            (v.get("format")?.as_str()? == "aagedal-known-people-cloud-generation"
+                && v.get("schemaVersion")?.as_i64()? == 1)
+                .then(|| v.get("generationID")?.as_str().map(str::to_string))
+                .flatten()
+        })
+        .filter(|id| is_lowercase_uuid(id))
+        .map(|id| generations.join(id))
+        .filter(|dir| dir.is_dir());
+    if from_pointer.is_some() {
+        return from_pointer;
+    }
+    crate::swift_defaults::shared()
+        .string("knownPeople.iCloudGenerationID")
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| generations.join(id))
+        .filter(|dir| dir.is_dir())
+}
+
+fn is_lowercase_uuid(s: &str) -> bool {
+    uuid::Uuid::parse_str(s)
+        .map(|u| u.hyphenated().to_string() == s)
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_people_cloud_root_follows_generation_pointer() {
+        let root = std::env::temp_dir().join(format!("apa_kp_gen_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(known_people_cloud_storage_dir(&root), Some(root.clone()));
+        let id = "0a1b2c3d-0000-4000-8000-00000000abcd";
+        std::fs::create_dir_all(root.join("generations").join(id)).unwrap();
+        std::fs::write(
+            root.join(KNOWN_PEOPLE_GENERATION_POINTER),
+            format!(r#"{{"format":"aagedal-known-people-cloud-generation","schemaVersion":1,"generationID":"{id}","libraryID":"{id}","revision":"r","coreRevision":"c","managedProjectionSHA256":"x"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            known_people_cloud_storage_dir(&root),
+            Some(root.join("generations").join(id))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn library_folder_names_and_keys_match_swiftui() {

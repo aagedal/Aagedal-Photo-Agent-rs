@@ -516,7 +516,7 @@ enum SettingsInputId {
     VarAffixSuffix,
     // Faces / Known People
     KnownPeopleSearch,
-    RenameKnownPerson(u64),
+    RenameKnownPerson(crate::face_id::PersonId),
     // Shortcuts search
     ShortcutSearch,
     // Transcription & AI
@@ -1588,7 +1588,7 @@ impl SettingsWindow {
                 if !new_name.is_empty() {
                     self.app.update(cx, |app, cx| {
                         if app.known_people.rename_person(pid, &new_name) {
-                            app.known_people.save();
+                            app.save_known_people_logged();
                             cx.notify();
                         }
                     });

@@ -1522,6 +1522,8 @@ impl SettingsWindow {
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
                                     a.face_tiled_detection = !a.face_tiled_detection;
+                                    let _ = crate::swift_defaults::shared()
+                                        .set_bool(crate::faces::FACE_TILED_DETECTION_KEY, a.face_tiled_detection);
                                     a.save_workspace_settings();
                                     cx.notify();
                                 });
@@ -1691,7 +1693,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .child(format!(
                                                             "{} sample(s)",
-                                                            person.sample_count
+                                                            person.sample_count()
                                                         )),
                                                 )
                                         })
@@ -1737,7 +1739,7 @@ impl SettingsWindow {
                                                         .on_click(cx.listener(move |win, _, _, cx| {
                                                             win.app.update(cx, |a, cx| {
                                                                 a.known_people.delete_person(pid);
-                                                                a.known_people.save();
+                                                                a.save_known_people_logged();
                                                                 cx.notify();
                                                             });
                                                         }))

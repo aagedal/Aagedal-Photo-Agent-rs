@@ -561,7 +561,7 @@ impl PhotoApp {
                                         app.status_message =
                                             "Click another face group to merge into it".to_string();
                                     } else {
-                                        app.merge_source_cluster = Some(0);
+                                        app.merge_source_cluster = Some(crate::face_id::FaceId::NIL);
                                         app.status_message =
                                             "Merge mode: click source face group, then target group"
                                                 .to_string();
@@ -801,7 +801,7 @@ impl PhotoApp {
                                             return;
                                         }
                                         if let Some(src) = app.merge_source_cluster {
-                                            if src == 0 {
+                                            if src.is_nil() {
                                                 app.merge_source_cluster = Some(cid);
                                                 app.status_message =
                                                     "Now click the destination face group to merge into"

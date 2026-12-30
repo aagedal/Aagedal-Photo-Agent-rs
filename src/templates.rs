@@ -1868,12 +1868,21 @@ pub fn default_templates() -> Vec<MetadataTemplate> {
     ]
 }
 
+/// Sidebar favorites. SwiftUI's `favoriteFolders` list is shared live; `favorites.json` is the
+/// fallback, copied into `favoriteFolders` the first time SwiftUI has none.
 pub fn load_favorites() -> Vec<PathBuf> {
+    let swift = crate::swift_settings::bridge();
+    if let Some(list) = swift.favorite_folders() {
+        return list;
+    }
     let path = app_config_dir().join("favorites.json");
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Ok(list) = serde_json::from_str::<Vec<PathBuf>>(&text)
         && !list.is_empty()
     {
+        if let Err(err) = swift.set_favorite_folders(&list) {
+            eprintln!("Could not share favorites with Photo Agent (SwiftUI): {err:#}");
+        }
         return list;
     }
     let mut favs = Vec::new();
@@ -1895,6 +1904,9 @@ pub fn load_favorites() -> Vec<PathBuf> {
 }
 
 pub fn save_favorites(favorites: &[PathBuf]) {
+    if let Err(err) = crate::swift_settings::bridge().set_favorite_folders(favorites) {
+        eprintln!("Could not share favorites with Photo Agent (SwiftUI): {err:#}");
+    }
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(favorites) {
@@ -2680,17 +2692,23 @@ impl Default for WorkspaceSettings {
     }
 }
 
+/// Loads `settings.json`, then overlays the fields shared with SwiftUI's preferences
+/// (see [`crate::swift_settings`]).
 pub fn load_workspace_settings() -> WorkspaceSettings {
-    let path = app_config_dir().join("settings.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(settings) = serde_json::from_str::<WorkspaceSettings>(&text)
-    {
-        return settings;
-    }
-    WorkspaceSettings::default()
+    let mut settings = read_workspace_settings_file().unwrap_or_default();
+    crate::swift_settings::apply_to_workspace(&mut settings);
+    settings
 }
 
+fn read_workspace_settings_file() -> Option<WorkspaceSettings> {
+    let text = std::fs::read_to_string(app_config_dir().join("settings.json")).ok()?;
+    serde_json::from_str::<WorkspaceSettings>(&text).ok()
+}
+
+/// Saves `settings.json` and writes the shared fields the user changed to SwiftUI's
+/// preferences.
 pub fn save_workspace_settings(settings: &WorkspaceSettings) {
+    crate::swift_settings::write_from_workspace(settings, read_workspace_settings_file());
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(settings) {

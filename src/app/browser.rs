@@ -219,6 +219,10 @@ impl PhotoApp {
                     self.active_tab_index = idx;
                 }
                 self.save_workspace_settings();
+                // Keep Photo Agent (SwiftUI)'s Open Recent list in step (D20).
+                if let Err(err) = crate::swift_settings::bridge().track_recent_folder(&dir) {
+                    eprintln!("Could not update recent folders: {err:#}");
+                }
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
                 self.prune_selection_to_visible(window);

@@ -196,7 +196,10 @@ mod writer;
 use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedScopeWindowId};
 use self::mention_hint::InlineMentionHintState;
 use self::structured_lists::StructuredListsState;
-pub(crate) use self::structured_lists::{KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE};
+pub(crate) use self::structured_lists::{
+    KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, StructuredListKind, StructuredListRequest,
+    StructuredListRequestKind, lists_storage_unavailable, save_categories_as_keywords_setting,
+};
 pub use self::types::SortField;
 use self::types::*;
 use self::writer::*;
@@ -1163,8 +1166,10 @@ impl PhotoApp {
             show_inspector_contact: ws.show_inspector_contact,
             show_inspector_loc_created: ws.show_inspector_loc_created,
             show_inspector_loc_shown: ws.show_inspector_loc_shown,
-            structured_person_shown_categories_as_keywords: ws
-                .structured_person_shown_categories_as_keywords,
+            structured_person_shown_categories_as_keywords:
+                self::structured_lists::categories_as_keywords_setting(
+                    ws.structured_person_shown_categories_as_keywords,
+                ),
             metadata_field_order: if ws.metadata_field_order.is_empty() {
                 MetadataFieldId::DEFAULT_ORDER.to_vec()
             } else {
@@ -1719,27 +1724,6 @@ impl PhotoApp {
             Some(DevelopSettingsSubtab::MaskingModels),
             cx,
         );
-    }
-
-    pub(crate) fn open_settings_structured_list(
-        &mut self,
-        is_person: bool,
-        focus_name: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = if is_person {
-            SettingsTab::StructuredPersonShown
-        } else {
-            SettingsTab::Keywords
-        };
-        if let Some(ref name) = focus_name {
-            self.status_message = if is_person {
-                format!("Opened Person Names for '{name}'")
-            } else {
-                format!("Opened Structured Keywords for '{name}'")
-            };
-        }
-        self.open_settings_window_inner(tab, None, None, cx);
     }
 
     pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {

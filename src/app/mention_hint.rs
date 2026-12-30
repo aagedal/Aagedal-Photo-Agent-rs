@@ -162,7 +162,11 @@ impl PhotoApp {
         self.clear_inline_mention_hint();
         match missing {
             InlineMentionMissingListKind::PersonNames => {
-                self.open_settings_window(SettingsTab::StructuredPersonShown, cx);
+                self.request_structured_list(
+                    StructuredListKind::PersonNames,
+                    StructuredListRequestKind::Show,
+                    cx,
+                );
             }
             InlineMentionMissingListKind::Keywords => {
                 self.open_settings_keywords_subtab(KeywordsSettingsSubtab::Structured, cx);

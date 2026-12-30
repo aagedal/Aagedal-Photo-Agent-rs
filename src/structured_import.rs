@@ -666,23 +666,6 @@ impl StructuredKeywordList {
         has_rec(&self.nodes, &needle)
     }
 
-    /// Add a top-level exportable entry if not already present by canonical name. Returns `true` if added.
-    pub fn add_root_entry(&mut self, name: &str, title: Option<&str>) -> bool {
-        let trimmed = name.trim();
-        if trimmed.is_empty() || self.contains_canonical_name(trimmed) {
-            return false;
-        }
-        self.nodes.push(StructuredKeywordNode {
-            name: trimmed.to_string(),
-            non_exportable: false,
-            title: sanitized_structured_title(title),
-            synonyms: Vec::new(),
-            related_keywords: Vec::new(),
-            children: Vec::new(),
-        });
-        true
-    }
-
     /// All non-container leaf names in tree order, deduplicated by canonical Unicode key.
     pub fn all_searchable_names(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();

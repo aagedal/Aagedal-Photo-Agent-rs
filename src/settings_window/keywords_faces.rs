@@ -307,31 +307,100 @@ impl SettingsWindow {
     }
 
     pub(super) fn render_structured_person_shown_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (list, cats_as_kw) = {
+        use crate::person_names_vocabulary::{
+            CategoryLanguage, CategoryLanguageSetting, PICKER_HELP, PICKER_LABEL, picker_option_label,
+        };
+        use super::structured_editor::EditorTarget;
+        let (list, cats_as_kw, load_error, storage_unavailable) = {
             let a = self.app.read(cx);
             (
                 a.structured_person_shown.clone(),
                 a.structured_person_shown_categories_as_keywords,
+                a.person_names_read_error().map(str::to_string),
+                crate::app::lists_storage_unavailable(),
             )
         };
         let leaf_count = list.count_leaves();
-        let q = self.person_search_buf.value.trim().to_lowercase();
-        let entries: Vec<_> = list
-            .flatten()
-            .into_iter()
-            .filter(|e| {
-                q.is_empty()
-                    || e.name.to_lowercase().contains(&q)
-                    || e.synonyms.iter().any(|s| s.to_lowercase().contains(&q))
-            })
-            .take(200)
+        let search = self.person_search_buf.value.trim().to_string();
+        let language = CategoryLanguageSetting::load();
+        let language_label = picker_option_label(language, &list.nodes);
+        let language_menu_open = self.structured_editor.language_menu_open;
+        let confirm_clear = self.structured_editor.confirm_clear_person_names;
+        let language_options: Vec<CategoryLanguageSetting> = std::iter::once(CategoryLanguageSetting::Automatic)
+            .chain(CategoryLanguage::ALL.into_iter().map(CategoryLanguageSetting::Fixed))
             .collect();
+
+        let language_picker = div()
+            .relative()
+            .child(
+                div()
+                    .id("sps-category-language")
+                    .px_2()
+                    .py(px(3.0))
+                    .rounded_sm()
+                    .bg(rgb(BG_CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER_HAIRLINE))
+                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                    .cursor_pointer()
+                    .text_size(px(11.0))
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .tooltip(move |_, cx| {
+                        use gpui::AppContext as _;
+                        cx.new(|_| super::structured_editor::TooltipText(PICKER_HELP)).into()
+                    })
+                    .on_click(cx.listener(|win, _, _, cx| {
+                        win.structured_editor.language_menu_open = !win.structured_editor.language_menu_open;
+                        cx.notify();
+                    }))
+                    .child(format!("{PICKER_LABEL}: {language_label} ▾")),
+            )
+            .when(language_menu_open, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(26.0))
+                        .left_0()
+                        .w(px(190.0))
+                        .p_1()
+                        .rounded_md()
+                        .bg(rgb(0x232329))
+                        .border_1()
+                        .border_color(rgb(0x3a3a44))
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .children(language_options.into_iter().enumerate().map(|(i, option)| {
+                            let active = option == language;
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!("sps-lang-{i}"))))
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .when(active, |d| d.bg(rgb(ACCENT_BLUE_DIM)))
+                                .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                .cursor_pointer()
+                                .when(i == 1, |d| d.border_t_1().border_color(rgb(0x35353f)))
+                                .on_click(cx.listener(move |win, _, _, cx| {
+                                    win.structured_editor.language_menu_open = false;
+                                    if let Err(err) = option.save() {
+                                        win.set_banner(false, format!("Couldn't save the language: {err}"));
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(picker_option_label(option, &list.nodes))
+                        })),
+                )
+            });
 
         div()
             .flex()
             .flex_col()
             .gap_3p5()
-            // Top bar: toggle + Import / Export / Clear
+            // Top bar: toggle + language + Import / Export / Clear
             .child(
                 self.render_group_card("Person Names")
                     .child(
@@ -340,12 +409,15 @@ impl SettingsWindow {
                             .child(self.render_toggle_row(
                                 "set-sps-cats-as-kw",
                                 "Add category names as keywords",
-                                "When picking a person from Person Names, also add the parent category path as Keywords",
+                                "When picking a person from Person Names, also add the parent category path as Keywords.",
                                 cats_as_kw,
                                 |win, cx| {
                                     win.app.update(cx, |a, cx| {
                                         a.structured_person_shown_categories_as_keywords =
                                             !a.structured_person_shown_categories_as_keywords;
+                                        crate::app::save_categories_as_keywords_setting(
+                                            a.structured_person_shown_categories_as_keywords,
+                                        );
                                         a.save_workspace_settings();
                                         cx.notify();
                                     });
@@ -360,14 +432,7 @@ impl SettingsWindow {
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child(format!(
-                                                "{leaf_count} name(s) • Group names under [Categories], add {{Synonyms}} for alternate spellings, and attach #keywords."
-                                            )),
-                                    )
+                                    .child(language_picker)
                                     .child(
                                         div()
                                             .flex()
@@ -421,18 +486,7 @@ impl SettingsWindow {
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|win, _, _, cx| {
                                                             win.pending_sps_import_path = None;
-                                                            let saved = win.app.update(cx, |a, cx| {
-                                                                let saved = a.clear_person_names();
-                                                                cx.notify();
-                                                                saved
-                                                            });
-                                                            match saved {
-                                                                Ok(()) => win.set_banner(
-                                                                    true,
-                                                                    "Cleared Person Names tree",
-                                                                ),
-                                                                Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
-                                                            }
+                                                            win.structured_editor.confirm_clear_person_names = true;
                                                             cx.notify();
                                                         }))
                                                         .child("Clear"),
@@ -440,6 +494,109 @@ impl SettingsWindow {
                                             }),
                                     ),
                             )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Group names under [Categories], add @titles for caption variables, {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person."),
+                            )
+                            .when(storage_unavailable, |card| {
+                                card.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0xf59e0b))
+                                        .child("⚠ iCloud Drive is unavailable — changes can't be saved until it's back."),
+                                )
+                            })
+                            .when_some(load_error, |card, err| {
+                                card.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(0xf59e0b))
+                                        .child(format!("⚠ {err}")),
+                                )
+                            })
+                            .when(confirm_clear, |card| {
+                                card.child(
+                                    div()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(rgb(0x361d22))
+                                        .border_1()
+                                        .border_color(rgb(0x7f1d1d))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(0xfca5a5))
+                                                        .child("Clear Person Names?"),
+                                                )
+                                                .child(div().text_size(px(11.0)).text_color(rgb(0xfecaca)).child(
+                                                    if leaf_count > 0 {
+                                                        format!("All Person Names ({leaf_count} names) will be removed. Export first if you may need them again.")
+                                                    } else {
+                                                        "All Person Names will be removed.".to_string()
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_1p5()
+                                                .flex_shrink_0()
+                                                .child(
+                                                    div()
+                                                        .id("sps-clear-cancel")
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(BG_CARD))
+                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                        .text_xs()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.structured_editor.confirm_clear_person_names = false;
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Cancel"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("sps-clear-confirm")
+                                                        .px_2()
+                                                        .py(px(3.0))
+                                                        .rounded_sm()
+                                                        .bg(rgb(0x991b1b))
+                                                        .hover(|s| s.bg(rgb(0xb91c1c)))
+                                                        .text_xs()
+                                                        .text_color(rgb(0xffffff))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|win, _, _, cx| {
+                                                            win.structured_editor.confirm_clear_person_names = false;
+                                                            let saved = win.app.update(cx, |a, cx| {
+                                                                let saved = a.clear_person_names();
+                                                                cx.notify();
+                                                                saved
+                                                            });
+                                                            match saved {
+                                                                Ok(()) => win.set_banner(true, "Cleared Person Names"),
+                                                                Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child("Clear"),
+                                                ),
+                                        ),
+                                )
+                            })
                             .when_some(self.pending_sps_import_path.clone(), |card, pending_path| {
                                 let fname = path_file_name(&pending_path);
                                 let path_confirm = pending_path.clone();
@@ -569,102 +726,11 @@ impl SettingsWindow {
                             .child(self.render_input(
                                 SettingsInputId::PersonSearch,
                                 &self.person_search_buf,
-                                "Search categories, names, or alternate spellings…",
+                                "Search names, titles, or synonyms…",
                                 false,
                                 cx,
                             ))
-                            .child(if entries.is_empty() {
-                                div()
-                                    .py_5()
-                                    .flex()
-                                    .justify_center()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("No Person Names entries yet. Add a [Category] + Person above or click Import from File…")
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .id("sps-tree-scroll")
-                                    .max_h(px(340.0))
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .children(entries.into_iter().map(|entry| {
-                                        let indent = (entry.depth as f32) * 16.0;
-                                        div()
-                                            .pl(px(6.0 + indent))
-                                            .pr_2()
-                                            .py(px(3.5))
-                                            .rounded_sm()
-                                            .bg(if entry.non_exportable {
-                                                rgb(0x1f2026)
-                                            } else {
-                                                rgb(BG_CARD)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(if entry.non_exportable {
-                                                                gpui::FontWeight::SEMIBOLD
-                                                            } else {
-                                                                gpui::FontWeight::NORMAL
-                                                            })
-                                                            .text_color(if entry.non_exportable {
-                                                                rgb(0x93c5fd)
-                                                            } else {
-                                                                rgb(TEXT_PRIMARY)
-                                                            })
-                                                            .child(if entry.non_exportable {
-                                                                format!("[{}]", entry.name)
-                                                            } else {
-                                                                entry.name
-                                                            }),
-                                                    )
-                                                    .when_some(entry.title.clone(), |r, t| {
-                                                        r.child(
-                                                            div()
-                                                                .px_1p5()
-                                                                .py(px(0.5))
-                                                                .rounded_sm()
-                                                                .bg(rgb(0x2b2342))
-                                                                .text_size(px(10.0))
-                                                                .text_color(rgb(0xc4b5fd))
-                                                                .child(format!("@{t}")),
-                                                        )
-                                                    })
-                                                    .when(!entry.synonyms.is_empty(), |r| {
-                                                        r.child(
-                                                            div()
-                                                                .text_size(px(10.0))
-                                                                .text_color(rgb(0x93c5fd))
-                                                                .child(format!(
-                                                                    "{{{}}}",
-                                                                    entry.synonyms.join(", ")
-                                                                )),
-                                                        )
-                                                    }),
-                                            )
-                                            .when(entry.non_exportable, |r| {
-                                                r.child(
-                                                    div()
-                                                        .text_size(px(9.5))
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child("category"),
-                                                )
-                                            })
-                                    }))
-                                    .into_any_element()
-                            }),
+                            .child(self.render_structured_tree_editor(EditorTarget::PersonNames, &search, cx)),
                     ),
             )
     }
@@ -684,7 +750,7 @@ impl SettingsWindow {
             self.selected_kw_list_index.min(lists.len() - 1)
         };
         let active_list = lists.get(active_idx).cloned();
-        let q = self.kw_search_buf.value.trim().to_ascii_lowercase();
+        let kw_search = self.kw_search_buf.value.trim().to_string();
 
         div()
             .flex()
@@ -869,18 +935,6 @@ impl SettingsWindow {
                     )
                     // Right: Tree Preview & Add Entry
                     .child(if let Some(list) = active_list {
-                        let entries: Vec<_> = list
-                            .flatten()
-                            .into_iter()
-                            .filter(|e| {
-                                q.is_empty()
-                                    || e.name.to_ascii_lowercase().contains(&q)
-                                    || e.synonyms
-                                        .iter()
-                                        .any(|s| s.to_ascii_lowercase().contains(&q))
-                            })
-                            .take(180)
-                            .collect();
                         div()
                             .flex_1()
                             .min_w_0()
@@ -1006,88 +1060,11 @@ impl SettingsWindow {
                                 false,
                                 cx,
                             ))
-                            .child(
-                                div()
-                                    .id("kw-tree-preview")
-                                    .max_h(px(300.0))
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .children(entries.into_iter().map(|entry| {
-                                        let indent = (entry.depth as f32) * 16.0;
-                                        div()
-                                            .pl(px(6.0 + indent))
-                                            .pr_2()
-                                            .py(px(3.0))
-                                            .rounded_sm()
-                                            .bg(if entry.non_exportable {
-                                                rgb(0x1f2026)
-                                            } else {
-                                                rgb(BG_CARD)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(if entry.non_exportable {
-                                                                gpui::FontWeight::SEMIBOLD
-                                                            } else {
-                                                                gpui::FontWeight::NORMAL
-                                                            })
-                                                            .text_color(if entry.non_exportable {
-                                                                rgb(TEXT_SECONDARY)
-                                                            } else {
-                                                                rgb(TEXT_PRIMARY)
-                                                            })
-                                                            .child(if entry.non_exportable {
-                                                                format!("[{}]", entry.name)
-                                                            } else {
-                                                                entry.name
-                                                            }),
-                                                    )
-                                                    .when_some(entry.title.clone(), |r, t| {
-                                                        r.child(
-                                                            div()
-                                                                .px_1p5()
-                                                                .py(px(0.5))
-                                                                .rounded_sm()
-                                                                .bg(rgb(0x2b2342))
-                                                                .text_size(px(10.0))
-                                                                .text_color(rgb(0xc4b5fd))
-                                                                .child(format!("@{t}")),
-                                                        )
-                                                    })
-                                                    .when(!entry.synonyms.is_empty(), |r| {
-                                                        r.child(
-                                                            div()
-                                                                .text_size(px(10.0))
-                                                                .text_color(rgb(0x93c5fd))
-                                                                .child(format!(
-                                                                    "{{{}}}",
-                                                                    entry.synonyms.join(", ")
-                                                                )),
-                                                        )
-                                                    }),
-                                            )
-                                            .when(entry.non_exportable, |r| {
-                                                r.child(
-                                                    div()
-                                                        .text_size(px(9.5))
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child("category"),
-                                                )
-                                            })
-                                    })),
-                            )
+                            .child(self.render_structured_tree_editor(
+                                super::structured_editor::EditorTarget::KeywordList,
+                                &kw_search,
+                                cx,
+                            ))
                             .into_any_element()
                     } else {
                         div().flex_1().into_any_element()

@@ -30,6 +30,50 @@ pub(crate) const KEYWORD_LISTS_TITLE: &str = "Structured Keywords";
 /// emptied on purpose.
 const DELIBERATELY_CLEARED_KEY: &str = "keywordLists.deliberatelyCleared";
 
+/// SwiftUI `UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords`.
+const CATEGORIES_AS_KEYWORDS_KEY: &str = "structuredPersonShown.categoriesAsKeywords";
+
+/// "Add category names as keywords": SwiftUI's preference when it has one, else the value from
+/// the Rust workspace settings (which keeps working for backups and device sync).
+pub(crate) fn categories_as_keywords_setting(workspace_value: bool) -> bool {
+    crate::swift_defaults::shared()
+        .bool(CATEGORIES_AS_KEYWORDS_KEY)
+        .unwrap_or(workspace_value)
+}
+
+pub(crate) fn save_categories_as_keywords_setting(value: bool) {
+    let _ = crate::swift_defaults::shared().set_bool(CATEGORIES_AS_KEYWORDS_KEY, value);
+}
+
+/// Which structured list editor a navigation request is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructuredListKind {
+    PersonNames,
+    /// The keyword lists; requests target My Keywords (the first list).
+    Keywords,
+}
+
+/// What the Settings editor should do when it opens (SwiftUI `pendingStructuredPersonShownRequest`
+/// / `pendingStructuredKeywordsRequest`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StructuredListRequestKind {
+    /// Just show the list.
+    Show,
+    /// Select and reveal the entry with this name (or synonym).
+    ShowEntry(String),
+    /// Add the name at the top level unless it is already in the list, then select it.
+    Add(String),
+}
+
+/// A navigation request into the Settings structured list editors. `id` grows with every
+/// request so the editor applies each one once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StructuredListRequest {
+    pub id: u64,
+    pub list: StructuredListKind,
+    pub kind: StructuredListRequestKind,
+}
+
 /// Which structured list file a reload or watcher event is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum StructuredListFile {
@@ -127,6 +171,8 @@ pub(crate) struct StructuredListsState {
     pub(crate) migration: LegacyListMigration,
     /// Bumps before every write, so the watcher can drop a read that raced with one.
     write_generation: u64,
+    /// The latest navigation request for the Settings editors (see `request_structured_list`).
+    pub(crate) pending_request: Option<StructuredListRequest>,
 }
 
 impl StructuredListsState {
@@ -139,6 +185,7 @@ impl StructuredListsState {
             library_doc: LibraryDocument::default(),
             migration: LegacyListMigration::default(),
             write_generation: 0,
+            pending_request: None,
         }
     }
 
@@ -223,6 +270,31 @@ impl StructuredListsState {
 }
 
 impl PhotoApp {
+    /// Opens Settings on Person Names or the keyword lists and asks the editor to show or add an
+    /// entry. The editor applies the request once (by id), so a repeat request works too.
+    pub(crate) fn request_structured_list(
+        &mut self,
+        list: StructuredListKind,
+        kind: StructuredListRequestKind,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self
+            .structured_lists
+            .pending_request
+            .as_ref()
+            .map_or(1, |r| r.id + 1);
+        self.structured_lists.pending_request = Some(StructuredListRequest { id, list, kind });
+        let tab = match list {
+            StructuredListKind::PersonNames => SettingsTab::StructuredPersonShown,
+            StructuredListKind::Keywords => {
+                self.pending_settings_keywords_subtab = Some(KeywordsSettingsSubtab::Structured);
+                SettingsTab::Keywords
+            }
+        };
+        self.open_settings_window_inner(tab, None, None, cx);
+        cx.notify();
+    }
+
     pub(crate) fn person_names_read_error(&self) -> Option<&str> {
         self.structured_lists.person_names.state.read_error()
     }
@@ -238,10 +310,6 @@ impl PhotoApp {
     /// The Person Names file, for "Reveal File" and messages.
     pub(crate) fn person_names_path(&self) -> PathBuf {
         self.structured_lists.path(StructuredListFile::PersonNames)
-    }
-
-    pub(crate) fn keyword_lists_path(&self) -> PathBuf {
-        self.structured_lists.path(StructuredListFile::MyKeywords)
     }
 
     /// Edits the Person Names tree and saves `personShown.txt`. The in-memory tree only changes
@@ -484,20 +552,6 @@ impl PhotoApp {
                 true
             }
         }
-    }
-
-    /// Re-reads every list file (Reload button), following the Lists folder if it moved.
-    pub(crate) fn reload_structured_list_files(&mut self) -> bool {
-        let root = lists_root();
-        let moved = root != self.structured_lists.root;
-        if moved {
-            self.structured_lists.adopt_root(root);
-        }
-        let mut changed = moved;
-        for file in StructuredListFile::ALL {
-            changed |= self.reload_structured_list_file(file);
-        }
-        changed
     }
 
     /// Polls SwiftUI's list files once a second (SwiftUI `KeywordListsLocalFileWatcher`) and

@@ -55,6 +55,7 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod structured_editor;
 mod template_live;
 mod templates;
 mod transcription;
@@ -503,6 +504,8 @@ enum SettingsInputId {
     PersonNewTitle,
     PersonRelatedKw,
     PersonSearch,
+    /// Search field of the structured editors' Move to Category… sheet.
+    MoveSheetSearch,
     // Metadata -> Variables (Initials, List Separators, Conditional Affixes)
     UserInitials,
     VarSepPerson,
@@ -580,6 +583,7 @@ pub struct SettingsWindow {
     person_related_kw_buf: TextFieldBuffer,
     person_search_buf: TextFieldBuffer,
     pending_sps_import_path: Option<PathBuf>,
+    structured_editor: structured_editor::StructuredEditorState,
 
     // Metadata -> Variables subtab buffers (Initials, List Separators, Conditional Affixes)
     user_initials_buf: TextFieldBuffer,
@@ -734,6 +738,7 @@ impl SettingsWindow {
             person_related_kw_buf: TextFieldBuffer::single_line(""),
             person_search_buf: TextFieldBuffer::single_line(""),
             pending_sps_import_path: None,
+            structured_editor: Default::default(),
             user_initials_buf: TextFieldBuffer::single_line(user_initials),
             var_sep_person_buf: TextFieldBuffer::single_line(var_seps.person_separator),
             var_sep_person_final_buf: TextFieldBuffer::single_line(var_seps.person_final_separator),
@@ -1091,6 +1096,9 @@ impl SettingsWindow {
             SettingsInputId::PersonNewTitle => Some(&mut self.person_new_title_buf),
             SettingsInputId::PersonRelatedKw => Some(&mut self.person_related_kw_buf),
             SettingsInputId::PersonSearch => Some(&mut self.person_search_buf),
+            SettingsInputId::MoveSheetSearch => {
+                self.structured_editor.move_sheet.as_mut().map(|s| &mut s.query)
+            }
             SettingsInputId::UserInitials => Some(&mut self.user_initials_buf),
             SettingsInputId::VarSepPerson => Some(&mut self.var_sep_person_buf),
             SettingsInputId::VarSepPersonFinal => Some(&mut self.var_sep_person_final_buf),
@@ -1233,6 +1241,18 @@ impl SettingsWindow {
             return;
         }
 
+        // Structured list editors: Move sheet keys, and ⇧⌘T (Move To…).
+        if self.handle_move_sheet_key(key, cx) {
+            return;
+        }
+        if cmd
+            && event.keystroke.modifiers.shift
+            && key.eq_ignore_ascii_case("t")
+            && self.move_selected_row_shortcut(cx)
+        {
+            return;
+        }
+
         if let Some(field) = self.active_input {
             if self.handle_template_autocomplete_key(field, event, cx) {
                 return;
@@ -1262,6 +1282,8 @@ impl SettingsWindow {
                         self.commit_metadata_defaults(cx);
                     } else if Self::is_var_sep_field(field) {
                         self.commit_variable_list_separators(cx);
+                    } else if field == SettingsInputId::MoveSheetSearch {
+                        self.move_sheet_query_changed();
                     }
                     self.refresh_template_autocomplete(field, true);
                     cx.notify();
@@ -2306,7 +2328,8 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_pending_structured_request(window, cx);
         #[cfg(target_os = "macos")]
         let top_inset = 36.0_f32;
         #[cfg(not(target_os = "macos"))]
@@ -2584,6 +2607,7 @@ impl Render for SettingsWindow {
                             }),
                     ),
             )
+            .children(self.render_structured_editor_overlays(cx))
     }
 }
 

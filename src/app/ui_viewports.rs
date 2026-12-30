@@ -744,7 +744,13 @@ impl PhotoApp {
                                     crate::keyboard::Command::DeleteSelected,
                                 )))
                                 .on_click(cx.listener(|app, _, window, cx| {
-                                    app.trash_selection(window, cx);
+                                    // Through the action so a kept loupe selection trashes
+                                    // only the photo on screen.
+                                    app.perform_shortcut_action(
+                                        ShortcutAction::TrashSelection,
+                                        window,
+                                        cx,
+                                    );
                                 }))
                                 .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                         )
@@ -873,11 +879,19 @@ impl PhotoApp {
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
+                                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                                        cx,
+                                                        &format!("Rate {star} stars"),
+                                                        crate::keyboard::Command::RATINGS[usize::from(star)],
+                                                    )))
                                                     .on_click(cx.listener(
                                                         move |app, _, window, cx| {
-                                                            app.set_rating_for_selection(
-                                                                star, window, cx,
+                                                            // Through the action so a kept loupe
+                                                            // selection rates the photo on screen.
+                                                            app.perform_shortcut_action(
+                                                                ShortcutAction::SetRating(star),
+                                                                window,
+                                                                cx,
                                                             );
                                                         },
                                                     ))

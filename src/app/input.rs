@@ -1529,6 +1529,10 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A loupe opened on a multi-selection acts on the photo on screen (SwiftUI full screen).
+        if self.loupe_scoped_action(action, window, cx) {
+            return;
+        }
         // Block image navigation while actively dragging a Develop slider, curve, crop, speed-edit, or mask handle (PR #154)
         let is_actively_dragging_edit_control = self.active_drag.is_some()
             || self.tone_curve_drag.is_some()

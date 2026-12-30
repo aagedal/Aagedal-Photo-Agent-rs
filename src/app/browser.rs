@@ -1648,6 +1648,11 @@ impl PhotoApp {
             return;
         }
 
+        // A loupe opened on a multi-selection steps through the selected photos only.
+        if self.loupe_step_within_selection(delta, extend, &visible, window, cx) {
+            return;
+        }
+
         let current_pos = self
             .primary_index
             .and_then(|sel| visible.iter().position(|&idx| idx == sel))

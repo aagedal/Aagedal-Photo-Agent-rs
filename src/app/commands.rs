@@ -483,6 +483,92 @@ impl PhotoApp {
         false
     }
 
+    fn loupe_keeps_selection(&self) -> bool {
+        self.mode == ViewMode::Loupe
+            && self.selected_indices.len() > 1
+            && self.primary_index.is_some_and(|p| self.selected_indices.contains(&p))
+    }
+
+    /// Arrows in a loupe opened on a multi-selection step through the selected photos in grid
+    /// order, keep the set, and stop at either end (SwiftUI `stepFullScreen`).
+    pub(super) fn loupe_step_within_selection(
+        &mut self,
+        delta: isize,
+        extend: bool,
+        visible: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if extend || !self.loupe_keeps_selection() {
+            return false;
+        }
+        let ordered: Vec<usize> =
+            visible.iter().copied().filter(|i| self.selected_indices.contains(i)).collect();
+        let Some(pos) = self.primary_index.and_then(|p| ordered.iter().position(|&i| i == p)) else {
+            return false;
+        };
+        let target = pos as isize + delta;
+        if target < 0 || target as usize >= ordered.len() {
+            return true; // At the first or last selected photo.
+        }
+        let next = ordered[target as usize];
+        self.primary_index = Some(next);
+        self.show_before = false;
+        self.reset_zoom_pan();
+        self.sync_form_from_selection();
+        self.ensure_loupe_and_neighbors_loaded(next, window, cx);
+        self.refresh_scope_from_selection(window);
+        cx.notify();
+        true
+    }
+
+    /// In a loupe opened on a multi-selection, ratings, labels and the reject flag apply to the
+    /// photo on screen and keep the selection; other selection commands first narrow it to that
+    /// photo (SwiftUI `setRatingOnFullScreenImage` / `collapseSelectionToFullScreenImage`).
+    /// Returns true when the action has been performed here.
+    pub(super) fn loupe_scoped_action(
+        &mut self,
+        action: ShortcutAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.loupe_keeps_selection() {
+            return false;
+        }
+        let Some(on_screen) = self.primary_index else {
+            return false;
+        };
+        match loupe_scope(action) {
+            LoupeScope::KeepSelection => false,
+            LoupeScope::Collapse => {
+                self.selected_indices.clear();
+                self.selected_indices.insert(on_screen);
+                self.sync_form_from_selection();
+                false
+            }
+            LoupeScope::OnScreenOnly => {
+                let kept = std::mem::take(&mut self.selected_indices);
+                self.selected_indices.insert(on_screen);
+                self.perform_shortcut_action(action, window, cx);
+                // Auto-advance moved on through every photo; move on through the selection instead.
+                let advanced = self.primary_index != Some(on_screen);
+                let len = self.photos.len();
+                self.selected_indices = kept.into_iter().filter(|&i| i < len).collect();
+                if self.selected_indices.contains(&on_screen) {
+                    self.primary_index = Some(on_screen);
+                    if advanced {
+                        let visible = self.visible_indices();
+                        self.loupe_step_within_selection(1, false, &visible, window, cx);
+                    } else {
+                        self.sync_form_from_selection();
+                    }
+                }
+                cx.notify();
+                true
+            }
+        }
+    }
+
     /// Turns float32 HDR editing on or off for the photo in Develop (the inspector's HDR button
     /// and the Toggle HDR command).
     pub(super) fn toggle_hdr_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -556,4 +642,83 @@ fn open_with_default_app(path: &Path) {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = std::process::Command::new("xdg-open");
     let _ = cmd.arg(path).spawn();
+}
+
+/// How an action in a loupe opened on a multi-selection treats that selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoupeScope {
+    /// Navigation, view and panel commands: the selection stays as it is.
+    KeepSelection,
+    /// Ratings, labels and the reject flag: only the photo on screen, selection kept.
+    OnScreenOnly,
+    /// Other commands that act on the selection: narrow it to the photo on screen first.
+    Collapse,
+}
+
+fn loupe_scope(action: ShortcutAction) -> LoupeScope {
+    use ShortcutAction as A;
+    match action {
+        A::SetRating(_) | A::SetColor(_) | A::ToggleRejectFlag => LoupeScope::OnScreenOnly,
+        A::Save
+        | A::SaveAndExpandVariables
+        | A::CopyMetadata
+        | A::PasteMetadata
+        | A::CopyPreviousMetadata
+        | A::CopyPreviousPeopleOnly
+        | A::CopyImagePaths
+        | A::CopyEdits
+        | A::PasteEdits
+        | A::ApplyTemplateShortcut(_)
+        | A::OpenQuickTemplateModal
+        | A::RotateCcw
+        | A::RotateCw
+        | A::AutoTone
+        | A::AutoDraftBatch
+        | A::ResetEdits
+        | A::TrashSelection
+        | A::ExportSelection
+        | A::OpenInDefaultApp => LoupeScope::Collapse,
+        A::Run(command) => match command {
+            Command::ToggleHdr
+            | Command::ScopeWaveform
+            | Command::ScopeParade
+            | Command::ScopeVectorscope
+            | Command::ScopeGamut
+            | Command::ToggleGamutClipping
+            | Command::ToggleCleanFeed
+            | Command::ShowNextBrowserTab
+            | Command::ShowPreviousBrowserTab
+            | Command::NewBrowserTab
+            | Command::ShowImport
+            | Command::ShowWebImport
+            | Command::OpenFolder
+            | Command::ShowVariableReference
+            | Command::ShowStructuredKeywords
+            | Command::ShowRawMetadata
+            | Command::SelectNextImage
+            | Command::SelectPreviousImage
+            | Command::RenderAll
+            | Command::UploadAll
+            | Command::ProcessVariablesAll
+            | Command::BackupEditedFiles => LoupeScope::KeepSelection,
+            _ => LoupeScope::Collapse,
+        },
+        _ => LoupeScope::KeepSelection,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loupe_culling_hits_the_photo_on_screen_and_selection_commands_collapse() {
+        assert_eq!(loupe_scope(ShortcutAction::SetRating(3)), LoupeScope::OnScreenOnly);
+        assert_eq!(loupe_scope(ShortcutAction::ToggleRejectFlag), LoupeScope::OnScreenOnly);
+        assert_eq!(loupe_scope(ShortcutAction::TrashSelection), LoupeScope::Collapse);
+        assert_eq!(loupe_scope(ShortcutAction::Run(Command::RenderSelected)), LoupeScope::Collapse);
+        assert_eq!(loupe_scope(ShortcutAction::NavRight { extend: false }), LoupeScope::KeepSelection);
+        assert_eq!(loupe_scope(ShortcutAction::Escape), LoupeScope::KeepSelection);
+        assert_eq!(loupe_scope(ShortcutAction::Run(Command::RenderAll)), LoupeScope::KeepSelection);
+    }
 }

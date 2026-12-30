@@ -8,8 +8,6 @@
 //! (ids are any stable string, e.g. the roster entry's UUID) and pass the sport as its SwiftUI
 //! `TeamSport` raw value (`person_names_vocabulary::TEAM_SPORTS`).
 
-// Pure logic for wave 2 (the Add to Person Names sheet); only tests use it so far.
-#![allow(dead_code)]
 
 use crate::person_names_links::{PersonNamesEntry, PersonNamesLinkResolver, name_key};
 use crate::person_names_vocabulary::{
@@ -529,6 +527,151 @@ fn insert(
     }
 }
 
+// ---------------------------------------------------------------------------
+// The preview sheet (SwiftUI `PersonNamesTeamImportSheet`)
+// ---------------------------------------------------------------------------
+
+/// `refreshRows`: keeps every still-valid decision; otherwise a new row is skipped when the
+/// sheet was opened from another member's badge, and gets its default decision when not.
+pub fn refresh_decisions(
+    rows: &[Row],
+    decisions: &mut HashMap<String, Decision>,
+    preselected_member: Option<&str>,
+) {
+    for row in rows {
+        if decisions
+            .get(row.id())
+            .is_some_and(|d| row.available_decisions().contains(d))
+        {
+            continue;
+        }
+        let decision = match preselected_member {
+            Some(id) if id != row.id() && row.state == RowState::New => Decision::Skip,
+            _ => row.default_decision(),
+        };
+        decisions.insert(row.id().to_string(), decision);
+    }
+}
+
+pub fn decision_for(row: &Row, decisions: &HashMap<String, Decision>) -> Decision {
+    decisions
+        .get(row.id())
+        .copied()
+        .unwrap_or_else(|| row.default_decision())
+}
+
+/// (names added, names moved) by the current decisions.
+pub fn counts(rows: &[Row], decisions: &HashMap<String, Decision>) -> (usize, usize) {
+    rows.iter().fold((0, 0), |(added, moved), row| {
+        let available = row.available_decisions();
+        match decision_for(row, decisions) {
+            Decision::Add if available.contains(&Decision::Add) => (added + 1, moved),
+            Decision::MoveHere if available.contains(&Decision::MoveHere) => (added, moved + 1),
+            _ => (added, moved),
+        }
+    })
+}
+
+/// The footer: "Nothing to add.", "Adds 3 names.", "Moves 1 name.", "Adds 2 and moves 1.".
+pub fn summary(added: usize, moved: usize) -> String {
+    match (added, moved) {
+        (0, 0) => "Nothing to add.".into(),
+        (1, 0) => "Adds 1 name.".into(),
+        (n, 0) => format!("Adds {n} names."),
+        (0, 1) => "Moves 1 name.".into(),
+        (0, n) => format!("Moves {n} names."),
+        (a, m) => format!("Adds {a} and moves {m}."),
+    }
+}
+
+/// The line under a row's name: a new staff member's title, and where a namesake is listed.
+pub fn caption(row: &Row) -> Option<String> {
+    let mut parts = Vec::new();
+    if row.member.is_staff
+        && let Some(title) = &row.member.title
+    {
+        parts.push(if row.state == RowState::New {
+            format!("{title}, added as its @title")
+        } else {
+            title.clone()
+        });
+    }
+    if let RowState::Elsewhere(entries) = &row.state {
+        let places: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                if e.path.is_empty() {
+                    "the top level".to_string()
+                } else {
+                    e.path_label()
+                }
+            })
+            .collect();
+        parts.push(format!("Listed under {}", places.join("; ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+pub fn decision_label(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Skip => "Skip",
+        Decision::MoveHere => "Move here",
+        Decision::Add => "Add here too",
+    }
+}
+
+/// Whether Add would create categories (the language picker shows only then).
+pub fn creates_categories(destination: &[String], roots: &[StructuredKeywordNode]) -> bool {
+    !destination.is_empty() && existing_depth(destination, roots) < destination.len()
+}
+
+/// "Type a category, or choose one." / "Existing category." / "Will create A › B.".
+pub fn destination_hint(destination: &[String], roots: &[StructuredKeywordNode]) -> String {
+    if destination.is_empty() {
+        return "Type a category, or choose one.".into();
+    }
+    let depth = existing_depth(destination, roots);
+    if depth == destination.len() {
+        "Existing category.".into()
+    } else {
+        format!("Will create {}.", format_path(&destination[depth..]))
+    }
+}
+
+/// A picked category holds the team: the team gets its own category inside it, unless the
+/// picked one already is the team's.
+pub fn placing_team(category: &[String], team_name: &str) -> Vec<String> {
+    let team = team_name.trim();
+    let mut path = category.to_vec();
+    if team.is_empty() || category.last().is_some_and(|l| name_key(l) == name_key(team)) {
+        return path;
+    }
+    path.push(team.to_string());
+    path
+}
+
+/// The Choose… list: categories whose path contains the search (accents and case ignored),
+/// at most 300.
+pub fn filter_category_paths(paths: &[Vec<String>], search: &str) -> Vec<Vec<String>> {
+    const LIMIT: usize = 300;
+    let needle = crate::person_names_links::folded(search.trim());
+    paths
+        .iter()
+        .filter(|p| needle.is_empty() || crate::person_names_links::folded(&format_path(p)).contains(&needle))
+        .take(LIMIT)
+        .cloned()
+        .collect()
+}
+
+pub fn chooser_title(team_name: &str) -> String {
+    let team = team_name.trim();
+    if team.is_empty() {
+        "Put the names inside".into()
+    } else {
+        format!("Put “{team}” inside")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Port of SwiftUI `PersonNamesTeamImportTests` (@ 8fce56c6); the language tests live in
@@ -903,5 +1046,92 @@ mod tests {
             serialize_swift_structured(&result.roots),
             "[Sport]\n\tBrann\n\t[Brann]\n\t\tKari Nordmann\n"
         );
+    }
+
+    // The preview sheet's decisions (PersonNamesTeamImportSheet refreshRows / summary / caption).
+
+    fn sheet_rows() -> (Vec<Row>, Vec<StructuredKeywordNode>) {
+        let roots = crate::swift_lists::parse_swift_structured_text(
+            "[Sport]\n\t[Fotball]\n\t\t[Brann]\n\t\t\tOla\n\t\t[Viking]\n\t\t\tKari\n\t\t[Lyn]\n\t\t\tPer\n\t\t[Odd]\n\t\t\tPer\n",
+        );
+        let roster = ["Ola", "Kari", "Per", "Nils", "Siri"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| RosterPlayerInput {
+                id: format!("p{i}"),
+                number: (i + 1).to_string(),
+                name: n.to_string(),
+            })
+            .collect::<Vec<_>>();
+        let staff = vec![StaffMemberInput {
+            id: "s0".into(),
+            name: "Trener".into(),
+            role: "".into(),
+        }];
+        let destination = parse_path("Sport › Fotball › Brann");
+        let rows = rows(&members(&roster, &staff), &roots, &destination);
+        (rows, roots)
+    }
+
+    #[test]
+    fn sheet_preselection_summary_and_captions() {
+        let (rows, roots) = sheet_rows();
+        let mut decisions = HashMap::new();
+        refresh_decisions(&rows, &mut decisions, None);
+        assert_eq!(counts(&rows, &decisions), (3, 0));
+        assert_eq!(summary(3, 0), "Adds 3 names.");
+
+        // Opened from Siri's badge: only Siri is ticked.
+        let mut from_badge = HashMap::new();
+        refresh_decisions(&rows, &mut from_badge, Some("p4"));
+        assert_eq!(from_badge["p4"], Decision::Add);
+        assert_eq!(from_badge["p3"], Decision::Skip);
+        assert_eq!(from_badge["s0"], Decision::Skip);
+        assert_eq!(counts(&rows, &from_badge), (1, 0));
+
+        // A still-valid choice survives a refresh; an invalid one falls back.
+        decisions.insert("p1".into(), Decision::MoveHere);
+        decisions.insert("p2".into(), Decision::MoveHere);
+        refresh_decisions(&rows, &mut decisions, None);
+        assert_eq!(decisions["p1"], Decision::MoveHere);
+        assert_eq!(decisions["p2"], Decision::Skip, "two Pers: moving one would be a guess");
+        assert_eq!(counts(&rows, &decisions), (3, 1));
+        assert_eq!(summary(3, 1), "Adds 3 and moves 1.");
+        assert_eq!(summary(0, 1), "Moves 1 name.");
+        assert_eq!(summary(1, 0), "Adds 1 name.");
+        assert_eq!(summary(0, 0), "Nothing to add.");
+
+        let caption_of = |id: &str| caption(rows.iter().find(|r| r.id() == id).unwrap());
+        assert_eq!(caption_of("p0"), None, "already here");
+        assert_eq!(caption_of("p1").as_deref(), Some("Listed under Sport › Fotball › Viking"));
+        assert_eq!(
+            caption_of("p2").as_deref(),
+            Some("Listed under Sport › Fotball › Lyn; Sport › Fotball › Odd")
+        );
+        assert_eq!(caption_of("s0").as_deref(), Some("Coach, added as its @title"));
+        assert_eq!(decision_label(Decision::Add), "Add here too");
+
+        let here = parse_path("Sport › Fotball › Brann");
+        assert_eq!(destination_hint(&here, &roots), "Existing category.");
+        assert!(!creates_categories(&here, &roots));
+        let new = parse_path("Sport > Håndball > Kolstad");
+        assert_eq!(destination_hint(&new, &roots), "Will create Håndball › Kolstad.");
+        assert!(creates_categories(&new, &roots));
+        assert_eq!(destination_hint(&[], &roots), "Type a category, or choose one.");
+    }
+
+    #[test]
+    fn choosing_a_category_places_the_team_inside_it() {
+        let fotball = vec!["Sport".to_string(), "Fotball".to_string()];
+        assert_eq!(placing_team(&fotball, "Brann"), ["Sport", "Fotball", "Brann"]);
+        let brann = placing_team(&fotball, "Brann");
+        assert_eq!(placing_team(&brann, " brann "), brann);
+        assert_eq!(placing_team(&[], "Brann"), ["Brann"]);
+        assert_eq!(placing_team(&fotball, ""), fotball);
+        let paths = vec![fotball.clone(), brann.clone(), vec!["Politikk".to_string()]];
+        assert_eq!(filter_category_paths(&paths, "FOTB").len(), 2);
+        assert_eq!(filter_category_paths(&paths, "").len(), 3);
+        assert_eq!(chooser_title(""), "Put the names inside");
+        assert_eq!(chooser_title("Brann"), "Put “Brann” inside");
     }
 }

@@ -166,7 +166,19 @@ pub struct SwiftFaceFields {
     pub embedding_mode: Option<String>,
     /// A `featurePrintData` blob that is not FEM2 (legacy Vision feature print), verbatim.
     pub raw_feature_print: Option<Vec<u8>>,
+    /// The `faceRect` exactly as read (f64). Written back unchanged while the in-memory `f32`
+    /// box still matches it, so loading and saving never rounds SwiftUI's coordinates.
+    pub face_rect: Option<[[f64; 2]; 2]>,
     pub extra: Map<String, Value>,
+}
+
+/// The rect to write for a face: the one read from disk while the box is unedited, else the
+/// box converted back to Vision's bottom-left space.
+pub fn stored_face_rect(bbox: FaceBox, original: Option<[[f64; 2]; 2]>) -> [[f64; 2]; 2] {
+    match original {
+        Some(r) if rect_to_face_box(r) == bbox => r,
+        _ => face_box_to_rect(bbox),
+    }
 }
 
 // ── Paths ───────────────────────────────────────────────────────────────────────────────────
@@ -481,6 +493,7 @@ fn from_disk(disk: DiskFolder, folder: &Path) -> FaceDatabase {
                 embedding_provenance: f.embedding_provenance,
                 embedding_mode: f.embedding_mode,
                 raw_feature_print,
+                face_rect: f.face_rect,
                 extra: f.extra,
             },
         });
@@ -590,7 +603,7 @@ fn to_disk(db: &FaceDatabase, folder: &Path) -> DiskFolder {
             DiskFace {
                 id: d.id,
                 image_url,
-                face_rect: Some(face_box_to_rect(d.bbox)),
+                face_rect: Some(stored_face_rect(d.bbox, d.swift.face_rect)),
                 feature_print_data: feature_print,
                 embedding_provenance: provenance,
                 group_id: Some(d.cluster_id),
@@ -1036,6 +1049,24 @@ mod tests {
         }
         drop(reservation);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unedited_face_rect_round_trips_without_f32_rounding() {
+        let json = r#"{"folderURL":"file:///tmp/x/","faces":[{"id":"8292252F-1B5A-4C3E-9D7A-0123456789AB","imageURL":"file:///tmp/x/a.jpg","faceRect":[[0.123456789012345,0.6543210987654321],[0.0987654321098765,0.1111111111111111]],"featurePrintData":"","detectedAt":0}],"groups":[],"lastScanDate":0,"scanComplete":false,"scannedFiles":{}}"#;
+        let folder = Path::new("/tmp/x");
+        let db = decode(json.as_bytes(), folder).unwrap();
+        let out: Value = serde_json::from_slice(&encode(&db, folder).unwrap()).unwrap();
+        let rect = &out["faces"][0]["faceRect"];
+        assert_eq!(rect[0][0].as_f64().unwrap(), 0.123456789012345);
+        assert_eq!(rect[0][1].as_f64().unwrap(), 0.6543210987654321);
+        assert_eq!(rect[1][1].as_f64().unwrap(), 0.1111111111111111);
+
+        // An edited box is written from the new value.
+        let mut edited = db.clone();
+        edited.detections[0].bbox.x = 0.5;
+        let out: Value = serde_json::from_slice(&encode(&edited, folder).unwrap()).unwrap();
+        assert!((out["faces"][0]["faceRect"][0][0].as_f64().unwrap() - 0.5).abs() < 1e-6);
     }
 
     fn temp_folder(tag: &str) -> PathBuf {

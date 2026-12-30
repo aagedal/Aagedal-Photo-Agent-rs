@@ -8,7 +8,6 @@ use crate::teams::Team;
 /// `PersonNamesTeamImport.members(roster:staff:)` in TeamsLibraryView). Numbers are written as
 /// SwiftUI's `Int` would print them; blank or repeated names are dropped later by
 /// [`crate::person_names_team_import::members`].
-#[allow(dead_code)] // For the wave-2 "Add to Person Names" sheet.
 pub fn import_inputs(team: &Team) -> (Vec<RosterPlayerInput>, Vec<StaffMemberInput>) {
     let roster = team
         .members

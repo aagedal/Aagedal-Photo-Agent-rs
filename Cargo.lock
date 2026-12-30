@@ -18,6 +18,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "jxl-oxide",
+ "libc",
  "ort",
  "pollster",
  "quick-xml",

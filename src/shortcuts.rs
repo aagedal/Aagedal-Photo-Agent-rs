@@ -19,15 +19,35 @@ pub enum ShortcutContext {
     Edit,
 }
 
-/// Platform-agnostic keystroke modifiers extracted from GPUI `KeyDownEvent`.
+/// Canonical keystroke modifiers (SwiftUI's `KeyboardShortcutModifiers`) of a GPUI key event.
+///
+/// Build these with [`ShortcutModifiers::from_gpui`], never by hand from `gpui::Modifiers`:
+/// Control is never folded into Command on macOS.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShortcutModifiers {
-    /// Cmd on macOS or Ctrl on Linux/Windows.
+    /// Canonical Command: ⌘ on macOS, Ctrl on Linux/Windows.
     pub primary: bool,
-    /// Explicit Control key (⌃ on macOS, Ctrl on Linux/Windows) for `Control + 1..9` template shortcuts.
+    /// Canonical Control: ⌃ on macOS, Super / Windows key on Linux/Windows.
     pub control: bool,
     pub shift: bool,
+    /// Option on macOS, Alt elsewhere.
     pub alt: bool,
+}
+
+impl ShortcutModifiers {
+    /// The platform-canonical modifiers of a GPUI event (see [`crate::keyboard::chord`]).
+    pub fn from_gpui(m: &gpui::Modifiers) -> Self {
+        Self::from_mods(crate::keyboard::canonical_modifiers(m))
+    }
+
+    pub fn from_mods(m: crate::keyboard::KeyMods) -> Self {
+        Self {
+            primary: m.command(),
+            control: m.control(),
+            shift: m.shift(),
+            alt: m.option(),
+        }
+    }
 }
 
 /// High-level semantic action resolved from a keyboard shortcut.
@@ -958,31 +978,32 @@ pub fn resolve_shortcut(
     let ch = key_char.unwrap_or("");
 
     // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit, `H` toggles HDR Headroom Map; in Loupe, `H` toggles overlays)
-    if ch == "?"
-        || (mods.primary && k == "/")
-        || (!mods.primary
-            && !mods.alt
-            && !mods.shift
-            && k == "h"
-            && !matches!(ctx, ShortcutContext::Edit | ShortcutContext::Loupe))
-        || (!mods.primary && !mods.alt && mods.shift && k == "/")
+    if !mods.control
+        && (ch == "?"
+            || (mods.primary && k == "/")
+            || (!mods.primary
+                && !mods.alt
+                && !mods.shift
+                && k == "h"
+                && !matches!(ctx, ShortcutContext::Edit | ShortcutContext::Loupe))
+            || (!mods.primary && !mods.alt && mods.shift && k == "/"))
     {
         return Some(ShortcutAction::ToggleShortcutsHelp);
     }
 
     // Primary + Alt shortcuts (macOS Finder standard: Cmd+Option+C = Copy Pathname, Alt+Cmd+T = New Tab)
-    if mods.primary && mods.alt && !mods.shift && k == "c" {
+    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "c" {
         return Some(ShortcutAction::CopyImagePaths);
     }
-    if mods.primary && mods.alt && !mods.shift && k == "t" {
+    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "t" {
         return Some(ShortcutAction::NewTab);
     }
-    if mods.primary && mods.alt && !mods.shift && k == "e" {
+    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "e" {
         return Some(ShortcutAction::ExportSelection);
     }
 
     // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
-    if mods.control && !mods.alt && !mods.shift && k.len() == 1 {
+    if mods.control && !mods.primary && !mods.alt && !mods.shift && k.len() == 1 {
         if let Some(d) = k.chars().next().and_then(|c| c.to_digit(10))
             && (1..=9).contains(&d)
         {
@@ -991,7 +1012,7 @@ pub fn resolve_shortcut(
     }
 
     // Primary modifier (Cmd on macOS, Ctrl on Linux/Windows) shortcuts
-    if mods.primary && !mods.alt {
+    if mods.primary && !mods.alt && !mods.control {
         return match (k.as_str(), mods.shift) {
             ("s", false) => Some(ShortcutAction::Save),
             ("s", true) => Some(ShortcutAction::SaveAndExpandVariables),
@@ -1043,7 +1064,7 @@ pub fn resolve_shortcut(
     }
 
     // Alt / Option quick-filtering shortcuts (Alt+0..5 stars, Alt+6..9 colors, Alt+X clear filters)
-    if mods.alt && !mods.primary {
+    if mods.alt && !mods.primary && !mods.control {
         return match k.as_str() {
             "0" => Some(ShortcutAction::FilterMinRating(0)),
             "1" => Some(ShortcutAction::FilterMinRating(1)),
@@ -1060,6 +1081,12 @@ pub fn resolve_shortcut(
             "backspace" | "delete" => Some(ShortcutAction::ToggleRejectFlag),
             _ => None,
         };
+    }
+
+    // ⌃ chords other than the template slots belong to the system (Spaces, Mission Control)
+    // and to Cocoa text editing; never treat them as app shortcuts.
+    if mods.control {
+        return None;
     }
 
     // Navigation arrows (Shift extends selection in Browser)
@@ -1091,7 +1118,7 @@ pub fn resolve_shortcut(
     }
 
     // Shift-modified bare shortcuts (extended color labels, auto-advance, sort direction)
-    if mods.shift && !mods.primary && !mods.alt {
+    if mods.shift && !mods.primary && !mods.alt && !mods.control {
         match (k.as_str(), ch) {
             ("0", _) | (_, ")") => return Some(ShortcutAction::SetColor(ColorLabel::None)),
             ("6", _) | (_, "^") => return Some(ShortcutAction::SetColor(ColorLabel::Orange)),
@@ -1122,7 +1149,7 @@ pub fn resolve_shortcut(
     }
 
     // Bare (unmodified) photojournalism culling & editing hotkeys
-    if !mods.primary && !mods.alt && !mods.shift {
+    if !mods.primary && !mods.alt && !mods.shift && !mods.control {
         match k.as_str() {
             // Star ratings (Photo Mechanic / Bridge / Lightroom standard)
             "0" => return Some(ShortcutAction::SetRating(0)),
@@ -1480,6 +1507,70 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gpui_mods(control: bool, alt: bool, shift: bool, platform: bool) -> gpui::Modifiers {
+        gpui::Modifiers { control, alt, shift, platform, function: false }
+    }
+
+    fn canonical(os: crate::keyboard::KeyOs, m: gpui::Modifiers) -> ShortcutModifiers {
+        ShortcutModifiers::from_mods(crate::keyboard::chord::canonical_modifiers_for(os, &m))
+    }
+
+    #[test]
+    fn mac_control_is_never_command() {
+        use crate::keyboard::KeyOs;
+        let ctrl = canonical(KeyOs::Mac, gpui_mods(true, false, false, false));
+        assert!(ctrl.control && !ctrl.primary);
+        // ⌃E must not open Develop (it is Cocoa's end-of-line while typing).
+        assert_eq!(resolve_shortcut("e", None, ctrl, ShortcutContext::Browser), None);
+        // ⌃⌘S is the system sidebar toggle, not Save.
+        let ctrl_cmd = canonical(KeyOs::Mac, gpui_mods(true, false, false, true));
+        assert_eq!(resolve_shortcut("s", None, ctrl_cmd, ShortcutContext::Browser), None);
+        // ⌃Q does not quit.
+        assert_eq!(resolve_shortcut("q", None, ctrl, ShortcutContext::Browser), None);
+        // ⌃1 still applies template slot 1.
+        assert_eq!(
+            resolve_shortcut("1", None, ctrl, ShortcutContext::Browser),
+            Some(ShortcutAction::ApplyTemplateShortcut(1))
+        );
+    }
+
+    #[test]
+    fn recorded_control_chord_fires() {
+        use crate::keyboard::KeyOs;
+        let mut prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
+        // The recorder stores canonical modifiers; the handler matches the same.
+        prof.set_command_binding("toggle_compare", KeyChord::new("x", false, true, false, false))
+            .unwrap();
+        let pressed = canonical(KeyOs::Mac, gpui_mods(true, false, false, false));
+        assert_eq!(
+            resolve_shortcut_with_profile("x", None, pressed, ShortcutContext::Browser, &prof),
+            Some(ShortcutAction::ToggleCompare)
+        );
+    }
+
+    #[test]
+    fn linux_ctrl_w_closes_tab() {
+        use crate::keyboard::KeyOs;
+        let prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
+        let ctrl = canonical(KeyOs::Other, gpui_mods(true, false, false, false));
+        assert!(ctrl.primary && !ctrl.control);
+        assert_eq!(
+            resolve_shortcut_with_profile("w", None, ctrl, ShortcutContext::Browser, &prof),
+            Some(ShortcutAction::CloseTab)
+        );
+        // Ctrl+Shift+A (Auto Draft) and Ctrl+Alt+T (New Tab) work too.
+        let ctrl_shift = canonical(KeyOs::Other, gpui_mods(true, false, true, false));
+        assert_eq!(
+            resolve_shortcut_with_profile("a", None, ctrl_shift, ShortcutContext::Browser, &prof),
+            Some(ShortcutAction::AutoDraftBatch)
+        );
+        let ctrl_alt = canonical(KeyOs::Other, gpui_mods(true, true, false, false));
+        assert_eq!(
+            resolve_shortcut_with_profile("t", None, ctrl_alt, ShortcutContext::Browser, &prof),
+            Some(ShortcutAction::NewTab)
+        );
+    }
 
     #[test]
     fn resolves_culling_ratings_and_extended_colors() {

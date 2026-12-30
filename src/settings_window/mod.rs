@@ -1164,7 +1164,6 @@ impl SettingsWindow {
     }
 
     fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
         let key = event.keystroke.key.as_str();
 
         // Live keystroke recording mode for custom command rebinding
@@ -1182,22 +1181,9 @@ impl SettingsWindow {
             ) {
                 return;
             }
-            #[cfg(target_os = "macos")]
-            let primary_mod = event.keystroke.modifiers.platform;
-            #[cfg(not(target_os = "macos"))]
-            let primary_mod = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-            #[cfg(target_os = "macos")]
-            let ctrl_mod = event.keystroke.modifiers.control;
-            #[cfg(not(target_os = "macos"))]
-            let ctrl_mod = false;
-
-            let chord = KeyChord::new(
-                key,
-                primary_mod,
-                ctrl_mod,
-                event.keystroke.modifiers.shift,
-                event.keystroke.modifiers.alt,
-            );
+            // Record canonical modifiers, exactly as the key handler will match them.
+            let rec = ShortcutModifiers::from_gpui(&event.keystroke.modifiers);
+            let chord = KeyChord::new(key, rec.primary, rec.control, rec.shift, rec.alt);
             let mut prof = self.app.read(cx).shortcut_profile.clone();
             match prof.set_command_binding(&cmd_id, chord.clone()) {
                 Ok(()) => {
@@ -1228,7 +1214,7 @@ impl SettingsWindow {
         }
 
         // Cmd/Ctrl+W closes Settings window cleanly
-        if cmd && key.eq_ignore_ascii_case("w") {
+        if crate::keyboard::is_command_chord(&event.keystroke, "w") {
             window.remove_window();
             return;
         }

@@ -19,6 +19,7 @@ mod geo;
 mod gpu_edits;
 mod ingest;
 mod inline_mentions;
+mod keyboard;
 mod lightroom;
 mod macos_edr;
 mod mcp;

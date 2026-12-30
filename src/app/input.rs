@@ -1012,35 +1012,31 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mods = ShortcutModifiers {
-            primary: event.keystroke.modifiers.platform || event.keystroke.modifiers.control,
-            control: event.keystroke.modifiers.control,
-            shift: event.keystroke.modifiers.shift,
-            alt: event.keystroke.modifiers.alt,
-        };
+        // Canonical modifiers: ⌘ (Ctrl elsewhere) is `primary`; ⌃ (Super elsewhere) is `control`.
+        let mods = ShortcutModifiers::from_gpui(&event.keystroke.modifiers);
         let key = event.keystroke.key.as_str();
         let key_char = event.keystroke.key_char.as_deref();
 
         // Global Cmd/Ctrl+Q routes through `request_quit` so active jobs warn and pending XMP writes drain!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("q") {
+        if mods.primary && !mods.alt && !mods.shift && !mods.control && key.eq_ignore_ascii_case("q") {
             self.request_quit(cx);
             return;
         }
 
         // Global Cmd/Ctrl+, opens native Settings window even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key == "," {
+        if mods.primary && !mods.alt && !mods.shift && !mods.control && key == "," {
             self.open_settings_window(SettingsTab::General, cx);
             return;
         }
 
         // Global Cmd/Ctrl+Shift+T opens full Template Editor in Settings window!
-        if mods.primary && !mods.alt && mods.shift && key.eq_ignore_ascii_case("t") {
+        if mods.primary && !mods.alt && mods.shift && !mods.control && key.eq_ignore_ascii_case("t") {
             self.open_settings_window(SettingsTab::Templates, cx);
             return;
         }
 
         // Global Cmd/Ctrl+T opens/toggles Quick-Apply Metadata Template palette even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("t") {
+        if mods.primary && !mods.alt && !mods.shift && !mods.control && key.eq_ignore_ascii_case("t") {
             if self.show_quick_template_modal {
                 self.close_quick_template_modal(cx);
             } else {
@@ -1050,7 +1046,7 @@ impl PhotoApp {
         }
 
         // Global Cmd/Ctrl+E enters Edit (Develop) mode for the selected image even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("e") {
+        if mods.primary && !mods.alt && !mods.shift && !mods.control && key.eq_ignore_ascii_case("e") {
             if let Some(idx) = self.active_selected_photo_index() {
                 self.reset_zoom_pan();
                 self.open_in_editor(idx, window, cx);
@@ -1059,7 +1055,7 @@ impl PhotoApp {
         }
 
         // Global Cmd/Ctrl+S (and Cmd/Ctrl+Shift+S to Expand {}) work even while typing
-        if mods.primary && !mods.alt && key.eq_ignore_ascii_case("s") {
+        if mods.primary && !mods.alt && !mods.control && key.eq_ignore_ascii_case("s") {
             if self.mode == ViewMode::Edit {
                 self.persist_current_edits_to_xmp();
                 self.status_message = "Saved edits to photo's XMP".to_string();
@@ -1072,7 +1068,7 @@ impl PhotoApp {
 
         // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
         // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
-        if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
+        if mods.primary && mods.shift && !mods.alt && !mods.control && key.eq_ignore_ascii_case("p") {
             self.copy_previous_photo_metadata(cx);
             return;
         }
@@ -1080,14 +1076,15 @@ impl PhotoApp {
             && mods.alt
             && !mods.primary
             && !mods.shift
+            && !mods.control
             && key.eq_ignore_ascii_case("n")
         {
             self.jump_to_next_metadata_issue(window, cx);
             return;
         }
         // Global Control+1..9 applies explicitly assigned metadata template (works everywhere, even while typing!)
-        if event.keystroke.modifiers.control
-            && !event.keystroke.modifiers.platform
+        if mods.control
+            && !mods.primary
             && !mods.alt
             && !mods.shift
             && key.len() == 1
@@ -1100,7 +1097,7 @@ impl PhotoApp {
             }
         }
         // Global Cmd+1..9 also applies assigned template (falling back to positional slot 1..9)
-        if event.keystroke.modifiers.platform && !mods.alt && !mods.shift && key.len() == 1 {
+        if mods.primary && !mods.control && !mods.alt && !mods.shift && key.len() == 1 {
             if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
                 && (1..=9).contains(&d)
             {
@@ -1149,7 +1146,7 @@ impl PhotoApp {
             && self.active_input.is_none()
             && !mods.primary
             && !mods.alt
-            && !event.keystroke.modifiers.control
+            && !mods.control
         {
             if let Some(ref mut create) = self.planning_create_drag {
                 if !create.space_held {

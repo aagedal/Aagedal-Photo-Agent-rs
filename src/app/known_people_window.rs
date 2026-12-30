@@ -66,8 +66,7 @@ impl ExpandedKnownPeopleWindow {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
-        if cmd && key.eq_ignore_ascii_case("w") {
+        if crate::keyboard::is_command_chord(&event.keystroke, "w") {
             window.remove_window();
             return;
         }

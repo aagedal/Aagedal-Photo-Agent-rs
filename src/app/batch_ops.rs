@@ -1,4 +1,5 @@
 use super::*;
+use crate::template_apply_mode::TemplateApplyMode;
 
 impl PhotoApp {
     // -------------------------------------------------------------------------
@@ -318,7 +319,9 @@ impl PhotoApp {
         self.sync_form_from_selection();
         self.refresh_scope_from_selection(window);
         self.refresh_folder_trash();
-        self.status_message = format!("Moved {count} photo(s) to .apa_trash — Cmd/Ctrl+Z to undo");
+        let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
+        let place = if crate::trash::uses_system_trash() { "the Trash" } else { ".apa_trash" };
+        self.status_message = format!("Moved {count} photo(s) to {place} — {undo} to undo");
         cx.notify();
     }
 
@@ -673,6 +676,16 @@ impl PhotoApp {
     }
 
     pub(crate) fn apply_template_to_selection(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
+        self.apply_template_to_selection_with_mode(tpl_idx, TemplateApplyMode::Replace, cx);
+    }
+
+    /// Applies a metadata template; `mode` is the template palette's Return / ⌥↩ / ⇧↩ choice.
+    pub(crate) fn apply_template_to_selection_with_mode(
+        &mut self,
+        tpl_idx: usize,
+        mode: TemplateApplyMode,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tpl) = self.templates.get(tpl_idx).cloned() else {
             return;
         };
@@ -693,7 +706,13 @@ impl PhotoApp {
                 let path = entry.path.clone();
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let mut preview = self.metadata_map.get(&path).cloned().unwrap_or_default();
-                tpl.apply_to(&mut preview, &path, &tech, &self.custom_vars, seq + 1);
+                mode.template_for(&tpl, &preview).apply_to(
+                    &mut preview,
+                    &path,
+                    &tech,
+                    &self.custom_vars,
+                    seq + 1,
+                );
                 preflight_items.push((gidx, path, preview));
             }
         }
@@ -735,7 +754,8 @@ impl PhotoApp {
                     .cloned()
                     .or_else(|| load_photo_provenance(&path));
                 let meta = self.metadata_map.entry(path.clone()).or_default();
-                let updated_prov = tpl.apply_to_with_provenance(
+                let photo_tpl = mode.template_for(&tpl, meta);
+                let updated_prov = photo_tpl.apply_to_with_provenance(
                     meta,
                     &path,
                     &tech,
@@ -770,10 +790,15 @@ impl PhotoApp {
         self.record_metadata_save_confirmation(format!("Applied template '{}'", tpl.name), cx);
         let hk_suffix = tpl
             .shortcut_slot
-            .map(|s| format!(" (⌃{s})"))
+            .and_then(|s| template_slot_label(cx, s))
+            .map(|label| format!(" ({label})"))
             .unwrap_or_default();
+        let mode_suffix = match mode {
+            TemplateApplyMode::Replace => String::new(),
+            other => format!(" — {}", other.display_name()),
+        };
         self.status_message = format!(
-            "Applied template '{}'{hk_suffix} to {count} photo(s) with variables resolved",
+            "Applied template '{}'{hk_suffix}{mode_suffix} to {count} photo(s) with variables resolved",
             tpl.name
         );
         cx.notify();
@@ -802,8 +827,9 @@ impl PhotoApp {
             }
             self.apply_template_to_selection(idx, cx);
         } else {
+            let key = template_slot_label(cx, slot).unwrap_or_else(|| format!("template slot {slot}"));
             self.status_message = format!(
-                "No template assigned to ⌃{slot} — press ⌘T or open Templates to assign a shortcut"
+                "No template assigned to {key} — open Templates to assign a shortcut"
             );
             cx.notify();
         }
@@ -3315,4 +3341,10 @@ fn parse_ingest_capture_datetime(
     let mtime = std::fs::metadata(path).ok()?.modified().ok()?;
     let dt: chrono::DateTime<chrono::Local> = mtime.into();
     Some(dt.naive_local())
+}
+
+/// The profile's shortcut for template slot `slot` (1–9), e.g. "⌃3".
+fn template_slot_label(cx: &gpui::App, slot: u8) -> Option<String> {
+    let command = *crate::keyboard::Command::TEMPLATES.get(usize::from(slot).checked_sub(1)?)?;
+    cx.global::<crate::keyboard::Keymap>().label_for(command)
 }

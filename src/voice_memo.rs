@@ -401,6 +401,19 @@ pub fn build_ffmpeg_whisper_args(
     build_ffmpeg_whisper_vad_args(wav_path, model_path, None, 0.5, language, out_txt_path)
 }
 
+/// A fresh path for FFmpeg Whisper's text output, under the real temporary folder: macOS's is
+/// under `/var`, a symlink to `/private/var`, which SwiftUI's Whisper runner refuses.
+fn whisper_transcript_temp_path() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    crate::dictation::real_temp_dir().join(format!(
+        "apa_whisper_{}_{nanos}.txt",
+        std::process::id()
+    ))
+}
+
 /// Execute local FFmpeg Whisper (+ optional Silero VAD) on `wav_path`, verify SHA-256 integrity,
 /// persist the resulting transcript into `.photo_metadata/{photo}.voice_memo.json`, and also write
 /// `.photo_metadata/{stem}.transcript.txt` for `{voiceMemoTranscript}` variable expansion.
@@ -423,18 +436,15 @@ pub fn transcribe_voice_memo_with_ffmpeg(
         None
     };
 
+    // One FFmpeg Whisper job at a time, shared with description dictation.
+    let Some(_lease) = crate::dictation::begin_transcription() else {
+        return Err(anyhow!(crate::dictation::BUSY_MESSAGE));
+    };
     let stem = photo_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("memo");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let out_txt = std::env::temp_dir().join(format!(
-        "apa_whisper_{}_{nanos}.txt",
-        std::process::id()
-    ));
+    let out_txt = whisper_transcript_temp_path();
     let args = build_ffmpeg_whisper_vad_args(
         wav_path,
         &model_path,
@@ -656,6 +666,15 @@ pub fn discover_shared_whisper_models_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whisper_output_goes_to_the_real_temporary_path() {
+        let path = whisper_transcript_temp_path();
+        let dir = path.parent().unwrap();
+        assert_eq!(std::fs::canonicalize(dir).unwrap(), dir);
+        #[cfg(target_os = "macos")]
+        assert!(!path.starts_with("/var/"), "{}", path.display());
+    }
 
     #[test]
     fn voice_memo_discovery_association_and_tamper_detection_work() {

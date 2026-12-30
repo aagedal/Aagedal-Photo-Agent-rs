@@ -1687,15 +1687,15 @@ impl PhotoApp {
                                                 "Add to Structured Keywords"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    if let Some(first) =
-                                                        app.structured_keyword_lists.first_mut()
-                                                    {
-                                                        first.add_root_entry(&kw_list, None);
-                                                        save_structured_keyword_lists(
-                                                            &app.structured_keyword_lists,
-                                                        );
-                                                    }
+                                                if !in_list
+                                                    && let Err(err) = app.update_keyword_lists(|lists| {
+                                                        if let Some(first) = lists.first_mut() {
+                                                            first.add_root_entry(&kw_list, None);
+                                                        }
+                                                    })
+                                                {
+                                                    app.status_message =
+                                                        err.message(KEYWORD_LISTS_TITLE);
                                                 }
                                                 app.active_chip_popover = None;
                                                 app.open_settings_structured_list(
@@ -2416,12 +2416,13 @@ impl PhotoApp {
                                                 "Add to Person Names"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    app.structured_person_shown
-                                                        .add_root_entry(&p_list, None);
-                                                    crate::structured_import::save_structured_person_shown(
-                                                        &app.structured_person_shown,
-                                                    );
+                                                if !in_list
+                                                    && let Err(err) = app.update_person_names(|list| {
+                                                        list.add_root_entry(&p_list, None);
+                                                    })
+                                                {
+                                                    app.status_message =
+                                                        err.message(PERSON_NAMES_TITLE);
                                                 }
                                                 app.active_chip_popover = None;
                                                 app.open_settings_structured_list(

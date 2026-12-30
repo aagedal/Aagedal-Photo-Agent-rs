@@ -421,15 +421,20 @@ impl SettingsWindow {
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|win, _, _, cx| {
                                                             win.pending_sps_import_path = None;
-                                                            win.app.update(cx, |a, cx| {
-                                                                a.structured_person_shown =
-                                                                    clear_structured_person_shown();
+                                                            let saved = win.app.update(cx, |a, cx| {
+                                                                let saved = a.update_person_names(|list| {
+                                                                    *list = empty_structured_person_shown();
+                                                                });
                                                                 cx.notify();
+                                                                saved
                                                             });
-                                                            win.set_banner(
-                                                                true,
-                                                                "Cleared Person Names tree",
-                                                            );
+                                                            match saved {
+                                                                Ok(()) => win.set_banner(
+                                                                    true,
+                                                                    "Cleared Person Names tree",
+                                                                ),
+                                                                Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                                                            }
                                                             cx.notify();
                                                         }))
                                                         .child("Clear"),
@@ -845,13 +850,19 @@ impl SettingsWindow {
                                                     .text_color(if enabled { rgb(0x86efac) } else { rgb(TEXT_MUTED) })
                                                     .on_click(cx.listener(move |win, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        win.app.update(cx, |a, cx| {
-                                                            if let Some(l) = a.structured_keyword_lists.get_mut(i) {
-                                                                l.enabled = !l.enabled;
-                                                                save_structured_keyword_lists(&a.structured_keyword_lists);
-                                                                cx.notify();
-                                                            }
+                                                        let saved = win.app.update(cx, |a, cx| {
+                                                            let saved = a.update_keyword_lists(|lists| {
+                                                                if let Some(l) = lists.get_mut(i) {
+                                                                    l.enabled = !l.enabled;
+                                                                }
+                                                            });
+                                                            cx.notify();
+                                                            saved
                                                         });
+                                                        if let Err(err) = saved {
+                                                            win.set_banner(false, err.message(KEYWORD_LISTS_TITLE));
+                                                            cx.notify();
+                                                        }
                                                     }))
                                                     .child(if enabled { "ON" } else { "OFF" }),
                                             )
@@ -929,16 +940,21 @@ impl SettingsWindow {
                                                         .text_color(rgb(0xfca5a5))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.app.update(cx, |a, cx| {
-                                                                if active_idx < a.structured_keyword_lists.len()
-                                                                    && a.structured_keyword_lists.len() > 1
-                                                                {
-                                                                    a.structured_keyword_lists.remove(active_idx);
-                                                                    save_structured_keyword_lists(&a.structured_keyword_lists);
-                                                                    cx.notify();
-                                                                }
+                                                            let saved = win.app.update(cx, |a, cx| {
+                                                                let saved = a.update_keyword_lists(|lists| {
+                                                                    if active_idx < lists.len() && lists.len() > 1 {
+                                                                        lists.remove(active_idx);
+                                                                    }
+                                                                });
+                                                                cx.notify();
+                                                                saved
                                                             });
-                                                            win.selected_kw_list_index = active_idx.saturating_sub(1);
+                                                            match saved {
+                                                                Ok(()) => {
+                                                                    win.selected_kw_list_index = active_idx.saturating_sub(1);
+                                                                }
+                                                                Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                                                            }
                                                             cx.notify();
                                                         }))
                                                         .child("Delete"),

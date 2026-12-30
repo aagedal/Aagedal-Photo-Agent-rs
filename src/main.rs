@@ -19,6 +19,7 @@ mod gpu_edits;
 mod ingest;
 mod inline_mentions;
 mod lightroom;
+mod list_store;
 mod macos_edr;
 mod mcp;
 mod metadata;

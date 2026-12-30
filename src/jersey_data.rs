@@ -292,6 +292,15 @@ pub struct JerseyFace {
     pub face_rect: VisionRect,
     pub group_id: Option<String>,
     pub jersey: FaceJersey,
+    /// The face's group decisions, so undoing a jersey step can put them back.
+    pub decisions: FaceGroupDecisions,
+}
+
+/// SwiftUI `confirmedGroupID` / `rejectedGroupIDs` of a face (uppercase UUID strings).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FaceGroupDecisions {
+    pub confirmed_group_id: Option<String>,
+    pub rejected_group_ids: Vec<String>,
 }
 
 /// A face group as the jersey engine sees it (SwiftUI `FaceGroup` subset).
@@ -436,6 +445,10 @@ pub fn from_face_database(folder: &Path, db: &FaceDatabase) -> FolderJerseyData 
             face_rect: VisionRect::from_top_left(b.x as f64, b.y as f64, b.w as f64, b.h as f64),
             group_id: (!det.cluster_id.is_nil()).then(|| det.cluster_id.to_string()),
             jersey: face_jersey(&det.swift.extra),
+            decisions: FaceGroupDecisions {
+                confirmed_group_id: det.confirmed_cluster_id.map(|g| g.to_string()),
+                rejected_group_ids: det.rejected_cluster_ids.iter().map(|g| g.to_string()).collect(),
+            },
         });
     }
     for c in &db.clusters {

@@ -399,6 +399,7 @@ mod tests {
             face_rect: VisionRect::new(0.4, 0.6, 0.1, 0.1),
             group_id: None,
             jersey: FaceJersey::default(),
+            decisions: Default::default(),
         }
     }
 

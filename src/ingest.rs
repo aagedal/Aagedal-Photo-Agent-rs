@@ -381,6 +381,10 @@ pub fn run_ingest_batch_with_mission(
         std::collections::HashMap::new();
     let mut next_seq = config.start_sequence.max(1);
     let mut first_real_dest: Option<PathBuf> = None;
+    // SwiftUI's import ledger in the destination root (D17), shared by both apps.
+    let ledger = config
+        .skip_duplicates
+        .then(|| crate::import_ledger::LedgerIndex::load(&config.dest_root));
 
     for src in sources {
         if cancel.load(Ordering::Relaxed) {
@@ -399,7 +403,15 @@ pub fn run_ingest_batch_with_mission(
             next_seq += 1;
             s
         });
-        match ingest_single_file(src, config, seq, template, mission_meta, custom_vars) {
+        match ingest_single_file(
+            src,
+            config,
+            seq,
+            template,
+            mission_meta,
+            custom_vars,
+            ledger.as_ref(),
+        ) {
             Ok(IngestFileOutcome::Ingested(p)) => {
                 if let Some(parent) = p.parent() {
                     let parent_buf = parent.to_path_buf();
@@ -538,7 +550,17 @@ fn ingest_single_file(
     template: Option<&MetadataTemplate>,
     mission_meta: Option<&PhotoMetadata>,
     custom_vars: &BTreeMap<String, String>,
+    ledger: Option<&crate::import_ledger::LedgerIndex>,
 ) -> Result<IngestFileOutcome> {
+    // Source identity for the import ledger, taken before a move removes the source.
+    let source_quick_hash = crate::import_ledger::quick_hash_hex(src).ok();
+    let source_size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    if config.skip_duplicates
+        && let Some(ledger) = ledger
+        && let Some(copy) = ledger.previous_copy(src, source_quick_hash.as_deref())
+    {
+        return Ok(IngestFileOutcome::SkippedDuplicate(copy));
+    }
     let subfolder_uses_photo_meta = config.subfolder_pattern.contains('{');
     let need_meta = subfolder_uses_photo_meta
         || !config.rename_pattern.trim().is_empty()
@@ -741,6 +763,22 @@ fn ingest_single_file(
         let _ = std::fs::remove_file(src);
         for sc in deferred_remove_sidecars {
             let _ = std::fs::remove_file(sc);
+        }
+    }
+
+    // Record the finished copy so either app skips this card file next time.
+    if let (Some(hash), Some(name)) = (&source_quick_hash, src.file_name()) {
+        let entry = crate::import_ledger::entry_for(
+            &name.to_string_lossy(),
+            source_size,
+            hash,
+            &target_path,
+            &config.dest_root,
+        );
+        if let Some(entry) = entry
+            && let Err(err) = crate::import_ledger::append(&config.dest_root, &[entry])
+        {
+            eprintln!("Could not update the import ledger: {err}");
         }
     }
 
@@ -954,7 +992,7 @@ pub fn sha256_hex(digest: &[u8; 32]) -> String {
     out
 }
 
-struct Sha256 {
+pub(crate) struct Sha256 {
     state: [u32; 8],
     buf: [u8; 64],
     buf_len: usize,
@@ -975,7 +1013,7 @@ impl Sha256 {
         0xc67178f2,
     ];
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
@@ -987,7 +1025,7 @@ impl Sha256 {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
         self.total_bits = self.total_bits.wrapping_add((data.len() as u64) * 8);
         if self.buf_len > 0 {
             let take = (64 - self.buf_len).min(data.len());
@@ -1011,7 +1049,7 @@ impl Sha256 {
         }
     }
 
-    fn finalize(mut self) -> [u8; 32] {
+    pub(crate) fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_bits;
         self.buf[self.buf_len] = 0x80;
         self.buf_len += 1;

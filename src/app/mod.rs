@@ -913,6 +913,7 @@ impl PhotoApp {
         let ws = load_workspace_settings();
         let mut ingest_config = IngestConfig::default();
         ingest_config.process_variables_on_import = ws.process_variables_on_import;
+        crate::swift_transfer_prefs::apply_import_defaults(&mut ingest_config);
         let upload_destinations = load_upload_destinations();
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
         let team_store = load_team_store();

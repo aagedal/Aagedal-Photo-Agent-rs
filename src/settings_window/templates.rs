@@ -522,7 +522,7 @@ impl SettingsWindow {
                                                                 let n = imp.len();
                                                                 let _ = app_h.update(cx, |a, cx| {
                                                                     for t in imp {
-                                                                        if let Some(ex) = a.templates.iter_mut().find(|x| x.name.eq_ignore_ascii_case(&t.name)) {
+                                                                        if let Some(ex) = a.templates.iter_mut().find(|x| x.id == t.id || x.name.eq_ignore_ascii_case(&t.name)) {
                                                                             *ex = t;
                                                                         } else {
                                                                             a.templates.push(t);
@@ -573,7 +573,7 @@ impl SettingsWindow {
                                                     (a.templates.clone(), a.custom_vars.clone())
                                                 };
                                                 let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-                                                let receiver = cx.prompt_for_new_path(&dir, Some("apa-templates.json"));
+                                                let receiver = cx.prompt_for_new_path(&dir, Some("AagedalTemplates.json"));
                                                 cx.spawn(async move |this, cx| {
                                                     if let Ok(Ok(Some(p))) = receiver.await {
                                                         let res = export_templates_to_path(&p, &tpls, &vars);
@@ -710,6 +710,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(move |win, _, _, cx| {
                                                 let new_idx = win.app.update(cx, |a, cx| {
                                                     if let Some(mut copy) = a.templates.get(active_idx).cloned() {
+                                                        copy.id = crate::swift_codable::new_uuid();
                                                         copy.name = format!("{} Copy", copy.name);
                                                         copy.shortcut_slot = None;
                                                         a.templates.push(copy);

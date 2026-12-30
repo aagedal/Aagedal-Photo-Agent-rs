@@ -105,14 +105,18 @@ pub fn c2pa_credentials_dir() -> PathBuf {
     app_config_dir().join("c2pa_credentials")
 }
 
+/// Loads `c2pa_signing.json`, filling unset credentials from Photo Agent (SwiftUI) (D14).
 pub fn load_c2pa_settings() -> C2paSigningSettings {
-    std::fs::read_to_string(c2pa_settings_path())
+    let mut settings: C2paSigningSettings = std::fs::read_to_string(c2pa_settings_path())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    crate::swift_c2pa::fill_from_swift(&mut settings);
+    settings
 }
 
 pub fn save_c2pa_settings(settings: &C2paSigningSettings) -> Result<()> {
+    crate::swift_c2pa::write_author(&settings.author_name);
     let path = c2pa_settings_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -147,7 +151,9 @@ pub fn probe_c2pa_toolchain(settings: &C2paSigningSettings) -> C2paToolchainProb
     };
     let mut probe = C2paToolchainProbe {
         cert_present: Path::new(settings.cert_pem_path.trim()).is_file(),
-        key_present: Path::new(settings.private_key_pem_path.trim()).is_file(),
+        key_present: Path::new(settings.private_key_pem_path.trim()).is_file()
+            || (settings.private_key_pem_path.trim().is_empty()
+                && crate::swift_c2pa::swift_private_key_available()),
         ..Default::default()
     };
     if let Ok(out) = Command::new(c2pa_bin).arg("--version").output()
@@ -489,6 +495,23 @@ pub fn sign_exported_file_in_place(
         ));
     }
 
+    // SwiftUI's key lives in the keychain: materialize it only for this signing run.
+    let swift_key = if settings.private_key_pem_path.trim().is_empty() {
+        Some(crate::swift_c2pa::TempPrivateKey::from_keychain()?)
+    } else {
+        None
+    };
+    let effective;
+    let settings = match &swift_key {
+        Some(key) => {
+            effective = C2paSigningSettings {
+                private_key_pem_path: key.path().to_string_lossy().into_owned(),
+                ..settings.clone()
+            };
+            &effective
+        }
+        None => settings,
+    };
     let manifest = build_c2pa_manifest_json(settings, meta, was_cropped, had_color_edits);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

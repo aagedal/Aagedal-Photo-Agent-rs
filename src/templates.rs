@@ -1072,6 +1072,8 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataTemplate {
+    /// SwiftUI `MetadataTemplate.id`: the template's file name in the shared library.
+    pub id: String,
     pub name: String,
     pub headline: String,
     pub headline_mode: FieldApplyMode,
@@ -1117,6 +1119,7 @@ pub struct MetadataTemplate {
 impl Default for MetadataTemplate {
     fn default() -> Self {
         Self {
+            id: crate::swift_codable::new_uuid(),
             name: String::new(),
             headline: String::new(),
             headline_mode: FieldApplyMode::Replace,
@@ -1154,6 +1157,7 @@ impl Default for MetadataTemplate {
 impl MetadataTemplate {
     pub fn from_metadata(name: String, meta: &PhotoMetadata) -> Self {
         Self {
+            id: crate::swift_codable::new_uuid(),
             name,
             headline: meta.headline.clone(),
             headline_mode: FieldApplyMode::Replace,
@@ -1771,25 +1775,24 @@ pub struct TemplatesBackup {
     pub custom_vars: BTreeMap<String, String>,
 }
 
+/// Writes SwiftUI's `AagedalTemplates.json` bundle, which has no place for custom variables.
 pub fn export_templates_to_path(
     path: &Path,
     templates: &[MetadataTemplate],
-    custom_vars: &BTreeMap<String, String>,
+    _custom_vars: &BTreeMap<String, String>,
 ) -> std::io::Result<()> {
-    let backup = TemplatesBackup {
-        version: 1,
-        templates: templates.to_vec(),
-        custom_vars: custom_vars.clone(),
-    };
-    let json = serde_json::to_string_pretty(&backup)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    std::fs::write(path, json)
+    let json = crate::swift_templates::metadata_library().bundle_json(templates, None);
+    crate::swift_codable::write_atomic(path, json.as_bytes())
 }
 
+/// Reads SwiftUI's `AagedalTemplates.json` bundle, or an older Rust export.
 pub fn import_templates_from_path(
     path: &Path,
 ) -> std::io::Result<(Vec<MetadataTemplate>, Option<BTreeMap<String, String>>)> {
     let text = std::fs::read_to_string(path)?;
+    if let Some(templates) = crate::swift_templates::read_metadata_bundle(&text) {
+        return Ok((templates, None));
+    }
     if let Ok(backup) = serde_json::from_str::<TemplatesBackup>(&text) {
         return Ok((
             backup.templates,
@@ -1834,22 +1837,19 @@ pub fn save_custom_variables(vars: &BTreeMap<String, String>) {
     }
 }
 
+/// Metadata templates from the library shared with SwiftUI (`Templates/<UUID>.json`); the
+/// defaults while it is empty. The old `templates.json` is imported into it once.
 pub fn load_templates() -> Vec<MetadataTemplate> {
-    let path = app_config_dir().join("templates.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<MetadataTemplate>>(&text)
-        && !list.is_empty()
-    {
-        return list;
+    let list = crate::swift_templates::metadata_library().load();
+    if list.is_empty() {
+        return default_templates();
     }
-    default_templates()
+    list
 }
 
 pub fn save_templates(templates: &[MetadataTemplate]) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(templates) {
-        let _ = std::fs::write(dir.join("templates.json"), json);
+    if let Err(err) = crate::swift_templates::metadata_library().save(templates) {
+        eprintln!("Could not save metadata templates: {err:#}");
     }
 }
 
@@ -1888,12 +1888,21 @@ pub fn default_templates() -> Vec<MetadataTemplate> {
     ]
 }
 
+/// Sidebar favorites. SwiftUI's `favoriteFolders` list is shared live; `favorites.json` is the
+/// fallback, copied into `favoriteFolders` the first time SwiftUI has none.
 pub fn load_favorites() -> Vec<PathBuf> {
+    let swift = crate::swift_settings::bridge();
+    if let Some(list) = swift.favorite_folders() {
+        return list;
+    }
     let path = app_config_dir().join("favorites.json");
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Ok(list) = serde_json::from_str::<Vec<PathBuf>>(&text)
         && !list.is_empty()
     {
+        if let Err(err) = swift.set_favorite_folders(&list) {
+            eprintln!("Could not share favorites with Photo Agent (SwiftUI): {err:#}");
+        }
         return list;
     }
     let mut favs = Vec::new();
@@ -1915,6 +1924,9 @@ pub fn load_favorites() -> Vec<PathBuf> {
 }
 
 pub fn save_favorites(favorites: &[PathBuf]) {
+    if let Err(err) = crate::swift_settings::bridge().set_favorite_folders(favorites) {
+        eprintln!("Could not share favorites with Photo Agent (SwiftUI): {err:#}");
+    }
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(favorites) {
@@ -2700,17 +2712,23 @@ impl Default for WorkspaceSettings {
     }
 }
 
+/// Loads `settings.json`, then overlays the fields shared with SwiftUI's preferences
+/// (see [`crate::swift_settings`]).
 pub fn load_workspace_settings() -> WorkspaceSettings {
-    let path = app_config_dir().join("settings.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(settings) = serde_json::from_str::<WorkspaceSettings>(&text)
-    {
-        return settings;
-    }
-    WorkspaceSettings::default()
+    let mut settings = read_workspace_settings_file().unwrap_or_default();
+    crate::swift_settings::apply_to_workspace(&mut settings);
+    settings
 }
 
+fn read_workspace_settings_file() -> Option<WorkspaceSettings> {
+    let text = std::fs::read_to_string(app_config_dir().join("settings.json")).ok()?;
+    serde_json::from_str::<WorkspaceSettings>(&text).ok()
+}
+
+/// Saves `settings.json` and writes the shared fields the user changed to SwiftUI's
+/// preferences.
 pub fn save_workspace_settings(settings: &WorkspaceSettings) {
+    crate::swift_settings::write_from_workspace(settings, read_workspace_settings_file());
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(settings) {
@@ -2732,13 +2750,7 @@ pub struct DevelopTemplate {
 impl Default for DevelopTemplate {
     fn default() -> Self {
         Self {
-            id: format!(
-                "dtpl_{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0)
-            ),
+            id: crate::swift_codable::new_uuid(),
             name: "New Develop Preset".to_string(),
             settings: crate::edits::EditSettings::default(),
             include_crop: false,
@@ -2801,28 +2813,15 @@ impl DevelopTemplate {
     }
 }
 
-pub fn develop_templates_path() -> PathBuf {
-    app_config_dir().join("develop_templates.json")
-}
-
+/// Develop templates from the library shared with SwiftUI (`Templates/Develop/<UUID>.json`).
+/// The old `develop_templates.json` is imported into it once.
 pub fn load_develop_templates() -> Vec<DevelopTemplate> {
-    let path = develop_templates_path();
-    std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    crate::swift_templates::develop_library().load()
 }
 
 pub fn save_develop_templates(templates: &[DevelopTemplate]) {
-    let path = develop_templates_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(templates) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+    if let Err(err) = crate::swift_templates::develop_library().save(templates) {
+        eprintln!("Could not save Develop templates: {err:#}");
     }
 }
 
@@ -3002,7 +3001,7 @@ mod tests {
         raw_edit.temperature = 18.0;
         raw_edit.tint = -6.0;
         let raw_xmp = serialize_xmp(&PhotoMetadata::default(), Some(&raw_edit));
-        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"18\""));
+        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"+18\""));
         let raw_saved = parse_xmp(&raw_xmp).edits.expect("edits in sidecar");
         assert_eq!(wb(&raw_saved), (18.0, -6.0));
         let mut jpeg = EditSettings::default();

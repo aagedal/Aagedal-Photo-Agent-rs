@@ -27,7 +27,10 @@ impl SettingsWindow {
             .gap_4()
             // Browser & Thumbnails
             .child(
-                self.render_group_card("Browser Grid & Thumbnails").child(
+                self.render_synced_group_card(
+                    "Browser Grid & Thumbnails",
+                    &[crate::swift_settings::keys::BROWSER_ALWAYS_SHOW_SUBFOLDERS],
+                ).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-thumb-fill",
@@ -108,7 +111,13 @@ impl SettingsWindow {
             )
             // Culling & Workflow
             .child(
-                self.render_group_card("Culling & Metadata Workflow").child(
+                self.render_synced_group_card(
+                    "Culling & Metadata Workflow",
+                    &[
+                        crate::swift_settings::keys::THUMBNAIL_SORT_ORDER,
+                        crate::swift_settings::keys::THUMBNAIL_SORT_REVERSED,
+                    ],
+                ).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-auto-adv",
@@ -372,7 +381,10 @@ impl SettingsWindow {
                     let a = self.app.read(cx);
                     (a.default_raw_decode_profile, a.whisper_auto_associate_wav)
                 };
-                self.render_group_card("Develop RAW & Voice Memos").child(
+                self.render_synced_group_card(
+                    "Develop RAW & Voice Memos",
+                    &[crate::swift_settings::keys::RAW_DECODE_PROFILE],
+                ).child(
                     Self::card_body()
                         .child(
                             div()
@@ -892,7 +904,10 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .child(
-                self.render_group_card("Visible Metadata Inspector Groups")
+                self.render_synced_group_card(
+                    "Visible Metadata Inspector Groups",
+                    &[crate::swift_settings::keys::HIDDEN_STRUCTURED_EDITORIAL_SECTIONS],
+                )
                     .child(
                         Self::card_body().child(
                             div()
@@ -948,7 +963,14 @@ impl SettingsWindow {
                     ),
             )
             .child(
-                self.render_group_card("Metadata Fields — Order, Visibility & Requirements")
+                self.render_synced_group_card(
+                    "Metadata Fields — Order, Visibility & Requirements",
+                    &[
+                        crate::swift_settings::keys::IPTC_METADATA_FIELD_ORDER,
+                        crate::swift_settings::keys::METADATA_REQUIREMENT_LEVELS,
+                        crate::swift_settings::keys::METADATA_MINIMUM_LENGTHS,
+                    ],
+                )
                     .child(
                         Self::card_body()
                             .gap_1()

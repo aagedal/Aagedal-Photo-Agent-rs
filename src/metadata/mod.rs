@@ -1,4 +1,5 @@
 pub mod cr3;
+pub mod develop_xmp;
 pub mod exif;
 pub mod icc;
 pub mod iptc;
@@ -47,6 +48,58 @@ pub fn with_photo_io_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// How long a writer waits for SwiftUI (or its MCP helper) to release a photo before failing.
+const PHOTO_WRITE_RESERVATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Takes SwiftUI's cross-process photo reservation (`folder:` shared + `photo:<stem>` exclusive,
+/// see [`crate::reservation_lock`]) for a write to `path` or any of its same-stem carriers
+/// (`IMG.xmp`, the paired JPEG, the version catalog). Waits while the photo is busy.
+///
+/// Off unix there is no SwiftUI app to coordinate with, so this is a no-op lease.
+pub fn acquire_photo_write_reservation(
+    path: &Path,
+) -> Result<Option<crate::reservation_lock::ReservationLease>> {
+    #[cfg(unix)]
+    {
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        };
+        crate::reservation_lock::acquire_photo_waiting(&absolute, PHOTO_WRITE_RESERVATION_TIMEOUT)
+            .map(Some)
+            .map_err(|err| anyhow!("{err}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// The write-side counterpart of [`with_photo_io_lock`]: the in-process per-photo mutex plus
+/// SwiftUI's cross-process photo reservation, held for the whole read-merge-write of `f`.
+///
+/// Reads deliberately take only the in-process mutex. Every writer (this app and SwiftUI)
+/// installs files by atomic rename, so a reader never sees a torn file, and a reader that
+/// took the reservation would fail whenever SwiftUI holds a long folder-wide lock (face scan,
+/// batch rename).
+///
+/// `f` gets the reservation so it can update the photo's other files (the `.photo_metadata`
+/// sidecar, through `metadata_sidecar::modify_under`) without taking the same lock twice:
+/// `flock` is not re-entrant within one process. `None` off unix.
+pub fn with_photo_write_lease<T>(
+    path: &Path,
+    f: impl FnOnce(Option<&crate::reservation_lock::ReservationLease>) -> Result<T>,
+) -> Result<T> {
+    with_photo_io_lock(path, || {
+        let lease = acquire_photo_write_reservation(path)?;
+        f(lease.as_ref())
+    })
+}
+
 /// Standard XMP sidecar path (`photo.CR3` -> `photo.xmp`).
 pub fn sidecar_xmp_path(photo_path: &Path) -> PathBuf {
     photo_path.with_extension("xmp")
@@ -66,8 +119,15 @@ pub fn alt_sidecar_xmp_path(photo_path: &Path) -> PathBuf {
 /// 1. Embedded EXIF/MakerNote/ICC/C2PA/IPTC/XMP inside JPEG, PNG, TIFF, WebP, JXL, HEIC/HEIF/AVIF, or RAW
 /// 2. External `.xmp` sidecar (`photo.xmp` or `photo.ext.xmp`), overriding embedded descriptive metadata
 /// 3. Legacy `.edits.json` sidecar if no `apa:`/`crs:` edits were found in XMP
+///
+/// Edits SwiftUI holds as pending in `.photo_metadata/<file>.meta.json` (Save History Only, or a
+/// draft not yet written) replace the file's descriptive metadata, as SwiftUI shows them.
 pub fn read_metadata(path: &Path) -> MetadataBundle {
-    with_photo_io_lock(path, || read_metadata_unlocked(path))
+    with_photo_io_lock(path, || {
+        let mut bundle = read_metadata_unlocked(path);
+        crate::pending_metadata::overlay_pending(path, &mut bundle.metadata);
+        bundle
+    })
 }
 
 fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
@@ -166,6 +226,8 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
 
     bundle.technical.file_size_bytes = fs_size;
     bundle.technical.modified = fs_mod;
+    // The packet the develop settings came from (the photo's own XMP until a sidecar overrides it).
+    let mut edits_carrier: Option<PathBuf> = bundle.edits.as_ref().map(|_| path.to_path_buf());
 
     // Read external `.xmp` sidecar if present
     let sidecar = [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)]
@@ -177,16 +239,28 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     {
         let parsed = xmp::parse_xmp(&xml);
         bundle.metadata.merge_from(&parsed.metadata);
-        if parsed.edits.is_some() {
+        // The stem `.xmp` of a RAW+JPEG pair carries the RAW's develop settings: the JPEG keeps
+        // its own (embedded) develop and takes only the shared descriptive record from it.
+        let develop_owned_by_raw = xmp_path == sidecar_xmp_path(path)
+            && crate::sidecar_ownership::stem_sidecar_develop_belongs_to_raw_sibling(path, false);
+        if parsed.edits.is_some() && !develop_owned_by_raw {
             bundle.edits = parsed.edits;
+            edits_carrier = Some(xmp_path.clone());
         }
         bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     }
 
-    // Legacy `.edits.json` fallback
+    // Legacy `.edits.json` fallback (never in XMP, so the next develop save writes every group)
     if bundle.edits.is_none() {
         bundle.edits = EditSettings::load_sidecar(path);
+        edits_carrier = None;
     }
+    if let (Some(edits), Some(carrier)) = (bundle.edits.as_mut(), edits_carrier.as_deref()) {
+        develop_xmp::attach_read_context(edits, path, carrier, &bundle.technical);
+    }
+    // Named versions from SwiftUI's version catalog (after the merge basis is recorded, so the
+    // basis keeps what the packet itself holds).
+    crate::photo_versions::attach(path, &mut bundle.edits, &bundle.technical);
 
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
@@ -210,12 +284,16 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
 ///   falling back to `.xmp` sidecar for BigTIFF/SubIFD files.
 /// - **WebP**: Losslessly embeds XMP (`XMP ` RIFF chunk + `VP8X` flags).
 /// - **JXL / HEIC / HEIF / AVIF / other**: Verified atomic `<stem>.xmp` sidecar.
+///
+/// Where descriptive metadata goes follows SwiftUI's write preset (`metadataWritePreset` and the
+/// custom per-category modes, see [`crate::metadata_write_policy`]). Under Save History Only it
+/// is kept as pending in the photo's `.photo_metadata` sidecar instead.
 pub fn write_metadata(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, false))
+    with_photo_write_lease(path, |lease| write_with_policy(path, meta, edits, false, lease))
 }
 
 /// Explicitly embed metadata directly into a non-RAW image file even if it carries C2PA Content
@@ -226,7 +304,62 @@ pub fn write_metadata_force_embed(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, true))
+    with_photo_write_lease(path, |lease| write_with_policy(path, meta, edits, true, lease))
+}
+
+/// Resolves the write target and writes. A file write is followed by
+/// [`crate::pending_metadata::acknowledge_written`], so an existing sidecar's pending flag is
+/// cleared and its history records the change.
+fn write_with_policy(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    force_embed_c2pa: bool,
+    lease: Option<&crate::reservation_lock::ReservationLease>,
+) -> Result<String> {
+    use crate::metadata_write_policy::WriteTarget;
+    // Named versions go to the version catalog first; the carriers then drop `apa:VersionsJson`.
+    let versioned = edits.filter(|_| !is_view_only_path(path)).map(|e| {
+        let mut e = e.clone();
+        let in_catalog = crate::photo_versions::sync(path, &e, || {
+            develop_xmp::DevelopGeometry::from_technical(&read_metadata_unlocked(path).technical)
+        });
+        e.xmp_provenance.set_versions_in_catalog(in_catalog);
+        e
+    });
+    let edits = versioned.as_ref().or(edits);
+    let has_c2pa = !is_raw_path(path) && !is_view_only_path(path) && file_has_embedded_c2pa(path);
+    let mut target = crate::metadata_write_policy::current_target(path, has_c2pa);
+    // The C2PA warning's "Write Anyway" embeds even when the preset would use a sidecar.
+    if force_embed_c2pa && !target.writes_embedded() && target != WriteTarget::HistoryOnly {
+        target = WriteTarget::Embedded;
+    }
+    let has_sidecar = crate::metadata_sidecar::sidecar_path(path).is_some_and(|p| p.exists())
+        || crate::metadata_sidecar::legacy_sidecar_path(path).is_some_and(|p| p.exists());
+    let on_disk = (has_sidecar || target == WriteTarget::HistoryOnly)
+        .then(|| read_metadata_unlocked(path));
+
+    if target == WriteTarget::HistoryOnly {
+        let on_disk = on_disk.unwrap_or_default();
+        crate::pending_metadata::store_pending(lease, path, &on_disk.metadata, meta)?;
+        // Develop settings have no pending store: they still go to their carrier, with the
+        // file's descriptive metadata left as it is.
+        if edits.is_some() && !edits_equivalent(edits, on_disk.edits.as_ref()) {
+            let develop_target = if has_c2pa {
+                WriteTarget::XmpSidecar
+            } else {
+                WriteTarget::Embedded
+            };
+            write_metadata_unlocked(path, &on_disk.metadata, edits, develop_target)?;
+        }
+        return Ok("Saved to history only (Save History Only): not written to the file".into());
+    }
+
+    let message = write_metadata_unlocked(path, meta, edits, target)?;
+    if let Some(on_disk) = on_disk {
+        crate::pending_metadata::acknowledge_written(lease, path, &on_disk.metadata, meta)?;
+    }
+    Ok(message)
 }
 
 /// Normalize a description string for XMP vs IPTC-IIM conflict detection (PR #161):
@@ -279,7 +412,7 @@ fn write_metadata_unlocked(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
-    force_embed_c2pa: bool,
+    target: crate::metadata_write_policy::WriteTarget,
 ) -> Result<String> {
     // Hard safety boundary: view-only PSD/PSB files are never written or mutated
     if is_view_only_path(path) {
@@ -295,12 +428,15 @@ fn write_metadata_unlocked(
         return write_sidecar_verified(path, meta, edits);
     }
 
-    // C2PA Content Credentials safety boundary: rewriting embedded JPEG/PNG/TIFF/WebP segments
-    // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar
-    // unless the user explicitly confirmed Force Embed in the C2PA warning popover (PR #161).
-    if !force_embed_c2pa && file_has_embedded_c2pa(path) {
-        write_sidecar_verified(path, meta, edits)?;
-        return Ok("Wrote XMP sidecar (C2PA signature preserved)".to_string());
+    // C2PA Content Credentials: the write preset routes signed files to the sidecar (rewriting
+    // embedded segments breaks the manifest hash) unless the user chose to embed anyway.
+    if !target.writes_embedded() {
+        write_non_raw_sidecar(path, meta, edits)?;
+        return Ok(if file_has_embedded_c2pa(path) {
+            "Wrote XMP sidecar (C2PA signature preserved)".to_string()
+        } else {
+            "Wrote XMP sidecar".to_string()
+        });
     }
 
     let ext = path
@@ -309,32 +445,125 @@ fn write_metadata_unlocked(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    match ext.as_str() {
+    // The version catalog is keyed by the photo's hash: it follows the rewritten bytes.
+    let catalog = matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp")
+        .then(|| crate::photo_versions::before_rewrite(path))
+        .flatten();
+    let embedded: Result<&str> = match ext.as_str() {
         "jpg" | "jpeg" => {
-            jpeg::write_jpeg_metadata(path, meta, edits)?;
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded IPTC + XMP in JPEG".to_string())
+            let embedded = carrier_edits(path, path, edits);
+            jpeg::write_jpeg_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
+            Ok("Embedded IPTC + XMP in JPEG")
         }
         "png" => {
-            png::write_png_metadata(path, meta, edits)?;
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded XMP in PNG".to_string())
+            let embedded = carrier_edits(path, path, edits);
+            png::write_png_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
+            Ok("Embedded XMP in PNG")
         }
         "tif" | "tiff" => {
-            match tiff::write_tiff_metadata(path, meta, edits) {
+            let embedded = carrier_edits(path, path, edits);
+            match tiff::write_tiff_metadata(path, meta, embedded.as_ref()) {
                 Ok(()) => {
-                    sync_existing_sidecars(path, meta, edits)?;
-                    Ok("Embedded IPTC + XMP in TIFF".to_string())
+                    develop_xmp::note_written(path, embedded.as_ref());
+                    Ok("Embedded IPTC + XMP in TIFF")
                 }
-                Err(_) => write_sidecar_verified(path, meta, edits),
+                // BigTIFF / SubIFD layouts this writer can't rewrite safely.
+                Err(_) => Err(anyhow!("this TIFF layout")),
             }
         }
         "webp" => {
-            webp::write_webp_metadata(path, meta, edits)?;
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded XMP in WebP".to_string())
+            let embedded = carrier_edits(path, path, edits);
+            webp::write_webp_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
+            Ok("Embedded XMP in WebP")
         }
-        _ => write_sidecar_verified(path, meta, edits),
+        // JPEG XL, HEIC/HEIF, AVIF and others have no embedded writer here yet.
+        _ => Err(anyhow!("{} files", ext.to_ascii_uppercase())),
+    };
+    crate::photo_versions::after_rewrite(path, catalog);
+    match embedded {
+        Ok(message) => {
+            if target.writes_sidecar() {
+                write_non_raw_sidecar(path, meta, edits)?;
+                return Ok(format!("{message}, and wrote XMP sidecar"));
+            }
+            sync_existing_sidecars(path, meta, edits)?;
+            Ok(message.to_string())
+        }
+        Err(unsupported) => {
+            write_non_raw_sidecar(path, meta, edits)?;
+            Ok(format!(
+                "Wrote XMP sidecar: this app can't write metadata into {unsupported} yet"
+            ))
+        }
+    }
+}
+
+/// Sidecar-only write for a non-RAW photo (C2PA-signed, a format without an embedded writer).
+/// When a same-stem RAW owns the stem sidecar's develop block, only descriptive fields go there,
+/// and a develop change, which has nowhere else to land, is refused before anything is written
+/// (SwiftUI's `StemSidecarDevelopOwnedByRawError`).
+fn write_non_raw_sidecar(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    if let Some(raw) = crate::sidecar_ownership::develop_owning_raw_sibling(path, true) {
+        if edits.is_some() && !edits_equivalent(edits, embedded_edits(path).as_ref()) {
+            return Err(crate::sidecar_ownership::StemSidecarDevelopOwnedByRaw {
+                image: path.to_path_buf(),
+                raw,
+            }
+            .into());
+        }
+        return write_sidecar_verified(path, meta, None);
+    }
+    write_sidecar_verified(path, meta, edits)
+}
+
+/// The develop settings to serialize into one carrier (the photo itself, or a sidecar) with the
+/// develop write plan attached: only the groups changed since that packet was read or last
+/// written are rewritten. `None` when the save touches nothing develop-related there.
+fn carrier_edits(photo: &Path, carrier: &Path, edits: Option<&EditSettings>) -> Option<EditSettings> {
+    let is_raw = photo
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(crate::sidecar_ownership::is_raw_file_name);
+    develop_xmp::edits_for_carrier(photo, carrier, edits, is_raw, || {
+        develop_xmp::DevelopGeometry::from_technical(&read_metadata_unlocked(photo).technical)
+    })
+}
+
+/// The develop settings a non-RAW photo carries itself: its embedded XMP, else the legacy
+/// `.edits.json`. Never the stem sidecar.
+fn embedded_edits(path: &Path) -> Option<EditSettings> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let embedded = match ext.as_str() {
+        "jpg" | "jpeg" => jpeg::read_jpeg_metadata(path).ok(),
+        "png" => png::read_png_metadata(path).ok(),
+        "tif" | "tiff" => tiff::read_tiff_metadata(path).ok(),
+        "webp" => webp::read_webp_metadata(path).ok(),
+        "jxl" => jxl::read_jxl_metadata(path).ok(),
+        "heic" | "heif" | "hif" | "avif" => isobmff::read_isobmff_metadata(path).ok(),
+        _ => None,
+    };
+    embedded
+        .and_then(|bundle| bundle.edits)
+        .or_else(|| EditSettings::load_sidecar(path))
+}
+
+/// Semantic develop equality where "no settings" and identity settings are the same thing.
+fn edits_equivalent(a: Option<&EditSettings>, b: Option<&EditSettings>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        (Some(e), None) | (None, Some(e)) => e.is_identity(),
+        (None, None) => true,
     }
 }
 
@@ -426,14 +655,26 @@ fn sync_existing_sidecars(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<()> {
-    for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
+    let standard = sidecar_xmp_path(path);
+    for sc in [standard.clone(), alt_sidecar_xmp_path(path)] {
         if sc.exists() {
+            // The stem sidecar's develop block belongs to a same-stem RAW: mirror only the
+            // shared descriptive record into it. `IMG.JPG.xmp` is the JPEG's own.
+            let sc_edits = if sc == standard
+                && crate::sidecar_ownership::stem_sidecar_develop_belongs_to_raw_sibling(path, true)
+            {
+                None
+            } else {
+                edits
+            };
+            let sc_edits = carrier_edits(path, &sc, sc_edits);
             let existing = read_existing_sidecar_strict(&sc)?;
-            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, sc_edits.as_ref());
             let parsed = xmp::parse_xmp(&xml);
             verify_written_metadata(meta, &parsed.metadata)
                 .with_context(|| format!("verify sidecar XMP {}", sc.display()))?;
             jpeg::atomic_write(&sc, xml.as_bytes())?;
+            develop_xmp::note_written(&sc, sc_edits.as_ref());
         }
     }
     Ok(())
@@ -451,13 +692,15 @@ fn write_sidecar_verified(
     } else {
         standard
     };
+    let edits = carrier_edits(path, &sidecar, edits);
     let existing = read_existing_sidecar_strict(&sidecar)?;
-    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits.as_ref());
     let parsed = xmp::parse_xmp(&xml);
     verify_written_metadata(meta, &parsed.metadata)
         .with_context(|| format!("verify XMP sidecar {}", sidecar.display()))?;
     jpeg::atomic_write(&sidecar, xml.as_bytes())
         .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
+    develop_xmp::note_written(&sidecar, edits.as_ref());
     Ok(format!(
         "Saved XMP sidecar ({})",
         sidecar
@@ -757,6 +1000,9 @@ fn read_raw_technical_from_source(rawsource: &RawSource) -> Option<TechnicalMeta
         ..Default::default()
     })
 }
+
+#[cfg(test)]
+mod compat_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1168,7 +1414,9 @@ mod tests {
         assert_eq!(crs_edits.hsl[5].saturation, -25.0);
         assert!((crs_edits.crop.x - 0.1).abs() < 1e-3);
         assert!((crs_edits.crop.w - 0.8).abs() < 1e-3);
-        assert!((crs_edits.straighten_degrees - (-2.5)).abs() < 1e-2);
+        // ACR/SwiftUI positive CropAngle turns content counter-clockwise; Rust straighten is
+        // clockwise-positive.
+        assert!((crs_edits.straighten_degrees - 2.5).abs() < 1e-2);
         assert!(crs_edits.tone_curve[2] > 0.53);
 
         let meta = sample_journalist_meta();
@@ -1176,8 +1424,9 @@ mod tests {
         assert!(rewritten.contains("photomechanic:ColorClass=\"3\""));
         assert!(rewritten.contains("lr:hierarchicalSubject"));
         assert!(rewritten.contains("Places|Norway|Oslo"));
-        assert!(rewritten.contains("crs:Exposure2012=\"1.25\""));
-        assert!(rewritten.contains("crs:HueAdjustmentRed=\"15\""));
+        assert!(rewritten.contains("crs:Exposure2012=\"+1.25\""));
+        assert!(rewritten.contains("crs:HueAdjustmentRed=\"+15\""));
+        assert!(rewritten.contains("crs:CropAngle=\"-2.500000\""));
         assert!(rewritten.contains("photoshop:Instructions=\"Embargo until 18:00 CET\""));
         assert!(rewritten.contains("Iptc4xmpExt:Event"));
 
@@ -1200,8 +1449,8 @@ mod tests {
         let xml = xmp::serialize_xmp_preserving(None, &meta, Some(&edits));
         assert!(xml.contains("crs:HDREditMode=\"1\""));
         assert!(xml.contains("crs:HDRMaxValue=\"3.00\""));
-        assert!(xml.contains("apa:HdrEnabled=\"True\""));
-        assert!(xml.contains("apa:HdrHeadroom=\"3.00\""));
+        // Shared parameters live only in crs:/aaphoto: (no apa: mirror to go stale).
+        assert!(!xml.contains("apa:HdrEnabled"));
 
         let parsed = xmp::parse_xmp(&xml);
         let round = parsed.edits.expect("parsed HDR edits");
@@ -1711,6 +1960,25 @@ mod tests {
         assert_eq!(parse_xmp_gps_coord("185.0", false), None);
         assert_eq!(parse_xmp_gps_coord("59,61N", true), None);
         assert_eq!(parse_xmp_gps_coord("10,20E", true), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_writes_hold_swiftui_photo_reservation() {
+        let tmp = crate::test_support::TempDir::new("write_reservation");
+        let photo = tmp.join("IMG_0001.CR3");
+        std::fs::write(&photo, b"RAW").unwrap();
+        // While the write lock is held, SwiftUI (or its MCP helper) can't reserve the photo,
+        // nor take the folder exclusively for a batch rename.
+        with_photo_write_lease(&photo, |lease| {
+            assert!(lease.is_some_and(|l| l.covers_photo(&photo)));
+            assert!(crate::reservation_lock::acquire_photo(&photo).is_err());
+            assert!(crate::reservation_lock::acquire_folder(tmp.path()).is_err());
+            Ok(())
+        })
+        .unwrap();
+        // Released afterwards.
+        assert!(crate::reservation_lock::acquire_photo(&photo).is_ok());
     }
 
     #[test]

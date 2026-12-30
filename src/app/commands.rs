@@ -94,7 +94,8 @@ impl PhotoApp {
     }
 
     /// ⇧⌘W Write All Pending Metadata, and Rust's former "Save Metadata": persists Develop
-    /// edits, applies the metadata form to the selection and writes everything queued.
+    /// edits, applies the metadata form to the selection and writes everything queued, then
+    /// writes the open folder's pending `.photo_metadata` records.
     pub(crate) fn write_all_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode == ViewMode::Edit {
             self.flush_active_develop_drag(window, cx);
@@ -104,7 +105,42 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        self.write_pending_metadata_records(window, cx);
         cx.notify();
+    }
+
+    /// SwiftUI's Write All Pending: photos in the open folder whose `.photo_metadata` record
+    /// holds edits not yet in the file (Save History Only, or a draft from Photo Agent for Mac)
+    /// are written as the write preset says, and their pending flag is cleared. Runs in the
+    /// background. C2PA-signed photos the preset would embed into are skipped (SwiftUI's
+    /// "Skip C2PA"; Write Anyway in the inspector embeds them).
+    fn write_pending_metadata_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.current_dir.clone() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let summary = cx
+                .background_executor()
+                .spawn(async move {
+                    let photos = crate::pending_metadata::photos_with_pending(&folder);
+                    (!photos.is_empty()).then(|| crate::pending_metadata::write_all_pending(&photos, true))
+                })
+                .await;
+            let Some(summary) = summary else { return };
+            let _ = this.update_in(cx, |app, _window, cx| {
+                for path in &summary.written {
+                    app.metadata_map.insert(path.clone(), read_metadata(path).metadata);
+                    if let Ok(mut map) = app.xmp_baselines.lock() {
+                        map.insert(path.clone(), sidecar_xmp_revision(path));
+                    }
+                }
+                app.status_message = summary.status_line();
+                app.log_activity(app.status_message.clone(), !summary.failed.is_empty());
+                app.sync_form_from_selection();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Commands with no dedicated [`ShortcutAction`].

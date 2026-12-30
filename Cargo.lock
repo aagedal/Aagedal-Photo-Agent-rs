@@ -38,6 +38,7 @@ dependencies = [
  "regex",
  "rgb",
  "rusqlite",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2",

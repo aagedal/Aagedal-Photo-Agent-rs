@@ -109,6 +109,7 @@ impl PhotoApp {
 
     pub(super) fn render_edit_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cur_edits = self.current_edits();
+        let swift_only_notice = cur_edits.xmp_provenance.notice();
         let active_layer = self
             .selected_layer_id
             .and_then(|lid| cur_edits.layers.iter().find(|l| l.id == lid).cloned());
@@ -1691,6 +1692,20 @@ impl PhotoApp {
             )
             // Horizontal Layer Bar right above main edit controls!
             .child(self.render_layer_strip_with_overflow(layer_bar, layer_strip_metrics, cx))
+            // Develop features from Photo Agent for Mac this app keeps but can't render yet.
+            .when_some(swift_only_notice, |col, notice| {
+                col.child(
+                    div()
+                        .mt(px(2.0))
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .bg(rgb(0x2a2112))
+                        .text_size(px(10.5))
+                        .text_color(rgb(ACCENT_ORANGE))
+                        .child(notice),
+                )
+            })
             // Body: Global Edit Controls OR Selected Local Layer Controls
             .child(match active_layer {
                 None => {

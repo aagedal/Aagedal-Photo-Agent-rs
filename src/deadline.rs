@@ -592,7 +592,12 @@ pub fn deadline_profiles_path() -> PathBuf {
     app_config_dir().join("deadline_profiles.json")
 }
 
+/// SwiftUI's Deadline profiles while it has any (read-only, see `swift_deadline`), else
+/// Rust's own list.
 pub fn load_deadline_profiles() -> Vec<DeadlineProfile> {
+    if let Some(profiles) = crate::swift_deadline::load_profiles() {
+        return profiles;
+    }
     let path = deadline_profiles_path();
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Ok(list) = serde_json::from_str::<Vec<DeadlineProfile>>(&text)

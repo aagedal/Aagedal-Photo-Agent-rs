@@ -1,0 +1,49 @@
+{
+  "createdAt" : "2026-10-02T08:15:00Z",
+  "defaultVersionID" : "6A3F1B2C-9D4E-4F50-8A61-B7C8D9E0F1A2",
+  "schemaVersion" : 1,
+  "source" : {
+    "byteCount" : 0,
+    "canonicalURL" : "file:///Volumes/Shoot/Harbour%20day/IMG_3001.JPG",
+    "contentModificationDate" : "2026-10-01T17:40:12Z",
+    "exifOrientation" : 1,
+    "filenameAtCreation" : "IMG_3001.JPG",
+    "hashCompletedAt" : "2026-10-02T08:14:59Z",
+    "sha256" : "SOURCE_SHA256"
+  },
+  "updatedAt" : "2026-10-02T08:20:00Z",
+  "versions" : [
+    {
+      "createdAt" : "2026-10-02T08:15:00Z",
+      "createdByAppBuild" : "746",
+      "createdByAppVersion" : "3.0.0",
+      "id" : "6A3F1B2C-9D4E-4F50-8A61-B7C8D9E0F1A2",
+      "name" : "Warm harbour",
+      "notes" : "For the front page",
+      "snapshot" : {
+        "dependencyManifest" : [
+
+        ],
+        "settings" : {
+          "blacks2012" : -5,
+          "exposure2012" : 0.65,
+          "hasSettings" : true,
+          "hslAdjustments" : {
+            "skinTone" : {
+              "saturation" : -8
+            }
+          },
+          "incrementalTemperature" : 15,
+          "incrementalTint" : -3,
+          "processVersion" : "15.4",
+          "saturation" : 12,
+          "sdrBrightness" : 10,
+          "version" : "15.4",
+          "whiteBalance" : "Custom"
+        },
+        "settingsSchemaVersion" : 1
+      },
+      "updatedAt" : "2026-10-02T08:20:00Z"
+    }
+  ]
+}

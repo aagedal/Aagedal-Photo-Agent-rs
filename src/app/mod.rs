@@ -189,6 +189,7 @@ mod mention_popover;
 mod scopes_workspace;
 mod sports;
 mod structured_lists;
+mod teams_names;
 mod types;
 mod ui_analysis;
 mod ui_browser;
@@ -196,6 +197,10 @@ mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
 mod ui_match_setup;
+mod ui_match_setup_creator;
+mod ui_person_names_import;
+mod ui_teams_library;
+mod color_picker;
 mod ui_editor;
 mod ui_face_models;
 mod ui_faces;
@@ -648,6 +653,8 @@ pub struct PhotoApp {
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
     sports: sports::SportsState,
+    /// Teams library sheet, Person Names team import and links, Match Setup's creator.
+    teams_names: teams_names::TeamsNamesState,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -1358,6 +1365,7 @@ impl PhotoApp {
             known_people_sort_by_samples: false,
             team_store,
             sports: sports::SportsState::default(),
+            teams_names: teams_names::TeamsNamesState::new(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),
@@ -3171,6 +3179,8 @@ impl Render for PhotoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
         self.faces_core_tick(cx);
+        // Person Names link statuses follow the list (a cheap revision check).
+        self.refresh_person_names_links();
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }
@@ -4295,6 +4305,8 @@ impl Render for PhotoApp {
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
             .children(self.render_match_setup_sheet(window, cx))
+            .children(self.render_teams_library_sheet(window, cx))
+            .children(self.render_person_names_import_sheet(cx))
     }
 }
 

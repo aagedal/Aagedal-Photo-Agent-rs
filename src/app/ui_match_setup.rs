@@ -1,9 +1,9 @@
 //! The Match Setup sheet (SwiftUI `Views/Teams/MatchSetupView.swift` and `TeamPickerField.swift`
 //! @ 8fce56c6). The rules live in [`crate::match_setup`]; this file draws them.
 //!
-//! Not yet ported: the inline "New…" team creator, the primary kit ColorPicker (only
-//! "Use Colour from Photos" edits the kit here) and the nested Teams library sheet ("Manage All
-//! Teams…" closes the sheet and opens the Teams drawer).
+//! The inline "New…" creator, the kit colour picker and the nested Teams Library sheet
+//! ("Manage All Teams…") live in `ui_match_setup_creator.rs`, `color_picker.rs` and
+//! `ui_teams_library.rs`.
 
 use super::*;
 use crate::jersey_data::ColorRgb;
@@ -21,7 +21,7 @@ const GREEN: u32 = 0x30a46c;
 const RED: u32 = 0xef4444;
 
 /// A glyph standing in for the sport's SF Symbol.
-fn sport_glyph(sport: TeamSport) -> &'static str {
+pub(super) fn sport_glyph(sport: TeamSport) -> &'static str {
     match sport {
         TeamSport::Football => "⚽",
         TeamSport::Handball => "🤾",
@@ -36,7 +36,7 @@ fn sport_glyph(sport: TeamSport) -> &'static str {
     }
 }
 
-fn kit_rgb(c: KitColor) -> gpui::Rgba {
+pub(super) fn kit_rgb(c: KitColor) -> gpui::Rgba {
     gpui::Rgba { r: c.r as f32, g: c.g as f32, b: c.b as f32, a: 1.0 }
 }
 
@@ -45,7 +45,7 @@ fn seen_rgb(c: ColorRgb) -> gpui::Rgba {
 }
 
 /// A small bordered button in the sheet's style.
-fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
+pub(super) fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
     div()
         .id(id.into())
         .px_2()
@@ -105,11 +105,23 @@ impl PhotoApp {
         ));
         // Keys go to the sheet, not a text field behind it.
         self.active_input = None;
+        let tn = &mut self.teams_names;
+        for buf in [&mut tn.creator_name, &mut tn.creator_key, &mut tn.creator_roster, &mut tn.creator_staff] {
+            buf.clear();
+        }
+        // An empty library opens the creator right away: type the name first.
+        if self.sports.match_setup.as_ref().is_some_and(|d| d.creator.is_some()) {
+            self.active_input = Some(InputFieldId::TeamsNames(super::teams_names::TnField::CreatorName));
+        }
         cx.notify();
     }
 
     pub(crate) fn close_match_setup(&mut self, cx: &mut Context<Self>) {
         self.sports.match_setup = None;
+        self.teams_names.color_picker = None;
+        if matches!(self.active_input, Some(InputFieldId::TeamsNames(_))) {
+            self.active_input = None;
+        }
         cx.notify();
     }
 
@@ -245,7 +257,9 @@ impl PhotoApp {
                 true
             }
             "enter" if !command => {
-                self.save_match_setup(cx);
+                if draft.creator.is_none() {
+                    self.save_match_setup(cx);
+                }
                 true
             }
             _ => !command,
@@ -334,11 +348,7 @@ impl PhotoApp {
             .text_color(rgb(ACCENT_BLUE))
             .cursor_pointer()
             .hover(|s| s.underline())
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.sports.match_setup = None;
-                app.active_drawer = ActiveDrawer::Teams;
-                cx.notify();
-            }))
+            .on_click(cx.listener(|app, _, _, cx| app.open_teams_library_sheet(true, cx)))
             .child(manage_label);
 
         let sport_filter = self.render_match_setup_sport_filter(draft, cx);
@@ -673,6 +683,8 @@ impl PhotoApp {
         let opponent = draft.limiting_opponent(store, slot);
         let title = slot.title();
         let is_event = slot == Slot::Event;
+        let creating_here = draft.creating_in(slot);
+        let selected = selected.filter(|_| !creating_here);
 
         let mut card = div()
             .flex_1()
@@ -686,7 +698,7 @@ impl PhotoApp {
             .flex_col()
             .gap(px(10.0));
 
-        if let (Some(side), Some(team)) = (slot.side(), edited.as_ref()) {
+        if let (Some(side), Some(team), false) = (slot.side(), edited.as_ref(), creating_here) {
             card = card.child(self.render_match_setup_kit_header(draft, team, side, shirt_colors, cx));
         }
 
@@ -748,10 +760,18 @@ impl PhotoApp {
         card = card.child(header);
 
         if !store.teams.is_empty() {
-            card = card.child(self.render_team_picker_field(draft, slot, cx));
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.render_team_picker_field(draft, slot, cx)))
+                    .child(self.render_match_setup_new_button(slot, creating_here, cx)),
+            );
             if let Some(opponent) = opponent
                 && opponent.effective_sport() != TeamSport::Other
                 && selected.is_none()
+                && !creating_here
             {
                 card = card.child(
                     div()
@@ -764,7 +784,7 @@ impl PhotoApp {
                         )),
                 );
             }
-        } else {
+        } else if !creating_here {
             card = card.child(
                 div()
                     .flex()
@@ -776,17 +796,34 @@ impl PhotoApp {
                         "No teams saved yet. Create a team with jersey numbers and player names to use in this match."
                     }))
                     .child(
-                        small_button(SharedString::from(format!("ms-open-library-{title}")), "Open Teams Library…", true)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.sports.match_setup = None;
-                                app.active_drawer = ActiveDrawer::Teams;
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                small_button(
+                                    SharedString::from(format!("ms-create-first-{title}")),
+                                    if is_event { "Create Startlist" } else { "Create First Team" },
+                                    true,
+                                )
+                                .bg(rgb(ACCENT_BLUE))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.start_match_setup_creator(slot);
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                small_button(SharedString::from(format!("ms-open-library-{title}")), "Open Teams Library…", true)
+                                    .on_click(cx.listener(|app, _, _, cx| app.open_teams_library_sheet(true, cx))),
+                            ),
                     ),
             );
         }
 
-        if let Some(team) = selected {
+        if creating_here {
+            card = card
+                .child(div().h(px(1.0)).bg(rgb(CARD_BORDER)))
+                .child(self.render_match_setup_creator(draft, slot, cx));
+        } else if let Some(team) = selected {
             card = card
                 .child(div().h(px(1.0)).bg(rgb(CARD_BORDER)))
                 .child(self.render_match_setup_roster_preview(team, slot, sheet_height));
@@ -842,7 +879,18 @@ impl PhotoApp {
             })
             .when_some(team.goalkeeper_color, |d, c| {
                 d.child(band(c, "Goalkeeper kit", format!("ms-kit-gk-{}", side.raw_value())).w(px(52.0)))
-            });
+            })
+            .child(div().flex().items_center().child(self.render_color_well(
+                format!("ms-kit-picker-{}", side.raw_value()),
+                super::color_picker::ColorTarget::MatchKit { team_id: team.id.clone() },
+                team.primary_color,
+                22.0,
+                Some(format!(
+                    "Change {}'s kit colour. It is saved to the Teams library when you press Save & Resolve.",
+                    team.display_name()
+                )),
+                cx,
+            )));
 
         let (glyph, tint, text, seen): (&str, u32, &str, Option<ColorRgb>) = match check {
             KitColorCheck::NotUsed => ("ⓘ", TEXT_SECONDARY, "Kit colour is used once both teams are set.", None),

@@ -700,97 +700,6 @@ impl McpServer {
                 }
             },
             {
-                "name": "list_templates",
-                "description": "List saved metadata templates from Aagedal Photo Agent configuration.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "list_missions",
-                "description": "List planning missions and editorial assignments.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "get_mission",
-                "description": "Fetch a single planned mission by mission id.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "mission_id": { "type": "string" } },
-                    "required": ["mission_id"]
-                }
-            },
-            {
-                "name": "list_mission_presets",
-                "description": "List saved Quick Mission Presets from Planning.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "get_folder_mission_context",
-                "description": "Read a folder's .photo_metadata/mission_context.json (with parent fallback for RAW/JPEG subfolders).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "folder": { "type": "string" } },
-                    "required": ["folder"]
-                }
-            },
-            {
-                "name": "suggest_missions_for_folder",
-                "description": "Suggest matching planned missions for a folder based on linked folders or YYYY-MM-DD folder name prefix.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "folder": { "type": "string" } },
-                    "required": ["folder"]
-                }
-            },
-            {
-                "name": "create_mission",
-                "description": "Create a new planned mission in missions.json (idempotent when matching title/schedule/metadata already exists).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "title": { "type": "string" },
-                        "start_date": { "type": "string" },
-                        "start_time": { "type": "string" },
-                        "end_time": { "type": "string" },
-                        "headline": { "type": "string" },
-                        "description": { "type": "string" },
-                        "city": { "type": "string" },
-                        "country": { "type": "string" },
-                        "event": { "type": "string" },
-                        "job_id": { "type": "string" },
-                        "keywords": { "type": "array", "items": { "type": "string" } }
-                    },
-                    "required": ["title"]
-                }
-            },
-            {
-                "name": "update_mission",
-                "description": "Update an existing planned mission by mission_id (supports optimistic expected_updated_at check).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "mission_id": { "type": "string" },
-                        "expected_updated_at": { "type": "string" },
-                        "title": { "type": "string" },
-                        "headline": { "type": "string" },
-                        "description": { "type": "string" },
-                        "city": { "type": "string" },
-                        "country": { "type": "string" },
-                        "event": { "type": "string" },
-                        "job_id": { "type": "string" }
-                    },
-                    "required": ["mission_id"]
-                }
-            },
-            {
-                "name": "delete_mission",
-                "description": "Delete a planned mission by mission_id.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "mission_id": { "type": "string" } },
-                    "required": ["mission_id"]
-                }
-            },
-            {
                 "name": "inspect_ingest_source",
                 "description": "Read-only inspection of an SD card or source folder: counts RAW, JPEG, WAV companions, and date buckets.",
                 "inputSchema": {
@@ -995,6 +904,8 @@ impl McpServer {
             .unwrap_or_default(),
         );
         tools.extend(crate::mcp_teams::tool_definitions());
+        tools.extend(crate::mcp_planning::tool_definitions());
+        tools.push(crate::mcp_templates::tool_definition());
         Value::Array(tools)
     }
 
@@ -1090,6 +1001,16 @@ impl McpServer {
             && let Some(result) = crate::mcp_teams::McpTeamLibrary::from_environment().call(name, args)
         {
             return result;
+        }
+        // Planning and template tools read SwiftUI's shared stores (`mission_plans.json`, the
+        // Templates library) with the SwiftUI helper's authorization and locking rules.
+        if crate::mcp_planning::PLANNING_TOOL_NAMES.contains(&name)
+            && let Some(result) = crate::mcp_planning::McpPlanningLibrary::from_environment().call(name, args)
+        {
+            return result;
+        }
+        if name == "list_templates" {
+            return crate::mcp_templates::McpTemplateDiscovery::from_environment().list(args);
         }
         match name {
             "get_server_capabilities" => Ok(json!({
@@ -1248,278 +1169,6 @@ impl McpServer {
                     "ok",
                 );
                 Ok(json!({ "folder": folder, "count": photos.len(), "photos": photos }))
-            }
-            "list_templates" => Ok(json!({ "templates": self.read_json_file_or_empty("templates.json") })),
-            "list_missions" => Ok(json!({ "missions": self.read_json_file_or_empty("missions.json") })),
-            "get_mission" => {
-                let mission_id = args
-                    .get("mission_id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'mission_id'"))?;
-                let store = self.read_json_file_or_empty("missions.json");
-                let found = store
-                    .get("missions")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| {
-                        arr.iter()
-                            .find(|m| m.get("id").and_then(Value::as_str) == Some(mission_id))
-                    })
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Mission '{mission_id}' not found"))?;
-                Ok(found)
-            }
-            "list_mission_presets" => {
-                let store = self.read_json_file_or_empty("missions.json");
-                let presets = store
-                    .get("quick_presets")
-                    .cloned()
-                    .unwrap_or_else(|| json!([]));
-                Ok(json!({ "presets": presets }))
-            }
-            "get_folder_mission_context" => {
-                let folder = args
-                    .get("folder")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'folder'"))?;
-                let dir = Path::new(folder);
-                let direct = dir.join(".photo_metadata").join("mission_context.json");
-                let resolved = if direct.is_file() {
-                    Some(direct)
-                } else if dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("RAW") || n.eq_ignore_ascii_case("JPEG"))
-                {
-                    dir.parent()
-                        .map(|p| p.join(".photo_metadata").join("mission_context.json"))
-                        .filter(|p| p.is_file())
-                } else {
-                    None
-                };
-                if let Some(p) = resolved {
-                    let val: Value = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
-                    Ok(json!({ "folder": folder, "source_path": p.to_string_lossy(), "context": val }))
-                } else {
-                    Ok(json!({ "folder": folder, "context": Value::Null }))
-                }
-            }
-            "suggest_missions_for_folder" => {
-                let folder = args
-                    .get("folder")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'folder'"))?;
-                let folder_name = Path::new(folder)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let date_prefix = folder_name.get(0..10).unwrap_or("");
-                let store = self.read_json_file_or_empty("missions.json");
-                let suggestions: Vec<Value> = store
-                    .get("missions")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter(|m| {
-                                let linked = m
-                                    .get("linked_folders")
-                                    .and_then(Value::as_array)
-                                    .is_some_and(|lf| {
-                                        lf.iter().any(|x| x.as_str() == Some(folder))
-                                    });
-                                let date_match = !date_prefix.is_empty()
-                                    && m.get("start_utc")
-                                        .and_then(Value::as_str)
-                                        .is_some_and(|s| s.starts_with(date_prefix));
-                                linked || date_match
-                            })
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Ok(json!({ "folder": folder, "count": suggestions.len(), "suggestions": suggestions }))
-            }
-            "create_mission" => {
-                let title = args
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| anyhow!("Missing required 'title'"))?
-                    .to_string();
-                let start_date = args
-                    .get("start_date")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let start_time = args
-                    .get("start_time")
-                    .and_then(Value::as_str)
-                    .unwrap_or("12:00")
-                    .trim()
-                    .to_string();
-                let end_time = args
-                    .get("end_time")
-                    .and_then(Value::as_str)
-                    .unwrap_or("14:00")
-                    .trim()
-                    .to_string();
-                let now = Utc::now();
-                let date_str = if start_date.len() == 10 {
-                    start_date
-                } else {
-                    now.format("%Y-%m-%d").to_string()
-                };
-                let start_utc = format!("{date_str}T{start_time}:00Z");
-                let end_utc = format!("{date_str}T{end_time}:00Z");
-
-                let missions_path = self.config_dir.join("missions.json");
-                let mut store: Value = std::fs::read_to_string(&missions_path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .unwrap_or_else(|| json!({ "missions": [], "quick_presets": [] }));
-                if store.get("missions").and_then(Value::as_array).is_none() {
-                    store["missions"] = json!([]);
-                }
-                let headline = args.get("headline").and_then(Value::as_str).unwrap_or(&title);
-                let description = args.get("description").and_then(Value::as_str).unwrap_or("");
-                let city = args.get("city").and_then(Value::as_str).unwrap_or("");
-                let country = args.get("country").and_then(Value::as_str).unwrap_or("");
-                let event = args.get("event").and_then(Value::as_str).unwrap_or("");
-                let job_id = args.get("job_id").and_then(Value::as_str).unwrap_or("");
-                let keywords = args.get("keywords").cloned().unwrap_or_else(|| json!([]));
-
-                // Full idempotency check across title, schedule, and editorial metadata (`7b76fd6d`)
-                if let Some(existing) = store["missions"].as_array().and_then(|arr| {
-                    arr.iter().find(|m| {
-                        m.get("title").and_then(Value::as_str) == Some(title.as_str())
-                            && m.get("start_utc").and_then(Value::as_str) == Some(start_utc.as_str())
-                            && m.get("end_utc").and_then(Value::as_str) == Some(end_utc.as_str())
-                            && m.pointer("/metadata/headline").and_then(Value::as_str)
-                                == Some(headline)
-                            && m.pointer("/metadata/description").and_then(Value::as_str)
-                                == Some(description)
-                            && m.pointer("/metadata/city").and_then(Value::as_str) == Some(city)
-                            && m.pointer("/metadata/country").and_then(Value::as_str)
-                                == Some(country)
-                            && m.pointer("/metadata/event").and_then(Value::as_str) == Some(event)
-                            && m.pointer("/metadata/job_id").and_then(Value::as_str) == Some(job_id)
-                    })
-                }) {
-                    return Ok(json!({ "idempotent": true, "mission": existing }));
-                }
-
-                let id = format!("mission-{}", now.timestamp_millis());
-                let mission = json!({
-                    "id": id,
-                    "title": title,
-                    "start_utc": start_utc,
-                    "end_utc": end_utc,
-                    "updated_at": now.to_rfc3339(),
-                    "metadata": {
-                        "headline": headline,
-                        "description": description,
-                        "city": city,
-                        "country": country,
-                        "event": event,
-                        "job_id": job_id,
-                        "keywords": keywords
-                    },
-                    "linked_folders": []
-                });
-                store["missions"].as_array_mut().unwrap().push(mission.clone());
-                std::fs::create_dir_all(&self.config_dir)?;
-                let tmp = missions_path.with_extension("json.tmp");
-                std::fs::write(&tmp, serde_json::to_string_pretty(&store)?)?;
-                std::fs::rename(&tmp, &missions_path)?;
-                let _ = append_operation_to(
-                    &self.auto_dir(),
-                    name,
-                    format!("Created mission '{}'", mission["title"].as_str().unwrap_or("")),
-                    "ok",
-                );
-                Ok(json!({ "idempotent": false, "mission": mission }))
-            }
-            "update_mission" => {
-                let mission_id = args
-                    .get("mission_id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'mission_id'"))?;
-                let missions_path = self.config_dir.join("missions.json");
-                let mut store: Value = std::fs::read_to_string(&missions_path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .ok_or_else(|| anyhow!("No missions.json found"))?;
-                let arr = store
-                    .get_mut("missions")
-                    .and_then(Value::as_array_mut)
-                    .ok_or_else(|| anyhow!("Invalid missions.json"))?;
-                let mission = arr
-                    .iter_mut()
-                    .find(|m| m.get("id").and_then(Value::as_str) == Some(mission_id))
-                    .ok_or_else(|| anyhow!("Mission '{mission_id}' not found"))?;
-                if let Some(expected) = args.get("expected_updated_at").and_then(Value::as_str) {
-                    let current = mission.get("updated_at").and_then(Value::as_str).unwrap_or("");
-                    if current != expected {
-                        return Err(anyhow!(
-                            "Optimistic concurrency mismatch: expected updated_at '{expected}', found '{current}'"
-                        ));
-                    }
-                }
-                if let Some(t) = args.get("title").and_then(Value::as_str) {
-                    mission["title"] = json!(t.trim());
-                }
-                if mission.get("metadata").and_then(Value::as_object).is_none() {
-                    mission["metadata"] = json!({});
-                }
-                for key in ["headline", "description", "city", "country", "event", "job_id"] {
-                    if let Some(v) = args.get(key).and_then(Value::as_str) {
-                        mission["metadata"][key] = json!(v);
-                    }
-                }
-                mission["updated_at"] = json!(Utc::now().to_rfc3339());
-                let updated = mission.clone();
-                let tmp = missions_path.with_extension("json.tmp");
-                std::fs::write(&tmp, serde_json::to_string_pretty(&store)?)?;
-                std::fs::rename(&tmp, &missions_path)?;
-                let _ = append_operation_to(
-                    &self.auto_dir(),
-                    name,
-                    format!("Updated mission '{mission_id}'"),
-                    "ok",
-                );
-                Ok(updated)
-            }
-            "delete_mission" => {
-                let mission_id = args
-                    .get("mission_id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'mission_id'"))?;
-                let missions_path = self.config_dir.join("missions.json");
-                let mut store: Value = std::fs::read_to_string(&missions_path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .ok_or_else(|| anyhow!("No missions.json found"))?;
-                let arr = store
-                    .get_mut("missions")
-                    .and_then(Value::as_array_mut)
-                    .ok_or_else(|| anyhow!("Invalid missions.json"))?;
-                let before = arr.len();
-                arr.retain(|m| m.get("id").and_then(Value::as_str) != Some(mission_id));
-                if arr.len() == before {
-                    return Err(anyhow!("Mission '{mission_id}' not found"));
-                }
-                let tmp = missions_path.with_extension("json.tmp");
-                std::fs::write(&tmp, serde_json::to_string_pretty(&store)?)?;
-                std::fs::rename(&tmp, &missions_path)?;
-                let _ = append_operation_to(
-                    &self.auto_dir(),
-                    name,
-                    format!("Deleted mission '{mission_id}'"),
-                    "ok",
-                );
-                Ok(json!({ "deleted": true, "mission_id": mission_id }))
             }
             "inspect_ingest_source" => {
                 let source_dir = args
@@ -2328,58 +1977,17 @@ mod tests {
             "private .photo_metadata must be omitted"
         );
 
-        // Mission create + idempotent retry + optimistic concurrency update + delete
-        let cm1 = server
-            .handle_request(&json!({
-                "jsonrpc": "2.0",
-                "id": 8,
-                "method": "tools/call",
-                "params": {
-                    "name": "create_mission",
-                    "arguments": {
-                        "title": "Press Conference",
-                        "start_date": "2026-12-26",
-                        "city": "Oslo",
-                        "country": "Norway"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(cm1["result"]["structuredContent"]["idempotent"], false);
-        let mid = cm1["result"]["structuredContent"]["mission"]["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let cm2 = server
-            .handle_request(&json!({
-                "jsonrpc": "2.0",
-                "id": 9,
-                "method": "tools/call",
-                "params": {
-                    "name": "create_mission",
-                    "arguments": {
-                        "title": "Press Conference",
-                        "start_date": "2026-12-26",
-                        "city": "Oslo",
-                        "country": "Norway"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(cm2["result"]["structuredContent"]["idempotent"], true);
-
-        let upd_bad = server
-            .handle_request(&json!({
-                "jsonrpc": "2.0",
-                "id": 10,
-                "method": "tools/call",
-                "params": {
-                    "name": "update_mission",
-                    "arguments": { "mission_id": mid, "expected_updated_at": "stale", "city": "Bergen" }
-                }
-            }))
-            .unwrap();
-        assert_eq!(upd_bad["result"]["isError"], true);
+        // Planning and template tools carry SwiftUI's schemas. Their behaviour is covered in
+        // `mcp_planning` / `mcp_templates` against temp stores, so this server never touches
+        // the shared stores.
+        let tools = list_resp["result"]["tools"].as_array().unwrap();
+        let tool = |name: &str| tools.iter().find(|t| t["name"] == name).cloned().unwrap();
+        assert_eq!(tool("create_mission")["inputSchema"]["additionalProperties"], false);
+        assert_eq!(tool("delete_mission")["inputSchema"]["required"], json!(["missionID", "expectedRevision"]));
+        assert_eq!(tool("list_templates")["inputSchema"]["required"], json!(["kind"]));
+        for name in crate::mcp_planning::PLANNING_TOOL_NAMES {
+            assert_eq!(tools.iter().filter(|t| t["name"] == name).count(), 1, "{name}");
+        }
 
         // plan_export HDR Gain Map folder naming & traversal refusal
         let pe_hdr = server

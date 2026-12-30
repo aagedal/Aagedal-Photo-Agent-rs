@@ -1238,7 +1238,7 @@ impl SettingsWindow {
     }
 
     // -----------------------------------------------------------------------
-    // Tab 5: Faces & Known People Library
+    // Tab 5: Face Recognition
     // -----------------------------------------------------------------------
 
     pub(super) fn render_faces_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1250,16 +1250,8 @@ impl SettingsWindow {
             downloading_models,
             dl_progress,
             dl_status,
-            people,
-            named_in_folder,
         ) = {
             let a = self.app.read(cx);
-            let named_cnt = a
-                .face_db
-                .clusters
-                .iter()
-                .filter(|c| !c.ignored && c.name.is_some())
-                .count();
             (
                 a.face_similarity_threshold,
                 a.auto_match_known_people,
@@ -1268,8 +1260,6 @@ impl SettingsWindow {
                 a.face_model_download.is_downloading(),
                 a.face_model_download.progress(),
                 a.face_model_download_status.clone(),
-                a.known_people.people.clone(),
-                named_cnt,
             )
         };
         let neural_status = self.neural_face_status;
@@ -1286,12 +1276,6 @@ impl SettingsWindow {
             .map(|(_, label)| label)
             .collect()
         };
-
-        let q = self.known_search_buf.value.trim().to_ascii_lowercase();
-        let filtered_people: Vec<_> = people
-            .into_iter()
-            .filter(|p| q.is_empty() || p.name.to_ascii_lowercase().contains(&q))
-            .collect();
 
         let model_row = |id_prefix: &'static str,
                          title: &'static str,
@@ -1747,195 +1731,6 @@ impl SettingsWindow {
                             },
                             cx,
                         )),
-                ),
-            ))
-            // Global Known People Library
-            .when(self.active_tab == SettingsTab::KnownPeople, |d| d.child(
-                self.render_group_card("Global Known People Library").child(
-                    Self::card_body()
-                        .gap_2p5()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(div().w(px(240.0)).child(self.render_input(
-                                    SettingsInputId::KnownPeopleSearch,
-                                    &self.known_search_buf,
-                                    "Search known people…",
-                                    false,
-                                    cx,
-                                )))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .id("kp-save-all-folder")
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgb(BG_CARD))
-                                                .border_1()
-                                                .border_color(rgb(BORDER_HAIRLINE))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|win, _, _, cx| {
-                                                    let saved = win.app.update(cx, |a, cx| {
-                                                        a.save_all_named_clusters_to_known_people(cx)
-                                                    });
-                                                    win.set_banner(
-                                                        true,
-                                                        format!("Saved {saved} named person(s) into Known People library"),
-                                                    );
-                                                    cx.notify();
-                                                }))
-                                                .child(format!("Save {named_in_folder} Folder Named")),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("kp-match-folder-now")
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgb(ACCENT_BLUE))
-                                                .hover(|s| s.bg(rgb(0x2563eb)))
-                                                .text_xs()
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|win, _, _, cx| {
-                                                    let matched = win.app.update(cx, |a, cx| {
-                                                        a.match_folder_against_known_people(cx)
-                                                    });
-                                                    win.set_banner(
-                                                        true,
-                                                        format!("Auto-matched {matched} face group(s) in current folder"),
-                                                    );
-                                                    cx.notify();
-                                                }))
-                                                .child("Match Folder Now"),
-                                        ),
-                                ),
-                        )
-                        .child(if filtered_people.is_empty() {
-                            div()
-                                .py_6()
-                                .flex()
-                                .justify_center()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child("No saved Known People yet. Name face groups in any shoot and click 'Save Folder Named' or bookmark a group in Face Groups View.")
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(filtered_people.into_iter().map(|person| {
-                                    let pid = person.id;
-                                    let is_renaming = self.active_input
-                                        == Some(SettingsInputId::RenameKnownPerson(pid));
-                                    let name_seed = person.name.clone();
-                                    div()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(if is_renaming {
-                                            div().w(px(260.0)).child(self.render_input(
-                                                SettingsInputId::RenameKnownPerson(pid),
-                                                &self.known_rename_buf,
-                                                "Person name (Enter)",
-                                                false,
-                                                cx,
-                                            ))
-                                        } else {
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(person.name.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .px_1p5()
-                                                        .py(px(1.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(BG_GROUP))
-                                                        .text_size(px(10.0))
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child(format!(
-                                                            "{} sample(s)",
-                                                            person.sample_count()
-                                                        )),
-                                                )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("kp-ren-{pid}"),
-                                                        )))
-                                                        .px_2()
-                                                        .py(px(2.0))
-                                                        .rounded_sm()
-                                                        .bg(rgb(BG_GROUP))
-                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                        .text_size(px(10.5))
-                                                        .text_color(rgb(0x93c5fd))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.known_rename_buf.set_value(name_seed.clone());
-                                                            win.active_input = Some(
-                                                                SettingsInputId::RenameKnownPerson(pid),
-                                                            );
-                                                            cx.notify();
-                                                        }))
-                                                        .child("Rename"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("kp-del-{pid}"),
-                                                        )))
-                                                        .px_1p5()
-                                                        .py(px(2.0))
-                                                        .rounded_sm()
-                                                        .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .hover(|s| s.text_color(rgb(ACCENT_RED)))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.app.update(cx, |a, cx| {
-                                                                a.known_people.delete_person(pid);
-                                                                a.save_known_people_logged();
-                                                                cx.notify();
-                                                            });
-                                                        }))
-                                                        .child("×"),
-                                                ),
-                                        )
-                                }))
-                                .into_any_element()
-                        }),
                 ),
             ))
     }

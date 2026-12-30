@@ -54,6 +54,7 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod automation;
+mod known_people;
 mod panes;
 mod sections;
 mod shortcuts;
@@ -182,8 +183,6 @@ enum SettingsInputId {
     VarAffixPrefix,
     VarAffixSuffix,
     // Faces / Known People
-    KnownPeopleSearch,
-    RenameKnownPerson(crate::face_id::PersonId),
     // Shortcuts search
     ShortcutSearch,
     ShortcutPresetName,
@@ -269,8 +268,6 @@ pub struct SettingsWindow {
     discovered_desc_models: Vec<crate::ai_assist::DiscoveredDescriptionModel>,
 
     // Faces / Known People state
-    known_search_buf: TextFieldBuffer,
-    known_rename_buf: TextFieldBuffer,
     neural_face_status: NeuralFaceStatus,
 
     // Structured Metadata Import state
@@ -302,6 +299,7 @@ pub struct SettingsWindow {
     /// The Keyboard Shortcuts window: only the shortcut editor.
     standalone_shortcuts: bool,
     automation: automation::AutomationPaneState,
+    known_people_pane: known_people::KnownPeoplePaneState,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -446,8 +444,6 @@ impl SettingsWindow {
             var_affix_suffix_buf: TextFieldBuffer::single_line(""),
             discovered_whisper_models,
             discovered_desc_models,
-            known_search_buf: TextFieldBuffer::single_line(""),
-            known_rename_buf: TextFieldBuffer::single_line(""),
             neural_face_status: NeuralFaceStatus::probe(),
             import_batch: None,
             import_preview: StructuredImportPreview::default(),
@@ -472,6 +468,7 @@ impl SettingsWindow {
             kb_category: None,
             standalone_shortcuts: false,
             automation: Default::default(),
+            known_people_pane: Default::default(),
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -524,6 +521,8 @@ impl SettingsWindow {
             self.neural_face_status = NeuralFaceStatus::probe();
         } else if tab == SettingsTab::Automation {
             self.automation_pane_shown();
+        } else if tab == SettingsTab::KnownPeople {
+            self.known_people_pane_shown();
         }
     }
 
@@ -856,8 +855,6 @@ impl SettingsWindow {
             SettingsInputId::VarAffixToken => Some(&mut self.var_affix_token_buf),
             SettingsInputId::VarAffixPrefix => Some(&mut self.var_affix_prefix_buf),
             SettingsInputId::VarAffixSuffix => Some(&mut self.var_affix_suffix_buf),
-            SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
-            SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
             SettingsInputId::ShortcutPresetName => Some(&mut self.kb_preset_name_buf),
             SettingsInputId::TxFfmpegPath => Some(&mut self.tx_ffmpeg_buf),
@@ -1360,19 +1357,6 @@ impl SettingsWindow {
                     self.var_affix_suffix_buf.clear();
                     self.set_banner(true, "Saved conditional variable affix rule");
                 }
-            }
-            SettingsInputId::RenameKnownPerson(pid) => {
-                let new_name = self.known_rename_buf.value.trim().to_string();
-                if !new_name.is_empty() {
-                    self.app.update(cx, |app, cx| {
-                        if app.known_people.rename_person(pid, &new_name) {
-                            app.save_known_people_logged();
-                            cx.notify();
-                        }
-                    });
-                    self.set_banner(true, format!("Renamed Known Person to '{new_name}'"));
-                }
-                self.active_input = None;
             }
             _ => {
                 if Self::is_template_field(field) {

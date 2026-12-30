@@ -300,7 +300,7 @@ impl SettingsWindow {
                 .child(self.render_faces_tab(cx))
                 .child(self.render_sports_vision_card(cx))
                 .into_any_element(),
-            SettingsTab::KnownPeople => self.render_faces_tab(cx).into_any_element(),
+            SettingsTab::KnownPeople => self.render_known_people_pane(cx),
             SettingsTab::Teams => self.render_teams_pane(cx),
             SettingsTab::Locations => self.render_locations_pane(cx),
             SettingsTab::Format => div()

@@ -68,6 +68,19 @@ pub fn swift_secondary_support_dir() -> PathBuf {
         .join("AagedalPhotoAgent")
 }
 
+/// Directory for Rust-only state that has no SwiftUI equivalent, such as the preferences sync
+/// overlay, map tile cache and migration markers. It is the legacy Rust config directory
+/// (`crate::templates::app_config_dir()`), or `<override>/rust-state` when [`DATA_DIR_ENV`]
+/// is set.
+pub fn rust_state_dir() -> PathBuf {
+    if let Some(dir) = data_dir_override() {
+        return dir.join("rust-state");
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("aagedal-photo-agent")
+}
+
 /// `Documents/` inside the SwiftUI app's iCloud ubiquity container, if it exists on this
 /// machine. macOS only. Always `None` when [`DATA_DIR_ENV`] is set.
 pub fn icloud_documents_dir() -> Option<PathBuf> {

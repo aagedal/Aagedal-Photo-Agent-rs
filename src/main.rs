@@ -32,6 +32,7 @@ mod metadata_tools;
 mod pdf;
 mod planning;
 mod rename;
+mod reservation_lock;
 mod settings_window;
 mod shortcuts;
 mod similarity;

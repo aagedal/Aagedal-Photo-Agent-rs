@@ -21,6 +21,7 @@ dependencies = [
  "hound",
  "image",
  "jxl-oxide",
+ "libc",
  "objc2 0.6.5",
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",

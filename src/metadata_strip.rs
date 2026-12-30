@@ -14,9 +14,7 @@
 use crate::metadata::{self, PhotoMetadata, alt_sidecar_xmp_path, sidecar_xmp_path};
 use anyhow::{Context, Result, anyhow};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// What happened to one image file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,15 +63,19 @@ pub fn strip_image_file(photo: &Path) -> Result<FileStrip> {
     if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff") {
         return Ok(FileStrip::SidecarOnly);
     }
-    let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_WAIT)
-        .map_err(|e| anyhow!("{e}"))?;
-    if metadata::file_has_embedded_c2pa(photo) {
-        return Ok(FileStrip::SkippedSigned);
-    }
-    metadata::with_photo_io_lock(photo, || {
+    // The photo's write lease (in-process lock and SwiftUI's reservation), held across the
+    // read, strip and replace.
+    metadata::with_photo_write_lease(photo, |_lease| {
+        if metadata::file_has_embedded_c2pa(photo) {
+            return Ok(FileStrip::SkippedSigned);
+        }
+        // New bytes mean a new hash: named develop versions follow them, as after any rewrite.
+        let versions = crate::photo_versions::before_rewrite(photo);
         if matches!(ext.as_str(), "tif" | "tiff") {
-            // TIFF IFDs can't be dropped byte-wise here; clear every field through the writer.
-            metadata::write_metadata(photo, &PhotoMetadata::default(), None)?;
+            // TIFF IFDs can't be dropped byte-wise here; the TIFF writer replaces the XMP and
+            // IPTC tags with empty ones.
+            metadata::tiff::write_tiff_metadata(photo, &PhotoMetadata::default(), None)?;
+            crate::photo_versions::after_rewrite(photo, versions);
             return Ok(FileStrip::Stripped);
         }
         let original = std::fs::read(photo).with_context(|| format!("read {}", photo.display()))?;
@@ -96,6 +98,7 @@ pub fn strip_image_file(photo: &Path) -> Result<FileStrip> {
             return Err(anyhow!("descriptive metadata remained after stripping; the original was left untouched"));
         }
         metadata::jpeg::atomic_write(photo, &stripped)?;
+        crate::photo_versions::after_rewrite(photo, versions);
         Ok(FileStrip::Stripped)
     })
 }
@@ -106,10 +109,8 @@ pub fn strip_sidecar(photo: &Path) -> Result<SidecarStrip> {
     if sidecars.is_empty() {
         return Ok(SidecarStrip::Missing);
     }
-    let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_WAIT)
-        .map_err(|e| anyhow!("{e}"))?;
     let mut outcome = SidecarStrip::Deleted;
-    metadata::with_photo_io_lock(photo, || -> Result<()> {
+    metadata::with_photo_write_lease(photo, |_lease| -> Result<()> {
         for sidecar in sidecars {
             // An unreadable sidecar may hold another tool's develop data: leave it alone.
             let xml = std::fs::read_to_string(&sidecar)
@@ -144,28 +145,24 @@ pub fn strip_sidecar_xml(xml: &str) -> Option<String> {
 /// Discards the photo's unsaved `.photo_metadata` records (current, and the legacy one when it
 /// names this photo), as SwiftUI's `deleteSidecarSerialized` does after a strip.
 pub fn discard_metadata_records(photo: &Path) -> Result<usize> {
-    let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_WAIT)
-        .map_err(|e| anyhow!("{e}"))?;
-    let name = photo.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let mut removed = 0;
-    let current = crate::metadata_sidecar::sidecar_path(photo);
-    let legacy = crate::metadata_sidecar::legacy_sidecar_path(photo);
-    for record in [current.clone(), legacy].into_iter().flatten() {
-        if !record.is_file() {
-            continue;
+    metadata::with_photo_write_lease(photo, |_lease| {
+        let name = photo.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let mut removed = 0;
+        let current = crate::metadata_sidecar::sidecar_path(photo);
+        let legacy = crate::metadata_sidecar::legacy_sidecar_path(photo);
+        for record in [current.clone(), legacy].into_iter().flatten() {
+            if !record.is_file() {
+                continue;
+            }
+            let owned = current.as_ref() == Some(&record)
+                || crate::sidecar_ownership::record_owner(&record).as_deref() == Some(name);
+            if owned {
+                std::fs::remove_file(&record).with_context(|| format!("delete {}", record.display()))?;
+                removed += 1;
+            }
         }
-        let owned = current.as_ref() == Some(&record) || {
-            let json: Option<serde_json::Value> =
-                std::fs::read(&record).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            json.and_then(|j| j.get("sourceFile").and_then(|v| v.as_str()).map(str::to_string)).as_deref()
-                == Some(name)
-        };
-        if owned {
-            std::fs::remove_file(&record).with_context(|| format!("delete {}", record.display()))?;
-            removed += 1;
-        }
-    }
-    Ok(removed)
+        Ok(removed)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -434,6 +431,25 @@ mod tests {
         assert_eq!(discard_metadata_records(&photo).unwrap(), 1);
         // The legacy record names another photo and stays.
         assert!(dir.join(".photo_metadata/J.meta.json").exists());
+    }
+
+    #[test]
+    fn tiff_strip_runs_under_the_single_write_lease() {
+        // The TIFF path writes inside the strip's own lease: taking the photo reservation a
+        // second time would wait out the timeout and fail.
+        let dir = temp_folder("strip-tiff");
+        let photo = dir.join("T.tif");
+        let img = image::RgbImage::from_fn(8, 6, |x, y| image::Rgb([(x * 30) as u8, (y * 40) as u8, 90]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Tiff).unwrap();
+        std::fs::write(&photo, cursor.into_inner()).unwrap();
+        metadata::tiff::write_tiff_metadata(&photo, &described(), None).unwrap();
+        assert!(metadata::read_metadata(&photo).metadata.has_descriptive_content());
+
+        let started = std::time::Instant::now();
+        assert_eq!(strip_image_file(&photo).unwrap(), FileStrip::Stripped);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!metadata::read_metadata(&photo).metadata.has_descriptive_content());
     }
 
     #[test]

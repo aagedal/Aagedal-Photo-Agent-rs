@@ -10,7 +10,10 @@
 //! - **Save As** output names (`ExportOutputReservationOwner.reserveOutput`): `<name>.<ext>`,
 //!   then `<name> 2.<ext>`…, never the source itself.
 //!
-//! Every photo operation holds SwiftUI's cross-process reservation for the photo it touches.
+//! Which sidecars travel with a photo is decided by [`crate::sidecar_ownership`], the rule trash
+//! and rename share. Every photo operation holds SwiftUI's cross-process reservation for the
+//! photo it touches. Like SwiftUI's `FileSystemService` and `RejectMoveService`, these leave
+//! named develop version catalogs (`.photo_versions`, keyed by the photo's bytes) alone.
 
 use crate::metadata::{alt_sidecar_xmp_path, sidecar_xmp_path};
 use std::collections::HashMap;
@@ -45,29 +48,14 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-/// The `.photo_metadata` records this photo owns: the current `<name>.meta.json`, and the
-/// legacy `<stem>.meta.json` when its `sourceFile` names the photo.
+/// The `.photo_metadata` records (current and legacy name) that go with this photo: those whose
+/// `sourceFile` names it ([`crate::sidecar_ownership`], shared with trash and rename).
 fn owned_metadata_records(photo: &Path) -> Vec<PathBuf> {
-    let mut owned = Vec::new();
-    if let Some(current) = crate::metadata_sidecar::sidecar_path(photo)
-        && current.is_file()
-    {
-        owned.push(current);
-    }
-    if let Some(legacy) = crate::metadata_sidecar::legacy_sidecar_path(photo)
-        && legacy.is_file()
-        && !owned.contains(&legacy)
-        && record_source_file(&legacy).as_deref() == Some(file_name(photo).as_str())
-    {
-        owned.push(legacy);
-    }
-    owned
-}
-
-fn record_source_file(record: &Path) -> Option<String> {
-    let bytes = std::fs::read(record).ok()?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    json.get("sourceFile")?.as_str().map(str::to_string)
+    let records: Vec<PathBuf> = metadata_record_destinations(photo);
+    crate::sidecar_ownership::exclusively_owned_sidecars(photo)
+        .into_iter()
+        .filter(|p| records.contains(p))
+        .collect()
 }
 
 /// The record's bytes with `sourceFile` naming `new_name`; every other key is kept.
@@ -242,20 +230,6 @@ pub fn rejected_stem(stem: &str, index: usize) -> String {
     if index == 0 { stem.to_string() } else { format!("{stem}-{index}") }
 }
 
-/// Whether another photo with the same stem stays in `folder` once `photo` leaves.
-fn has_surviving_stem_sibling(photo: &Path) -> bool {
-    let Some(folder) = photo.parent() else { return false };
-    let Ok(entries) = std::fs::read_dir(folder) else { return false };
-    let photo_stem = stem(photo).to_lowercase();
-    entries.flatten().map(|e| e.path()).any(|p| {
-        p != photo
-            && p.is_file()
-            && crate::decoder::is_supported_photo(&p)
-            && !file_name(&p).starts_with('.')
-            && stem(&p).to_lowercase() == photo_stem
-    })
-}
-
 /// Moves `sources` (photos labelled Trash) into `<folder>/.Rejected/`, each with its bundle.
 /// The folder is created on first use; `completed` pairs each source with where it went.
 pub fn move_rejected(sources: &[PathBuf], folder: &Path) -> (PathBuf, BatchOutcome) {
@@ -330,7 +304,7 @@ fn move_one_bundle(
     let _lease =
         crate::reservation_lock::acquire_photo_waiting(source, LOCK_WAIT).map_err(|e| e.to_string())?;
     // Decided before anything moves, while a RAW+JPEG pair is still together.
-    let shared_stem = has_surviving_stem_sibling(source);
+    let shared_stem = crate::sidecar_ownership::has_surviving_stem_sibling(source);
     let owned_records = owned_metadata_records(source);
     let voice_memo = voice_memo_for(source, &dest).filter(|_| !shared_stem);
     let rust_records = rust_records_for(source, &dest);
@@ -364,7 +338,6 @@ fn move_one_bundle(
     }
 
     let new_name = file_name(&dest);
-    let legacy = crate::metadata_sidecar::legacy_sidecar_path(source);
     let mut installed = Vec::new();
     for record in &owned_records {
         let current = crate::metadata_sidecar::sidecar_path(source).as_ref() == Some(record);
@@ -397,12 +370,8 @@ fn move_one_bundle(
             }
         }
     }
-    // The new records are on disk; now retire the old ones (a legacy record a partner still
-    // reads stays).
+    // The new records are on disk; now retire the old ones.
     for record in &owned_records {
-        if shared_stem && legacy.as_ref() == Some(record) {
-            continue;
-        }
         let _ = std::fs::remove_file(record);
     }
     if let Some((wav, target)) = voice_memo {

@@ -291,7 +291,9 @@ impl PhotoApp {
 
     /// ⇧⌘F (SwiftUI `toggleEnabled`): off when on, else on to the last-used display.
     pub(super) fn toggle_clean_feed_output(&mut self, cx: &mut Context<Self>) {
-        if self.clean_feed_window.is_some() {
+        // `on_display` is set before the window finishes opening, so a quick second press
+        // turns the feed off instead of opening another window.
+        if self.clean_feed_window.is_some() || self.structure.feed.on_display.is_some() {
             self.close_clean_feed(cx);
             self.status_message = "Turned off Clean Feed".to_string();
         } else if let Some(target) = resolve_target(self.structure.feed.target_display, &self.structure.feed.displays) {
@@ -305,7 +307,10 @@ impl PhotoApp {
 
     /// Develop's Clean Feed button: the feed on an external display, or a window on this one.
     pub(super) fn toggle_clean_feed_window(&mut self, cx: &mut Context<Self>) {
-        if self.clean_feed_window.is_none() && self.structure.feed.displays.is_empty() {
+        if self.clean_feed_window.is_none()
+            && self.structure.feed.on_display.is_none()
+            && self.structure.feed.displays.is_empty()
+        {
             self.open_clean_feed_windowed(cx);
             cx.notify();
         } else {

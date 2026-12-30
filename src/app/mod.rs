@@ -185,6 +185,7 @@ mod ui_browser;
 mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
+mod ui_match_setup;
 mod ui_editor;
 mod ui_face_models;
 mod ui_faces;
@@ -3247,7 +3248,7 @@ impl PhotoApp {
 }
 
 impl Render for PhotoApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
@@ -4366,6 +4367,7 @@ impl Render for PhotoApp {
             .children(self.render_voice_transcription_modal(cx))
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
+            .children(self.render_match_setup_sheet(window, cx))
     }
 }
 

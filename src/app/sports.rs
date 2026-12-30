@@ -7,7 +7,6 @@ use crate::jersey_data::{FaceDataSource, FolderJerseyData};
 use crate::jersey_review::ReviewSession;
 use crate::jersey_scan::{self, JerseyPass, JerseyScanChoice, ScanEvent};
 use crate::match_roster::{self, MatchRoster};
-use crate::teams::Team;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,6 +25,8 @@ pub(crate) struct SportsState {
     /// The running jersey pass; its session is the live review queue while it runs.
     pub(crate) jersey_pass: Option<JerseyPass>,
     pub(crate) jersey_scan_cancel: Option<Arc<AtomicBool>>,
+    /// The open Match Setup sheet's draft (`None` while the sheet is closed).
+    pub(crate) match_setup: Option<crate::match_setup::MatchSetupDraft>,
 }
 
 impl PhotoApp {
@@ -98,118 +99,41 @@ impl PhotoApp {
 }
 
 // -----------------------------------------------------------------------------
-// Match Setup card (Teams drawer). Labels follow SwiftUI's MatchSetupView; the full sheet with
-// inline team creation and kit-colour checks is a later UI step.
+// Match Setup entry in the Teams drawer: SwiftUI's Sports-lens toolbar button ("Match Setup…"
+// before a match is set, the match's name after), opening the sheet in `ui_match_setup`.
 // -----------------------------------------------------------------------------
 
 impl PhotoApp {
-    /// The open folder's setup being edited, created on first use.
-    fn match_roster_draft(&mut self) -> Option<&mut MatchRoster> {
-        let dir = self.current_dir.clone()?;
-        Some(self.sports.match_roster.get_or_insert_with(|| MatchRoster::new(&dir)))
-    }
-
-    /// Cycle a slot through the teams SwiftUI would offer it (same sport as the opponent, never
-    /// the opponent itself), then back to none.
-    fn cycle_match_slot(&mut self, side: crate::match_roster::TeamSide) {
-        use crate::match_roster::match_team_filter;
-        let teams = self.team_store.teams.clone();
-        let Some(roster) = self.match_roster_draft() else { return };
-        let current = roster.team(side).map(|t| t.id.clone());
-        let opponent = match roster.effective_mode() {
-            crate::match_roster::MatchMode::Event => None,
-            crate::match_roster::MatchMode::Team => roster.team(side.opposite()).cloned(),
-        };
-        let options: Vec<Team> =
-            match_team_filter::options(&teams, None, opponent.as_ref(), current.as_deref())
-                .into_iter()
-                .cloned()
-                .collect();
-        let next = match current {
-            None => options.first(),
-            Some(cur) => options
-                .iter()
-                .position(|t| t.id == cur)
-                .and_then(|i| options.get(i + 1)),
-        };
-        roster.set_team(side, next);
-    }
-
     pub(super) fn render_match_setup_card(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::match_roster::{MatchMode, TeamSide};
-        let roster = self.sports.match_roster.clone();
-        let mode = roster.as_ref().map(|r| r.effective_mode()).unwrap_or_default();
         let has_folder = self.current_dir.is_some();
-        let segment = |id: &'static str, label: &'static str, target: MatchMode| {
-            let active = mode == target;
-            div()
-                .id(id)
-                .px_2()
-                .py(px(2.0))
-                .rounded_sm()
-                .bg(rgb(if active { 0x253858 } else { 0x282c38 }))
-                .text_size(px(10.5))
-                .text_color(rgb(if active { 0x93c5fd } else { TEXT_SECONDARY }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if let Some(r) = app.match_roster_draft() {
-                        r.mode = Some(target);
-                    }
-                    cx.notify();
-                }))
-                .child(label)
-        };
-        let slot = |id: &'static str, title: &'static str, side: TeamSide| {
-            let team = roster.as_ref().and_then(|r| r.team(side)).cloned();
-            let prefix = match (mode, side) {
-                (MatchMode::Event, _) => "b",
-                (MatchMode::Team, TeamSide::Home) => "h",
-                (MatchMode::Team, TeamSide::Away) => "a",
-            };
-            let detail = team.as_ref().map(|t| {
-                let n = t.members.iter().filter(|m| m.number_value().is_some()).count();
-                let noun = if mode == MatchMode::Event { "athlete" } else { "player" };
-                let key = t.effective_tagging_key().unwrap_or_else(|| prefix.to_string());
-                format!("{n} {noun}{} · @{key}#", if n == 1 { "" } else { "s" })
-            });
-            div()
-                .id(id)
-                .flex_1()
+        let ready = self.sports.match_roster.as_ref().filter(|r| r.is_ready());
+        let button = match ready {
+            Some(roster) => div()
+                .id("ms-open-match-setup")
                 .px_2()
                 .py(px(3.0))
                 .rounded_sm()
-                .bg(rgb(BG_CARD))
-                .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .flex()
-                .flex_col()
+                .bg(rgb(0x282c38))
+                .hover(|s| s.bg(rgb(0x323848)))
+                .text_xs()
+                .text_color(rgb(TEXT_PRIMARY))
                 .cursor_pointer()
-                .tooltip(make_tooltip("Click to pick the next team"))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.cycle_match_slot(side);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(format!(
-                            "{title}: {}",
-                            team.as_ref().map(|t| t.display_name().to_string()).unwrap_or_else(|| {
-                                if mode == MatchMode::Event {
-                                    "No startlist selected.".to_string()
-                                } else {
-                                    format!("No {} team selected yet.", title.to_lowercase())
-                                }
-                            })
-                        )),
-                )
-                .when_some(detail, |d, text| {
-                    d.child(div().text_size(px(9.5)).text_color(rgb(TEXT_SECONDARY)).child(text))
-                })
-        };
-        let both = roster.as_ref().is_some_and(|r| r.has_both_teams()) && mode == MatchMode::Team;
-        let swapped = roster.as_ref().is_some_and(|r| r.swaps_shirt_colors());
+                .tooltip(make_tooltip("Match setup: teams, sheets and shirt colours"))
+                .child(format!("🏟 {}", crate::match_setup::match_label(roster))),
+            None => div()
+                .id("ms-open-match-setup")
+                .px_2()
+                .py(px(3.0))
+                .rounded_sm()
+                .bg(rgb(ACCENT_BLUE))
+                .hover(|s| s.bg(rgb(0x2563eb)))
+                .text_xs()
+                .text_color(rgb(0xffffff))
+                .cursor_pointer()
+                .tooltip(make_tooltip("Assign a team (or create one) to resolve jersey numbers into player names"))
+                .child("Match Setup…"),
+        }
+        .on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx)));
         div()
             .p_2()
             .rounded_md()
@@ -217,103 +141,24 @@ impl PhotoApp {
             .border_1()
             .border_color(rgb(0x2f3442))
             .flex()
-            .flex_col()
-            .gap_1p5()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(0x93c5fd))
-                            .child("Match Setup"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(segment("ms-mode-team", "Team match", MatchMode::Team))
-                            .child(segment("ms-mode-event", "Individual event", MatchMode::Event)),
-                    ),
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0x93c5fd))
+                    .child("Match Setup"),
             )
-            .child(
-                div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(
-                    if mode == MatchMode::Team {
-                        "Two teams that may share a number, told apart by kit colour."
-                    } else {
-                        "One startlist — each bib number maps directly to an athlete, no team colour."
-                    },
-                ),
-            )
-            .when(!has_folder, |d| {
-                d.child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child("Open a folder to set up its match."),
-                )
-            })
-            .when(has_folder, |d| {
-                d.child(if mode == MatchMode::Team {
-                    div()
-                        .flex()
-                        .gap_1p5()
-                        .child(slot("ms-slot-home", "Home", TeamSide::Home))
-                        .child(slot("ms-slot-away", "Away", TeamSide::Away))
-                        .into_any_element()
-                } else {
-                    slot("ms-slot-event", "Athletes", TeamSide::Home).into_any_element()
-                })
-                .when(both, |d| {
-                    d.child(
-                        div()
-                            .id("ms-swap-shirts")
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_sm()
-                            .bg(rgb(if swapped { 0x253858 } else { 0x282c38 }))
-                            .text_size(px(10.5))
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(
-                                "Use this if the shirts found in your photos are shown under the wrong team",
-                            ))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(r) = app.match_roster_draft() {
-                                    let flip = !r.swaps_shirt_colors();
-                                    r.cluster_flipped = flip;
-                                    r.cluster_mapping_confirmed = true;
-                                }
-                                cx.notify();
-                            }))
-                            .child(if swapped { "⇄ Swap Shirt Colours (swapped)" } else { "⇄ Swap Shirt Colours" }),
-                    )
-                })
-                .child(
-                    div()
-                        .id("ms-save-resolve")
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .bg(rgb(0x253858))
-                        .hover(|s| s.bg(rgb(0x2f4870)))
-                        .text_xs()
-                        .text_color(rgb(0x93c5fd))
-                        .flex()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(roster) = app.sports.match_roster.clone() {
-                                if app.save_folder_match_roster(roster) {
-                                    app.status_message = "Saved the match setup for this folder".to_string();
-                                }
-                            }
-                            cx.notify();
-                        }))
-                        .child("Save & Resolve"),
-                )
+            .child(if has_folder {
+                button.into_any_element()
+            } else {
+                div()
+                    .text_size(px(10.5))
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child("Open a folder to set up its match.")
+                    .into_any_element()
             })
             .into_any_element()
     }
@@ -384,11 +229,12 @@ impl PhotoApp {
     fn resolve_jersey_numbers_for_new_roster(&mut self) {
         let roster = self.sports.match_roster.clone();
         let Some(session) = self.jersey_review_session_mut() else { return };
+        // SwiftUI's setEventStartlist always clears them; setMatchTeams when the teams changed.
         let teams_changed = |a: &Option<MatchRoster>, b: &Option<MatchRoster>| {
             let key = |r: &Option<MatchRoster>| {
                 r.as_ref().map(|r| (r.home_team_id.clone(), r.away_team_id.clone(), r.effective_mode()))
             };
-            key(a) != key(b)
+            key(a) != key(b) || b.as_ref().is_some_and(|r| r.effective_mode() == crate::match_roster::MatchMode::Event)
         };
         if teams_changed(&session.roster, &roster) {
             session.clear_manual_team_sides();

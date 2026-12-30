@@ -12,6 +12,9 @@
 //! Also here: the jersey-button restore rule (`restoreJerseyScanChoice`) and
 //! `canAddJerseyNumbers`.
 
+// ConfiguredScan and the scan controls are for the face manager's scan menu (S8 UI hooks).
+#![allow(dead_code)]
+
 use crate::jersey_data::{FolderJerseyData, JerseyFace, SPORTS_LENS, SaveOutcome};
 use crate::jersey_detect::{self, JerseyReading};
 use crate::jersey_ocr::TextRecognizer;

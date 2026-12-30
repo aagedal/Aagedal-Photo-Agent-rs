@@ -10,6 +10,9 @@
 //! The legacy Rust `<folder>/.photo_metadata/match_setup.json` is read once as a migration
 //! source when no `match_roster.json` exists.
 
+// Tagging helpers (TaggedPlayer, TeamSheet, mention tags) are for tagging from teams (S17).
+#![allow(dead_code)]
+
 use crate::teams::{
     Team, TeamMember, TeamSport, TeamStaffMember, TeamStore, apple_date_serde, ids_match,
 };

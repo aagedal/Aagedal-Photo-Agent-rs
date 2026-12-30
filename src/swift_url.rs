@@ -61,12 +61,6 @@ pub fn path_from_file_url(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(text))
 }
 
-/// Unicode-normalization-insensitive comparison key for a path (NFC). Paths in SwiftUI's
-/// files are NFD while paths the Rust app sees may be NFC; macOS file systems treat both alike.
-pub fn path_key(path: &Path) -> String {
-    normalize(&path.to_string_lossy(), Form::Nfc)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
     Nfc,
@@ -141,12 +135,9 @@ mod tests {
     }
 
     #[test]
-    fn path_keys_ignore_normalization() {
+    fn nfc_normalization_folds_decomposed_names() {
         if cfg!(target_os = "macos") {
-            assert_eq!(
-                path_key(Path::new("/a/Ha\u{30a}ndball")),
-                path_key(Path::new("/a/H\u{e5}ndball"))
-            );
+            assert_eq!(normalize("/a/Ha\u{30a}ndball", Form::Nfc), normalize("/a/H\u{e5}ndball", Form::Nfc));
         }
     }
 }

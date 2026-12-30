@@ -46,6 +46,7 @@ impl std::error::Error for OcrError {}
 /// several worker threads at once.
 pub trait TextRecognizer: Send + Sync {
     /// Short engine name for logs ("Apple Vision", "PaddleOCR", …).
+    #[allow(dead_code)] // For diagnostics once a second engine (PaddleOCR, S20) exists.
     fn engine_name(&self) -> &'static str;
 
     /// Whether `recognize` can succeed on this machine.
@@ -58,6 +59,7 @@ pub trait TextRecognizer: Send + Sync {
 }
 
 /// Placeholder engine for platforms without OCR.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnavailableRecognizer;
 
@@ -87,7 +89,7 @@ pub fn default_recognizer() -> std::sync::Arc<dyn TextRecognizer> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 pub use apple_vision::AppleVisionRecognizer;
 
 #[cfg(target_os = "macos")]

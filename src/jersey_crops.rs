@@ -5,6 +5,9 @@
 //! can check what OCR read ("6" vs "8"). Boxes are Vision rects (origin bottom-left); returned
 //! highlight boxes are top-left normalised inside the crop.
 
+// Crops for the review queue UI (S11) and face groups (S15); only tests use them so far.
+#![allow(dead_code)]
+
 use crate::jersey_data::VisionRect;
 use crate::jersey_detect::{PixelRect, materialize_crop};
 use image::RgbaImage;

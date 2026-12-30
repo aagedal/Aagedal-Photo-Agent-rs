@@ -6,6 +6,9 @@
 //! Automatic resolution never names a face group: every number becomes a claim that waits for
 //! review, except claims that agree with an independently named face in the same photo.
 
+// The correction-menu helpers (roster matches, Switch Team) are for the review UI (S11).
+#![allow(dead_code)]
+
 use crate::jersey_data::{
     ColorRgb, FolderJerseyData, JerseyFace, JerseyGroup, NumberClaimState, NumberDetection, file_name_of_url,
 };

@@ -9,6 +9,9 @@
 //! [`FaceDatabase`] (SwiftUI's `face_data.json`): [`apply_session_to_face_database`] replays
 //! them with the database's own methods and writes the number keys into it.
 
+// The review queue model is complete; the queue UI (S11) uses the parts the app does not yet.
+#![allow(dead_code)]
+
 use crate::face_id::FaceId;
 use crate::faces::{FaceCluster, FaceDatabase};
 use crate::jersey_data::{

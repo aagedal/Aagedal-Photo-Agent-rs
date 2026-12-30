@@ -187,6 +187,7 @@ impl PhotoApp {
     }
 
     /// Whether a jersey pass is running, and its progress.
+    #[allow(dead_code)] // For the face manager's scan bar (S8 UI hooks).
     pub(crate) fn jersey_scan_progress(&self) -> Option<(usize, usize)> {
         self.sports.jersey_pass.as_ref().map(|p| (p.processed, p.total))
     }
@@ -347,6 +348,7 @@ impl PhotoApp {
     }
 
     /// Stop the running jersey pass; what was read is kept and saved.
+    #[allow(dead_code)] // For the face manager's Cancel button (S8 UI hooks).
     pub(crate) fn cancel_jersey_scan(&mut self) {
         if let Some(cancel) = &self.sports.jersey_scan_cancel {
             cancel.store(true, Ordering::Relaxed);

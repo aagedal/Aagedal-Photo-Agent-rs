@@ -165,6 +165,7 @@ pub fn revision_for_bytes(bytes: &[u8]) -> String {
 }
 
 /// Read one team file: the normalized team plus its revision.
+#[allow(dead_code)] // Used by the MCP helper binary and tests.
 pub fn read_team_file(root: &Path, id: &str) -> Option<(Team, String)> {
     if !is_storable_team_id(id) {
         return None;
@@ -683,9 +684,11 @@ pub enum ImportConflictStrategy {
     #[default]
     UpdateExistingPreservingFaces,
     SkipExisting,
+    #[allow(dead_code)] // Offered by the Teams import sheet (S14), with ALL and title.
     ImportAsNewCopies,
 }
 
+#[allow(dead_code)] // For the Teams import sheet (S14).
 impl ImportConflictStrategy {
     pub const ALL: [ImportConflictStrategy; 3] = [
         ImportConflictStrategy::UpdateExistingPreservingFaces,

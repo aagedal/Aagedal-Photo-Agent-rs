@@ -14,6 +14,9 @@
 //! Boxes use Vision coordinates (normalised, origin bottom-left), serialised as CGRect
 //! `[[x, y], [w, h]]`. Rust's [`crate::faces::FaceBox`] is top-left; convert at the boundary.
 
+// Accessors and the review layout keys are for the review UI (S11).
+#![allow(dead_code)]
+
 use crate::faces::FaceDatabase;
 use crate::match_roster::TeamSide;
 use crate::teams::swift_double;

@@ -234,7 +234,7 @@ fn duplicate_one(
 }
 
 // ---------------------------------------------------------------------------
-// Move Rejected to Folder
+// Move Rejected to Folder, Add to Subfolder, Move to Folder
 // ---------------------------------------------------------------------------
 
 /// SwiftUI's `.Rejected` bundle names: `<stem>`, `<stem>-1`, `<stem>-2`…
@@ -260,25 +260,37 @@ fn has_surviving_stem_sibling(photo: &Path) -> bool {
 /// The folder is created on first use; `completed` pairs each source with where it went.
 pub fn move_rejected(sources: &[PathBuf], folder: &Path) -> (PathBuf, BatchOutcome) {
     let rejected = folder.join(REJECTED_FOLDER_NAME);
+    let outcome = move_bundles(sources, &rejected);
+    (rejected, outcome)
+}
+
+/// Moves each photo, with its bundle, into `destination` (Move Rejected, Add to Subfolder,
+/// Move to Folder), creating it first. Clashing names get `-1`, `-2`…
+pub fn move_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
     if sources.is_empty() {
-        return (rejected, outcome);
+        return outcome;
     }
-    if let Err(e) = std::fs::create_dir_all(&rejected) {
+    if let Err(e) = std::fs::create_dir_all(destination) {
+        let name = file_name(destination);
         for source in sources {
-            outcome.failures.push((source.clone(), format!("Could not create the .Rejected folder: {e}")));
+            outcome.failures.push((source.clone(), format!("Could not create the {name} folder: {e}")));
         }
-        return (rejected, outcome);
+        return outcome;
     }
-    // `.xmp` sidecars this batch put in `.Rejected`: destination → source.
+    // `.xmp` sidecars this batch put in the destination: destination path → source.
     let mut transferred: HashMap<PathBuf, PathBuf> = HashMap::new();
     for source in sources {
-        match move_one_rejected(source, &rejected, &mut transferred) {
+        if source.parent() == Some(destination) {
+            outcome.failures.push((source.clone(), "The photo is already in that folder".to_string()));
+            continue;
+        }
+        match move_one_bundle(source, destination, &mut transferred) {
             Ok(dest) => outcome.completed.push((source.clone(), dest)),
             Err(e) => outcome.failures.push((source.clone(), e)),
         }
     }
-    (rejected, outcome)
+    outcome
 }
 
 enum XmpStep {
@@ -288,7 +300,7 @@ enum XmpStep {
     ReplacedPartnerCopy,
 }
 
-fn move_one_rejected(
+fn move_one_bundle(
     source: &Path,
     rejected: &Path,
     transferred: &mut HashMap<PathBuf, PathBuf>,
@@ -313,7 +325,7 @@ fn move_one_rejected(
             break;
         }
     }
-    let dest = dest.ok_or("Could not find an available name in .Rejected")?;
+    let dest = dest.ok_or_else(|| format!("Could not find an available name in {}", file_name(rejected)))?;
 
     let _lease =
         crate::reservation_lock::acquire_photo_waiting(source, LOCK_WAIT).map_err(|e| e.to_string())?;

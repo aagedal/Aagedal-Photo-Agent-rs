@@ -545,3 +545,254 @@ mod tests {
         assert_eq!(dir, Path::new("/shoot/Edited_JPEG"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Add to Subfolder, Move to Folder, and folder commands from the sidebar menu
+// ---------------------------------------------------------------------------
+
+impl PhotoApp {
+    /// Add to Subfolder…: asks for a name, then moves the selection into that sub-folder of the
+    /// open folder (SwiftUI `promptAddSelectedImagesToSubfolder`).
+    pub(crate) fn prompt_add_selection_to_subfolder(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.current_dir.clone() else {
+            return;
+        };
+        if self.file_command_targets().is_empty() {
+            return;
+        }
+        self.open_name_prompt(
+            "Add to Subfolder",
+            "Enter a name for the subfolder.",
+            "",
+            "Add",
+            move |app, name, window, cx| {
+                let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
+                    app.status_message = format!("“{name}” can't be used as a folder name.");
+                    return;
+                };
+                app.move_selection_into(folder.join(valid), window, cx);
+            },
+            cx,
+        );
+    }
+
+    /// Move to Folder…: picks a destination folder, then moves the selection there.
+    pub(crate) fn prompt_move_selection_to_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.current_dir.clone() else {
+            return;
+        };
+        let count = self.file_command_targets().len();
+        if count == 0 {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Move Here".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |app, window, cx| {
+                if file_ops_same_dir(&dest, &folder) {
+                    app.status_message = "Destination is the same as the current folder.".to_string();
+                    cx.notify();
+                    return;
+                }
+                app.move_selection_into(dest, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn move_selection_into(&mut self, destination: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.current_dir.clone() else {
+            return;
+        };
+        let targets = self.file_command_targets();
+        if targets.is_empty() {
+            return;
+        }
+        self.flush_before_file_operation(window, cx);
+        let dest_name = crate::rename::path_file_name(&destination);
+        self.status_message = format!("Moving {} to {dest_name}…", plural(targets.len(), "photo", "photos"));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let move_dest = destination.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { file_ops::move_bundles(&targets, &move_dest) })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                let moved = outcome.completed.len();
+                let mut message = format!("Moved {} to {dest_name}", plural(moved, "photo", "photos"));
+                if let Some((src, err)) = outcome.failures.first() {
+                    message = format!(
+                        "{message}; {} failed ({}: {err})",
+                        outcome.failures.len(),
+                        crate::rename::path_file_name(src)
+                    );
+                }
+                if app.current_dir.as_deref() == Some(folder.as_path()) {
+                    app.load_directory(folder.clone(), window, cx);
+                }
+                app.status_message = message;
+                app.log_activity(app.status_message.clone(), !outcome.failures.is_empty());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sidebar › New Subfolder…
+    pub(crate) fn prompt_new_subfolder(&mut self, parent: PathBuf, cx: &mut Context<Self>) {
+        self.open_name_prompt("New Subfolder", "", "", "Create", move |app, name, _window, cx| {
+            let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
+                app.status_message = format!("“{name}” can't be used as a folder name.");
+                return;
+            };
+            let path = parent.join(&valid);
+            if path.exists() {
+                app.status_message = format!("A folder named “{valid}” already exists.");
+                return;
+            }
+            match std::fs::create_dir(&path) {
+                Ok(()) => {
+                    app.refresh_sidebar_folder(&parent);
+                    app.status_message = format!("Created “{valid}”");
+                }
+                Err(e) => app.status_message = format!("Couldn't create “{valid}”: {e}"),
+            }
+            cx.notify();
+        }, cx);
+    }
+
+    /// Sidebar › Rename… on a sub-folder.
+    pub(crate) fn prompt_rename_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let current = crate::rename::path_file_name(&dir);
+        self.open_name_prompt("Rename Folder", "", &current, "Rename", move |app, name, window, cx| {
+            let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
+                app.status_message = format!("“{name}” can't be used as a folder name.");
+                return;
+            };
+            let Some(parent) = dir.parent().map(PathBuf::from) else {
+                return;
+            };
+            let target = parent.join(&valid);
+            if target == dir {
+                return;
+            }
+            if target.exists() {
+                app.status_message = format!("A folder named “{valid}” already exists.");
+                return;
+            }
+            let lease = crate::reservation_lock::acquire_folder(&dir);
+            if let Err(e) = lease {
+                app.status_message = format!("Couldn't rename the folder: {e}");
+                return;
+            }
+            match std::fs::rename(&dir, &target) {
+                Ok(()) => {
+                    app.retarget_folder_references(&dir, &target);
+                    app.refresh_sidebar_folder(&parent);
+                    if app.current_dir.as_ref().is_some_and(|c| c.starts_with(&dir)) {
+                        let reopened = app
+                            .current_dir
+                            .as_ref()
+                            .and_then(|c| c.strip_prefix(&dir).ok())
+                            .map(|rest| target.join(rest))
+                            .unwrap_or_else(|| target.clone());
+                        app.load_directory(reopened, window, cx);
+                    }
+                    app.status_message = format!("Renamed the folder to “{valid}”");
+                }
+                Err(e) => app.status_message = format!("Couldn't rename the folder: {e}"),
+            }
+            cx.notify();
+        }, cx);
+    }
+
+    /// Sidebar › Move to Trash on a sub-folder, after a confirmation.
+    pub(crate) fn confirm_trash_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let name = crate::rename::path_file_name(&dir);
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("Move “{name}” to the Trash?"),
+            Some("The folder and everything in it will be moved to the Trash."),
+            &["Cancel", "Move to Trash"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = this.update_in(cx, |app, window, cx| {
+                let result = crate::reservation_lock::acquire_folder(&dir)
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+                    .and_then(|_lease| crate::trash::trash_path(&dir));
+                match result {
+                    Ok(_) => {
+                        if let Some(parent) = dir.parent() {
+                            app.refresh_sidebar_folder(parent);
+                        }
+                        app.favorites.retain(|f| !f.starts_with(&dir));
+                        save_favorites(&app.favorites);
+                        if app.current_dir.as_ref().is_some_and(|c| c.starts_with(&dir))
+                            && let Some(parent) = dir.parent().map(PathBuf::from)
+                        {
+                            app.load_directory(parent, window, cx);
+                        }
+                        app.status_message = format!("Moved “{name}” to the Trash");
+                    }
+                    Err(e) => app.status_message = format!("Couldn't move “{name}” to the Trash: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Re-lists a folder's children in the sidebar after a folder was created, renamed or
+    /// removed inside it.
+    pub(crate) fn refresh_sidebar_folder(&mut self, dir: &Path) {
+        let key = Self::normalize_dir_key(dir);
+        self.sidebar_children_cache.insert(key, list_subdirectories(dir));
+        if let Some(cur) = self.current_dir.clone()
+            && cur.as_path() == dir
+        {
+            self.subfolders = list_subdirectories(&cur);
+        }
+    }
+
+    /// Favourites and tabs pointing into a renamed folder follow it.
+    fn retarget_folder_references(&mut self, old: &Path, new: &Path) {
+        let remap = |p: &PathBuf| p.strip_prefix(old).ok().map(|rest| new.join(rest));
+        let mut changed = false;
+        for fav in &mut self.favorites {
+            if let Some(n) = remap(fav) {
+                *fav = n;
+                changed = true;
+            }
+        }
+        if changed {
+            save_favorites(&self.favorites);
+        }
+        for tab in &mut self.browser_tabs {
+            if let Some(n) = remap(tab) {
+                *tab = n;
+            }
+        }
+    }
+}
+
+fn file_ops_same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}

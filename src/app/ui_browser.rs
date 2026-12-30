@@ -1279,6 +1279,12 @@ impl PhotoApp {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "browser-subbar-{i}"
                             ))))
+                            .on_mouse_down(MouseButton::Right, {
+                                let dir = sub.clone();
+                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    app.open_subfolder_bar_menu(dir.clone(), ev.position, window, cx);
+                                })
+                            })
                             .flex_shrink_0()
                             .px_2()
                             .py(px(3.0))
@@ -1389,6 +1395,12 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "empty-subcard-{i}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let dir = sub.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_subfolder_bar_menu(dir.clone(), ev.position, window, cx);
+                                                })
+                                            })
                                             .w(px(190.0))
                                             .px_3()
                                             .py_2p5()
@@ -2296,7 +2308,11 @@ impl PhotoApp {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
-                            app.open_photo_context_menu(idx, ev.position, window, cx);
+                            if is_edit_mode {
+                                app.open_develop_filmstrip_menu(idx, ev.position, window, cx);
+                            } else {
+                                app.open_photo_context_menu(idx, ev.position, window, cx);
+                            }
                         }),
                     )
                     .on_click(cx.listener(move |app, _, window, cx| {

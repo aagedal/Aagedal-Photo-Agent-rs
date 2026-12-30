@@ -125,6 +125,7 @@ impl PhotoApp {
             InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
+            InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
         })
     }
 
@@ -208,6 +209,7 @@ impl PhotoApp {
                 | InputFieldId::KnownPeopleRename
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
+                | InputFieldId::NamePrompt
         )
     }
 
@@ -2634,6 +2636,7 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
+            InputFieldId::NamePrompt => self.submit_name_prompt(window, cx),
             _ => {
                 if Self::is_metadata_form_field(field_id) {
                     self.apply_form_to_selection(false, cx);

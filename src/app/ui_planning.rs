@@ -382,6 +382,12 @@ impl PhotoApp {
                     .id(ElementId::Name(SharedString::from(format!(
                         "plan-track-{day_off}"
                     ))))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                            app.open_planning_day_menu(d, ev.position, window, cx);
+                        }),
+                    )
                     .w_full()
                     .h(px(row_h))
                     .flex_shrink_0()
@@ -682,6 +688,14 @@ impl PhotoApp {
                                             "plan-clip-{}",
                                             m.id
                                         ))))
+                                        .on_mouse_down(MouseButton::Right, {
+                                            let mission_id = m.id.clone();
+                                            cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                app.select_mission(Some(mission_id.clone()), cx);
+                                                app.open_mission_context_menu(mission_id.clone(), ev.position, window, cx);
+                                            })
+                                        })
                                         .absolute()
                                         .top(px(top_px))
                                         .left(relative(left_f))

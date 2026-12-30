@@ -1024,6 +1024,14 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "plan-side-m-{i}"
                                     ))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let mission_id = m.id.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            app.select_mission(Some(mission_id.clone()), cx);
+                                            app.open_mission_context_menu(mission_id.clone(), ev.position, window, cx);
+                                        })
+                                    })
                                     .px_2()
                                     .py_1p5()
                                     .rounded_md()
@@ -1231,6 +1239,12 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "plan-qmp-{pi}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let preset_id = pid.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_mission_preset_menu(preset_id.clone(), ev.position, window, cx);
+                                                })
+                                            })
                                             .flex_1()
                                             .min_w_0()
                                             .h(px(24.0))
@@ -1544,6 +1558,18 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("fav-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = fav.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::FavoriteRoot,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .px_1p5()
                                     .py(px(4.0))
                                     .rounded_md()
@@ -1652,7 +1678,6 @@ impl PhotoApp {
                                     .to_string();
                                 let sub_clone = sub.clone();
                                 let sub_fav = sub.clone();
-                                let sub_fav_rclick = sub.clone();
                                 let already_fav = self.favorites.contains(&sub);
                                 let sub_highlighted = self
                                     .sidebar_highlighted_dir
@@ -1666,6 +1691,18 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "fav-sub-{i}-{si}"
                                     ))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = sub.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::Child,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .pl(px(28.0))
                                     .pr_2()
                                     .py(px(3.5))
@@ -1691,23 +1728,6 @@ impl PhotoApp {
                                         app.sidebar_highlighted_dir = None;
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(move |app, _, _, cx| {
-                                            if !app.favorites.contains(&sub_fav_rclick) {
-                                                app.favorites.push(sub_fav_rclick.clone());
-                                                save_favorites(&app.favorites);
-                                                app.status_message = format!(
-                                                    "Added '{}' to Favorites",
-                                                    sub_fav_rclick
-                                                        .file_name()
-                                                        .and_then(|s| s.to_str())
-                                                        .unwrap_or("folder")
-                                                );
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
                                     .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
                                     .child(
                                         div()
@@ -1775,6 +1795,18 @@ impl PhotoApp {
                                     .is_some_and(|h| Self::sidebar_dir_matches(h, sub));
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("sub-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = sub.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::Child,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .pl_4()
                                     .pr_2()
                                     .py(px(3.5))
@@ -1875,6 +1907,18 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = loc.path.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::LocationRoot,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .px_1p5()
                                     .py(px(4.0))
                                     .rounded_md()
@@ -2011,6 +2055,18 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "loc-sub-{i}-{ci}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let dir = child.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_folder_context_menu(
+                                                        dir.clone(),
+                                                        super::context_menus::FolderRowKind::Child,
+                                                        ev.position,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                            })
                                             .pl(px(20.0))
                                             .pr_2()
                                             .py(px(3.0))
@@ -2097,6 +2153,18 @@ impl PhotoApp {
                                                 .id(ElementId::Name(SharedString::from(format!(
                                                     "loc-gc-{i}-{ci}-{gi}"
                                                 ))))
+                                                .on_mouse_down(MouseButton::Right, {
+                                                    let dir = gc.clone();
+                                                    cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                        app.open_folder_context_menu(
+                                                            dir.clone(),
+                                                            super::context_menus::FolderRowKind::Child,
+                                                            ev.position,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                })
                                                 .pl(px(36.0))
                                                 .pr_2()
                                                 .py(px(2.5))

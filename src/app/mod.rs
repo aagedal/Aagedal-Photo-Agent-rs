@@ -165,6 +165,7 @@ use std::time::Instant;
 
 use crate::ui::theme::*;
 
+mod app_structure;
 mod batch_ops;
 mod browser;
 mod caption_tools;
@@ -175,6 +176,8 @@ mod provenance_anchors;
 mod clean_feed;
 mod commands;
 mod compare_keys;
+mod context_menu;
+mod context_menus;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -884,7 +887,8 @@ pub struct PhotoApp {
     tone_curve_drag: Option<usize>,
 
     // Activity & Status
-    context_menu: Option<PhotoContextMenu>,
+    context_menu: Option<context_menu::ContextMenu>,
+    structure: app_structure::AppStructureState,
     show_sidebar_activity: bool,
     activity_text: String,
     activity_log: VecDeque<ActivityLogEntry>,
@@ -1571,6 +1575,7 @@ impl PhotoApp {
             tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
             tone_curve_drag: None,
             context_menu: None,
+            structure: Default::default(),
             show_sidebar_activity: false,
             activity_text: "Idle".to_string(),
             activity_log: VecDeque::new(),
@@ -4285,6 +4290,7 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
+            .children(self.render_name_prompt(cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_c2pa_detail_modal(cx))

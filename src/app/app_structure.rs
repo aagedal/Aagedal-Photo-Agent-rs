@@ -1,0 +1,11 @@
+//! State for the app-structure parity work (context menus' name prompt, Activity popover,
+//! auxiliary windows), kept in one sub-struct so `PhotoApp` gains a single field.
+
+use super::context_menu::NamePrompt;
+use crate::ui::text_input::TextFieldBuffer;
+
+#[derive(Default)]
+pub(crate) struct AppStructureState {
+    pub(crate) name_prompt: Option<NamePrompt>,
+    pub(crate) name_prompt_buf: TextFieldBuffer,
+}

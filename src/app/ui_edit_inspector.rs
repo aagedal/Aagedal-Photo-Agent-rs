@@ -348,6 +348,13 @@ impl PhotoApp {
                     .id(ElementId::Name(SharedString::from(format!(
                         "layer-card-{lid}"
                     ))))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                            app.selected_layer_id = Some(lid);
+                            app.open_mask_layer_menu(lid, ev.position, window, cx);
+                        }),
+                    )
                     .w(px(50.0))
                     .flex_shrink_0()
                     .flex()

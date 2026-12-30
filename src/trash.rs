@@ -198,6 +198,13 @@ mod macos {
     }
 }
 
+/// Moves any file or folder to the Trash (the system Trash on macOS, `<parent>/.apa_trash/`
+/// elsewhere), returning where it went. Used for the sidebar's folder Move to Trash.
+pub fn trash_path(path: &Path) -> Result<PathBuf> {
+    let parent = path.parent().context("path has no parent directory")?;
+    Mover::new(parent).trash(path)
+}
+
 /// Restore a previously trashed photo and its sidecars back to their original paths.
 /// Avoids silently overwriting an existing file at the destination.
 pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {

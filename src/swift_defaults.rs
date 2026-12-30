@@ -196,6 +196,22 @@ impl SwiftDefaults {
         self
     }
 
+    /// Re-reads the domain from disk. CFPreferences caches values per process, so call this
+    /// before reading values SwiftUI may have changed while Rust is running (SwiftUI's MCP
+    /// helper does the same before each authorization read).
+    pub fn refresh(&self) {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::CfPreferences { domain } => cf::synchronize(domain),
+            Backend::JsonFile { cache, .. } => {
+                *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        if let Some(overlay) = &self.overlay {
+            *overlay.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
     /// True when SwiftUI's iCloud preference sync is on.
     pub fn preferences_sync_enabled(&self) -> bool {
         matches!(
@@ -439,6 +455,14 @@ mod cf {
 
     /// Seconds between the Unix epoch and the Core Foundation reference date (2001-01-01).
     const CF_ABSOLUTE_TIME_UNIX_OFFSET: f64 = 978_307_200.0;
+
+    pub(super) fn synchronize(domain: &str) {
+        let domain = CFString::new(domain);
+        // SAFETY: valid CFString for the duration of the call.
+        unsafe {
+            CFPreferencesAppSynchronize(domain.as_concrete_TypeRef());
+        }
+    }
 
     pub(super) fn copy_app_value(domain: &str, key: &str) -> Option<DefaultsValue> {
         let key = CFString::new(key);

@@ -26,6 +26,7 @@ mod face_scan_signature;
 mod face_clustering;
 mod face_doubt;
 mod face_grid;
+mod face_review_text;
 mod face_review;
 mod faces;
 mod known_people;

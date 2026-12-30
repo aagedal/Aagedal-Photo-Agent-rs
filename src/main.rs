@@ -59,6 +59,7 @@ mod mcp;
 mod match_roster;
 mod match_setup;
 mod mcp_authorization;
+mod mcp_authorization_edit;
 mod mcp_patch_apply;
 mod mcp_planning;
 mod mcp_teams;

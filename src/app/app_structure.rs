@@ -10,4 +10,5 @@ pub(crate) struct AppStructureState {
     pub(crate) name_prompt_buf: TextFieldBuffer,
     pub(crate) analysis: super::analysis_keys::AnalysisKeyState,
     pub(crate) develop: super::develop_keys::DevelopKeyState,
+    pub(crate) activity: super::activity_popover::ActivityPopoverState,
 }

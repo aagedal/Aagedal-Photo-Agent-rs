@@ -165,6 +165,7 @@ use std::time::Instant;
 
 use crate::ui::theme::*;
 
+mod activity_popover;
 mod analysis_keys;
 mod app_structure;
 mod batch_ops;
@@ -4296,6 +4297,7 @@ impl Render for PhotoApp {
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
             .children(self.render_name_prompt(cx))
+            .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_c2pa_detail_modal(cx))

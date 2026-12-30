@@ -40,6 +40,7 @@ pub(super) fn builtin_context_key_layers() -> Vec<ContextKeyLayer> {
         super::analysis_keys::ANALYSIS_LAYER,
         super::develop_keys::DEVELOP_CONTROL_LAYER,
         super::video_keys::VIDEO_PLAYER_LAYER,
+        super::activity_popover::OVERLAY_LAYER,
     ]
 }
 

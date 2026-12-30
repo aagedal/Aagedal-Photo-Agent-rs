@@ -1,3 +1,4 @@
+mod activity_history;
 mod ai_assist;
 mod ai_mask_downloads;
 mod ai_masking;

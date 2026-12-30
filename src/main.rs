@@ -108,6 +108,7 @@ mod upload;
 mod variable_provenance;
 mod video_tools;
 mod voice_memo;
+mod voice_memo_transcript;
 mod web_import;
 
 use app::PhotoApp;

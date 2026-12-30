@@ -342,13 +342,12 @@ impl PhotoApp {
                         .and_then(|s| s.to_str())
                         .unwrap_or("memo.wav")
                         .to_string();
-                    let linked = crate::voice_memo::voice_memo_record_path(&photo_path)
-                        .is_some_and(|p| p.is_file());
+                    let linked =
+                        crate::voice_memo_transcript::swift_relationship_record_path(&photo_path)
+                            .is_some_and(|p| p.is_file());
                     let p_play = wav_path.clone();
-                    let p_tx_photo = photo_path.clone();
-                    let p_tx_wav = wav_path.clone();
-                    let p_link_photo = photo_path.clone();
-                    let p_link_wav = wav_path;
+                    let p_tx_photo = photo_path;
+                    let p_tx_wav = wav_path;
                     col.child(
                         div()
                             .p_1p5()
@@ -413,7 +412,7 @@ impl PhotoApp {
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Transcribe WAV via FFmpeg Whisper + Silero VAD",
+                                                "Transcribe the voice memo with the provider chosen in Settings → Transcription",
                                             ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.transcribe_single_voice_memo(
@@ -422,7 +421,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child("Whisper"),
+                                            .child("Transcribe"),
                                     )
                                     .child(
                                         div()
@@ -452,6 +451,10 @@ impl PhotoApp {
                                                     crate::voice_memo::load_transcription_settings();
                                                 tx.language = next.to_string();
                                                 let _ = crate::voice_memo::save_transcription_settings(&tx);
+                                                let _ = crate::dictation::DictationSettings::save_whisper_language(
+                                                    crate::swift_defaults::shared(),
+                                                    next,
+                                                );
                                                 app.save_workspace_settings();
                                                 app.status_message =
                                                     format!("Transcription language: {next}");
@@ -476,39 +479,6 @@ impl PhotoApp {
                                             }))
                                             .child("Batch"),
                                     )
-                                    .when(!linked, |r| {
-                                        r.child(
-                                            div()
-                                                .id("btn-vm-link")
-                                                .px_1p5()
-                                                .py(px(1.5))
-                                                .rounded_sm()
-                                                .bg(rgb(0x14532d))
-                                                .hover(|s| s.bg(rgb(0x166534)))
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    match crate::voice_memo::associate_voice_memo(
-                                                        &p_link_photo,
-                                                        &p_link_wav,
-                                                    ) {
-                                                        Ok(rec) => {
-                                                            app.status_message = format!(
-                                                                "Linked {} (SHA-256 verified)",
-                                                                rec.audio_file_name
-                                                            );
-                                                        }
-                                                        Err(e) => {
-                                                            app.status_message =
-                                                                format!("Link voice memo failed: {e}");
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child("Link"),
-                                        )
-                                    }),
                             ),
                     )
                 },

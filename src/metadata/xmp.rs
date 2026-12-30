@@ -1942,7 +1942,7 @@ pub fn serialize_xmp_preserving(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> String {
-    serialize_xmp_internal(existing_xml, meta, edits, None)
+    serialize_xmp_internal(existing_xml, meta, edits, None, None)
 }
 
 /// Serialize XMP for a rendered export file: stamps `xmp:CreatorTool`, marks baked edits with
@@ -1953,7 +1953,23 @@ pub fn serialize_export_xmp(
     meta: &PhotoMetadata,
     opts: &XmpExportOptions<'_>,
 ) -> String {
-    serialize_xmp_internal(existing_xml, meta, opts.baked_edits, Some(opts))
+    serialize_xmp_internal(existing_xml, meta, opts.baked_edits, Some(opts), None)
+}
+
+/// `xml` without its develop block (`crs:`, `aaphoto:` and `apa:`), descriptive metadata and
+/// other namespaces kept. `None` when it has no develop settings. SwiftUI's
+/// `XMPSidecarService.removingDevelopBlock`, for a RAW+JPEG pair's shared sidecar that a rename
+/// leaves beside only the JPEG.
+pub fn xmp_without_develop(xml: &str) -> Option<String> {
+    let parsed = parse_xmp(xml);
+    parsed.edits.as_ref()?;
+    Some(serialize_xmp_internal(
+        Some(xml),
+        &parsed.metadata,
+        None,
+        None,
+        Some(super::develop_xmp::WritePlan::export()),
+    ))
 }
 
 fn serialize_xmp_internal(
@@ -1961,13 +1977,16 @@ fn serialize_xmp_internal(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
     export_opts: Option<&XmpExportOptions<'_>>,
+    strip_plan: Option<super::develop_xmp::WritePlan>,
 ) -> String {
     let existing_scan = existing_xml
         .map(super::develop_xmp::scan_packet)
         .unwrap_or_default();
     // Exports replace the whole develop block; a save follows the plan the writer attached
     // (`develop_xmp::edits_for_carrier`), defaulting to a full write of every group this app models.
-    let plan = if export_opts.is_some() {
+    let plan = if strip_plan.is_some() {
+        strip_plan
+    } else if export_opts.is_some() {
         Some(super::develop_xmp::WritePlan::export())
     } else {
         edits.map(|e| {

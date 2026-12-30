@@ -120,11 +120,23 @@ impl std::error::Error for ListSaveError {}
 
 /// Writes `bytes` atomically unless the file on disk no longer matches `expected`, the
 /// fingerprint of the bytes last read or written (`None` = the file was missing).
+/// How long a list write waits for another process (the SwiftUI app, its MCP helper) to finish
+/// writing the same list.
+const RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// SwiftUI's `managed-keyword-list:<path>` reservation (`MCPKeywordListReservation`), held around
+/// the baseline check and the write so no other process writes the list in between.
+fn reserve_list(path: &Path) -> Result<crate::reservation_lock::ReservationLease, ListSaveError> {
+    crate::reservation_lock::acquire_managed_list_waiting(path, RESERVATION_WAIT)
+        .map_err(|e| ListSaveError::Write(e.to_string()))
+}
+
 pub fn write_list_file_checked(
     path: &Path,
     bytes: &[u8],
     expected: Option<ContentFingerprint>,
 ) -> Result<ContentFingerprint, ListSaveError> {
+    let _reservation = reserve_list(path)?;
     let current = match read_list_file(path) {
         ListFileRead::Missing => None,
         ListFileRead::Bytes(existing) => Some(ContentFingerprint::of(&existing)),
@@ -259,6 +271,7 @@ impl ListFileTracker {
     /// Deletes the file through the baseline check (SwiftUI clears a structured list by removing
     /// its file). Refused while the list couldn't be read.
     pub fn delete(&mut self, path: &Path) -> Result<(), ListSaveError> {
+        let _reservation = reserve_list(path)?;
         self.check_writable(path)?;
         match std::fs::remove_file(path) {
             Ok(()) => {}

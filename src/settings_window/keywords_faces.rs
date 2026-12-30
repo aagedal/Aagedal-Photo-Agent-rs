@@ -323,6 +323,10 @@ impl SettingsWindow {
         let leaf_count = list.count_leaves();
         let search = self.person_search_buf.value.trim().to_string();
         let language = CategoryLanguageSetting::load();
+        // SwiftUI's iCloud preference sync would revert these keys, so Rust keeps its own value.
+        let defaults = crate::swift_defaults::shared();
+        let sync_shadowed = defaults.is_sync_shadowed("structuredPersonShown.categoriesAsKeywords")
+            || defaults.is_sync_shadowed(crate::person_names_vocabulary::CATEGORY_LANGUAGE_DEFAULTS_KEY);
         let language_label = picker_option_label(language, &list.nodes);
         let language_menu_open = self.structured_editor.language_menu_open;
         let confirm_clear = self.structured_editor.confirm_clear_person_names;
@@ -500,6 +504,14 @@ impl SettingsWindow {
                                     .text_color(rgb(TEXT_MUTED))
                                     .child("Group names under [Categories], add @titles for caption variables, {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person."),
                             )
+                            .when(sync_shadowed, |card| {
+                                card.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("These Person Names settings are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."),
+                                )
+                            })
                             .when(storage_unavailable, |card| {
                                 card.child(
                                     div()

@@ -2451,13 +2451,15 @@ impl PhotoApp {
                                     .record_ingested_folder(&latest_mission.id, folder);
                             }
                             save_mission_store(&app.mission_store);
-                            // SwiftUI saves the mission's match setup into each ingested folder.
-                            if !latest_mission.match_team_ids.is_empty() {
-                                for folder in &summary.copied_folders {
-                                    app.seed_match_roster_from_mission(
-                                        folder,
-                                        &latest_mission.match_team_ids,
-                                    );
+                            // SwiftUI saves the mission's match setup into each ingested folder
+                            // that has none yet, so jersey OCR is ready immediately.
+                            for folder in &summary.copied_folders {
+                                if crate::mission_match_seed::seed_folder_logged(
+                                    latest_mission.match_configuration.as_ref(),
+                                    folder,
+                                    crate::mission_match_seed::SeedPolicy::OnlyIfAbsent,
+                                ) {
+                                    app.reload_match_roster_if_open(folder);
                                 }
                             }
                         }

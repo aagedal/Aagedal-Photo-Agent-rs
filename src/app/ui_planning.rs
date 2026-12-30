@@ -2420,9 +2420,9 @@ impl PhotoApp {
                                                         ))
                                                         .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                                         .child(if people_total > 0 {
-                                                            format!("PEOPLE ({people_total})")
+                                                            format!("PEOPLE AUTO-SUGGEST & MATCH ({people_total})")
                                                         } else {
-                                                            "PEOPLE".to_string()
+                                                            "PEOPLE AUTO-SUGGEST & MATCH".to_string()
                                                         }),
                                                 )
                                                 .child(
@@ -2897,93 +2897,8 @@ impl PhotoApp {
                                                     )),
                                             )
                                         })
-                                        // Match / Event Team Rosters (auto-activated when folder is linked)
-                                        .when(!self.team_store.teams.is_empty(), |col| {
-                                            col.child(
-                                                div()
-                                                    .pt_1()
-                                                    .flex()
-                                                    .flex_wrap()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(9.5))
-                                                            .text_color(rgb(TEXT_MUTED))
-                                                            .child("Rosters:"),
-                                                    )
-                                                    .children(self.team_store.teams.iter().map(
-                                                        |team| {
-                                                            let tid = team.id.clone();
-                                                            let tname = team.name.clone();
-                                                            let mid = m_id.clone();
-                                                            let active = mission
-                                                                .match_team_ids
-                                                                .iter()
-                                                                .any(|x| x == &tid);
-                                                            div()
-                                                                .id(ElementId::Name(
-                                                                    SharedString::from(format!(
-                                                                        "m-team-{tid}"
-                                                                    )),
-                                                                ))
-                                                                .px_1p5()
-                                                                .py(px(1.5))
-                                                                .rounded_sm()
-                                                                .bg(if active {
-                                                                    rgb(0x1f3254)
-                                                                } else {
-                                                                    rgb(BG_CARD)
-                                                                })
-                                                                .border_1()
-                                                                .border_color(if active {
-                                                                    rgb(ACCENT_BLUE)
-                                                                } else {
-                                                                    rgb(BORDER_SUBTLE)
-                                                                })
-                                                                .text_size(px(10.0))
-                                                                .text_color(if active {
-                                                                    rgb(0xbfdbfe)
-                                                                } else {
-                                                                    rgb(TEXT_SECONDARY)
-                                                                })
-                                                                .cursor_pointer()
-                                                                .tooltip(make_tooltip(
-                                                                    "Link this team roster to auto-activate when opening the mission folder",
-                                                                ))
-                                                                .on_click(cx.listener(
-                                                                    move |app, _, _, cx| {
-                                                                        if let Some(m) = app
-                                                                            .mission_store
-                                                                            .mission_mut(&mid)
-                                                                        {
-                                                                            if let Some(pos) = m
-                                                                                .match_team_ids
-                                                                                .iter()
-                                                                                .position(|x| x == &tid)
-                                                                            {
-                                                                                m.match_team_ids
-                                                                                    .remove(pos);
-                                                                            } else {
-                                                                                m.match_team_ids
-                                                                                    .push(tid.clone());
-                                                                            }
-                                                                            save_mission_store(
-                                                                                &app.mission_store,
-                                                                            );
-                                                                            cx.notify();
-                                                                        }
-                                                                    },
-                                                                ))
-                                                                .child(if active {
-                                                                    format!("✓ {tname}")
-                                                                } else {
-                                                                    tname
-                                                                })
-                                                        },
-                                                    )),
-                                            )
-                                        }),
+                                        // Optional Match / Event Roster (S18, `ui_mission_match`)
+                                        .child(self.render_mission_match_section(&mission, cx)),
                                 )
                                 // Contacts & Notes Card (supports multiple contacts)
                                 .child({

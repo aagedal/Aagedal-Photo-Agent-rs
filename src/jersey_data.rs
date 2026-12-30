@@ -561,6 +561,31 @@ pub fn apply_number_data(db: &mut FaceDatabase, data: &FolderJerseyData) -> bool
     changed
 }
 
+/// Remove every jersey number from the face database (SwiftUI `removingJerseyData`):
+/// standalone and face-attached numbers, their claims and team sides, and the Sports lens
+/// choice (which marks a folder as jersey-scanned). Faces, groups, names, hand-typed group
+/// numbers and the match setup stay. Returns true when anything changed, after recording a
+/// user edit; the caller saves.
+pub fn remove_jersey_data(db: &mut FaceDatabase) -> bool {
+    let mut changed = db.swift.number_detections.take().is_some();
+    for det in &mut db.detections {
+        for key in FACE_KEYS {
+            changed |= det.swift.extra.remove(key).is_some();
+        }
+    }
+    if db.swift.active_lens.as_deref() == Some(SPORTS_LENS) {
+        db.swift.active_lens = None;
+        changed = true;
+    }
+    if let Some(Value::Object(states)) = db.swift.lens_states.as_mut() {
+        changed |= states.remove(SPORTS_LENS).is_some();
+    }
+    if changed {
+        db.note_user_edit();
+    }
+    changed
+}
+
 /// True when saving `db` would create face data out of nothing (no faces, nothing scanned,
 /// and no file yet): jersey numbers alone never create `face_data.json`.
 pub fn is_empty_new_face_data(db: &FaceDatabase) -> bool {
@@ -827,6 +852,31 @@ mod tests {
         let FaceDataLoad::Loaded(again) = FaceDatabase::load_detailed(&folder) else { panic!("reloads") };
         assert_eq!(from_face_database(&folder, &again).groups[0].manual_number, Some(9));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    // SportsTaggingTests.removingJerseyDataKeepsFaces
+    #[test]
+    fn removing_jersey_data_keeps_faces_groups_and_manual_numbers() {
+        let mut db = decoded();
+        let mut data = from_face_database(Path::new(FOLDER), &db);
+        data.groups[0].manual_number = Some(14);
+        data.active_lens = Some(SPORTS_LENS.into());
+        apply_number_data(&mut db, &data);
+        db.swift.lens_states = Some(serde_json::json!({"sports": {"x": 1}, "face": {"y": 2}}));
+        assert!(crate::jersey_scan::was_scanned_for_jerseys(&from_face_database(Path::new(FOLDER), &db)));
+
+        let faces = db.detections.len();
+        assert!(remove_jersey_data(&mut db));
+        let cleaned = from_face_database(Path::new(FOLDER), &db);
+        assert!(db.swift.number_detections.is_none());
+        assert_eq!(cleaned.faces.len(), faces);
+        assert!(cleaned.faces.iter().all(|f| f.jersey == FaceJersey::default()), "face numbers and sides go");
+        assert_eq!(cleaned.groups[0].trimmed_name(), Some("Henny Ella Reistad"));
+        assert_eq!(cleaned.groups[0].manual_number, Some(14), "hand-typed group numbers stay");
+        assert_eq!(db.swift.active_lens, None);
+        assert_eq!(db.swift.lens_states, Some(serde_json::json!({"face": {"y": 2}})));
+        assert!(!crate::jersey_scan::was_scanned_for_jerseys(&cleaned));
+        assert!(!remove_jersey_data(&mut db), "nothing left to remove");
     }
 
     #[test]

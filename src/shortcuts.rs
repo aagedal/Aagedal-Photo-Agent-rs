@@ -1057,7 +1057,8 @@ pub fn shortcut_groups(profile: &Profile, os: KeyOs) -> Vec<ShortcutGroup> {
             doc("H / I", "Info overlay (loupe)"),
             doc("Z", "Zoom"),
             doc("Tab", "Switch the focused Compare photo"),
-            doc("⌫", "Remove the focused Compare photo"),
+            doc("← / →", "Replace the focused Compare photo"),
+            doc("⌫", "Move the focused Compare photo to the Trash"),
         ],
     });
     groups.push(ShortcutGroup {

@@ -174,6 +174,7 @@ mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
 mod commands;
+mod compare_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -404,6 +405,7 @@ pub struct PhotoApp {
     secondary_pane: SecondaryBrowserPane,
     /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
     context_key_layers: Vec<commands::ContextKeyLayer>,
+    compare_delete_prompt_open: bool,
     /// Set while handling a key press that nothing used, so the press reaches the menu bar.
     key_unhandled: bool,
     /// Toggle HDR: show HDR photos tone-mapped to SDR.
@@ -1125,7 +1127,8 @@ impl PhotoApp {
             active_tab_index: restored_tab_idx,
             browser_split_mode: BrowserSplitMode::Single,
             secondary_pane: SecondaryBrowserPane::new(),
-            context_key_layers: Vec::new(),
+            context_key_layers: compare_keys::builtin_context_key_layers(),
+            compare_delete_prompt_open: false,
             key_unhandled: false,
             quit_prompt_open: false,
             photos: Vec::new(),

@@ -36,7 +36,6 @@ pub fn overlay_pending(photo: &Path, meta: &mut PhotoMetadata) -> bool {
 }
 
 /// Whether the photo has edits that aren't in the file yet.
-#[allow(dead_code)] // For a pending badge in the browser.
 pub fn has_pending(photo: &Path) -> bool {
     matches!(metadata_sidecar::load(photo), Ok(Some(s)) if s.pending_changes)
 }
@@ -138,7 +137,6 @@ pub fn acknowledge_written(
 }
 
 /// Photos in `folder` whose sidecar has pending changes.
-#[allow(dead_code)] // Backend for Write All Pending (⇧⌘W); the command is wired by the app.
 pub fn photos_with_pending(folder: &Path) -> Vec<PathBuf> {
     let dir = folder.join(metadata_sidecar::DIRECTORY_NAME);
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -163,14 +161,14 @@ pub struct PendingWriteSummary {
     pub written: Vec<PathBuf>,
     /// The write mode for these photos is Save History Only.
     pub history_only: Vec<PathBuf>,
-    /// C2PA-signed photos left alone because `skip_c2pa` was set.
+    /// C2PA-signed photos the write mode would embed into (breaking their Content
+    /// Credentials), left alone because `skip_c2pa` was set.
     pub skipped_c2pa: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, String)>,
 }
 
 impl PendingWriteSummary {
     /// A one-line status, like SwiftUI's Write All result.
-    #[allow(dead_code)] // For the ⇧⌘W command.
     pub fn status_line(&self) -> String {
         let mut parts = vec![format!("Wrote pending metadata to {} photo(s).", self.written.len())];
         if !self.history_only.is_empty() {
@@ -181,7 +179,8 @@ impl PendingWriteSummary {
         }
         if !self.skipped_c2pa.is_empty() {
             parts.push(format!(
-                "{} C2PA-signed photo(s) were skipped.",
+                "Skipped {} C2PA-signed photo(s): writing into them would break their Content \
+                 Credentials (use Write Anyway in the inspector to embed).",
                 self.skipped_c2pa.len()
             ));
         }
@@ -194,8 +193,8 @@ impl PendingWriteSummary {
 
 /// Writes each photo's pending metadata to the file, following the write-mode preference, and
 /// clears its pending flag (SwiftUI `PendingMetadataWriteService`, Write All Pending ⇧⌘W).
-/// Develop settings are not touched.
-#[allow(dead_code)] // Backend for Write All Pending (⇧⌘W); the command is wired by the app.
+/// Develop settings are not touched. With `skip_c2pa` (SwiftUI's "Skip C2PA" choice), a
+/// C2PA-signed photo is written only when its write mode keeps the signature (a sidecar).
 pub fn write_all_pending(photos: &[PathBuf], skip_c2pa: bool) -> PendingWriteSummary {
     let mut summary = PendingWriteSummary::default();
     for photo in photos {
@@ -217,13 +216,12 @@ pub fn write_all_pending(photos: &[PathBuf], skip_c2pa: bool) -> PendingWriteSum
             }
         }
         let has_c2pa = crate::metadata::file_has_embedded_c2pa(photo);
-        if has_c2pa && skip_c2pa {
+        let target = crate::metadata_write_policy::current_target(photo, has_c2pa);
+        if has_c2pa && skip_c2pa && target.writes_embedded() {
             summary.skipped_c2pa.push(photo.clone());
             continue;
         }
-        if crate::metadata_write_policy::current_target(photo, has_c2pa)
-            == crate::metadata_write_policy::WriteTarget::HistoryOnly
-        {
+        if target == crate::metadata_write_policy::WriteTarget::HistoryOnly {
             summary.history_only.push(photo.clone());
             continue;
         }

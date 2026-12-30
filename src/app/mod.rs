@@ -167,6 +167,7 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod caption_tools;
 mod clean_feed;
 mod detached_scope;
 mod drawers;
@@ -2605,76 +2606,9 @@ impl PhotoApp {
         let mut order = 0usize;
         match query.kind {
             InlineMentionTriggerKind::Person => {
-                let titles = self.person_titles_map();
-                // 0: On photo
-                for name in &self.form.person_shown {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        name.clone(),
-                        t,
-                        0,
-                        "On photo",
-                        order,
-                    ));
-                    order += 1;
-                }
-                // 1: Mission / Roster prioritized people
-                for (mp, src) in self.prioritized_folder_people() {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&mp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        mp.name, t, 1, src, order,
-                    ));
-                    order += 1;
-                }
-                // 2: Person Names (Structured Person Shown)
-                for entry in self.structured_person_shown.flatten() {
-                    if entry.non_exportable {
-                        continue;
-                    }
-                    let mut c = InlineMentionCandidate::person(
-                        entry.name.clone(),
-                        entry.title.clone(),
-                        2,
-                        "Person Names",
-                        order,
-                    );
-                    c.synonyms = entry.synonyms.clone();
-                    c.related_keywords = entry.related_keywords.clone();
-                    if !entry.path.is_empty() {
-                        c.context_path = Some(entry.path.join(" › "));
-                        c.category_keywords = entry.path.clone();
-                    }
-                    candidates.push(c);
-                    order += 1;
-                }
-                // 3: Known People + Folder people
-                for kp in &self.known_people.people {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&kp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        kp.name.clone(),
-                        t,
-                        4,
-                        "Known People",
-                        order,
-                    ));
-                    order += 1;
-                }
-                let (_, folder_persons) = self.folder_autocomplete_lists();
-                for fp in folder_persons {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&fp))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        fp, t, 3, "Folder", order,
-                    ));
-                    order += 1;
-                }
+                // Faces, `@lr`, In photo, everyone, slots, Person Names, Known People
+                // (SwiftUI MP:1284-1400).
+                candidates = self.person_mention_candidates();
             }
             InlineMentionTriggerKind::Keyword => {
                 let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
@@ -2731,8 +2665,8 @@ impl PhotoApp {
                     for kw in &self.form.keywords {
                         candidates.push(InlineMentionCandidate::keyword(
                             kw.clone(),
-                            2,
-                            "On photo",
+                            4,
+                            "In photo",
                             order,
                         ));
                         order += 1;
@@ -2740,7 +2674,7 @@ impl PhotoApp {
                     let (folder_kws, _) = self.folder_autocomplete_lists();
                     for fkw in folder_kws {
                         candidates.push(InlineMentionCandidate::keyword(
-                            fkw, 3, "Folder", order,
+                            fkw, 4, "Folder", order,
                         ));
                         order += 1;
                     }
@@ -2807,7 +2741,7 @@ impl PhotoApp {
         self.form.mark_touched(field_id);
         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
 
-        if !query.query.is_empty() {
+        if matched.records_memory_for_query(&query.query) {
             self.inline_mention_memory
                 .record_selection(matched.kind, &query.query, &matched.memory_key());
             self.inline_mention_memory.save();
@@ -2815,6 +2749,12 @@ impl PhotoApp {
 
         if matched.adds_to_metadata(action) {
             match matched.kind {
+                // `@lr` / `@all`: tag everyone, each with their Person Names activation.
+                InlineMentionTriggerKind::Person if matched.is_macro() => {
+                    for name in matched.metadata_person_names.clone().unwrap_or_default() {
+                        self.add_person_with_activation(&name);
+                    }
+                }
                 InlineMentionTriggerKind::Person => {
                     self.form.add_person_in_form(&matched.canonical_value);
                     for rk in &matched.related_keywords {

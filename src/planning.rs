@@ -713,6 +713,10 @@ pub struct PlannedMission {
     pub include_gps: bool,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
+    // TODO(S18): SwiftUI keeps `matchConfiguration {mode, homeTeamID, awayTeamID, snapshots}`
+    // here and seeds `.face_data/match_roster.json` from it (`match_roster::MatchRoster`,
+    // `match_setup::MatchSetupDraft` are the pieces to reuse). Port it together with the
+    // `mission_plans.json` format (gap-data-compat D15) rather than into this Rust-only schema.
     pub match_team_ids: Vec<String>,
     pub shoot_notes: String,
     /// Legacy primary contact person (kept synced for backward compatibility with older JSON).

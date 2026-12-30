@@ -26,9 +26,7 @@ impl PhotoApp {
         let fname = entry.file_name.clone();
         let bbox = crate::faces::FaceBox { x, y, w, h };
         let cid = self.face_db.add_manual_face(fname, bbox, None);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.manual_face_draw_mode = false;
         self.show_face_boxes = true;
         self.face_rename_buf.set_value("");
@@ -111,14 +109,14 @@ impl PhotoApp {
         let fit_w = (img_w * fit_scale).max(64.0);
         let fit_h = (img_h * fit_scale).max(64.0);
 
-        let cluster_info: HashMap<u64, (Option<String>, usize)> = self
+        let cluster_info: HashMap<crate::face_id::GroupId, (Option<String>, usize)> = self
             .face_db
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .map(|c| (c.id, (c.name.clone(), c.face_ids.len())))
             .collect();
-        let face_overlays: Vec<(u64, u64, crate::faces::FaceBox, Option<String>, usize)> =
+        let face_overlays: Vec<(crate::face_id::FaceId, crate::face_id::GroupId, crate::faces::FaceBox, Option<String>, usize)> =
             if ((self.show_face_boxes && self.show_loupe_hud) || self.manual_face_draw_mode) && !zoomed {
                 self.face_db
                     .detections

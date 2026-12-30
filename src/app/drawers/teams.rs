@@ -209,7 +209,7 @@ impl PhotoApp {
                                                     if let Some(text) =
                                                         cx.read_from_clipboard().and_then(|c| c.text())
                                                     {
-                                                        match app.team_store.import_bundle_json(&text, false) {
+                                                        match app.team_store.import_bundle_json(&text, crate::team_storage::ImportConflictStrategy::SkipExisting) {
                                                             Ok((imp, skip)) => {
                                                                 save_team_store(&app.team_store);
                                                                 app.status_message = format!(
@@ -239,7 +239,7 @@ impl PhotoApp {
                                                         let text = std::fs::read_to_string(&path);
                                                         let _ = this.update(cx, |app, cx| {
                                                             match text {
-                                                                Ok(t) => match app.team_store.import_bundle_json(&t, false) {
+                                                                Ok(t) => match app.team_store.import_bundle_json(&t, crate::team_storage::ImportConflictStrategy::SkipExisting) {
                                                                     Ok((imp, skip)) => {
                                                                         save_team_store(&app.team_store);
                                                                         app.status_message = format!(
@@ -307,211 +307,7 @@ impl PhotoApp {
                             ),
                     )
                     // Usage hint + Active assignment teams summary
-                    .child({
-                        let teams_list = self.team_store.teams.clone();
-                        let mode = self.match_setup.mode;
-                        let name_for = |id: &Option<String>| {
-                            id.as_deref()
-                                .and_then(|tid| teams_list.iter().find(|t| t.id == tid))
-                                .map(|t| t.name.clone())
-                                .unwrap_or_else(|| "None".to_string())
-                        };
-                        div()
-                            .p_2()
-                            .rounded_md()
-                            .bg(rgb(0x1f222a))
-                            .border_1()
-                            .border_color(rgb(0x2f3442))
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0x93c5fd))
-                                            .child("Match Setup (Per Folder)"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ms-toggle-mode")
-                                            .px_1p5()
-                                            .py(px(1.5))
-                                            .rounded_sm()
-                                            .bg(rgb(0x282c38))
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                app.match_setup.mode = match app.match_setup.mode {
-                                                    crate::teams::MatchSetupMode::TeamMatch => {
-                                                        crate::teams::MatchSetupMode::IndividualEvent
-                                                    }
-                                                    crate::teams::MatchSetupMode::IndividualEvent => {
-                                                        crate::teams::MatchSetupMode::TeamMatch
-                                                    }
-                                                };
-                                                cx.notify();
-                                            }))
-                                            .child(format!("{} ⇄", mode.label())),
-                                    ),
-                            )
-                            .child(if mode == crate::teams::MatchSetupMode::TeamMatch {
-                                div()
-                                    .flex()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .id("ms-cycle-home")
-                                            .flex_1()
-                                            .px_2()
-                                            .py(px(3.0))
-                                            .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                let ids: Vec<String> = app
-                                                    .team_store
-                                                    .teams
-                                                    .iter()
-                                                    .map(|t| t.id.clone())
-                                                    .collect();
-                                                if ids.is_empty() {
-                                                    app.match_setup.home_team_id = None;
-                                                } else {
-                                                    let next = match app.match_setup.home_team_id.as_deref() {
-                                                        None => Some(ids[0].clone()),
-                                                        Some(cur) => ids
-                                                            .iter()
-                                                            .position(|x| x == cur)
-                                                            .and_then(|p| ids.get(p + 1).cloned()),
-                                                    };
-                                                    app.match_setup.home_team_id = next;
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(format!("Home: {}", name_for(&self.match_setup.home_team_id))),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ms-cycle-away")
-                                            .flex_1()
-                                            .px_2()
-                                            .py(px(3.0))
-                                            .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                let ids: Vec<String> = app
-                                                    .team_store
-                                                    .teams
-                                                    .iter()
-                                                    .map(|t| t.id.clone())
-                                                    .collect();
-                                                if ids.is_empty() {
-                                                    app.match_setup.away_team_id = None;
-                                                } else {
-                                                    let next = match app.match_setup.away_team_id.as_deref() {
-                                                        None => Some(ids[0].clone()),
-                                                        Some(cur) => ids
-                                                            .iter()
-                                                            .position(|x| x == cur)
-                                                            .and_then(|p| ids.get(p + 1).cloned()),
-                                                    };
-                                                    app.match_setup.away_team_id = next;
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(format!("Away: {}", name_for(&self.match_setup.away_team_id))),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .id("ms-cycle-event")
-                                    .px_2()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        let ids: Vec<String> = app
-                                            .team_store
-                                            .teams
-                                            .iter()
-                                            .map(|t| t.id.clone())
-                                            .collect();
-                                        if ids.is_empty() {
-                                            app.match_setup.event_team_id = None;
-                                        } else {
-                                            let next = match app.match_setup.event_team_id.as_deref() {
-                                                None => Some(ids[0].clone()),
-                                                Some(cur) => ids
-                                                    .iter()
-                                                    .position(|x| x == cur)
-                                                    .and_then(|p| ids.get(p + 1).cloned()),
-                                            };
-                                            app.match_setup.event_team_id = next;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(format!("Startlist: {}", name_for(&self.match_setup.event_team_id)))
-                                    .into_any_element()
-                            })
-                            .child(
-                                div()
-                                    .id("ms-apply-save")
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .bg(rgb(0x253858))
-                                    .hover(|s| s.bg(rgb(0x2f4870)))
-                                    .text_xs()
-                                    .text_color(rgb(0x93c5fd))
-                                    .flex()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        match app.match_setup.validate(&app.team_store) {
-                                            Ok(()) => {
-                                                app.match_setup.apply_active_teams(&mut app.team_store);
-                                                save_team_store(&app.team_store);
-                                                if let Some(ref dir) = app.current_dir {
-                                                    let _ = crate::teams::save_folder_match_setup(
-                                                        dir,
-                                                        &app.match_setup,
-                                                    );
-                                                }
-                                                app.status_message = format!(
-                                                    "Applied {} ({} active team(s))",
-                                                    app.match_setup.mode.label(),
-                                                    app.team_store.active_team_ids.len()
-                                                );
-                                            }
-                                            Err(e) => {
-                                                app.status_message = format!("Match Setup: {e}");
-                                            }
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Apply Match Setup & Save to Folder"),
-                            )
-                    })
+                    .child(self.render_match_setup_card(cx))
                     .child({
                         let active_names: Vec<String> = self
                             .team_store
@@ -799,6 +595,8 @@ impl PhotoApp {
                         let tid_apply = team.id.clone();
                         let tid_tsv = team.id.clone();
                         let tid_import = team.id.clone();
+                        let tid_staff = team.id.clone();
+                        let staff = team.staff.clone();
                         let sc = team.short_code.clone();
                         let filtered_members: Vec<(usize, TeamMember)> = team
                             .members
@@ -1305,9 +1103,81 @@ impl PhotoApp {
                                                     )
                                             },
                                         )),
-                                ),
+                                )
+                                .when(!staff.is_empty(), |c| {
+                                    c.child(render_staff_section(tid_staff, staff, cx))
+                                }),
                         )
                     })
                     .into_any_element()
     }
+}
+
+
+/// TeamsLibraryView's "Coaches & Staff (N)" section: each entry's name and role (blank roles
+/// read "Coach") with a remove button. Adding and editing staff inline is still SwiftUI-only.
+fn render_staff_section(
+    team_id: String,
+    staff: Vec<crate::teams::TeamStaffMember>,
+    cx: &mut Context<PhotoApp>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(format!("Coaches & Staff ({})", staff.len())),
+        )
+        .children(staff.into_iter().enumerate().map(|(idx, member)| {
+            let tid = team_id.clone();
+            let name = member.trimmed_name().to_string();
+            div()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(rgb(BG_CARD))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(rgb(if name.is_empty() { TEXT_MUTED } else { TEXT_PRIMARY }))
+                        .child(if name.is_empty() { "Name".to_string() } else { name }),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(rgb(TEXT_MUTED))
+                        .whitespace_nowrap()
+                        .child(member.display_role().to_string()),
+                )
+                .child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("team-rm-staff-{idx}"))))
+                        .px_1()
+                        .text_xs()
+                        .text_color(rgb(TEXT_MUTED))
+                        .hover(|s| s.text_color(rgb(0xe5484d)))
+                        .cursor_pointer()
+                        .tooltip(make_tooltip("Remove from staff"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if app.team_store.remove_staff(&tid, idx) {
+                                save_team_store(&app.team_store);
+                                cx.notify();
+                            }
+                        }))
+                        .child("×"),
+                )
+        }))
 }

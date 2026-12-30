@@ -1654,6 +1654,9 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::LIST_SEPARATORS_KEY,
+                            ]))
                             .child(
                                 div()
                                     .flex()
@@ -1838,12 +1841,16 @@ impl SettingsWindow {
                             ),
                     ),
             )
+            .child(self.render_caption_name_list_card(cx))
             // 3. Conditional Non-Empty Prefixes & Suffixes (PR #162 & #165)
             .child(
                 self.render_group_card("Conditional Prefixes & Suffixes (Description & Extended Description)")
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::AFFIX_RULES_KEY,
+                            ]))
                             .child(
                                 div()
                                     .text_size(px(11.0))

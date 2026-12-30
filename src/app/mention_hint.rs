@@ -1,5 +1,5 @@
-//! Subtle, temporary caret-anchored hint shown when the user types `@` or `#` in Description /
-//! Extended Description while no matching list source exists (PR #169). Typing is never
+//! Subtle, temporary caret-anchored hint shown when the user types `@` or `#` in Headline,
+//! Description or Extended Description while no matching list source exists (PR #169). Typing is never
 //! blocked: the hint only reacts to Esc (early dismiss) and auto-dismisses after 5 seconds,
 //! pausing while hovered.
 
@@ -30,7 +30,7 @@ impl InlineMentionHintState {
 }
 
 impl PhotoApp {
-    /// Re-evaluate the missing-list hint after an edit or caret move in a Description field.
+    /// Re-evaluate the missing-list hint after an edit or caret move in a mention field.
     /// Keeps the running timer while the caret stays on the same `@` / `#` anchor.
     pub(super) fn sync_inline_mention_hint(&mut self, cx: &mut Context<Self>) {
         let Some((field_id, query, result)) = self.inline_mention_lookup_state() else {
@@ -201,7 +201,8 @@ impl PhotoApp {
         self.open_settings_window(SettingsTab::Keywords, cx);
     }
 
-    /// Caret-anchored missing-list hint rendered beneath Description / Extended Description.
+    /// Caret-anchored missing-list hint rendered beneath Headline, Description or Extended
+    /// Description.
     pub(super) fn render_inline_mention_missing_list_hint(
         &self,
         hint: InlineMentionHintState,

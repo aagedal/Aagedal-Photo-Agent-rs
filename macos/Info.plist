@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded into the aagedal-photo-agent binary's __TEXT,__info_plist section by build.rs, so
+     the microphone and speech-recognition prompts have their usage strings even when the
+     binary runs outside an app bundle. Strings match the SwiftUI app's Info.plist. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>aagedal.Aagedal-Photo-Agent-rs</string>
+	<key>CFBundleName</key>
+	<string>Aagedal Photo Agent</string>
+	<key>CFBundleDisplayName</key>
+	<string>Aagedal Photo Agent</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record spoken descriptions and reporting notes for transcription.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe camera voice memos and dictated descriptions on this Mac.</string>
+</dict>
+</plist>

@@ -166,6 +166,11 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod caption_tools;
+mod dictation_ui;
+mod previous_people;
+mod priority_strip;
+mod provenance_anchors;
 mod clean_feed;
 mod detached_scope;
 mod drawers;
@@ -176,6 +181,7 @@ mod known_people_window;
 mod loupe_compare;
 mod map_geo;
 mod mention_hint;
+mod mention_popover;
 mod scopes_workspace;
 mod structured_lists;
 mod types;
@@ -275,8 +281,10 @@ pub struct PhotoApp {
     pub(crate) show_variable_provenance_overlay: bool,
     /// Inline `@person` / `#keyword` mention state & persisted prefix-pick memory (PR #163–#165).
     pub(crate) inline_mention_memory: InlineMentionMemoryStore,
+    /// Description dictation (mic button and popover).
+    pub(crate) dictation: dictation_ui::DictationState,
+    pub(crate) provenance_anchors: provenance_anchors::ProvenanceAnchorState,
     pub(crate) inline_mention_cursor: usize,
-    pub(crate) inline_mention_moved: bool,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
     /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
     pub(crate) inline_mention_hint: Option<InlineMentionHintState>,
@@ -1007,8 +1015,9 @@ impl PhotoApp {
             variable_provenance_map: HashMap::new(),
             show_variable_provenance_overlay: false,
             inline_mention_memory: InlineMentionMemoryStore::load(),
+            dictation: dictation_ui::DictationState::new(),
+            provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),
             inline_mention_cursor: 0,
-            inline_mention_moved: false,
             inline_mention_dismissed_key: None,
             inline_mention_hint: None,
             inline_mention_hint_dismissed: None,
@@ -1752,6 +1761,12 @@ impl PhotoApp {
         develop_subtab: Option<DevelopSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
+        // Pick up SwiftUI preference changes (and the sync-shadow state Settings shows).
+        crate::swift_defaults::shared().refresh();
+        if self.settings_window.is_none() {
+            self.variable_list_separators = load_variable_list_separators();
+            self.variable_affix_rules = load_variable_affix_rules();
+        }
         if let Some(handle) = self.settings_window {
             let ok = handle
                 .update(cx, |win_view, window, cx| {
@@ -2337,13 +2352,18 @@ impl PhotoApp {
         let Some(path) = self.primary_photo_path() else {
             return;
         };
-        if let Some(prov) = self.variable_provenance_map.get_mut(&path)
-            && let Some(fp) = prov.fields.get_mut(field_key)
+        let Some(mut fp) = self
+            .variable_provenance_map
+            .get_mut(&path)
+            .and_then(|prov| prov.fields.remove(field_key))
+        else {
+            return;
+        };
+        self.apply_provenance_edit(field_key, &mut fp, old_text, new_text);
+        if !fp.spans.is_empty()
+            && let Some(prov) = self.variable_provenance_map.get_mut(&path)
         {
-            fp.apply_text_change(old_text, new_text);
-            if fp.spans.is_empty() {
-                prov.fields.remove(field_key);
-            }
+            prov.fields.insert(field_key.to_string(), fp);
         }
     }
 
@@ -2582,12 +2602,13 @@ impl PhotoApp {
         }
     }
 
-    /// The `@` / `#` query being typed in Description / Extended Description, if any.
+    /// The `@` / `#` query being typed in Headline, Description or Extended Description.
     pub(super) fn active_inline_mention_query_for_input(
         &self,
     ) -> Option<(InputFieldId, InlineMentionQuery)> {
         let field_id = self.active_input?;
         let buf = match field_id {
+            InputFieldId::Headline => &self.form.headline,
             InputFieldId::Description => &self.form.description,
             InputFieldId::ExtendedDescription => &self.form.extended_description,
             _ => return None,
@@ -2610,76 +2631,9 @@ impl PhotoApp {
         let mut order = 0usize;
         match query.kind {
             InlineMentionTriggerKind::Person => {
-                let titles = self.person_titles_map();
-                // 0: On photo
-                for name in &self.form.person_shown {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        name.clone(),
-                        t,
-                        0,
-                        "On photo",
-                        order,
-                    ));
-                    order += 1;
-                }
-                // 1: Mission / Roster prioritized people
-                for (mp, src) in self.prioritized_folder_people() {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&mp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        mp.name, t, 1, src, order,
-                    ));
-                    order += 1;
-                }
-                // 2: Person Names (Structured Person Shown)
-                for entry in self.structured_person_shown.flatten() {
-                    if entry.non_exportable {
-                        continue;
-                    }
-                    let mut c = InlineMentionCandidate::person(
-                        entry.name.clone(),
-                        entry.title.clone(),
-                        2,
-                        "Person Names",
-                        order,
-                    );
-                    c.synonyms = entry.synonyms.clone();
-                    c.related_keywords = entry.related_keywords.clone();
-                    if !entry.path.is_empty() {
-                        c.context_path = Some(entry.path.join(" › "));
-                        c.category_keywords = entry.path.clone();
-                    }
-                    candidates.push(c);
-                    order += 1;
-                }
-                // 3: Known People + Folder people
-                for kp in &self.known_people.people {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&kp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        kp.name.clone(),
-                        t,
-                        4,
-                        "Known People",
-                        order,
-                    ));
-                    order += 1;
-                }
-                let (_, folder_persons) = self.folder_autocomplete_lists();
-                for fp in folder_persons {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&fp))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        fp, t, 3, "Folder", order,
-                    ));
-                    order += 1;
-                }
+                // Faces, `@lr`, In photo, everyone, slots, Person Names, Known People
+                // (SwiftUI MP:1284-1400).
+                candidates = self.person_mention_candidates();
             }
             InlineMentionTriggerKind::Keyword => {
                 // SwiftUI's policy is only active with a non-empty list (`isActive`).
@@ -2738,8 +2692,8 @@ impl PhotoApp {
                     for kw in &self.form.keywords {
                         candidates.push(InlineMentionCandidate::keyword(
                             kw.clone(),
-                            2,
-                            "On photo",
+                            4,
+                            "In photo",
                             order,
                         ));
                         order += 1;
@@ -2747,7 +2701,7 @@ impl PhotoApp {
                     let (folder_kws, _) = self.folder_autocomplete_lists();
                     for fkw in folder_kws {
                         candidates.push(InlineMentionCandidate::keyword(
-                            fkw, 3, "Folder", order,
+                            fkw, 4, "Folder", order,
                         ));
                         order += 1;
                     }
@@ -2786,7 +2740,11 @@ impl PhotoApp {
         action: InlineMentionConfirmAction,
         cx: &mut Context<Self>,
     ) {
-        let insertion = matched.insertion_text(action);
+        let mut insertion = matched.insertion_text(action);
+        if field_id == InputFieldId::Headline {
+            // Single-line field: newlines in a replacement become spaces (MP:5311).
+            insertion = insertion.replace(['\r', '\n'], " ");
+        }
         let old_text;
         let new_text;
         {
@@ -2814,7 +2772,7 @@ impl PhotoApp {
         self.form.mark_touched(field_id);
         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
 
-        if !query.query.is_empty() {
+        if matched.records_memory_for_query(&query.query) {
             self.inline_mention_memory
                 .record_selection(matched.kind, &query.query, &matched.memory_key());
             self.inline_mention_memory.save();
@@ -2822,6 +2780,12 @@ impl PhotoApp {
 
         if matched.adds_to_metadata(action) {
             match matched.kind {
+                // `@lr` / `@all`: tag everyone, each with their Person Names activation.
+                InlineMentionTriggerKind::Person if matched.is_macro() => {
+                    for name in matched.metadata_person_names.clone().unwrap_or_default() {
+                        self.add_person_with_activation(&name);
+                    }
+                }
                 InlineMentionTriggerKind::Person => {
                     self.form.add_person_in_form(&matched.canonical_value);
                     for rk in &matched.related_keywords {
@@ -2868,7 +2832,6 @@ impl PhotoApp {
         }
 
         self.inline_mention_cursor = 0;
-        self.inline_mention_moved = false;
         self.inline_mention_dismissed_key = None;
         cx.notify();
     }
@@ -3529,6 +3492,9 @@ impl Render for PhotoApp {
             )
             .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousMetadata, _, cx| {
                 app.copy_previous_photo_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousPeopleOnly, _, cx| {
+                app.copy_previous_people_only(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::FixNextMetadataIssue, window, cx| {
                 app.jump_to_next_metadata_issue(window, cx);

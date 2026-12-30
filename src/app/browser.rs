@@ -548,7 +548,8 @@ impl PhotoApp {
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
-            .map(|m| m.match_team_ids.clone())
+            .and_then(|m| m.match_configuration.as_ref())
+            .map(|c| c.team_ids())
             .unwrap_or_default();
         merge_mission_and_roster_people(&mission_people, &self.team_store, &team_ids)
     }

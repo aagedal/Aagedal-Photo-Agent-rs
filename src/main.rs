@@ -64,6 +64,7 @@ mod metadata;
 mod metadata_sidecar;
 mod metadata_tools;
 mod mission_compat;
+mod mission_match_seed;
 mod mission_plans_file;
 mod pdf;
 mod person_names_links;

@@ -535,8 +535,6 @@ pub struct MissionMatchConfiguration {
     pub extra: Map<String, Value>,
 }
 
-// The typed team accessors are for seeding match rosters from missions (S18).
-#[allow(dead_code)]
 impl MissionMatchConfiguration {
     /// A setup with no teams chosen yet (`QuickMissionPreset.makeMission`).
     pub fn new(mode: MatchMode) -> Self {
@@ -697,14 +695,19 @@ fn mission_known_keys(mission: &PlannedMission, base: &Map<String, Value>) -> Ma
     );
 
     // Match setup: SwiftUI keeps team ids plus team snapshots. `match_configuration` is the
-    // typed copy; `match_team_ids` is what the planning UI edits. Snapshots of team ids that
-    // didn't change are kept; ids that aren't UUIDs (legacy Rust teams) go to an extension key.
+    // typed copy the planning editor edits (S18), with `match_team_ids` derived from it. Older
+    // code edited only `match_team_ids`: snapshots of team ids that didn't change are kept, and
+    // ids that aren't UUIDs (legacy Rust teams) go to an extension key.
     let ids_changed = match_team_ids_of(base) != mission.match_team_ids;
     if !ids_changed && match_configuration_of(base) == mission.match_configuration {
         return map; // unchanged: leave SwiftUI's match setup exactly as it is
     }
     let mut config = mission.match_configuration.clone();
-    if ids_changed {
+    let ids_follow_config = config.as_ref().map(MissionMatchConfiguration::team_ids).unwrap_or_default()
+        == mission.match_team_ids;
+    if ids_follow_config {
+        map.insert("rustMatchTeamIDs".into(), Value::Null);
+    } else if ids_changed {
         let uuid_ids: Vec<String> = mission
             .match_team_ids
             .iter()
@@ -1317,6 +1320,28 @@ mod tests {
         for id in ["F81017B7-1F94-4401-8CE4-730B04DA82CC", "AAAAAAAA-0000-4000-8000-000000000002"] {
             assert_eq!(by_id(&before, id), by_id(&after, id));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_match_setups_save_as_edited() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        std::fs::write(&file.path, swift_plans()).unwrap();
+        let mut store = file.load();
+        // The S18 editor picks only an away team: it must stay away, with its snapshot.
+        let away = Team { id: "2B3C4D5E-2222-4B6C-9D0E-000000000202".into(), name: "Away FC".into(), ..Default::default() };
+        let mut config = MissionMatchConfiguration::new(MatchMode::Team);
+        config.set_team(TeamSide::Away, Some(&away));
+        store.missions[0].match_team_ids = config.team_ids();
+        store.missions[0].match_configuration = Some(config);
+        file.save(&store).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let written = &saved["missions"][0]["matchConfiguration"];
+        assert!(written.get("homeTeamID").is_none() && written.get("homeTeamSnapshot").is_none());
+        assert_eq!(written["awayTeamID"], "2B3C4D5E-2222-4B6C-9D0E-000000000202");
+        assert_eq!(written["awayTeamSnapshot"]["name"], "Away FC");
+        assert!(saved["missions"][0].get("rustMatchTeamIDs").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

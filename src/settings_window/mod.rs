@@ -19,10 +19,10 @@ use crate::shortcuts::{
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
     StructuredKeywordNode, StructuredMetadataBatch, build_import_preview,
-    clear_structured_person_shown, export_app_backup, export_structured_keywords_text,
-    import_app_backup, import_structured_keyword_file, parse_pm_code_replacements,
-    parse_structured_metadata_file, save_structured_keyword_lists, save_structured_person_shown,
+    export_app_backup, export_structured_keywords_text, import_app_backup,
+    import_structured_keyword_file, parse_pm_code_replacements, parse_structured_metadata_file,
 };
+use crate::app::{APPROVED_KEYWORDS_TITLE, KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE};
 use crate::templates::{
     ApprovedKeywordsMode, FieldApplyMode, MetadataFieldId, MetadataRequirementLevel,
     MetadataTemplate, app_config_dir, assign_template_shortcut, export_templates_to_path,
@@ -55,6 +55,7 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod structured_editor;
 mod template_live;
 mod templates;
 mod transcription;
@@ -503,6 +504,8 @@ enum SettingsInputId {
     PersonNewTitle,
     PersonRelatedKw,
     PersonSearch,
+    /// Search field of the structured editors' Move to Category… sheet.
+    MoveSheetSearch,
     // Metadata -> Variables (Initials, List Separators, Conditional Affixes)
     UserInitials,
     VarSepPerson,
@@ -580,6 +583,7 @@ pub struct SettingsWindow {
     person_related_kw_buf: TextFieldBuffer,
     person_search_buf: TextFieldBuffer,
     pending_sps_import_path: Option<PathBuf>,
+    structured_editor: structured_editor::StructuredEditorState,
 
     // Metadata -> Variables subtab buffers (Initials, List Separators, Conditional Affixes)
     user_initials_buf: TextFieldBuffer,
@@ -734,6 +738,7 @@ impl SettingsWindow {
             person_related_kw_buf: TextFieldBuffer::single_line(""),
             person_search_buf: TextFieldBuffer::single_line(""),
             pending_sps_import_path: None,
+            structured_editor: Default::default(),
             user_initials_buf: TextFieldBuffer::single_line(user_initials),
             var_sep_person_buf: TextFieldBuffer::single_line(var_seps.person_separator),
             var_sep_person_final_buf: TextFieldBuffer::single_line(var_seps.person_final_separator),
@@ -1091,6 +1096,9 @@ impl SettingsWindow {
             SettingsInputId::PersonNewTitle => Some(&mut self.person_new_title_buf),
             SettingsInputId::PersonRelatedKw => Some(&mut self.person_related_kw_buf),
             SettingsInputId::PersonSearch => Some(&mut self.person_search_buf),
+            SettingsInputId::MoveSheetSearch => {
+                self.structured_editor.move_sheet.as_mut().map(|s| &mut s.query)
+            }
             SettingsInputId::UserInitials => Some(&mut self.user_initials_buf),
             SettingsInputId::VarSepPerson => Some(&mut self.var_sep_person_buf),
             SettingsInputId::VarSepPersonFinal => Some(&mut self.var_sep_person_final_buf),
@@ -1233,6 +1241,18 @@ impl SettingsWindow {
             return;
         }
 
+        // Structured list editors: Move sheet keys, and ⇧⌘T (Move To…).
+        if self.handle_move_sheet_key(key, cx) {
+            return;
+        }
+        if cmd
+            && event.keystroke.modifiers.shift
+            && key.eq_ignore_ascii_case("t")
+            && self.move_selected_row_shortcut(cx)
+        {
+            return;
+        }
+
         if let Some(field) = self.active_input {
             if self.handle_template_autocomplete_key(field, event, cx) {
                 return;
@@ -1262,6 +1282,8 @@ impl SettingsWindow {
                         self.commit_metadata_defaults(cx);
                     } else if Self::is_var_sep_field(field) {
                         self.commit_variable_list_separators(cx);
+                    } else if field == SettingsInputId::MoveSheetSearch {
+                        self.move_sheet_query_changed();
                     }
                     self.refresh_template_autocomplete(field, true);
                     cx.notify();
@@ -1369,21 +1391,28 @@ impl SettingsWindow {
                             }
                         })
                         .collect();
-                    let new_idx = self.app.update(cx, |app, cx| {
-                        app.structured_keyword_lists.push(StructuredKeywordList {
-                            id: format!("custom-{}", slug.trim_matches('-')),
-                            name: name.clone(),
-                            enabled: true,
-                            source_format: "custom".to_string(),
-                            nodes: Vec::new(),
+                    let saved = self.app.update(cx, |app, cx| {
+                        let saved = app.update_keyword_lists(|lists| {
+                            lists.push(StructuredKeywordList {
+                                id: format!("custom-{}", slug.trim_matches('-')),
+                                name: name.clone(),
+                                enabled: true,
+                                source_format: "custom".to_string(),
+                                nodes: Vec::new(),
+                            });
+                            lists.len().saturating_sub(1)
                         });
-                        save_structured_keyword_lists(&app.structured_keyword_lists);
                         cx.notify();
-                        app.structured_keyword_lists.len().saturating_sub(1)
+                        saved
                     });
-                    self.selected_kw_list_index = new_idx;
-                    self.kw_new_list_buf.clear();
-                    self.set_banner(true, format!("Created structured keyword list '{name}'"));
+                    match saved {
+                        Ok(new_idx) => {
+                            self.selected_kw_list_index = new_idx;
+                            self.kw_new_list_buf.clear();
+                            self.set_banner(true, format!("Created structured keyword list '{name}'"));
+                        }
+                        Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                    }
                 }
             }
             SettingsInputId::KwNewCategory | SettingsInputId::KwNewTag => {
@@ -1391,8 +1420,9 @@ impl SettingsWindow {
                 let tag_name = self.kw_new_tag_buf.value.trim().to_string();
                 let list_idx = self.selected_kw_list_index;
                 if !cat_name.is_empty() || !tag_name.is_empty() {
-                    self.app.update(cx, |app, cx| {
-                        if let Some(list) = app.structured_keyword_lists.get_mut(list_idx) {
+                    let saved = self.app.update(cx, |app, cx| {
+                        let saved = app.update_keyword_lists(|lists| {
+                        if let Some(list) = lists.get_mut(list_idx) {
                             if !cat_name.is_empty() {
                                 if let Some(cat_node) = list
                                     .nodes
@@ -1429,35 +1459,49 @@ impl SettingsWindow {
                                     ..Default::default()
                                 });
                             }
-                            save_structured_keyword_lists(&app.structured_keyword_lists);
-                            cx.notify();
                         }
+                        });
+                        cx.notify();
+                        saved
                     });
-                    self.kw_new_tag_buf.clear();
-                    self.set_banner(true, "Added structured keyword entry");
+                    match saved {
+                        Ok(()) => {
+                            self.kw_new_tag_buf.clear();
+                            self.set_banner(true, "Added structured keyword entry");
+                        }
+                        Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                    }
                 }
             }
             SettingsInputId::ApprovedKwAdd => {
                 let raw = self.approved_kw_add_buf.value.trim().to_string();
                 if !raw.is_empty() {
-                    let mut added = 0usize;
-                    self.app.update(cx, |app, cx| {
-                        for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                            if !app
-                                .approved_keywords
-                                .iter()
-                                .any(|k| k.eq_ignore_ascii_case(tok))
-                            {
-                                app.approved_keywords.push(tok.to_string());
-                                added += 1;
+                    let saved = self.app.update(cx, |app, cx| {
+                        let saved = app.update_approved_keywords(|list| {
+                            let mut added = 0usize;
+                            for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if !list.iter().any(|k| k.eq_ignore_ascii_case(tok)) {
+                                    list.push(tok.to_string());
+                                    added += 1;
+                                }
+                            }
+                            added
+                        });
+                        if saved.is_ok() {
+                            // Mirror for backups and device sync of the workspace settings.
+                            app.save_workspace_settings();
+                        }
+                        cx.notify();
+                        saved
+                    });
+                    match saved {
+                        Ok(added) => {
+                            self.approved_kw_add_buf.clear();
+                            if added > 0 {
+                                self.set_banner(true, format!("Added {added} approved keyword(s)"));
                             }
                         }
-                        app.save_workspace_settings();
-                        cx.notify();
-                    });
-                    self.approved_kw_add_buf.clear();
-                    if added > 0 {
-                        self.set_banner(true, format!("Added {added} approved keyword(s)"));
+                        Err(err) => self.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE)),
                     }
                 }
             }
@@ -1472,8 +1516,8 @@ impl SettingsWindow {
                 ));
                 let rel_kw = self.person_related_kw_buf.value.trim().to_string();
                 if !cat_name.is_empty() || !person_name.is_empty() {
-                    self.app.update(cx, |app, cx| {
-                        let list = &mut app.structured_person_shown;
+                    let saved = self.app.update(cx, |app, cx| {
+                        let saved = app.update_person_names(|list| {
                         let related: Vec<String> = rel_kw
                             .split(',')
                             .map(|s| s.trim().trim_start_matches('#').trim().to_string())
@@ -1543,13 +1587,19 @@ impl SettingsWindow {
                                 });
                             }
                         }
-                        save_structured_person_shown(list);
+                        });
                         cx.notify();
+                        saved
                     });
-                    self.person_new_name_buf.clear();
-                    self.person_new_title_buf.clear();
-                    self.person_related_kw_buf.clear();
-                    self.set_banner(true, "Updated Person Names tree");
+                    match saved {
+                        Ok(()) => {
+                            self.person_new_name_buf.clear();
+                            self.person_new_title_buf.clear();
+                            self.person_related_kw_buf.clear();
+                            self.set_banner(true, "Updated Person Names tree");
+                        }
+                        Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                    }
                 }
             }
             SettingsInputId::VarAffixToken
@@ -1661,15 +1711,18 @@ impl SettingsWindow {
                 imported.id = "structured-person-shown".to_string();
                 imported.name = "Structured Person Shown".to_string();
                 let count = imported.count_leaves();
-                self.app.update(cx, |app, cx| {
-                    save_structured_person_shown(&imported);
-                    app.structured_person_shown = imported;
+                let saved = self.app.update(cx, |app, cx| {
+                    let saved = app.update_person_names(|list| *list = imported);
                     cx.notify();
+                    saved
                 });
-                self.set_banner(
-                    true,
-                    format!("Imported Person Names ({count} names)"),
-                );
+                match saved {
+                    Ok(()) => self.set_banner(
+                        true,
+                        format!("Imported Person Names ({count} names)"),
+                    ),
+                    Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                }
             }
             Ok(_) => {}
             Err(e) => {
@@ -1740,31 +1793,40 @@ impl SettingsWindow {
                 if !imported_lists.is_empty() {
                     let count = imported_lists.len();
                     let nodes: usize = imported_lists.iter().map(|l| l.count_nodes()).sum();
-                    let new_idx = app_handle.update(cx, |app, cx| {
-                        for list in imported_lists {
-                            if let Some(existing) = app
-                                .structured_keyword_lists
-                                .iter_mut()
-                                .find(|l| l.name.eq_ignore_ascii_case(&list.name))
-                            {
-                                *existing = list;
-                            } else {
-                                app.structured_keyword_lists.push(list);
+                    let saved = app_handle.update(cx, |app, cx| {
+                        let saved = app.update_keyword_lists(|lists| {
+                            for list in imported_lists {
+                                if let Some(existing) = lists
+                                    .iter_mut()
+                                    .find(|l| l.name.eq_ignore_ascii_case(&list.name))
+                                {
+                                    // Keep the existing list's id (My Keywords stays keywords.txt).
+                                    existing.nodes = list.nodes;
+                                } else {
+                                    lists.push(list);
+                                }
                             }
+                            lists.len().saturating_sub(1)
+                        });
+                        if saved.is_ok() {
+                            app.status_message = format!(
+                                "Imported {count} structured keyword list(s) ({nodes} nodes)"
+                            );
                         }
-                        save_structured_keyword_lists(&app.structured_keyword_lists);
-                        app.status_message = format!(
-                            "Imported {count} structured keyword list(s) ({nodes} nodes)"
-                        );
                         cx.notify();
-                        app.structured_keyword_lists.len().saturating_sub(1)
+                        saved
                     });
                     let _ = this.update(cx, |win, cx| {
-                        win.selected_kw_list_index = new_idx;
-                        win.set_banner(
-                            true,
-                            format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
-                        );
+                        match saved {
+                            Ok(new_idx) => {
+                                win.selected_kw_list_index = new_idx;
+                                win.set_banner(
+                                    true,
+                                    format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
+                                );
+                            }
+                            Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                        }
                         cx.notify();
                     });
                 } else if let Some(err) = last_err {
@@ -2274,7 +2336,8 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_pending_structured_request(window, cx);
         #[cfg(target_os = "macos")]
         let top_inset = 36.0_f32;
         #[cfg(not(target_os = "macos"))]
@@ -2552,6 +2615,7 @@ impl Render for SettingsWindow {
                             }),
                     ),
             )
+            .children(self.render_structured_editor_overlays(cx))
     }
 }
 

@@ -90,6 +90,8 @@ pub enum ShortcutAction {
     CopyMetadata,
     PasteMetadata,
     CopyPreviousMetadata,
+    /// SwiftUI ⌃⇧P: append the previous photo's people to Person Shown only.
+    CopyPreviousPeopleOnly,
     FixNextMetadataIssue,
     CopyImagePaths,
     CopyEdits,
@@ -758,6 +760,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::CopyMetadata => ("CpM", "Copy IPTC metadata", Metadata),
         ShortcutAction::PasteMetadata => ("PsM", "Paste IPTC metadata", Metadata),
         ShortcutAction::CopyPreviousMetadata => ("PrevM", "Copy previous photo metadata", Metadata),
+        ShortcutAction::CopyPreviousPeopleOnly => ("PplP", "Copy people only from previous photo", Metadata),
         ShortcutAction::FixNextMetadataIssue => ("FixM", "Jump to next missing field", Metadata),
         ShortcutAction::CopyImagePaths => ("Path", "Copy image file path(s)", Metadata),
         ShortcutAction::CopyEdits => ("CpEd", "Copy Edit adjustments", Editing),
@@ -963,6 +966,15 @@ pub fn resolve_shortcut_with_profile(
     }
 }
 
+/// SwiftUI's ⌃⇧P "Copy People Only". On macOS Control is not the primary modifier, so the
+/// chord is free. Elsewhere Ctrl+Shift+P is Copy Previous, so it becomes Ctrl+Alt+Shift+P.
+pub fn is_copy_previous_people_only_chord(key: &str, mods: ShortcutModifiers) -> bool {
+    key.eq_ignore_ascii_case("p")
+        && mods.control
+        && mods.shift
+        && if cfg!(target_os = "macos") { !mods.alt } else { mods.alt }
+}
+
 /// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.
 ///
 /// Note: Global shortcuts that also work while typing in a text field (like `Cmd/Ctrl+S`
@@ -1000,6 +1012,9 @@ pub fn resolve_shortcut(
     }
     if mods.primary && mods.alt && !mods.shift && !mods.control && k == "e" {
         return Some(ShortcutAction::ExportSelection);
+    }
+    if is_copy_previous_people_only_chord(&k, mods) {
+        return Some(ShortcutAction::CopyPreviousPeopleOnly);
     }
 
     // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
@@ -1353,6 +1368,14 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ShortcutDoc {
                 keys: "Cmd/Ctrl + Shift + P",
                 description: "Copy Previous photo's metadata into current photo",
+            },
+            ShortcutDoc {
+                keys: if cfg!(target_os = "macos") {
+                    "Control + Shift + P"
+                } else {
+                    "Ctrl + Alt + Shift + P"
+                },
+                description: "Copy only the previous photo's people into Person Shown",
             },
             ShortcutDoc {
                 keys: "Alt + N",
@@ -1734,6 +1757,23 @@ mod tests {
         );
         assert_eq!(
             resolve_shortcut("p", None, primary_shift, ShortcutContext::Caption),
+            Some(ShortcutAction::CopyPreviousMetadata)
+        );
+        // ⌃⇧P on macOS (Control counts as primary there too); Ctrl+Alt+Shift+P elsewhere,
+        // where Ctrl+Shift+P must stay Copy Previous.
+        let control_shift = ShortcutModifiers { primary: true, control: true, shift: true, alt: false };
+        let control_alt_shift = ShortcutModifiers { alt: true, ..control_shift };
+        let (people_chord, copy_previous_chord) = if cfg!(target_os = "macos") {
+            (control_shift, ShortcutModifiers { control: false, ..control_shift })
+        } else {
+            (control_alt_shift, control_shift)
+        };
+        assert_eq!(
+            resolve_shortcut("p", None, people_chord, ShortcutContext::Caption),
+            Some(ShortcutAction::CopyPreviousPeopleOnly)
+        );
+        assert_eq!(
+            resolve_shortcut("p", None, copy_previous_chord, ShortcutContext::Browser),
             Some(ShortcutAction::CopyPreviousMetadata)
         );
         assert_eq!(

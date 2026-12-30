@@ -1555,6 +1555,47 @@ impl PhotoApp {
                                 "Replace"
                             }),
                     )
+                    // SwiftUI's Copy Previous menu item "Copy People Only (⌃⇧P)", disabled when
+                    // the previous photo has no people.
+                    .child({
+                        let can_copy_people = self
+                            .previous_photo_people()
+                            .is_some_and(|people| !people.is_empty());
+                        div()
+                            .id("cap-copy-prev-people")
+                            .h(px(28.0))
+                            .px_2()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(if can_copy_people {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .tooltip(make_tooltip(format!(
+                                "Copy People Only ({})",
+                                previous_people::SHORTCUT_LABEL
+                            )))
+                            .when(can_copy_people, |d| {
+                                d.hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.copy_previous_people_only(cx);
+                                    }))
+                            })
+                            .child(icons::icon(
+                                icons::PERSON_PLUS,
+                                12.0,
+                                if can_copy_people { TEXT_SECONDARY } else { TEXT_MUTED },
+                            ))
+                            .child("People Only")
+                    })
                     .child(
                         div()
                             .id("cap-fix-next")

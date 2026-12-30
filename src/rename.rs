@@ -216,6 +216,8 @@ pub fn build_rename_plan(
         }
     }
 
+    // Photos and videos on disk by stem: a shared stem `.xmp` stays while one of them stays.
+    let mut stem_siblings = crate::sidecar_ownership::StemSiblings::default();
     let mut claimed_linked_sources: HashSet<PathBuf> = HashSet::new();
     let mut pair_seq: HashMap<(PathBuf, String), usize> = HashMap::new();
     let mut next_seq = recipe.start_seq;
@@ -379,15 +381,19 @@ pub fn build_rename_plan(
                         .and_then(|s| s.to_str())
                         .map(|s| (parent.to_path_buf(), s.to_ascii_lowercase()));
                     let entry_is_raw = is_raw_path(&entry.path);
-                    let staying: Vec<&PathBuf> = stem_key
-                        .and_then(|k| siblings_by_stem.get(&k))
+                    let listed = stem_key.and_then(|k| siblings_by_stem.get(&k));
+                    // A linked RAW+JPEG partner from the photo list moves along.
+                    let moves_along = |sib: &PathBuf| {
+                        recipe.include_linked_pairs
+                            && is_raw_path(sib) != entry_is_raw
+                            && listed.is_some_and(|l| l.contains(sib))
+                    };
+                    let staying: Vec<PathBuf> = stem_siblings
+                        .of(&entry.path)
+                        .unwrap_or_else(|| listed.cloned().unwrap_or_default())
                         .into_iter()
-                        .flatten()
                         .filter(|sib| {
-                            **sib != entry.path
-                                && !selected_paths.contains(*sib)
-                                && !(recipe.include_linked_pairs
-                                    && is_raw_path(sib) != entry_is_raw)
+                            *sib != entry.path && !selected_paths.contains(sib) && !moves_along(sib)
                         })
                         .collect();
                     let kind = if staying.is_empty() {
@@ -562,7 +568,9 @@ fn legacy_metadata_sidecar_for(
     if Some(&legacy) == metadata_sidecar::sidecar_path(photo).as_ref() || !legacy.exists() {
         return None;
     }
-    let Some(owner) = metadata_sidecar_owner(&legacy).filter(|o| !o.is_empty()) else {
+    let Some(owner) =
+        crate::sidecar_ownership::record_owner(&legacy).filter(|o| !o.is_empty())
+    else {
         return Some(legacy);
     };
     let key = crate::reservation_lock::normalize_key_component;
@@ -579,13 +587,6 @@ fn legacy_metadata_sidecar_for(
     }
     (recipe.include_linked_pairs && is_raw_path(&owner_path) != is_raw_path(photo))
         .then_some(legacy)
-}
-
-/// A `.meta.json` file's `sourceFile`, when it is a JSON object that has one.
-fn metadata_sidecar_owner(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value.get("sourceFile")?.as_str().map(str::to_string)
 }
 
 /// Takes the cross-process `folder:` reservation (exclusive) for every folder a rename touches,

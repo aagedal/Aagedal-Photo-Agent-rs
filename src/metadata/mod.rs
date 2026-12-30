@@ -222,7 +222,11 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     {
         let parsed = xmp::parse_xmp(&xml);
         bundle.metadata.merge_from(&parsed.metadata);
-        if parsed.edits.is_some() {
+        // The stem `.xmp` of a RAW+JPEG pair carries the RAW's develop settings: the JPEG keeps
+        // its own (embedded) develop and takes only the shared descriptive record from it.
+        let develop_owned_by_raw = xmp_path == sidecar_xmp_path(path)
+            && crate::sidecar_ownership::stem_sidecar_develop_belongs_to_raw_sibling(path, false);
+        if parsed.edits.is_some() && !develop_owned_by_raw {
             bundle.edits = parsed.edits;
         }
         bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
@@ -344,7 +348,7 @@ fn write_metadata_unlocked(
     // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar
     // unless the user explicitly confirmed Force Embed in the C2PA warning popover (PR #161).
     if !force_embed_c2pa && file_has_embedded_c2pa(path) {
-        write_sidecar_verified(path, meta, edits)?;
+        write_non_raw_sidecar(path, meta, edits)?;
         return Ok("Wrote XMP sidecar (C2PA signature preserved)".to_string());
     }
 
@@ -371,7 +375,7 @@ fn write_metadata_unlocked(
                     sync_existing_sidecars(path, meta, edits)?;
                     Ok("Embedded IPTC + XMP in TIFF".to_string())
                 }
-                Err(_) => write_sidecar_verified(path, meta, edits),
+                Err(_) => write_non_raw_sidecar(path, meta, edits),
             }
         }
         "webp" => {
@@ -379,7 +383,60 @@ fn write_metadata_unlocked(
             sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded XMP in WebP".to_string())
         }
-        _ => write_sidecar_verified(path, meta, edits),
+        _ => write_non_raw_sidecar(path, meta, edits),
+    }
+}
+
+/// Sidecar-only write for a non-RAW photo (C2PA-signed, a format without an embedded writer).
+/// When a same-stem RAW owns the stem sidecar's develop block, only descriptive fields go there,
+/// and a develop change, which has nowhere else to land, is refused before anything is written
+/// (SwiftUI's `StemSidecarDevelopOwnedByRawError`).
+fn write_non_raw_sidecar(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+) -> Result<String> {
+    if let Some(raw) = crate::sidecar_ownership::develop_owning_raw_sibling(path, true) {
+        if edits.is_some() && !edits_equivalent(edits, embedded_edits(path).as_ref()) {
+            return Err(crate::sidecar_ownership::StemSidecarDevelopOwnedByRaw {
+                image: path.to_path_buf(),
+                raw,
+            }
+            .into());
+        }
+        return write_sidecar_verified(path, meta, None);
+    }
+    write_sidecar_verified(path, meta, edits)
+}
+
+/// The develop settings a non-RAW photo carries itself: its embedded XMP, else the legacy
+/// `.edits.json`. Never the stem sidecar.
+fn embedded_edits(path: &Path) -> Option<EditSettings> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let embedded = match ext.as_str() {
+        "jpg" | "jpeg" => jpeg::read_jpeg_metadata(path).ok(),
+        "png" => png::read_png_metadata(path).ok(),
+        "tif" | "tiff" => tiff::read_tiff_metadata(path).ok(),
+        "webp" => webp::read_webp_metadata(path).ok(),
+        "jxl" => jxl::read_jxl_metadata(path).ok(),
+        "heic" | "heif" | "hif" | "avif" => isobmff::read_isobmff_metadata(path).ok(),
+        _ => None,
+    };
+    embedded
+        .and_then(|bundle| bundle.edits)
+        .or_else(|| EditSettings::load_sidecar(path))
+}
+
+/// Semantic develop equality where "no settings" and identity settings are the same thing.
+fn edits_equivalent(a: Option<&EditSettings>, b: Option<&EditSettings>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        (Some(e), None) | (None, Some(e)) => e.is_identity(),
+        (None, None) => true,
     }
 }
 
@@ -471,10 +528,20 @@ fn sync_existing_sidecars(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<()> {
-    for sc in [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)] {
+    let standard = sidecar_xmp_path(path);
+    for sc in [standard.clone(), alt_sidecar_xmp_path(path)] {
         if sc.exists() {
+            // The stem sidecar's develop block belongs to a same-stem RAW: mirror only the
+            // shared descriptive record into it. `IMG.JPG.xmp` is the JPEG's own.
+            let sc_edits = if sc == standard
+                && crate::sidecar_ownership::stem_sidecar_develop_belongs_to_raw_sibling(path, true)
+            {
+                None
+            } else {
+                edits
+            };
             let existing = read_existing_sidecar_strict(&sc)?;
-            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, sc_edits);
             let parsed = xmp::parse_xmp(&xml);
             verify_written_metadata(meta, &parsed.metadata)
                 .with_context(|| format!("verify sidecar XMP {}", sc.display()))?;
@@ -802,6 +869,9 @@ fn read_raw_technical_from_source(rawsource: &RawSource) -> Option<TechnicalMeta
         ..Default::default()
     })
 }
+
+#[cfg(test)]
+mod compat_tests;
 
 #[cfg(test)]
 mod tests {

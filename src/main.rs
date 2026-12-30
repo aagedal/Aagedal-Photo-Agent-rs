@@ -30,6 +30,7 @@ mod rename;
 mod reservation_lock;
 mod settings_window;
 mod shortcuts;
+mod sidecar_ownership;
 mod similarity;
 mod structured_import;
 mod swift_defaults;

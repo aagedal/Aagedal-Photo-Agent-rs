@@ -4,7 +4,8 @@
 //! SwiftUI has five groups and 24 sections. Rust shows them in the same order with the same
 //! titles, except Updates (Rust has no updater), and adds two panes of its own: Import & Backup
 //! (Lightroom, CSV/TSV/JSON, PM codes, backups) under Library & Metadata, and Keyboard Shortcuts
-//! under Application until the shortcuts editor moves to its own window.
+//! under Application, which points at the Keyboard Shortcuts window (SwiftUI's editor is only a
+//! window) so a search for "shortcut" still lands somewhere.
 //!
 //! Search follows SwiftUI: every whitespace-separated token must appear (ignoring case and
 //! diacritics) in the section's title or built-in search terms; a row shows up to two matching
@@ -47,7 +48,7 @@ pub enum SettingsTab {
     // Application
     Sync,
     Automation,
-    /// Rust only until the shortcuts editor gets its own window (SwiftUI's is a window).
+    /// Rust only: points at the Keyboard Shortcuts window.
     Shortcuts,
     Licenses,
 }

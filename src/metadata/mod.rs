@@ -1,4 +1,5 @@
 pub mod cr3;
+pub mod develop_xmp;
 pub mod exif;
 pub mod icc;
 pub mod iptc;
@@ -211,6 +212,8 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
 
     bundle.technical.file_size_bytes = fs_size;
     bundle.technical.modified = fs_mod;
+    // The packet the develop settings came from (the photo's own XMP until a sidecar overrides it).
+    let mut edits_carrier: Option<PathBuf> = bundle.edits.as_ref().map(|_| path.to_path_buf());
 
     // Read external `.xmp` sidecar if present
     let sidecar = [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)]
@@ -228,13 +231,18 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
             && crate::sidecar_ownership::stem_sidecar_develop_belongs_to_raw_sibling(path, false);
         if parsed.edits.is_some() && !develop_owned_by_raw {
             bundle.edits = parsed.edits;
+            edits_carrier = Some(xmp_path.clone());
         }
         bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     }
 
-    // Legacy `.edits.json` fallback
+    // Legacy `.edits.json` fallback (never in XMP, so the next develop save writes every group)
     if bundle.edits.is_none() {
         bundle.edits = EditSettings::load_sidecar(path);
+        edits_carrier = None;
+    }
+    if let (Some(edits), Some(carrier)) = (bundle.edits.as_mut(), edits_carrier.as_deref()) {
+        develop_xmp::attach_read_context(edits, path, carrier, &bundle.technical);
     }
 
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
@@ -360,18 +368,24 @@ fn write_metadata_unlocked(
 
     match ext.as_str() {
         "jpg" | "jpeg" => {
-            jpeg::write_jpeg_metadata(path, meta, edits)?;
+            let embedded = carrier_edits(path, path, edits);
+            jpeg::write_jpeg_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
             sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded IPTC + XMP in JPEG".to_string())
         }
         "png" => {
-            png::write_png_metadata(path, meta, edits)?;
+            let embedded = carrier_edits(path, path, edits);
+            png::write_png_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
             sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded XMP in PNG".to_string())
         }
         "tif" | "tiff" => {
-            match tiff::write_tiff_metadata(path, meta, edits) {
+            let embedded = carrier_edits(path, path, edits);
+            match tiff::write_tiff_metadata(path, meta, embedded.as_ref()) {
                 Ok(()) => {
+                    develop_xmp::note_written(path, embedded.as_ref());
                     sync_existing_sidecars(path, meta, edits)?;
                     Ok("Embedded IPTC + XMP in TIFF".to_string())
                 }
@@ -379,7 +393,9 @@ fn write_metadata_unlocked(
             }
         }
         "webp" => {
-            webp::write_webp_metadata(path, meta, edits)?;
+            let embedded = carrier_edits(path, path, edits);
+            webp::write_webp_metadata(path, meta, embedded.as_ref())?;
+            develop_xmp::note_written(path, embedded.as_ref());
             sync_existing_sidecars(path, meta, edits)?;
             Ok("Embedded XMP in WebP".to_string())
         }
@@ -407,6 +423,19 @@ fn write_non_raw_sidecar(
         return write_sidecar_verified(path, meta, None);
     }
     write_sidecar_verified(path, meta, edits)
+}
+
+/// The develop settings to serialize into one carrier (the photo itself, or a sidecar) with the
+/// develop write plan attached: only the groups changed since that packet was read or last
+/// written are rewritten. `None` when the save touches nothing develop-related there.
+fn carrier_edits(photo: &Path, carrier: &Path, edits: Option<&EditSettings>) -> Option<EditSettings> {
+    let is_raw = photo
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(crate::sidecar_ownership::is_raw_file_name);
+    develop_xmp::edits_for_carrier(photo, carrier, edits, is_raw, || {
+        develop_xmp::DevelopGeometry::from_technical(&read_metadata_unlocked(photo).technical)
+    })
 }
 
 /// The develop settings a non-RAW photo carries itself: its embedded XMP, else the legacy
@@ -540,12 +569,14 @@ fn sync_existing_sidecars(
             } else {
                 edits
             };
+            let sc_edits = carrier_edits(path, &sc, sc_edits);
             let existing = read_existing_sidecar_strict(&sc)?;
-            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, sc_edits);
+            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, sc_edits.as_ref());
             let parsed = xmp::parse_xmp(&xml);
             verify_written_metadata(meta, &parsed.metadata)
                 .with_context(|| format!("verify sidecar XMP {}", sc.display()))?;
             jpeg::atomic_write(&sc, xml.as_bytes())?;
+            develop_xmp::note_written(&sc, sc_edits.as_ref());
         }
     }
     Ok(())
@@ -563,13 +594,15 @@ fn write_sidecar_verified(
     } else {
         standard
     };
+    let edits = carrier_edits(path, &sidecar, edits);
     let existing = read_existing_sidecar_strict(&sidecar)?;
-    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits);
+    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits.as_ref());
     let parsed = xmp::parse_xmp(&xml);
     verify_written_metadata(meta, &parsed.metadata)
         .with_context(|| format!("verify XMP sidecar {}", sidecar.display()))?;
     jpeg::atomic_write(&sidecar, xml.as_bytes())
         .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
+    develop_xmp::note_written(&sidecar, edits.as_ref());
     Ok(format!(
         "Saved XMP sidecar ({})",
         sidecar
@@ -1283,7 +1316,9 @@ mod tests {
         assert_eq!(crs_edits.hsl[5].saturation, -25.0);
         assert!((crs_edits.crop.x - 0.1).abs() < 1e-3);
         assert!((crs_edits.crop.w - 0.8).abs() < 1e-3);
-        assert!((crs_edits.straighten_degrees - (-2.5)).abs() < 1e-2);
+        // ACR/SwiftUI positive CropAngle turns content counter-clockwise; Rust straighten is
+        // clockwise-positive.
+        assert!((crs_edits.straighten_degrees - 2.5).abs() < 1e-2);
         assert!(crs_edits.tone_curve[2] > 0.53);
 
         let meta = sample_journalist_meta();
@@ -1291,8 +1326,9 @@ mod tests {
         assert!(rewritten.contains("photomechanic:ColorClass=\"3\""));
         assert!(rewritten.contains("lr:hierarchicalSubject"));
         assert!(rewritten.contains("Places|Norway|Oslo"));
-        assert!(rewritten.contains("crs:Exposure2012=\"1.25\""));
-        assert!(rewritten.contains("crs:HueAdjustmentRed=\"15\""));
+        assert!(rewritten.contains("crs:Exposure2012=\"+1.25\""));
+        assert!(rewritten.contains("crs:HueAdjustmentRed=\"+15\""));
+        assert!(rewritten.contains("crs:CropAngle=\"-2.500000\""));
         assert!(rewritten.contains("photoshop:Instructions=\"Embargo until 18:00 CET\""));
         assert!(rewritten.contains("Iptc4xmpExt:Event"));
 
@@ -1315,8 +1351,8 @@ mod tests {
         let xml = xmp::serialize_xmp_preserving(None, &meta, Some(&edits));
         assert!(xml.contains("crs:HDREditMode=\"1\""));
         assert!(xml.contains("crs:HDRMaxValue=\"3.00\""));
-        assert!(xml.contains("apa:HdrEnabled=\"True\""));
-        assert!(xml.contains("apa:HdrHeadroom=\"3.00\""));
+        // Shared parameters live only in crs:/aaphoto: (no apa: mirror to go stale).
+        assert!(!xml.contains("apa:HdrEnabled"));
 
         let parsed = xmp::parse_xmp(&xml);
         let round = parsed.edits.expect("parsed HDR edits");

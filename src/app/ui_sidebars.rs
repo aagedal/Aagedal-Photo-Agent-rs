@@ -2143,7 +2143,11 @@ impl PhotoApp {
                             }))
                     }))
                     // Folder Trash quick entry (persistent across sessions)
-                    .when(self.current_dir.is_some(), |col| {
+                    .when(
+                        self.current_dir.is_some()
+                            && (!crate::trash::uses_system_trash()
+                                || !self.folder_trash_items.is_empty()),
+                        |col| {
                         let trash_count = self.folder_trash_items.len();
                         let active = self.active_drawer == ActiveDrawer::Trash;
                         col.child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
@@ -2193,7 +2197,11 @@ impl PhotoApp {
                                                     TEXT_MUTED
                                                 },
                                             ))
-                                            .child("Folder Trash"),
+                                            .child(if crate::trash::uses_system_trash() {
+                                                "Legacy Trash"
+                                            } else {
+                                                "Folder Trash"
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -2212,7 +2220,8 @@ impl PhotoApp {
                                             .child(format!("{trash_count}")),
                                     ),
                             )
-                    }),
+                    },
+                    ),
             )
             // Collapsible Scopes + Technical EXIF panel (auto-shown in Edit mode or via Scopes toggle)
             .when(show_scopes_panel, |col| {

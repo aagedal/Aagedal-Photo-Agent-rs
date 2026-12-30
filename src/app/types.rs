@@ -1343,7 +1343,8 @@ pub(super) fn speed_edit_hold_param(key: &str, mods: ShortcutModifiers) -> Optio
             "b" => Some(SliderParam::Blacks),
             "t" => Some(SliderParam::Temperature),
             "y" => Some(SliderParam::Tint),
-            "v" => Some(SliderParam::Vibrance),
+            // ⌥V is SwiftUI's Develop paste-with-crop, so Vibrance holds ⌥I.
+            "i" => Some(SliderParam::Vibrance),
             "u" => Some(SliderParam::Saturation),
             "l" => Some(SliderParam::Clarity),
             "r" => Some(SliderParam::HighlightRecovery),

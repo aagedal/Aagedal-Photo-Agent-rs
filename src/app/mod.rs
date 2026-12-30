@@ -102,9 +102,10 @@ use crate::settings_window::{
     DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
     SettingsWindow,
 };
+use crate::keyboard::{KeyOs, Keymap};
 use crate::shortcuts::{
-    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
-    load_shortcut_profile, resolve_shortcut_with_profile,
+    DevelopGesture, ResolveContext, ShortcutAction, ShortcutContext, ShortcutModifiers,
+    resolve_key, shortcut_groups,
 };
 use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
@@ -172,6 +173,8 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+mod commands;
+mod compare_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -401,7 +404,14 @@ pub struct PhotoApp {
     active_tab_index: usize,
     browser_split_mode: BrowserSplitMode,
     secondary_pane: SecondaryBrowserPane,
-    pub(crate) shortcut_profile: ShortcutProfile,
+    /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
+    context_key_layers: Vec<commands::ContextKeyLayer>,
+    compare_delete_prompt_open: bool,
+    /// Set while handling a key press that nothing used, so the press reaches the menu bar.
+    key_unhandled: bool,
+    /// Toggle HDR: show HDR photos tone-mapped to SDR.
+    /// The quit / close warning is on screen.
+    quit_prompt_open: bool,
     pub(crate) photos: Vec<PhotoEntry>,
     paired_raw_indices: HashSet<usize>,
     paired_jpeg_indices: HashSet<usize>,
@@ -922,7 +932,6 @@ impl PhotoApp {
                 None
             }
         });
-        let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
             StructuredListsState::load(&ws.approved_keywords);
@@ -1120,7 +1129,10 @@ impl PhotoApp {
             active_tab_index: restored_tab_idx,
             browser_split_mode: BrowserSplitMode::Single,
             secondary_pane: SecondaryBrowserPane::new(),
-            shortcut_profile,
+            context_key_layers: compare_keys::builtin_context_key_layers(),
+            compare_delete_prompt_open: false,
+            key_unhandled: false,
+            quit_prompt_open: false,
             photos: Vec::new(),
             paired_raw_indices: HashSet::new(),
             paired_jpeg_indices: HashSet::new(),
@@ -3190,8 +3202,8 @@ impl Render for PhotoApp {
             .bg(rgb(BG_CANVAS))
             .text_color(rgb(TEXT_PRIMARY))
             // Native macOS / Cross-Platform Application Menu Bar Actions
-            .on_action(cx.listener(|app, _: &menu_actions::Quit, _, cx| {
-                app.request_quit(cx);
+            .on_action(cx.listener(|app, _: &menu_actions::Quit, window, cx| {
+                app.quit_with_warning(false, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
                 app.open_folder_picker(window, cx);
@@ -3392,9 +3404,6 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelRed, window, cx| {
                 app.set_color_for_selection(ColorLabel::Red, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelOrange, window, cx| {
-                app.set_color_for_selection(ColorLabel::Orange, window, cx);
-            }))
             .on_action(cx.listener(|app, _: &menu_actions::LabelYellow, window, cx| {
                 app.set_color_for_selection(ColorLabel::Yellow, window, cx);
             }))
@@ -3410,11 +3419,11 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::LabelPurple, window, cx| {
                 app.set_color_for_selection(ColorLabel::Purple, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelPink, window, cx| {
-                app.set_color_for_selection(ColorLabel::Pink, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelBrown, window, cx| {
+                app.set_color_for_selection(ColorLabel::Brown, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &menu_actions::LabelGray, window, cx| {
-                app.set_color_for_selection(ColorLabel::Gray, window, cx);
+            .on_action(cx.listener(|app, _: &menu_actions::LabelTrash, window, cx| {
+                app.set_color_for_selection(ColorLabel::Trash, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleAutoAdvance, _, cx| {
                 app.auto_advance = !app.auto_advance;
@@ -3527,7 +3536,13 @@ impl Render for PhotoApp {
                 }),
             )
             .on_key_down(cx.listener(|app, ev, window, cx| {
+                // A press the app used must not also fire the menu item that shows the same
+                // chord (macOS sends unhandled key equivalents on to the menu bar).
+                app.key_unhandled = false;
                 app.handle_key_down(ev, window, cx);
+                if !app.key_unhandled {
+                    cx.stop_propagation();
+                }
             }))
             .on_key_up(cx.listener(|app, ev, window, cx| {
                 app.handle_key_up(ev, window, cx);

@@ -36,8 +36,12 @@ impl PhotoApp {
             self.persist_current_edits_to_xmp();
         }
         self.close_detached_scopes_if_leaving(ViewMode::Loupe, cx);
-        self.selected_indices.clear();
-        self.selected_indices.insert(index);
+        // Opened on a multi-selection, the loupe keeps it and steps through it (SwiftUI).
+        let keeps_selection = self.selected_indices.len() > 1 && self.selected_indices.contains(&index);
+        if !keeps_selection {
+            self.selected_indices.clear();
+            self.selected_indices.insert(index);
+        }
         self.primary_index = Some(index);
         self.set_main_view_mode(ViewMode::Loupe);
         if !window.is_fullscreen() && !window.is_simple_fullscreen() {
@@ -52,6 +56,12 @@ impl PhotoApp {
         self.sync_form_from_selection();
         self.refresh_scope_from_selection(window);
         self.ensure_loupe_and_neighbors_loaded(index, window, cx);
+        if keeps_selection {
+            self.status_message = format!(
+                "Stepping through {} selected photos — ratings and labels apply to the photo on screen",
+                self.selected_indices.len()
+            );
+        }
         cx.notify();
     }
 
@@ -76,8 +86,7 @@ impl PhotoApp {
         self.ensure_loupe_and_neighbors_loaded(index, window, cx);
         self.active_input = Some(InputFieldId::Description);
         self.variable_target_field = InputFieldId::Description;
-        self.status_message =
-            "Caption Workspace: ⌘↵ Save & Next • ⌘⇧P Copy Prev • Alt+N Fix Next Issue".to_string();
+        self.status_message = super::commands::caption_workspace_hint(cx);
         cx.notify();
     }
 

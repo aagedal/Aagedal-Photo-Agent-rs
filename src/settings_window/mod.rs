@@ -10,11 +10,9 @@ use crate::lightroom::{
 use crate::metadata::{ColorLabel, DigitalSourceType};
 use crate::rename::path_file_name;
 use crate::template_preview::TemplatePreviewSampleField;
+use crate::keyboard::KeyChord;
 use crate::shortcuts::{
-    CUSTOMIZABLE_COMMANDS, KeyChord, KeyboardLayoutKind, SHORTCUT_GROUPS, ShortcutCategory,
-    ShortcutContext, ShortcutModifiers, ShortcutPresetKind, ShortcutProfile,
-    export_shortcut_profile_to_path, import_shortcut_profile_from_path, keyboard_rows,
-    save_shortcut_profile,
+    KeyboardLayoutKind, ShortcutCategory, ShortcutContext, ShortcutModifiers, keyboard_rows,
 };
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
@@ -537,6 +535,7 @@ enum SettingsInputId {
     RenameKnownPerson(crate::face_id::PersonId),
     // Shortcuts search
     ShortcutSearch,
+    ShortcutPresetName,
     // Transcription & AI
     TxFfmpegPath,
     TxWhisperModel,
@@ -643,7 +642,12 @@ pub struct SettingsWindow {
     kb_context: ShortcutContext,
     kb_mods: ShortcutModifiers,
     kb_selected_key: Option<String>,
-    kb_recording_cmd: Option<String>,
+    kb_recording: Option<(crate::keyboard::Command, usize)>,
+    kb_pending: Option<shortcuts::KbPending>,
+    kb_name_prompt: Option<shortcuts::KbNamePrompt>,
+    kb_preset_name_buf: TextFieldBuffer,
+    kb_pane: shortcuts::KbPane,
+    kb_category: Option<crate::keyboard::Category>,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -798,7 +802,12 @@ impl SettingsWindow {
             kb_context: ShortcutContext::Browser,
             kb_mods: ShortcutModifiers::default(),
             kb_selected_key: Some("e".to_string()),
-            kb_recording_cmd: None,
+            kb_recording: None,
+            kb_pending: None,
+            kb_name_prompt: None,
+            kb_preset_name_buf: TextFieldBuffer::single_line(""),
+            kb_pane: shortcuts::KbPane::default(),
+            kb_category: None,
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -1148,6 +1157,7 @@ impl SettingsWindow {
             SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
             SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
+            SettingsInputId::ShortcutPresetName => Some(&mut self.kb_preset_name_buf),
             SettingsInputId::TxFfmpegPath => Some(&mut self.tx_ffmpeg_buf),
             SettingsInputId::TxWhisperModel => Some(&mut self.tx_whisper_model_buf),
             SettingsInputId::TxVadModel => Some(&mut self.tx_vad_model_buf),
@@ -1208,89 +1218,42 @@ impl SettingsWindow {
     }
 
     fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
         let key = event.keystroke.key.as_str();
 
-        // Live keystroke recording mode for custom command rebinding
-        if let Some(cmd_id) = self.kb_recording_cmd.clone() {
-            if key == "escape" {
-                self.kb_recording_cmd = None;
-                self.set_banner(true, "Cancelled shortcut recording");
-                cx.notify();
-                return;
-            }
-            // Ignore bare modifier keys while user prepares chord
-            if matches!(
-                key,
-                "shift" | "control" | "alt" | "platform" | "super" | "meta" | "capslock"
-            ) {
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            let primary_mod = event.keystroke.modifiers.platform;
-            #[cfg(not(target_os = "macos"))]
-            let primary_mod = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-            #[cfg(target_os = "macos")]
-            let ctrl_mod = event.keystroke.modifiers.control;
-            #[cfg(not(target_os = "macos"))]
-            let ctrl_mod = false;
-
-            let chord = KeyChord::new(
-                key,
-                primary_mod,
-                ctrl_mod,
-                event.keystroke.modifiers.shift,
-                event.keystroke.modifiers.alt,
-            );
-            let mut prof = self.app.read(cx).shortcut_profile.clone();
-            match prof.set_command_binding(&cmd_id, chord.clone()) {
-                Ok(()) => {
-                    save_shortcut_profile(&prof);
-                    self.app.update(cx, |a, cx| {
-                        a.shortcut_profile = prof;
-                        cx.notify();
-                    });
-                    self.kb_selected_key = Some(chord.key.clone());
-                    self.kb_mods = ShortcutModifiers {
-                        primary: chord.primary,
-                        control: chord.control,
-                        shift: chord.shift,
-                        alt: chord.alt,
-                    };
-                    self.set_banner(
-                        true,
-                        format!("Bound '{cmd_id}' to {}", chord.display_label()),
-                    );
-                }
-                Err(msg) => {
-                    self.set_banner(false, msg);
-                }
-            }
-            self.kb_recording_cmd = None;
-            cx.notify();
+        // Recording a shortcut takes every key, including ones menus would handle, so reserved
+        // chords can be explained rather than run.
+        if self.kb_recording.is_some() && self.active_input.is_none() {
+            self.kb_record_key(event, cx);
+            cx.stop_propagation();
             return;
         }
+        let mods = crate::keyboard::canonical_modifiers(&event.keystroke.modifiers);
 
         // Cmd/Ctrl+W closes Settings window cleanly
-        if cmd && key.eq_ignore_ascii_case("w") {
+        // Keys this window uses are consumed, so a menu item with the same chord can't also run
+        // in the main window.
+        if crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             window.remove_window();
             return;
         }
 
         // Structured list editors: Move sheet keys, and ⇧⌘T (Move To…).
         if self.handle_move_sheet_key(key, cx) {
+            cx.stop_propagation();
             return;
         }
-        if cmd
-            && event.keystroke.modifiers.shift
+        if mods == crate::keyboard::KeyMods::COMMAND | crate::keyboard::KeyMods::SHIFT
             && key.eq_ignore_ascii_case("t")
             && self.move_selected_row_shortcut(cx)
         {
+            cx.stop_propagation();
             return;
         }
 
         if let Some(field) = self.active_input {
             if self.handle_template_autocomplete_key(field, event, cx) {
+                cx.stop_propagation();
                 return;
             }
             let clip = cx.read_from_clipboard().and_then(|c| c.text());
@@ -1302,6 +1265,9 @@ impl SettingsWindow {
             };
             if let Some(item) = pending_clip {
                 cx.write_to_clipboard(item);
+            }
+            if !matches!(action, TextKeyAction::Ignored) {
+                cx.stop_propagation();
             }
             match action {
                 TextKeyAction::Changed => {
@@ -1352,12 +1318,14 @@ impl SettingsWindow {
         }
 
         if key == "escape" {
+            cx.stop_propagation();
             window.remove_window();
         }
     }
 
     fn handle_submit(&mut self, field: SettingsInputId, cx: &mut Context<Self>) {
         match field {
+            SettingsInputId::ShortcutPresetName => self.kb_submit_name(cx),
             SettingsInputId::NewVarKey | SettingsInputId::NewVarValue => {
                 let k = self.new_var_key_buf.value.trim().to_string();
                 let v = self.new_var_val_buf.value.trim().to_string();

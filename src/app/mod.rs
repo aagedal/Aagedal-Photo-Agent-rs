@@ -407,7 +407,6 @@ pub struct PhotoApp {
     /// Set while handling a key press that nothing used, so the press reaches the menu bar.
     key_unhandled: bool,
     /// Toggle HDR: show HDR photos tone-mapped to SDR.
-    hdr_display_disabled: bool,
     /// The quit / close warning is on screen.
     quit_prompt_open: bool,
     pub(crate) photos: Vec<PhotoEntry>,
@@ -1128,7 +1127,6 @@ impl PhotoApp {
             secondary_pane: SecondaryBrowserPane::new(),
             context_key_layers: Vec::new(),
             key_unhandled: false,
-            hdr_display_disabled: false,
             quit_prompt_open: false,
             photos: Vec::new(),
             paired_raw_indices: HashSet::new(),

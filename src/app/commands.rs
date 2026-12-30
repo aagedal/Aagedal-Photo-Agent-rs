@@ -152,14 +152,11 @@ impl PhotoApp {
                     self.delete_selected_layer(window, cx);
                 }
             }
+            // SwiftUI delivers Toggle HDR to the Develop workspace only.
             Command::ToggleHdr => {
-                self.hdr_display_disabled = !self.hdr_display_disabled;
-                self.status_message = if self.hdr_display_disabled {
-                    "HDR display off".to_string()
-                } else {
-                    "HDR display on".to_string()
-                };
-                cx.notify();
+                if self.mode == ViewMode::Edit {
+                    self.toggle_hdr_editing(window, cx);
+                }
             }
             Command::ScopeWaveform | Command::ScopeParade | Command::ScopeVectorscope | Command::ScopeGamut => {
                 self.scope_mode = match command {
@@ -404,6 +401,25 @@ impl PhotoApp {
             self.status_message = format!("“{}” is no longer available", path.display());
             cx.notify();
         }
+    }
+}
+
+impl PhotoApp {
+    /// Turns float32 HDR editing on or off for the photo in Develop (the inspector's HDR button
+    /// and the Toggle HDR command).
+    pub(super) fn toggle_hdr_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = !self.current_edits().hdr_enabled;
+        if next && self.scope_scale == ScopeScale::Sdr {
+            self.scope_scale = ScopeScale::HdrStops;
+        } else if !next {
+            self.hdr_visualize_headroom = false;
+        }
+        self.update_current_edits(|s| s.hdr_enabled = next, true, window, cx);
+        self.status_message = if next {
+            "HDR Editing ON — float32 headroom & HDR scopes active".to_string()
+        } else {
+            "HDR Editing OFF (SDR 0–100%)".to_string()
+        };
     }
 }
 

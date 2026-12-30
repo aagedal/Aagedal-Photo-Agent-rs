@@ -689,7 +689,15 @@ impl SettingsWindow {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
+        // The close button asks before dropping unsaved list edits, like ⌘W.
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |win, cx| win.settings_close_allowed(cx))
+                .unwrap_or(true)
+        });
+
         let _app_sub = cx.observe(&app, |this, _, cx| {
+            this.reconcile_keyword_selection(cx);
             this.refresh_import_preview(cx);
             if this.active_tab == SettingsTab::Faces {
                 this.neural_face_status = NeuralFaceStatus::probe();
@@ -1235,12 +1243,12 @@ impl SettingsWindow {
         }
         let mods = crate::keyboard::canonical_modifiers(&event.keystroke.modifiers);
 
-        // Cmd/Ctrl+W closes Settings window cleanly
+        // Cmd/Ctrl+W closes Settings, asking first when list edits are unsaved.
         // Keys this window uses are consumed, so a menu item with the same chord can't also run
         // in the main window.
         if crate::keyboard::is_command_chord(&event.keystroke, "w") {
             cx.stop_propagation();
-            window.remove_window();
+            self.request_close_settings(window, cx);
             return;
         }
 
@@ -1330,7 +1338,7 @@ impl SettingsWindow {
 
         if key == "escape" {
             cx.stop_propagation();
-            window.remove_window();
+            self.request_close_settings(window, cx);
         }
     }
 
@@ -1428,8 +1436,8 @@ impl SettingsWindow {
                     });
                     match saved {
                         Ok(new_idx) => {
-                            self.selected_kw_list_index = new_idx;
                             self.kw_new_list_buf.clear();
+                            self.request_keyword_list_switch(new_idx, cx);
                             self.set_banner(true, format!("Created structured keyword list '{name}'"));
                         }
                         Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
@@ -1814,18 +1822,21 @@ impl SettingsWindow {
                     let nodes: usize = imported_lists.iter().map(|l| l.count_nodes()).sum();
                     let saved = app_handle.update(cx, |app, cx| {
                         let saved = app.update_keyword_lists(|lists| {
+                            let mut last_idx = 0;
                             for list in imported_lists {
-                                if let Some(existing) = lists
-                                    .iter_mut()
-                                    .find(|l| l.name.eq_ignore_ascii_case(&list.name))
+                                if let Some(pos) = lists
+                                    .iter()
+                                    .position(|l| l.name.eq_ignore_ascii_case(&list.name))
                                 {
                                     // Keep the existing list's id (My Keywords stays keywords.txt).
-                                    existing.nodes = list.nodes;
+                                    lists[pos].nodes = list.nodes;
+                                    last_idx = pos;
                                 } else {
                                     lists.push(list);
+                                    last_idx = lists.len() - 1;
                                 }
                             }
-                            lists.len().saturating_sub(1)
+                            last_idx
                         });
                         if saved.is_ok() {
                             app.status_message = format!(
@@ -1838,7 +1849,7 @@ impl SettingsWindow {
                     let _ = this.update(cx, |win, cx| {
                         match saved {
                             Ok(new_idx) => {
-                                win.selected_kw_list_index = new_idx;
+                                win.request_keyword_list_switch(new_idx, cx);
                                 win.set_banner(
                                     true,
                                     format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
@@ -2561,8 +2572,8 @@ impl Render for SettingsWindow {
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(|_, _, window, _| {
-                                        window.remove_window();
+                                    .on_click(cx.listener(|win, _, window, cx| {
+                                        win.request_close_settings(window, cx);
                                     }))
                                     .child("Done"),
                             ),

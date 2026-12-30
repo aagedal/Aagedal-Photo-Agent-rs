@@ -1142,22 +1142,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(0xfca5a5))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(move |win, _, _, cx| {
-                                                            let saved = win.app.update(cx, |a, cx| {
-                                                                let saved = a.update_keyword_lists(|lists| {
-                                                                    if active_idx < lists.len() && lists.len() > 1 {
-                                                                        lists.remove(active_idx);
-                                                                    }
-                                                                });
-                                                                cx.notify();
-                                                                saved
-                                                            });
-                                                            match saved {
-                                                                Ok(()) => {
-                                                                    win.selected_kw_list_index = active_idx.saturating_sub(1);
-                                                                }
-                                                                Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
-                                                            }
-                                                            cx.notify();
+                                                            win.request_delete_keyword_list(active_idx, cx);
                                                         }))
                                                         .child("Delete"),
                                                 )

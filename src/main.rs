@@ -18,6 +18,7 @@ mod faces;
 mod geo;
 mod gpu_edits;
 mod ingest;
+mod jersey_data;
 mod inline_mentions;
 mod lightroom;
 mod macos_edr;

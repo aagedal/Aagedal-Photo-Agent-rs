@@ -34,7 +34,7 @@ pub(super) const FACES_DELETE_LAYER: ContextKeyLayer = ContextKeyLayer {
 
 /// The layers every main window starts with.
 pub(super) fn builtin_context_key_layers() -> Vec<ContextKeyLayer> {
-    vec![COMPARE_LAYER, FACES_DELETE_LAYER]
+    vec![COMPARE_LAYER, FACES_DELETE_LAYER, super::analysis_keys::ANALYSIS_LAYER]
 }
 
 fn handle_compare_key(

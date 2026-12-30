@@ -8,4 +8,5 @@ use crate::ui::text_input::TextFieldBuffer;
 pub(crate) struct AppStructureState {
     pub(crate) name_prompt: Option<NamePrompt>,
     pub(crate) name_prompt_buf: TextFieldBuffer,
+    pub(crate) analysis: super::analysis_keys::AnalysisKeyState,
 }

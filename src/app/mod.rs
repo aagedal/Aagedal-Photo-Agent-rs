@@ -165,6 +165,7 @@ use std::time::Instant;
 
 use crate::ui::theme::*;
 
+mod analysis_keys;
 mod app_structure;
 mod batch_ops;
 mod browser;
@@ -3962,7 +3963,7 @@ impl Render for PhotoApp {
                         }
                     } else {
                         app.analysis_dragging_arrow_mid_id = None;
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                 } else if let Some(_start) = app.analysis_ann_drag_start {
@@ -4140,7 +4141,7 @@ impl Render for PhotoApp {
                         }
                     }
                     if app.analysis_dragging_arrow_mid_id.take().is_some() {
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                     if let (Some((x0, y0)), Some((x1, y1))) = (
@@ -4176,13 +4177,13 @@ impl Render for PhotoApp {
                                         y0,
                                         x1,
                                         y1,
-                                        color_hex,
+                                        color_hex: app.analysis_annotation_color(color_hex),
                                         ..AnalysisAnnotation::default()
                                     },
                                 );
                                 app.analysis_selected_ann_ids.clear();
                                 app.analysis_selected_ann_ids.insert(new_id);
-                                save_analysis_annotations(&app.analysis_annotations);
+                                app.commit_analysis_annotations();
                                 app.status_message = format!("Added {} markup", tool.label());
                             }
                         }

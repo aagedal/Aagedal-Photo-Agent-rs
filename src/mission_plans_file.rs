@@ -18,6 +18,7 @@ pub const FILE_NAME: &str = "mission_plans.json";
 
 /// Distributed notification SwiftUI's `MissionPlanStore` observes to reload after another
 /// process rewrote `mission_plans.json` (`MCPPlanningLibrary.didChangeNotification`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CHANGED_NOTIFICATION: &str = "com.aagedal.photo-agent.mission-plans-changed";
 
 /// `…/Application Support/AagedalPhotoAgent/mission_plans.json` (or the data-dir override).

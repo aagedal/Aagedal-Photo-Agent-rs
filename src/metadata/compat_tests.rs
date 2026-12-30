@@ -574,7 +574,7 @@ fn install_catalog(photo: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> P
     let dir = photo.parent().unwrap().join(".photo_versions/catalogs");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{sha}.versions.json"));
-    std::fs::write(&path, crate::atomic_json_store::to_json(&catalog)).unwrap();
+    std::fs::write(&path, crate::swift_codable::to_swift_json(&catalog, crate::swift_codable::SwiftJsonFormat::PRETTY_SORTED_UNESCAPED)).unwrap();
     path
 }
 
@@ -766,7 +766,7 @@ fn deleting_a_version_here_keeps_one_swiftui_added_after_the_read() {
     added["updatedAt"] = "2026-10-02T08:30:00Z".into();
     catalog["versions"].as_array_mut().unwrap().push(added);
     catalog["updatedAt"] = "2026-10-02T08:30:00Z".into();
-    std::fs::write(&path, crate::atomic_json_store::to_json(&catalog)).unwrap();
+    std::fs::write(&path, crate::swift_codable::to_swift_json(&catalog, crate::swift_codable::SwiftJsonFormat::PRETTY_SORTED_UNESCAPED)).unwrap();
 
     edits.versions.clear();
     edits.default_version_id = None;

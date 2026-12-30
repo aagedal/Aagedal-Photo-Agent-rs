@@ -1,195 +1,234 @@
-//! SwiftUI's `AtomicJSONDocumentStore` protocol for versioned JSON documents
-//! (Services/AtomicJSONDocumentStore.swift), used by develop version catalogs.
+//! Port of SwiftUI's `AtomicJSONDocumentStore` (Services/AtomicJSONDocumentStore.swift).
 //!
-//! - Every document is a JSON object with an integer `schemaVersion > 0`.
-//! - Load: the primary file; if it is missing or unreadable, `<name>.backup`. A newer schema
-//!   loads read-only.
-//! - Save: refuses to overwrite a newer-schema primary or backup. Writes and fsyncs a staging
-//!   file beside the document, copies the current valid primary to `<name>.backup`, then renames
-//!   the staging file over the document.
-//! - Encoding: `.prettyPrinted, .sortedKeys, .withoutEscapingSlashes`, ISO-8601 dates.
+//! Used by deadline profiles, delivery receipts and batch-rename recipes (and later develop
+//! version catalogs and analysis cases). The protocol, which both apps follow:
+//!
+//! - The document is a JSON object with a positive integer `schemaVersion`. A document with a
+//!   **newer** schema opens read-only and is never replaced.
+//! - Save: write a staging file in the same directory, fsync it and re-read it; copy the current
+//!   primary to `<file>.backup` (only when it is a valid, writable document, so the last good
+//!   backup survives a corrupt primary); atomically rename the staging file over the primary;
+//!   fsync the parent directory.
+//! - Load: read the primary; if it is missing or unreadable, read `<file>.backup`.
+//! - Encoding: `[.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]`, dates ISO-8601.
+//!
+//! Documents are handled as `serde_json::Value`, so keys this app doesn't model survive a
+//! save untouched.
 
-use std::io::Write;
+#![allow(dead_code)] // Foundation API; consumers land incrementally.
+
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
-#[derive(Debug)]
-pub enum StoreError {
-    InvalidTopLevelJson,
-    MissingOrInvalidSchemaVersion,
-    /// Written by a newer version; open read-only.
-    NewerSchemaRequiresReadOnly { found: i64, supported: i64 },
-    Io(std::io::Error),
-    Json(serde_json::Error),
+use crate::swift_codable::{SwiftJsonFormat, new_uuid, to_swift_json};
+
+/// Where a loaded document came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtomicSource {
+    Primary,
+    Backup,
 }
 
-impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidTopLevelJson => f.write_str("The JSON document must contain a top-level object."),
-            Self::MissingOrInvalidSchemaVersion => {
-                f.write_str("The JSON document has no valid schema version.")
-            }
-            Self::NewerSchemaRequiresReadOnly { found, supported } => write!(
-                f,
-                "Schema version {found} is newer than supported version {supported} and can only be opened read-only."
-            ),
-            Self::Io(e) => write!(f, "{e}"),
-            Self::Json(e) => write!(f, "{e}"),
+/// Result of [`AtomicJsonStore::load`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum AtomicLoad {
+    /// No primary and no backup.
+    Missing,
+    /// A writable document.
+    Document { value: Value, source: AtomicSource },
+    /// A document written by a newer app version. Show it read-only; never save over it.
+    NewerSchema {
+        schema_version: i64,
+        value: Value,
+        source: AtomicSource,
+    },
+}
+
+/// Serializes transactions in this process (SwiftUI's `StorageTransactionAdmission`).
+static TRANSACTIONS: Mutex<()> = Mutex::new(());
+
+/// One document file plus its `.backup`.
+#[derive(Clone, Debug)]
+pub struct AtomicJsonStore {
+    pub path: PathBuf,
+    pub backup_path: PathBuf,
+    pub current_schema: i64,
+}
+
+impl AtomicJsonStore {
+    pub fn new(path: impl Into<PathBuf>, current_schema: i64) -> Self {
+        let path = path.into();
+        let mut backup = path.clone().into_os_string();
+        backup.push(".backup");
+        Self {
+            path,
+            backup_path: PathBuf::from(backup),
+            current_schema,
         }
     }
-}
 
-impl std::error::Error for StoreError {}
-
-impl From<std::io::Error> for StoreError {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io(e)
-    }
-}
-
-/// A loaded document (from the primary file, or from the backup when the primary is missing or
-/// unreadable).
-#[derive(Debug, Clone)]
-pub enum Loaded {
-    Document(Value),
-    /// Written with this newer schema version than `supported`: read-only.
-    NewerSchema(i64),
-}
-
-pub fn backup_path(document: &Path) -> PathBuf {
-    let mut name = document.as_os_str().to_os_string();
-    name.push(".backup");
-    PathBuf::from(name)
-}
-
-fn schema_version(value: &Value) -> Result<i64, StoreError> {
-    let obj = value.as_object().ok_or(StoreError::InvalidTopLevelJson)?;
-    obj.get("schemaVersion")
-        .and_then(Value::as_i64)
-        .filter(|v| *v > 0)
-        .ok_or(StoreError::MissingOrInvalidSchemaVersion)
-}
-
-fn parse(bytes: &[u8], supported: i64) -> Result<Loaded, StoreError> {
-    let value: Value = serde_json::from_slice(bytes).map_err(StoreError::Json)?;
-    let version = schema_version(&value)?;
-    if version > supported {
-        return Ok(Loaded::NewerSchema(version));
-    }
-    Ok(Loaded::Document(value))
-}
-
-/// Loads `document`, falling back to its backup. `Ok(None)` when neither exists.
-pub fn load(document: &Path, supported: i64) -> Result<Option<Loaded>, StoreError> {
-    let primary = match std::fs::read(document) {
-        Ok(bytes) => parse(&bytes, supported),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StoreError::Io(e)),
-        Err(e) => Err(StoreError::Io(e)),
-    };
-    match primary {
-        Ok(loaded) => Ok(Some(loaded)),
-        Err(primary_error) => match std::fs::read(backup_path(document)) {
-            Ok(bytes) => match parse(&bytes, supported) {
-                Ok(loaded) => Ok(Some(loaded)),
-                Err(_) => Err(primary_error),
+    pub fn load(&self) -> Result<AtomicLoad> {
+        let _guard = TRANSACTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let primary_err = match std::fs::read(&self.path) {
+            Ok(bytes) => match self.decode(&bytes, AtomicSource::Primary) {
+                Ok(load) => return Ok(load),
+                Err(err) => Some(err),
             },
-            Err(_) => match primary_error {
-                StoreError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                other => Err(other),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => Some(anyhow!(err)),
+        };
+        match std::fs::read(&self.backup_path) {
+            Ok(bytes) => match self.decode(&bytes, AtomicSource::Backup) {
+                Ok(load) => Ok(load),
+                Err(err) => Err(primary_err.unwrap_or(err)),
             },
-        },
+            Err(_) => match primary_err {
+                Some(err) => Err(err),
+                None => Ok(AtomicLoad::Missing),
+            },
+        }
     }
-}
 
-/// Saves `value` (whose `schemaVersion` must equal `supported`) with SwiftUI's staging and
-/// backup protocol.
-pub fn save(document: &Path, value: &Value, supported: i64) -> Result<(), StoreError> {
-    let version = schema_version(value)?;
-    if version != supported {
-        return Err(StoreError::NewerSchemaRequiresReadOnly {
-            found: version,
-            supported,
-        });
-    }
-    let bytes = to_json(value);
-    let dir = document
-        .parent()
-        .ok_or_else(|| std::io::Error::other("document has no folder"))?;
-    std::fs::create_dir_all(dir)?;
-    let backup = backup_path(document);
-    for existing in [document, backup.as_path()] {
-        if let Ok(data) = std::fs::read(existing)
-            && let Ok(Loaded::NewerSchema(found)) = parse(&data, supported)
-        {
-            return Err(StoreError::NewerSchemaRequiresReadOnly { found, supported });
+    /// Saves `document`. Its `schemaVersion` must equal [`Self::current_schema`].
+    pub fn save(&self, document: &Value) -> Result<()> {
+        let _guard = TRANSACTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let found = schema_version(document)?;
+        if found != self.current_schema {
+            bail!(
+                "The document uses schema version {found}, but version {} is required when saving.",
+                self.current_schema
+            );
         }
-    }
-    let name = document.file_name().and_then(|n| n.to_str()).unwrap_or("document");
-    let staging = dir.join(format!(".{name}.staging-{}", crate::metadata_sidecar::new_uuid_string()));
-    let result = (|| -> Result<(), StoreError> {
-        write_synced(&staging, &bytes)?;
-        // Re-read the staged bytes before they can replace anything.
-        parse(&std::fs::read(&staging)?, supported)?;
-        if let Ok(current) = std::fs::read(document)
-            && matches!(parse(&current, supported), Ok(Loaded::Document(..)))
-        {
-            let backup_name = backup.file_name().and_then(|n| n.to_str()).unwrap_or("backup");
-            let backup_staging = dir.join(format!(
-                ".{backup_name}.backup-staging.{}.tmp",
-                crate::metadata_sidecar::new_uuid_string()
-            ));
-            let installed = write_synced(&backup_staging, &current)
-                .and_then(|_| std::fs::rename(&backup_staging, &backup));
-            if installed.is_err() {
-                let _ = std::fs::remove_file(&backup_staging);
+        let staged = to_swift_json(document, SwiftJsonFormat::PRETTY_SORTED_UNESCAPED);
+        let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        self.refuse_newer(&self.path)?;
+        self.refuse_newer(&self.backup_path)?;
+
+        let name = file_name(&self.path);
+        let staging = parent.join(format!(".{name}.staging-{}", new_uuid()));
+        let result = (|| -> Result<()> {
+            write_and_sync(&staging, staged.as_bytes())?;
+            let verified = std::fs::read(&staging)?;
+            self.decode_writable(&verified)?;
+            if let Some(primary) = self.valid_current_primary()? {
+                self.install_backup(&primary)?;
             }
-            installed?;
-        }
-        std::fs::rename(&staging, document)?;
-        sync_dir(dir);
-        Ok(())
-    })();
-    if result.is_err() {
+            std::fs::rename(&staging, &self.path)
+                .with_context(|| format!("replace {}", self.path.display()))?;
+            sync_dir(parent);
+            Ok(())
+        })();
         let _ = std::fs::remove_file(&staging);
+        result
     }
-    result
+
+    fn decode(&self, bytes: &[u8], source: AtomicSource) -> Result<AtomicLoad> {
+        let value: Value = serde_json::from_slice(bytes).context("decode JSON document")?;
+        let version = schema_version(&value)?;
+        if version > self.current_schema {
+            return Ok(AtomicLoad::NewerSchema {
+                schema_version: version,
+                value,
+                source,
+            });
+        }
+        Ok(AtomicLoad::Document { value, source })
+    }
+
+    fn decode_writable(&self, bytes: &[u8]) -> Result<Value> {
+        let value: Value = serde_json::from_slice(bytes).context("decode JSON document")?;
+        let version = schema_version(&value)?;
+        if version > self.current_schema {
+            bail!(
+                "Schema version {version} is newer than supported version {} and can only be opened read-only.",
+                self.current_schema
+            );
+        }
+        Ok(value)
+    }
+
+    fn refuse_newer(&self, path: &Path) -> Result<()> {
+        let Ok(bytes) = std::fs::read(path) else {
+            return Ok(());
+        };
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+            && let Ok(version) = schema_version(&value)
+            && version > self.current_schema
+        {
+            bail!(
+                "{} was written by a newer version of Photo Agent (schema {version}) and can only be opened read-only.",
+                file_name(path)
+            );
+        }
+        Ok(())
+    }
+
+    fn valid_current_primary(&self) -> Result<Option<Vec<u8>>> {
+        let Ok(bytes) = std::fs::read(&self.path) else {
+            return Ok(None);
+        };
+        match self.decode_writable(&bytes) {
+            Ok(_) => Ok(Some(bytes)),
+            // Keep the last known-good backup when another writer corrupted the primary.
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn install_backup(&self, bytes: &[u8]) -> Result<()> {
+        let parent = self.backup_path.parent().unwrap_or_else(|| Path::new("."));
+        let staging = parent.join(format!(
+            ".{}.backup-staging.{}.tmp",
+            file_name(&self.backup_path),
+            new_uuid()
+        ));
+        let result = (|| -> Result<()> {
+            write_and_sync(&staging, bytes)?;
+            self.decode_writable(&std::fs::read(&staging)?)?;
+            self.refuse_newer(&self.backup_path)?;
+            std::fs::rename(&staging, &self.backup_path)?;
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&staging);
+        result
+    }
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::File::create(path)?;
+/// The document's positive integer `schemaVersion`.
+pub fn schema_version(value: &Value) -> Result<i64> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| anyhow!("The JSON document must contain a top-level object."))?;
+    match object.get("schemaVersion").and_then(Value::as_i64) {
+        Some(v) if v > 0 => Ok(v),
+        _ => bail!("The JSON document has no valid schema version."),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn write_and_sync(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
     file.write_all(bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    Ok(())
 }
 
 fn sync_dir(dir: &Path) {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
+    if let Ok(handle) = std::fs::File::open(dir) {
+        let _ = handle.sync_all();
     }
     #[cfg(not(unix))]
     let _ = dir;
-}
-
-/// `JSONEncoder` with `.prettyPrinted, .sortedKeys, .withoutEscapingSlashes`.
-pub fn to_json(value: &Value) -> Vec<u8> {
-    let swift = crate::metadata_sidecar::to_swift_json(value);
-    // `to_swift_json` escapes `/` as `\/`; undo exactly those escapes (a `\/` preceded by an
-    // even number of backslashes).
-    let mut out = Vec::with_capacity(swift.len());
-    let mut backslashes = 0usize;
-    for &b in &swift {
-        if b == b'/' && backslashes % 2 == 1 {
-            out.pop();
-            out.push(b'/');
-            backslashes = 0;
-            continue;
-        }
-        backslashes = if b == b'\\' { backslashes + 1 } else { 0 };
-        out.push(b);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -197,38 +236,46 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn save_keeps_a_backup_and_load_falls_back_to_it() {
-        let tmp = crate::test_support::TempDir::new("atomic_json");
-        let doc = tmp.join("a.versions.json");
-        save(&doc, &json!({"schemaVersion": 1, "n": 1, "url": "file:///x/y"}), 1).unwrap();
-        let text = std::fs::read_to_string(&doc).unwrap();
-        assert!(text.contains("\"url\" : \"file:///x/y\""), "{text}");
-        save(&doc, &json!({"schemaVersion": 1, "n": 2}), 1).unwrap();
-        let backup: Value = serde_json::from_slice(&std::fs::read(backup_path(&doc)).unwrap()).unwrap();
-        assert_eq!(backup["n"], 1);
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("apa-atomic-{}", new_uuid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
-        std::fs::write(&doc, b"{ torn").unwrap();
-        match load(&doc, 1).unwrap() {
-            Some(Loaded::Document(v)) => assert_eq!(v["n"], 1),
-            other => panic!("{other:?}"),
+    #[test]
+    fn save_keeps_backup_and_recovers_from_corrupt_primary() {
+        let dir = temp_dir();
+        let store = AtomicJsonStore::new(dir.join("profiles.json"), 2);
+        assert_eq!(store.load().unwrap(), AtomicLoad::Missing);
+        store.save(&json!({"schemaVersion": 2, "profiles": [], "extra": {"k": "v/w"}})).unwrap();
+        store.save(&json!({"schemaVersion": 2, "profiles": [{"id": "A"}]})).unwrap();
+        let text = std::fs::read_to_string(&store.path).unwrap();
+        assert!(text.contains("\"schemaVersion\" : 2"));
+        let backup = std::fs::read_to_string(&store.backup_path).unwrap();
+        assert!(backup.contains("\"k\" : \"v/w\""), "unescaped slashes and old content: {backup}");
+
+        std::fs::write(&store.path, b"{not json").unwrap();
+        match store.load().unwrap() {
+            AtomicLoad::Document { value, source } => {
+                assert_eq!(source, AtomicSource::Backup);
+                assert_eq!(value["extra"]["k"], "v/w");
+            }
+            other => panic!("unexpected {other:?}"),
         }
+        // Saving over a corrupt primary keeps the good backup.
+        store.save(&json!({"schemaVersion": 2, "profiles": []})).unwrap();
+        assert!(std::fs::read_to_string(&store.backup_path).unwrap().contains("v/w"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn newer_schema_is_read_only() {
-        let tmp = crate::test_support::TempDir::new("atomic_json_newer");
-        let doc = tmp.join("b.json");
-        std::fs::write(&doc, br#"{"schemaVersion": 2}"#).unwrap();
-        assert!(matches!(load(&doc, 1).unwrap(), Some(Loaded::NewerSchema(2))));
-        assert!(save(&doc, &json!({"schemaVersion": 1}), 1).is_err());
-        assert_eq!(std::fs::read(&doc).unwrap(), br#"{"schemaVersion": 2}"#);
-    }
-
-    #[test]
-    fn escaped_backslashes_are_not_mistaken_for_slash_escapes() {
-        let v = json!({"p": "a\\/b/c"});
-        let out = String::from_utf8(to_json(&v)).unwrap();
-        assert!(out.contains(r#""a\\/b/c""#), "{out}");
+        let dir = temp_dir();
+        let store = AtomicJsonStore::new(dir.join("recipes.json"), 1);
+        std::fs::write(&store.path, br#"{"schemaVersion": 3, "recipes": []}"#).unwrap();
+        assert!(matches!(store.load().unwrap(), AtomicLoad::NewerSchema { schema_version: 3, .. }));
+        assert!(store.save(&json!({"schemaVersion": 1, "recipes": []})).is_err());
+        assert!(std::fs::read_to_string(&store.path).unwrap().contains("\"schemaVersion\": 3"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

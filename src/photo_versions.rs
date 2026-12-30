@@ -2,7 +2,7 @@
 //! and `DevelopVersionCatalogRepository` in Services/DevelopVersionCatalogRepository.swift).
 //!
 //! A catalog is `<folder>/.photo_versions/catalogs/<sha256>.versions.json`, an
-//! [`atomic_json_store`] document (with a `.backup`) named after the SHA-256 of the photo's exact
+//! [`AtomicJsonStore`] document (with a `.backup`) named after the SHA-256 of the photo's exact
 //! bytes. When the folder can't be written, SwiftUI uses
 //! `<Application Support>/DevelopVersions/catalogs` plus an `index.versions.json`. A catalog
 //! belongs to a photo only while its recorded hash and size match the file: SwiftUI shows "this
@@ -36,7 +36,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 
-use crate::atomic_json_store::{self, Loaded, StoreError};
+use crate::atomic_json_store::{AtomicJsonStore, AtomicLoad};
 use crate::edits::{EditSettings, EditVersion};
 use crate::metadata::develop_xmp::{self, DevelopGeometry};
 use crate::metadata::model::TechnicalMeta;
@@ -279,6 +279,29 @@ fn date(v: &Value) -> Option<i64> {
     v.as_str().and_then(parse_iso8601)
 }
 
+/// A loaded [`AtomicJsonStore`] document.
+enum Loaded {
+    Document(Value),
+    /// Written with this newer schema: read-only.
+    Newer(i64),
+}
+
+fn load_doc(path: &Path, schema: i64) -> Result<Option<Loaded>> {
+    Ok(match AtomicJsonStore::new(path, schema).load()? {
+        AtomicLoad::Missing => None,
+        AtomicLoad::Document { value, .. } => Some(Loaded::Document(value)),
+        AtomicLoad::NewerSchema { schema_version, .. } => Some(Loaded::Newer(schema_version)),
+    })
+}
+
+fn save_doc(path: &Path, value: &Value, schema: i64) -> Result<()> {
+    AtomicJsonStore::new(path, schema).save(value)
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    AtomicJsonStore::new(path, SCHEMA_VERSION).backup_path
+}
+
 // ---------------------------------------------------------------------------------------------
 // Finding a photo's catalog
 // ---------------------------------------------------------------------------------------------
@@ -329,7 +352,7 @@ fn summaries(dir: &Path, storage: Storage) -> Vec<Summary> {
         }
         let path = entry.path();
         let sha_from_name = name.trim_end_matches(".versions.json").to_string();
-        match atomic_json_store::load(&path, SCHEMA_VERSION) {
+        match load_doc(&path, SCHEMA_VERSION) {
             Ok(Some(Loaded::Document(doc))) if validate(&doc).is_ok() => out.push(Summary {
                 path,
                 storage,
@@ -338,7 +361,7 @@ fn summaries(dir: &Path, storage: Storage) -> Vec<Summary> {
                 updated_at: date(&doc["updatedAt"]).unwrap_or(0),
                 newer: false,
             }),
-            Ok(Some(Loaded::NewerSchema(..))) => out.push(Summary {
+            Ok(Some(Loaded::Newer(_))) => out.push(Summary {
                 path,
                 storage,
                 sha256: sha_from_name,
@@ -399,13 +422,13 @@ fn find(photo: &Path, roots: &Roots) -> Lookup {
     let Some(best) = best else {
         return Lookup::None;
     };
-    match atomic_json_store::load(&best.path, SCHEMA_VERSION) {
+    match load_doc(&best.path, SCHEMA_VERSION) {
         Ok(Some(Loaded::Document(catalog))) => Lookup::Exact(Found {
             path: best.path.clone(),
             storage: best.storage,
             catalog,
         }),
-        Ok(Some(Loaded::NewerSchema(..))) => Lookup::Newer,
+        Ok(Some(Loaded::Newer(_))) => Lookup::Newer,
         _ => Lookup::None,
     }
 }
@@ -440,7 +463,7 @@ fn is_raw_photo(photo: &Path) -> bool {
 }
 
 fn load_extras(root: &Path, uuid: &str) -> Option<Value> {
-    match atomic_json_store::load(&extras_file(root, uuid), EXTRAS_SCHEMA_VERSION) {
+    match load_doc(&extras_file(root, uuid), EXTRAS_SCHEMA_VERSION) {
         Ok(Some(Loaded::Document(doc))) => Some(doc),
         _ => None,
     }
@@ -452,13 +475,13 @@ fn save_extras(root: &Path, uuid: &str, catalog_settings: &Value, settings: &Edi
         "catalogSettings": catalog_settings,
         "settings": serde_json::to_value(settings)?,
     });
-    atomic_json_store::save(&extras_file(root, uuid), &doc, EXTRAS_SCHEMA_VERSION)?;
+    save_doc(&extras_file(root, uuid), &doc, EXTRAS_SCHEMA_VERSION)?;
     Ok(())
 }
 
 fn remove_extras(root: &Path, uuid: &str) {
     let path = extras_file(root, uuid);
-    let _ = std::fs::remove_file(atomic_json_store::backup_path(&path));
+    let _ = std::fs::remove_file(backup_path(&path));
     let _ = std::fs::remove_file(path);
 }
 
@@ -974,12 +997,12 @@ fn validate(catalog: &Value) -> Result<()> {
 /// when the folder can't be written (SwiftUI's `save`). Returns the root written to.
 fn save_catalog(catalog: &Value, roots: &Roots) -> Result<PathBuf> {
     let sha = catalog["source"]["sha256"].as_str().context("catalog has no hash")?;
-    match atomic_json_store::save(&catalog_file(&roots.folder, sha), catalog, SCHEMA_VERSION) {
+    match save_doc(&catalog_file(&roots.folder, sha), catalog, SCHEMA_VERSION) {
         Ok(()) => {
             invalidate(&catalogs_dir(&roots.folder));
             return Ok(roots.folder.clone());
         }
-        Err(StoreError::Io(e)) if is_unwritable(&e) => {}
+        Err(e) if is_unwritable(&e) => {}
         Err(e) => return Err(e.into()),
     }
     let fallback = roots
@@ -987,29 +1010,27 @@ fn save_catalog(catalog: &Value, roots: &Roots) -> Result<PathBuf> {
         .as_ref()
         .ok_or_else(|| anyhow!("the photo folder can't be written"))?;
     let index_path = fallback.join("index.versions.json");
-    let mut index = match atomic_json_store::load(&index_path, INDEX_SCHEMA_VERSION)? {
+    let mut index = match load_doc(&index_path, INDEX_SCHEMA_VERSION)? {
         None => json!({"schemaVersion": INDEX_SCHEMA_VERSION, "entries": []}),
         Some(Loaded::Document(doc)) => doc,
-        Some(Loaded::NewerSchema(found)) => {
-            return Err(StoreError::NewerSchemaRequiresReadOnly {
-                found,
-                supported: INDEX_SCHEMA_VERSION,
-            }
-            .into());
+        Some(Loaded::Newer(found)) => {
+            bail!("the fallback index was written by a newer version of Photo Agent (schema {found})")
         }
     };
     record_in_index(&mut index, &catalog["source"]);
-    atomic_json_store::save(&catalog_file(fallback, sha), catalog, SCHEMA_VERSION)?;
-    atomic_json_store::save(&index_path, &index, INDEX_SCHEMA_VERSION)?;
+    save_doc(&catalog_file(fallback, sha), catalog, SCHEMA_VERSION)?;
+    save_doc(&index_path, &index, INDEX_SCHEMA_VERSION)?;
     invalidate(&catalogs_dir(fallback));
     Ok(fallback.clone())
 }
 
-fn is_unwritable(e: &std::io::Error) -> bool {
-    matches!(
-        e.kind(),
-        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
-    )
+fn is_unwritable(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| {
+        matches!(
+            io.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+        )
+    })
 }
 
 /// `DevelopVersionFallbackIndex.record`: one entry per hash, sorted by hash.
@@ -1035,7 +1056,7 @@ fn record_in_index(index: &mut Value, source: &Value) {
 
 fn remove_from_index(fallback: &Path, sha: &str, photo: &Path) {
     let index_path = fallback.join("index.versions.json");
-    let Ok(Some(Loaded::Document(mut index))) = atomic_json_store::load(&index_path, INDEX_SCHEMA_VERSION)
+    let Ok(Some(Loaded::Document(mut index))) = load_doc(&index_path, INDEX_SCHEMA_VERSION)
     else {
         return;
     };
@@ -1050,7 +1071,7 @@ fn remove_from_index(fallback: &Path, sha: &str, photo: &Path) {
                     .is_some_and(|p| p == target))
         });
         if entries.len() != before {
-            let _ = atomic_json_store::save(&index_path, &index, INDEX_SCHEMA_VERSION);
+            let _ = save_doc(&index_path, &index, INDEX_SCHEMA_VERSION);
         }
     }
 }
@@ -1134,13 +1155,13 @@ fn follow_rewrite(photo: &Path, found: Found) -> Result<()> {
         if path == catalog_file(&root, &facts.sha256) {
             continue;
         }
-        let Ok(Some(Loaded::Document(doc))) = atomic_json_store::load(&path, SCHEMA_VERSION) else {
+        let Ok(Some(Loaded::Document(doc))) = load_doc(&path, SCHEMA_VERSION) else {
             continue;
         };
         if doc["source"]["sha256"].as_str() != Some(old_sha.as_str()) || !recorded_here(&doc) {
             continue;
         }
-        let _ = std::fs::remove_file(atomic_json_store::backup_path(&path));
+        let _ = std::fs::remove_file(backup_path(&path));
         let _ = std::fs::remove_file(&path);
         if let Some(dir) = path.parent() {
             invalidate(dir);

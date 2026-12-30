@@ -385,7 +385,10 @@ impl SettingsWindow {
         let show_all_enabled = !layout.hidden_sliders.is_empty();
         let reset_order_enabled = !layout.is_default_order();
 
-        self.render_group_card("Develop Controls").child(
+        self.render_synced_group_card(
+            "Develop Controls",
+            &[crate::swift_settings::keys::HIDDEN_DEVELOP_SLIDERS, crate::swift_settings::keys::DEVELOP_SECTION_ORDER],
+        ).child(
             Self::card_body()
                 .gap_2()
                 .child(

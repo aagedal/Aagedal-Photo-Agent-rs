@@ -76,7 +76,7 @@ impl PhotoApp {
             .clone()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let receiver = cx.prompt_for_new_path(&dir, Some("apa-templates.json"));
+        let receiver = cx.prompt_for_new_path(&dir, Some("AagedalTemplates.json"));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = receiver.await {
                 let res = export_templates_to_path(&path, &templates, &custom_vars);
@@ -118,7 +118,7 @@ impl PhotoApp {
                                 if let Some(existing) = app
                                     .templates
                                     .iter_mut()
-                                    .find(|t| t.name.eq_ignore_ascii_case(&tpl.name))
+                                    .find(|t| t.id == tpl.id || t.name.eq_ignore_ascii_case(&tpl.name))
                                 {
                                     *existing = tpl;
                                 } else {

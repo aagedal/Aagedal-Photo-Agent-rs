@@ -52,10 +52,11 @@ ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "d
 raw-window-handle = "0.6"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
+security-framework-sys = "2.17"
 # Apple Speech dictation and microphone permission (SFSpeechRecognizer, AVAudioApplication).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSLocale", "NSSet", "NSURL", "NSError", "NSOperation", "NSArray", "NSEnumerator", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSLocale", "NSSet", "NSURL", "NSError", "NSOperation", "NSArray", "NSEnumerator", "NSObject", "NSFileManager"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFTranscription", "SFSpeechRecognitionTaskHint"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioApplication"] }
 

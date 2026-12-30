@@ -2325,6 +2325,19 @@ impl SettingsWindow {
             )
     }
 
+    /// A group card whose settings are shared with SwiftUI's preferences. While iCloud
+    /// preference sync keeps a Rust change from reaching SwiftUI (D6), the card says so.
+    fn render_synced_group_card(&self, title: &'static str, keys: &[&str]) -> gpui::Div {
+        self.render_group_card(title)
+            .children(crate::swift_settings::shadow_note(keys).map(|note| {
+                div()
+                    .px_1()
+                    .text_size(px(10.5))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(format!("☁︎ {note}"))
+            }))
+    }
+
     fn card_body() -> gpui::Div {
         div()
             .w_full()

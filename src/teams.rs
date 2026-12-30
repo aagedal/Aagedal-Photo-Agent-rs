@@ -1090,6 +1090,19 @@ impl TeamStore {
         }
     }
 
+    /// Remove the staff entry at `index` (TeamsLibraryView's "Remove from staff").
+    pub fn remove_staff(&mut self, team_id: &str, index: usize) -> bool {
+        let Some(team) = self.team_mut(team_id) else {
+            return false;
+        };
+        if index < team.staff.len() {
+            team.staff.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Parse multiline roster text and merge it into `team_id` by number
     /// (see [`Team::merge_roster_text`]). Returns the number of applied rows.
     pub fn import_roster_text(&mut self, team_id: &str, raw: &str) -> usize {
@@ -1592,6 +1605,22 @@ Ståle Solbakken (Head Coach)
         assert!(!hits.is_empty());
         assert_eq!(hits[0].team_short_code, "NOR");
         assert_eq!(hits[0].member.number, "1");
+    }
+
+    #[test]
+    fn remove_staff_drops_only_the_indexed_entry() {
+        let mut store = TeamStore::default();
+        let tid = store.create_team("Brann".into(), "BRA".into(), "Football".into(), "".into());
+        store.team_mut(&tid).unwrap().staff = vec![
+            TeamStaffMember::new("Eirik Horneland", "Head coach"),
+            TeamStaffMember::new("Assistant", ""),
+        ];
+        assert!(!store.remove_staff(&tid, 2));
+        assert!(store.remove_staff(&tid, 0));
+        let staff = &store.team(&tid).unwrap().staff;
+        assert_eq!(staff.len(), 1);
+        assert_eq!(staff[0].display_role(), TeamStaffMember::DEFAULT_ROLE);
+        assert!(!store.remove_staff("missing", 0));
     }
 
     #[test]

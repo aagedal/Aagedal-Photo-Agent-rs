@@ -595,6 +595,8 @@ impl PhotoApp {
                         let tid_apply = team.id.clone();
                         let tid_tsv = team.id.clone();
                         let tid_import = team.id.clone();
+                        let tid_staff = team.id.clone();
+                        let staff = team.staff.clone();
                         let sc = team.short_code.clone();
                         let filtered_members: Vec<(usize, TeamMember)> = team
                             .members
@@ -1101,9 +1103,81 @@ impl PhotoApp {
                                                     )
                                             },
                                         )),
-                                ),
+                                )
+                                .when(!staff.is_empty(), |c| {
+                                    c.child(render_staff_section(tid_staff, staff, cx))
+                                }),
                         )
                     })
                     .into_any_element()
     }
+}
+
+
+/// TeamsLibraryView's "Coaches & Staff (N)" section: each entry's name and role (blank roles
+/// read "Coach") with a remove button. Adding and editing staff inline is still SwiftUI-only.
+fn render_staff_section(
+    team_id: String,
+    staff: Vec<crate::teams::TeamStaffMember>,
+    cx: &mut Context<PhotoApp>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(format!("Coaches & Staff ({})", staff.len())),
+        )
+        .children(staff.into_iter().enumerate().map(|(idx, member)| {
+            let tid = team_id.clone();
+            let name = member.trimmed_name().to_string();
+            div()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(rgb(BG_CARD))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(rgb(if name.is_empty() { TEXT_MUTED } else { TEXT_PRIMARY }))
+                        .child(if name.is_empty() { "Name".to_string() } else { name }),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(rgb(TEXT_MUTED))
+                        .whitespace_nowrap()
+                        .child(member.display_role().to_string()),
+                )
+                .child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("team-rm-staff-{idx}"))))
+                        .px_1()
+                        .text_xs()
+                        .text_color(rgb(TEXT_MUTED))
+                        .hover(|s| s.text_color(rgb(0xe5484d)))
+                        .cursor_pointer()
+                        .tooltip(make_tooltip("Remove from staff"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if app.team_store.remove_staff(&tid, idx) {
+                                save_team_store(&app.team_store);
+                                cx.notify();
+                            }
+                        }))
+                        .child("×"),
+                )
+        }))
 }

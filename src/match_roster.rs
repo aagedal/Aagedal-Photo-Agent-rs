@@ -515,8 +515,13 @@ pub fn load(folder: &Path) -> Option<MatchRoster> {
 }
 
 /// SwiftUI `MatchRosterService.save`: stamp `lastUpdated`, point `folderURL` at `folder`,
-/// write pretty sorted JSON atomically into `.face_data/`.
+/// write pretty sorted JSON atomically into `.face_data/` under the folder reservation.
 pub fn save(folder: &Path, roster: &MatchRoster) -> Result<MatchRoster> {
+    // Same folder reservation SwiftUI takes for the folder's other `.face_data` writes.
+    let _reservation = crate::reservation_lock::acquire_folder_waiting(
+        folder,
+        std::time::Duration::from_secs(2),
+    )?;
     let mut to_save = roster.clone();
     to_save.last_updated = Some(Utc::now());
     to_save.folder_url = crate::swift_url::file_url_string(folder, true);

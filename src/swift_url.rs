@@ -81,7 +81,7 @@ pub fn normalize(s: &str, form: Form) -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(n) = cf_transform(s, form, false) {
+        if let Some(n) = cf_transform(s, form) {
             return n;
         }
     }
@@ -89,24 +89,12 @@ pub fn normalize(s: &str, form: Form) -> String {
     s.to_string()
 }
 
-/// NFC + `lowercased(with: en_US_POSIX)`, SwiftUI's reservation-key normalization.
-pub fn nfc_lowercase(s: &str) -> String {
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(n) = cf_transform(s, Form::Nfc, true) {
-            return n;
-        }
-    }
-    s.to_lowercase()
-}
-
 #[cfg(target_os = "macos")]
-fn cf_transform(s: &str, form: Form, lowercase: bool) -> Option<String> {
+fn cf_transform(s: &str, form: Form) -> Option<String> {
     use core_foundation::base::TCFType;
     use core_foundation::string::CFString;
-    use core_foundation_sys::locale::CFLocaleCreate;
     use core_foundation_sys::string::{
-        CFStringCreateMutableCopy, CFStringLowercase, CFStringNormalize,
+        CFStringCreateMutableCopy, CFStringNormalize,
         kCFStringNormalizationFormC, kCFStringNormalizationFormD,
     };
     unsafe {
@@ -122,14 +110,6 @@ fn cf_transform(s: &str, form: Form, lowercase: bool) -> Option<String> {
                 Form::Nfd => kCFStringNormalizationFormD,
             },
         );
-        if lowercase {
-            let locale_id = CFString::new("en_US_POSIX");
-            let locale = CFLocaleCreate(std::ptr::null(), locale_id.as_concrete_TypeRef());
-            CFStringLowercase(mutable, locale);
-            if !locale.is_null() {
-                core_foundation_sys::base::CFRelease(locale as _);
-            }
-        }
         Some(CFString::wrap_under_create_rule(mutable as _).to_string())
     }
 }
@@ -168,6 +148,5 @@ mod tests {
                 path_key(Path::new("/a/H\u{e5}ndball"))
             );
         }
-        assert_eq!(nfc_lowercase("/X/Ha\u{30a}ndball"), if cfg!(target_os = "macos") { "/x/h\u{e5}ndball".to_string() } else { "/x/ha\u{30a}ndball".to_string() });
     }
 }

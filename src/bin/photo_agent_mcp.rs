@@ -19,8 +19,8 @@ mod swift_defaults;
 #[path = "../swift_json.rs"]
 mod swift_json;
 #[allow(dead_code)]
-#[path = "../swift_lock.rs"]
-mod swift_lock;
+#[path = "../reservation_lock.rs"]
+mod reservation_lock;
 #[allow(dead_code)]
 #[path = "../swift_url.rs"]
 mod swift_url;

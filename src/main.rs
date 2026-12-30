@@ -36,7 +36,6 @@ mod similarity;
 mod structured_import;
 mod swift_defaults;
 mod swift_json;
-mod swift_lock;
 mod swift_url;
 mod team_storage;
 mod teams;

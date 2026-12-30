@@ -1082,10 +1082,10 @@ fn read_single_team(root: &Path, id: &str) -> Result<(Team, String)> {
     Ok((team, revision_for_bytes(&bytes)))
 }
 
-fn reserve(dir: &Path) -> Result<crate::swift_lock::FolderReservation> {
-    crate::swift_lock::acquire_folder(dir).map_err(|e| match e {
-        crate::swift_lock::ReservationError::Busy => Failure::Busy.into(),
-        crate::swift_lock::ReservationError::Unavailable => Failure::StorageUnavailable.into(),
+fn reserve(dir: &Path) -> Result<crate::reservation_lock::ReservationLease> {
+    crate::reservation_lock::acquire_folder(dir).map_err(|e| match e {
+        crate::reservation_lock::ReservationError::Busy => Failure::Busy.into(),
+        crate::reservation_lock::ReservationError::Unavailable => Failure::StorageUnavailable.into(),
     })
 }
 

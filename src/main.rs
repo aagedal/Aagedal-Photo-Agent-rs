@@ -94,6 +94,7 @@ mod swift_templates;
 mod swift_transfer_prefs;
 mod swift_url;
 mod swift_watermarks;
+mod tone_points;
 mod team_storage;
 mod teams;
 mod teams_person_names;

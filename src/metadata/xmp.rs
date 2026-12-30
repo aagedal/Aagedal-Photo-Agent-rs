@@ -210,17 +210,21 @@ impl CrsAccumulator {
             self.edits.crop = CropRect::default();
             self.edits.straighten_degrees = 0.0;
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_rgb) {
-            self.edits.tone_curve = c;
+        // Curves keep every point; the editor's five-point curve is their sample.
+        let mut points = crate::tone_points::ToneCurvePoints::default();
+        for (pairs, ch) in [
+            (&self.curve_rgb, crate::edits::CurveChannel::Rgb),
+            (&self.curve_r, crate::edits::CurveChannel::Red),
+            (&self.curve_g, crate::edits::CurveChannel::Green),
+            (&self.curve_b, crate::edits::CurveChannel::Blue),
+        ] {
+            if let Some(p) = crate::tone_points::from_acr(pairs) {
+                *self.edits.curve_for_channel_mut(ch) = crate::tone_points::sample_five(&p);
+                *points.channel_mut(ch) = Some(p);
+            }
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_r) {
-            self.edits.tone_curve_r = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_g) {
-            self.edits.tone_curve_g = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_b) {
-            self.edits.tone_curve_b = c;
+        if !points.is_empty() {
+            self.edits.tone_curve_points = Some(points);
         }
         if self.edits.is_identity() {
             None
@@ -228,45 +232,6 @@ impl CrsAccumulator {
             Some(self.edits)
         }
     }
-}
-
-/// Convert arbitrary ACR `(x, y)` curve pairs (0..255) into our 5-point `[0, 0.25, 0.5, 0.75, 1.0]` curve.
-fn sample_crs_curve_points(pts: &[(f32, f32)]) -> Option<[f32; 5]> {
-    if pts.len() < 2 {
-        return None;
-    }
-    let mut norm: Vec<(f32, f32)> = pts
-        .iter()
-        .map(|&(x, y)| ((x / 255.0).clamp(0.0, 1.0), (y / 255.0).clamp(0.0, 1.0)))
-        .collect();
-    norm.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let sample_at = |tx: f32| -> f32 {
-        if tx <= norm[0].0 {
-            return norm[0].1;
-        }
-        if tx >= norm[norm.len() - 1].0 {
-            return norm[norm.len() - 1].1;
-        }
-        for w in norm.windows(2) {
-            let (x0, y0) = w[0];
-            let (x1, y1) = w[1];
-            if tx >= x0 && tx <= x1 {
-                let span = (x1 - x0).max(1e-5);
-                let t = (tx - x0) / span;
-                return (y0 + (y1 - y0) * t).clamp(0.0, 1.0);
-            }
-        }
-        tx
-    };
-
-    Some([
-        sample_at(0.0),
-        sample_at(0.25),
-        sample_at(0.5),
-        sample_at(0.75),
-        sample_at(1.0),
-    ])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

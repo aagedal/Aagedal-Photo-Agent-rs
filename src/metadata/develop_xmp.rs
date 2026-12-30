@@ -13,7 +13,7 @@
 //! and anything SwiftUI changed meanwhile — is preserved byte for byte.
 
 use super::model::TechnicalMeta;
-use crate::edits::{CropRect, DEFAULT_TONE_CURVE, EditSettings, HSL_CHANNEL_NAMES, ToneMappingMode};
+use crate::edits::{CropRect, EditSettings, HSL_CHANNEL_NAMES, ToneMappingMode};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
@@ -502,7 +502,8 @@ pub fn changed_groups(a: &EditSettings, b: &EditSettings) -> Groups {
         a.tone_curve != b.tone_curve
             || a.tone_curve_r != b.tone_curve_r
             || a.tone_curve_g != b.tone_curve_g
-            || a.tone_curve_b != b.tone_curve_b,
+            || a.tone_curve_b != b.tone_curve_b
+            || a.tone_curve_points != b.tone_curve_points,
         Groups::TONE_CURVE,
     );
     check(a.density != b.density, Groups::DENSITY);
@@ -1789,9 +1790,7 @@ pub(crate) fn develop_attrs(
 }
 
 pub(crate) fn curves_modified(e: &EditSettings) -> bool {
-    [&e.tone_curve, &e.tone_curve_r, &e.tone_curve_g, &e.tone_curve_b]
-        .iter()
-        .any(|c| EditSettings::curve_is_modified(c))
+    e.has_tone_curve()
 }
 
 /// `apa:` attributes for this app's own features. `CrsDigest` is added by the serializer.
@@ -1890,26 +1889,20 @@ pub(crate) fn layer_write(e: &EditSettings, plan: &WritePlan, existing_xml: Opti
     out
 }
 
-/// The 0–255 `"x, y"` points of each modified curve, as `(property, points)`.
+/// The 0–255 `"x, y"` points of each modified curve, as `(property, points)`: a curve read
+/// with more points keeps them all while it is unchanged here.
 pub(crate) fn curve_children(e: &EditSettings) -> Vec<(&'static str, Vec<String>)> {
+    use crate::edits::CurveChannel;
     let mut out = Vec::new();
-    for (name, curve) in [
-        ("crs:ToneCurvePV2012", &e.tone_curve),
-        ("crs:ToneCurvePV2012Red", &e.tone_curve_r),
-        ("crs:ToneCurvePV2012Green", &e.tone_curve_g),
-        ("crs:ToneCurvePV2012Blue", &e.tone_curve_b),
+    for (name, ch) in [
+        ("crs:ToneCurvePV2012", CurveChannel::Rgb),
+        ("crs:ToneCurvePV2012Red", CurveChannel::Red),
+        ("crs:ToneCurvePV2012Green", CurveChannel::Green),
+        ("crs:ToneCurvePV2012Blue", CurveChannel::Blue),
     ] {
-        if EditSettings::curve_is_modified(curve) {
-            let points = DEFAULT_TONE_CURVE
-                .iter()
-                .zip(curve.iter())
-                .map(|(&x, &y)| {
-                    let xi = (x * 255.0).round() as i32;
-                    let yi = (y.clamp(0.0, 1.0) * 255.0).round() as i32;
-                    format!("{xi}, {yi}")
-                })
-                .collect();
-            out.push((name, points));
+        let curve = crate::tone_points::effective(e, ch);
+        if curve.is_modified() {
+            out.push((name, curve.acr_points()));
         }
     }
     out

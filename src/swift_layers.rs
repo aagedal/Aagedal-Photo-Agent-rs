@@ -54,17 +54,6 @@ impl XNode {
         self.uri == uri && self.local == local
     }
 
-    pub fn attr(&self, uri: &str, local: &str) -> Option<&str> {
-        self.attrs
-            .iter()
-            .find(|(u, l, _, _)| u == uri && l == local)
-            .map(|(_, _, _, v)| v.as_str())
-    }
-
-    pub fn child(&self, uri: &str, local: &str) -> Option<&XNode> {
-        self.children.iter().find(|c| c.is(uri, local))
-    }
-
     /// The `rdf:li` items of this property's container (`rdf:Seq`/`rdf:Bag`/`rdf:Alt`).
     pub fn items(&self) -> Vec<&XNode> {
         self.children

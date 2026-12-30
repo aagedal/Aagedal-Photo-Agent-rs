@@ -1677,6 +1677,9 @@ pub struct EditSettings {
     pub tone_curve_r: [f32; 5],
     pub tone_curve_g: [f32; 5],
     pub tone_curve_b: [f32; 5],
+    /// Full point lists of curves read from XMP (see `tone_points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_curve_points: Option<crate::tone_points::ToneCurvePoints>,
 
     // Geometry: 90-degree CW rotations (0..=3), fine straighten (-45..=45°), flips, crop
     pub rotation_quarter_turns: u8,
@@ -1786,6 +1789,7 @@ impl EditSettings {
             s.tone_curve_r = DEFAULT_TONE_CURVE;
             s.tone_curve_g = DEFAULT_TONE_CURVE;
             s.tone_curve_b = DEFAULT_TONE_CURVE;
+            s.tone_curve_points = None;
         }
         if muted.contains(&DevelopSection::Hsl) {
             s.hsl = [HslAdjustment::default(); 8];
@@ -1852,6 +1856,7 @@ impl Default for EditSettings {
             tone_curve_r: DEFAULT_TONE_CURVE,
             tone_curve_g: DEFAULT_TONE_CURVE,
             tone_curve_b: DEFAULT_TONE_CURVE,
+            tone_curve_points: None,
             rotation_quarter_turns: 0,
             straighten_degrees: 0.0,
             flip_horizontal: false,
@@ -1916,10 +1921,9 @@ impl EditSettings {
 
     #[allow(dead_code)]
     pub fn has_tone_curve(&self) -> bool {
-        Self::curve_is_modified(&self.tone_curve)
-            || Self::curve_is_modified(&self.tone_curve_r)
-            || Self::curve_is_modified(&self.tone_curve_g)
-            || Self::curve_is_modified(&self.tone_curve_b)
+        [CurveChannel::Rgb, CurveChannel::Red, CurveChannel::Green, CurveChannel::Blue]
+            .into_iter()
+            .any(|ch| crate::tone_points::effective(self, ch).is_modified())
     }
 
     pub fn curve_is_modified(curve: &[f32; 5]) -> bool {
@@ -2130,6 +2134,7 @@ impl EditSettings {
             self.tone_curve_r = source.tone_curve_r;
             self.tone_curve_g = source.tone_curve_g;
             self.tone_curve_b = source.tone_curve_b;
+            self.tone_curve_points = source.tone_curve_points.clone();
         }
         if mask.detail {
             self.sharpness = source.sharpness;
@@ -4104,17 +4109,19 @@ impl LinearImage {
             let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
 
             let rgb_lut = has_any_curve.then(|| {
+                let curve = |ch| crate::tone_points::effective(settings, ch);
+                let rgb = params.has_rgb_curve.then(|| curve(CurveChannel::Rgb));
                 let r_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_r_curve.then_some(&settings.tone_curve_r),
+                    rgb,
+                    params.has_r_curve.then(|| curve(CurveChannel::Red)),
                 );
                 let g_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_g_curve.then_some(&settings.tone_curve_g),
+                    rgb,
+                    params.has_g_curve.then(|| curve(CurveChannel::Green)),
                 );
                 let b_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_b_curve.then_some(&settings.tone_curve_b),
+                    rgb,
+                    params.has_b_curve.then(|| curve(CurveChannel::Blue)),
                 );
                 (r_lut, g_lut, b_lut)
             });
@@ -5238,15 +5245,18 @@ struct LinearCurveLut {
 }
 
 impl LinearCurveLut {
-    fn build_composed(rgb_curve: Option<&[f32; 5]>, ch_curve: Option<&[f32; 5]>) -> Self {
+    fn build_composed(
+        rgb_curve: Option<crate::tone_points::Curve<'_>>,
+        ch_curve: Option<crate::tone_points::Curve<'_>>,
+    ) -> Self {
         let mut table = Box::new([0.0f32; 4097]);
         for (i, slot) in table.iter_mut().enumerate() {
             let mut v = (i as f32) / 4096.0;
             if let Some(c) = rgb_curve {
-                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+                v = srgb_to_linear(c.eval(linear_to_srgb_exact(v)));
             }
             if let Some(c) = ch_curve {
-                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+                v = srgb_to_linear(c.eval(linear_to_srgb_exact(v)));
             }
             *slot = v;
         }
@@ -6727,10 +6737,11 @@ impl PrecomputedParams {
         let vibrance = s.vibrance / 100.0;
         let density = s.density / 100.0;
 
-        let has_rgb_curve = EditSettings::curve_is_modified(&s.tone_curve);
-        let has_r_curve = EditSettings::curve_is_modified(&s.tone_curve_r);
-        let has_g_curve = EditSettings::curve_is_modified(&s.tone_curve_g);
-        let has_b_curve = EditSettings::curve_is_modified(&s.tone_curve_b);
+        let curve = |ch| crate::tone_points::effective(s, ch);
+        let has_rgb_curve = curve(CurveChannel::Rgb).is_modified();
+        let has_r_curve = curve(CurveChannel::Red).is_modified();
+        let has_g_curve = curve(CurveChannel::Green).is_modified();
+        let has_b_curve = curve(CurveChannel::Blue).is_modified();
 
         let has_hsl = s.has_hsl();
         let has_split_toning = s.has_split_toning();
@@ -6778,10 +6789,10 @@ impl PrecomputedParams {
             has_r_curve,
             has_g_curve,
             has_b_curve,
-            curve_lut: build_tone_curve_lut(&s.tone_curve),
-            curve_r_lut: build_tone_curve_lut(&s.tone_curve_r),
-            curve_g_lut: build_tone_curve_lut(&s.tone_curve_g),
-            curve_b_lut: build_tone_curve_lut(&s.tone_curve_b),
+            curve_lut: build_tone_curve_lut(curve(CurveChannel::Rgb)),
+            curve_r_lut: build_tone_curve_lut(curve(CurveChannel::Red)),
+            curve_g_lut: build_tone_curve_lut(curve(CurveChannel::Green)),
+            curve_b_lut: build_tone_curve_lut(curve(CurveChannel::Blue)),
         }
     }
 }
@@ -6837,11 +6848,11 @@ pub fn eval_tone_curve(points: &[f32; 5], x: f32) -> f32 {
     y.clamp(0.0, 1.0)
 }
 
-fn build_tone_curve_lut(points: &[f32; 5]) -> [u8; 256] {
+fn build_tone_curve_lut(curve: crate::tone_points::Curve<'_>) -> [u8; 256] {
     let mut lut = [0u8; 256];
     for (i, slot) in lut.iter_mut().enumerate() {
         let x = i as f32 / 255.0;
-        let y = eval_tone_curve(points, x);
+        let y = curve.eval(x);
         *slot = (y * 255.0).round() as u8;
     }
     lut
@@ -8230,7 +8241,7 @@ mod tests {
 
         // LinearCurveLut must closely match exact eval_tone_curve
         let curve = [0.02, 0.20, 0.58, 0.84, 0.98];
-        let lut = LinearCurveLut::build_composed(Some(&curve), None);
+        let lut = LinearCurveLut::build_composed(Some(crate::tone_points::Curve::Five(&curve)), None);
         for step in 0..=20 {
             let v = step as f32 * 0.05;
             let expected = srgb_to_linear(eval_tone_curve(&curve, linear_to_srgb_exact(v)));

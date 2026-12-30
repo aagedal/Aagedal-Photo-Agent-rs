@@ -43,6 +43,11 @@ pub const DEFAULT_CRS_VERSION: &str = "15.4";
 pub struct XmpProvenance {
     data: Option<Arc<ProvenanceData>>,
     plan: Option<Arc<WritePlan>>,
+    /// The develop version catalog these settings' named versions were read from.
+    catalog: Option<Arc<crate::photo_versions::CatalogReadState>>,
+    /// Set for a save after the named versions were stored in the version catalog: the
+    /// carriers drop `apa:VersionsJson` instead of writing it.
+    versions_in_catalog: bool,
 }
 
 impl PartialEq for XmpProvenance {
@@ -89,6 +94,22 @@ impl XmpProvenance {
 
     pub(crate) fn set_plan(&mut self, plan: Option<WritePlan>) {
         self.plan = plan.map(Arc::new);
+    }
+
+    pub(crate) fn catalog(&self) -> Option<&crate::photo_versions::CatalogReadState> {
+        self.catalog.as_deref()
+    }
+
+    pub(crate) fn set_catalog(&mut self, state: crate::photo_versions::CatalogReadState) {
+        self.catalog = Some(Arc::new(state));
+    }
+
+    pub(crate) fn versions_in_catalog(&self) -> bool {
+        self.versions_in_catalog
+    }
+
+    pub(crate) fn set_versions_in_catalog(&mut self, in_catalog: bool) {
+        self.versions_in_catalog = in_catalog;
     }
 
     /// One-line notice for develop features this app keeps but can't show, e.g.
@@ -480,7 +501,15 @@ pub fn changed_groups(a: &EditSettings, b: &EditSettings) -> Groups {
 }
 
 /// True when a field stored only in `apa:` differs.
+///
+/// When `a`'s named versions live in the version catalog, the packet's versions (`b`, as read)
+/// count as changed only while it still carries `apa:VersionsJson`, which the save then drops.
 pub fn apa_only_changed(a: &EditSettings, b: &EditSettings) -> bool {
+    let versions_changed = if a.xmp_provenance.versions_in_catalog() {
+        !b.versions.is_empty() || b.default_version_id.is_some()
+    } else {
+        a.versions != b.versions || a.default_version_id != b.default_version_id
+    };
     a.rotation_quarter_turns != b.rotation_quarter_turns
         || a.flip_horizontal != b.flip_horizontal
         || a.flip_vertical != b.flip_vertical
@@ -488,12 +517,11 @@ pub fn apa_only_changed(a: &EditSettings, b: &EditSettings) -> bool {
         || a.redactions != b.redactions
         || a.layers != b.layers
         || a.watermarks != b.watermarks
-        || a.versions != b.versions
-        || a.default_version_id != b.default_version_id
+        || versions_changed
 }
 
 /// Copies the fields only `apa:` carries from `src` into `dst`.
-fn copy_apa_only(dst: &mut EditSettings, src: &EditSettings) {
+pub(crate) fn copy_apa_only(dst: &mut EditSettings, src: &EditSettings) {
     dst.rotation_quarter_turns = src.rotation_quarter_turns;
     dst.flip_horizontal = src.flip_horizontal;
     dst.flip_vertical = src.flip_vertical;
@@ -1127,6 +1155,7 @@ pub fn edits_for_carrier(
     if plan.geometry.is_none() && plan.groups.contains(Groups::CROP) && has_visible_crop(e) {
         plan.geometry = geometry();
     }
+    plan.versions_in_catalog = e.xmp_provenance.versions_in_catalog();
     let mut out = e.clone();
     out.xmp_provenance.set_plan(Some(plan));
     Some(out)
@@ -1140,6 +1169,11 @@ pub fn note_written(carrier: &Path, written: Option<&EditSettings>) {
     };
     let mut snapshot = e.clone();
     snapshot.xmp_provenance = XmpProvenance::default();
+    if e.xmp_provenance.plan().is_some_and(|p| p.versions_in_catalog) {
+        // What the packet now holds: no `apa:VersionsJson`.
+        snapshot.versions.clear();
+        snapshot.default_version_id = None;
+    }
     if let Ok(mut map) = last_written().lock() {
         if map.len() > 4096 {
             map.clear();

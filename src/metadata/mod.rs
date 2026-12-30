@@ -258,6 +258,9 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     if let (Some(edits), Some(carrier)) = (bundle.edits.as_mut(), edits_carrier.as_deref()) {
         develop_xmp::attach_read_context(edits, path, carrier, &bundle.technical);
     }
+    // Named versions from SwiftUI's version catalog (after the merge basis is recorded, so the
+    // basis keeps what the packet itself holds).
+    crate::photo_versions::attach(path, &mut bundle.edits, &bundle.technical);
 
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
@@ -315,6 +318,16 @@ fn write_with_policy(
     lease: Option<&crate::reservation_lock::ReservationLease>,
 ) -> Result<String> {
     use crate::metadata_write_policy::WriteTarget;
+    // Named versions go to the version catalog first; the carriers then drop `apa:VersionsJson`.
+    let versioned = edits.filter(|_| !is_view_only_path(path)).map(|e| {
+        let mut e = e.clone();
+        let in_catalog = crate::photo_versions::sync(path, &e, || {
+            develop_xmp::DevelopGeometry::from_technical(&read_metadata_unlocked(path).technical)
+        });
+        e.xmp_provenance.set_versions_in_catalog(in_catalog);
+        e
+    });
+    let edits = versioned.as_ref().or(edits);
     let has_c2pa = !is_raw_path(path) && !is_view_only_path(path) && file_has_embedded_c2pa(path);
     let mut target = crate::metadata_write_policy::current_target(path, has_c2pa);
     // The C2PA warning's "Write Anyway" embeds even when the preset would use a sidecar.
@@ -432,6 +445,10 @@ fn write_metadata_unlocked(
         .unwrap_or("")
         .to_ascii_lowercase();
 
+    // The version catalog is keyed by the photo's hash: it follows the rewritten bytes.
+    let catalog = matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp")
+        .then(|| crate::photo_versions::before_rewrite(path))
+        .flatten();
     let embedded: Result<&str> = match ext.as_str() {
         "jpg" | "jpeg" => {
             let embedded = carrier_edits(path, path, edits);
@@ -465,6 +482,7 @@ fn write_metadata_unlocked(
         // JPEG XL, HEIC/HEIF, AVIF and others have no embedded writer here yet.
         _ => Err(anyhow!("{} files", ext.to_ascii_uppercase())),
     };
+    crate::photo_versions::after_rewrite(path, catalog);
     match embedded {
         Ok(message) => {
             if target.writes_sidecar() {

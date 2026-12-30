@@ -550,3 +550,231 @@ fn history_only_develop_save_writes_develop_but_no_pending_record() {
     assert!((after.edits.unwrap().exposure - 0.75).abs() < 1e-6);
     assert!(!crate::metadata_sidecar::sidecar_path(&jpg).unwrap().exists());
 }
+
+// ---------------------------------------------------------------------------------------------
+// D11: named develop versions in SwiftUI's version catalog
+// ---------------------------------------------------------------------------------------------
+
+const VERSION_CATALOG: &str =
+    include_str!("../../tests/fixtures/swift_compat/develop_versions.versions.json");
+const CATALOG_VERSION_ID: &str = "6A3F1B2C-9D4E-4F50-8A61-B7C8D9E0F1A2";
+
+fn photo_sha(photo: &Path) -> String {
+    crate::ingest::sha256_hex(&crate::ingest::sha256_file(photo).unwrap())
+}
+
+/// The fixture catalog, bound to `photo`'s current bytes.
+fn install_catalog(photo: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
+    let sha = photo_sha(photo);
+    let mut catalog: serde_json::Value =
+        serde_json::from_str(&VERSION_CATALOG.replace("SOURCE_SHA256", &sha)).unwrap();
+    catalog["source"]["byteCount"] = std::fs::metadata(photo).unwrap().len().into();
+    catalog["source"]["canonicalURL"] = crate::photo_versions::source_url(photo).into();
+    edit(&mut catalog);
+    let dir = photo.parent().unwrap().join(".photo_versions/catalogs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{sha}.versions.json"));
+    std::fs::write(&path, crate::atomic_json_store::to_json(&catalog)).unwrap();
+    path
+}
+
+/// The only catalog in the photo's folder.
+fn only_catalog(photo: &Path) -> (PathBuf, serde_json::Value) {
+    let dir = photo.parent().unwrap().join(".photo_versions/catalogs");
+    let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.to_string_lossy().ends_with(".versions.json"))
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let value = serde_json::from_slice(&std::fs::read(&files[0]).unwrap()).unwrap();
+    (files[0].clone(), value)
+}
+
+fn version_settings_of(v: &crate::edits::EditVersion) -> EditSettings {
+    serde_json::from_str(&v.settings_json).unwrap()
+}
+
+/// A JPEG whose embedded XMP has `apa:VersionsJson`, as older Rust builds wrote it.
+fn jpeg_with_legacy_versions(photo: &Path) -> EditSettings {
+    write_test_jpeg(photo);
+    let mut alt = EditSettings::default();
+    alt.exposure = 0.4;
+    alt.rotation_quarter_turns = 1;
+    let mut edits = EditSettings::default();
+    edits.exposure = 0.2;
+    edits.versions.push(crate::edits::EditVersion {
+        id: 1,
+        name: "Rust alt".into(),
+        settings_json: serde_json::to_string(&alt).unwrap(),
+    });
+    edits.default_version_id = Some(1);
+    jpeg::write_jpeg_metadata(photo, &PhotoMetadata::default(), Some(&edits)).unwrap();
+    assert!(embedded_xmp(photo).contains("VersionsJson"));
+    alt
+}
+
+fn embedded_xmp(photo: &Path) -> String {
+    let bytes = std::fs::read(photo).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    let start = text.find("<x:xmpmeta").expect("embedded XMP");
+    let end = text[start..].find("</x:xmpmeta>").unwrap() + start;
+    text[start..end].to_string()
+}
+
+#[test]
+fn swiftui_named_versions_are_read_from_the_folder_catalog() {
+    let tmp = TempDir::new("versions_read");
+    let jpg = tmp.join("IMG_3001.JPG");
+    write_test_jpeg(&jpg);
+    install_catalog(&jpg, |_| {});
+
+    let edits = read_metadata(&jpg).edits.expect("versions need settings to carry them");
+    assert_eq!(edits.versions.len(), 1);
+    let v = &edits.versions[0];
+    assert_eq!(v.name, "Warm harbour");
+    assert_eq!(v.id, crate::photo_versions::version_id_for_uuid(CATALOG_VERSION_ID));
+    assert_eq!(edits.default_version_id, Some(v.id));
+    let s = version_settings_of(v);
+    assert!((s.exposure - 0.65).abs() < 1e-6, "{}", s.exposure);
+    assert!(s.saturation > 0.0 && s.blacks < 0.0);
+    // The photo's own develop settings are untouched identity values.
+    let mut main = edits.clone();
+    main.versions.clear();
+    main.default_version_id = None;
+    assert!(main.is_identity());
+}
+
+#[test]
+fn a_new_rust_version_joins_the_catalog_and_follows_the_jpeg_rewrite() {
+    let tmp = TempDir::new("versions_add");
+    let jpg = tmp.join("IMG_3001.JPG");
+    write_test_jpeg(&jpg);
+    let old_catalog = install_catalog(&jpg, |_| {});
+    let original: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&old_catalog).unwrap()).unwrap();
+
+    let bundle = read_metadata(&jpg);
+    let mut edits = bundle.edits.clone().unwrap();
+    edits.exposure = 1.2;
+    edits.rotation_quarter_turns = 1;
+    let rust_id = edits.save_named_version("Rust crop".into());
+    write_metadata(&jpg, &bundle.metadata, Some(&edits)).unwrap();
+
+    // The embedded write changed the bytes: the catalog now carries the new hash.
+    let (path, catalog) = only_catalog(&jpg);
+    assert_ne!(path, old_catalog);
+    let sha = photo_sha(&jpg);
+    assert_eq!(path.file_name().unwrap().to_string_lossy(), format!("{sha}.versions.json"));
+    assert_eq!(catalog["source"]["sha256"], sha);
+    assert_eq!(catalog["source"]["byteCount"], std::fs::metadata(&jpg).unwrap().len());
+    assert_eq!(catalog["createdAt"], "2026-10-02T08:15:00Z");
+    assert_eq!(catalog["defaultVersionID"], CATALOG_VERSION_ID);
+
+    let versions = catalog["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    // SwiftUI's version is exactly as it was (notes, SDR, Skin Tone included).
+    assert_eq!(versions[0], original["versions"][0]);
+    let added = &versions[1];
+    assert_eq!(added["name"], "Rust crop");
+    assert_eq!(added["createdByAppBuild"], "rust");
+    assert_eq!(added["snapshot"]["settingsSchemaVersion"], 1);
+    assert_eq!(added["snapshot"]["dependencyManifest"], serde_json::json!([]));
+    assert_eq!(added["snapshot"]["settings"]["exposure2012"], 1.2);
+    // Rotation has no CameraRawSettings key: it is in this app's companion file.
+    let uuid = added["id"].as_str().unwrap();
+    assert!(tmp.join(&format!(".photo_versions/rust/{uuid}.json")).is_file());
+    assert!(!embedded_xmp(&jpg).contains("VersionsJson"));
+
+    // Read back: both versions, the Rust one exactly as saved.
+    let again = read_metadata(&jpg).edits.unwrap();
+    assert_eq!(again.versions.len(), 2);
+    let saved = edits.versions.iter().find(|v| v.id == rust_id).unwrap();
+    let read = version_settings_of(&again.versions[1]);
+    assert_eq!(read, version_settings_of(saved));
+    assert_eq!(read.rotation_quarter_turns, 1);
+
+    // Saving again before a re-read doesn't duplicate the new version.
+    write_metadata(&jpg, &bundle.metadata, Some(&edits)).unwrap();
+    assert_eq!(only_catalog(&jpg).1["versions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn versions_json_from_an_older_rust_build_moves_into_a_new_catalog() {
+    let tmp = TempDir::new("versions_migrate");
+    let jpg = tmp.join("IMG_3002.JPG");
+    let alt = jpeg_with_legacy_versions(&jpg);
+
+    let bundle = read_metadata(&jpg);
+    let edits = bundle.edits.clone().unwrap();
+    assert_eq!(edits.versions.len(), 1);
+    write_metadata(&jpg, &bundle.metadata, Some(&edits)).unwrap();
+
+    assert!(!embedded_xmp(&jpg).contains("VersionsJson"));
+    let (_, catalog) = only_catalog(&jpg);
+    assert_eq!(catalog["source"]["sha256"], photo_sha(&jpg));
+    assert_eq!(catalog["source"]["filenameAtCreation"], "IMG_3002.JPG");
+    let versions = catalog["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["name"], "Rust alt");
+    assert_eq!(catalog["defaultVersionID"], versions[0]["id"]);
+
+    let again = read_metadata(&jpg).edits.unwrap();
+    assert_eq!(again.versions.len(), 1, "{:?}", again.versions);
+    assert_eq!(version_settings_of(&again.versions[0]), alt);
+    assert_eq!(again.default_version_id, Some(again.versions[0].id));
+}
+
+#[test]
+fn a_newer_schema_catalog_is_left_alone_and_versions_stay_in_the_xmp() {
+    let tmp = TempDir::new("versions_newer");
+    let jpg = tmp.join("IMG_3003.JPG");
+    jpeg_with_legacy_versions(&jpg);
+    let newer = install_catalog(&jpg, |c| c["schemaVersion"] = 2.into());
+    let before = std::fs::read(&newer).unwrap();
+
+    let bundle = read_metadata(&jpg);
+    let edits = bundle.edits.clone().unwrap();
+    assert_eq!(edits.versions.len(), 1);
+    assert_eq!(edits.versions[0].name, "Rust alt");
+    let mut meta = bundle.metadata.clone();
+    meta.headline = "Harbour".into();
+    write_metadata(&jpg, &meta, Some(&edits)).unwrap();
+
+    assert_eq!(std::fs::read(&newer).unwrap(), before);
+    assert!(embedded_xmp(&jpg).contains("VersionsJson"));
+}
+
+#[test]
+fn deleting_a_version_here_keeps_one_swiftui_added_after_the_read() {
+    let tmp = TempDir::new("versions_delete");
+    let jpg = tmp.join("IMG_3004.JPG");
+    write_test_jpeg(&jpg);
+    let path = install_catalog(&jpg, |_| {});
+
+    let bundle = read_metadata(&jpg);
+    let mut edits = bundle.edits.clone().unwrap();
+    assert_eq!(edits.versions.len(), 1);
+
+    // SwiftUI adds a version meanwhile.
+    let mut catalog: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut added = catalog["versions"][0].clone();
+    added["id"] = "0C1D2E3F-4A5B-4C6D-8E7F-8091A2B3C4D5".into();
+    added["name"] = "Cool".into();
+    added["createdAt"] = "2026-10-02T08:30:00Z".into();
+    added["updatedAt"] = "2026-10-02T08:30:00Z".into();
+    catalog["versions"].as_array_mut().unwrap().push(added);
+    catalog["updatedAt"] = "2026-10-02T08:30:00Z".into();
+    std::fs::write(&path, crate::atomic_json_store::to_json(&catalog)).unwrap();
+
+    edits.versions.clear();
+    edits.default_version_id = None;
+    write_metadata(&jpg, &bundle.metadata, Some(&edits)).unwrap();
+
+    let (_, catalog) = only_catalog(&jpg);
+    let versions = catalog["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["name"], "Cool");
+    assert!(catalog.get("defaultVersionID").is_none(), "{catalog}");
+}

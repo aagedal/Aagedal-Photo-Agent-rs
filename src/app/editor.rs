@@ -930,7 +930,19 @@ impl PhotoApp {
         {
             self.selected_layer_id = None;
             self.brush_painting = false;
-            self.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
+            // Named versions aren't part of the edit (SwiftUI's reset keeps them too).
+            self.update_current_edits(
+                |s| {
+                    *s = EditSettings {
+                        versions: std::mem::take(&mut s.versions),
+                        default_version_id: s.default_version_id,
+                        ..EditSettings::default()
+                    }
+                },
+                true,
+                window,
+                cx,
+            );
             // Clean up any legacy .edits.json sidecar if present
             let legacy = EditSettings::sidecar_path(&path);
             if legacy.is_file() {

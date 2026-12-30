@@ -48,6 +48,7 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_background_face_saves();
         if self.current_dir.as_deref() != Some(dir.as_path()) {
             crate::recent_folders::track(crate::swift_defaults::shared(), &dir);
             crate::menus::refresh(cx);

@@ -178,8 +178,10 @@ impl PhotoApp {
                 app.status_message = summary.clone();
                 app.log_activity(summary, failed > 0);
                 if app.current_dir.as_ref() == Some(&dir) {
-                    app.spawn_face_avatar_loader(dir, window, cx);
+                    app.spawn_face_avatar_loader(dir.clone(), window, cx);
                 }
+                // "Scan Jerseys Only" / "Scan Faces + Jerseys" waited for this.
+                app.face_scan_finished_for_jerseys(&dir, cancelled, window, cx);
                 cx.notify();
             });
         })

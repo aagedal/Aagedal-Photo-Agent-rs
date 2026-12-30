@@ -27,6 +27,8 @@ pub(crate) struct SportsState {
     pub(crate) jersey_scan_cancel: Option<Arc<AtomicBool>>,
     /// The open Match Setup sheet's draft (`None` while the sheet is closed).
     pub(crate) match_setup: Option<crate::match_setup::MatchSetupDraft>,
+    /// The Sports lens UI: review queue, number tiles, background saves.
+    pub(crate) ui: super::jersey_workspace::JerseyUi,
 }
 
 impl PhotoApp {
@@ -187,7 +189,6 @@ impl PhotoApp {
     }
 
     /// Whether a jersey pass is running, and its progress.
-    #[allow(dead_code)] // For the face manager's scan bar (S8 UI hooks).
     pub(crate) fn jersey_scan_progress(&self) -> Option<(usize, usize)> {
         self.sports.jersey_pass.as_ref().map(|p| (p.processed, p.total))
     }
@@ -210,7 +211,7 @@ impl PhotoApp {
     /// Bring the displayed folder's face database and its jersey session in step (in memory):
     /// the session's group edits and numbers go into the database, and the database's faces and
     /// groups (including edits made in the face manager) come back into the session.
-    fn sync_jersey_session_with_face_db(&mut self) -> bool {
+    pub(super) fn sync_jersey_session_with_face_db(&mut self) -> bool {
         let Some(dir) = self.current_dir.clone() else { return false };
         let face_db = &mut self.face_db;
         let session = match self.sports.jersey_pass.as_mut() {
@@ -220,7 +221,38 @@ impl PhotoApp {
                 None => return false,
             },
         };
-        crate::jersey_review::apply_session_to_face_database(session, face_db)
+        super::jersey_workspace::apply_session_keeping_edits(session, face_db, &mut self.sports.ui.unsaved_group_edits)
+    }
+
+    /// A background save found `face_data.json` changed by another app: apply the session
+    /// (with the group edits that save carried) to the file as it is now, and adopt it.
+    pub(crate) fn save_jersey_session_on_changed_disk(&mut self, mut edits: Vec<crate::jersey_review::GroupEdit>) {
+        let Some(dir) = self.current_dir.clone() else { return };
+        edits.append(&mut self.sports.ui.unsaved_group_edits);
+        let session = match self.sports.jersey_pass.as_mut() {
+            Some(pass) if pass.session.data.folder == dir => &mut pass.session,
+            _ => match self.sports.review.as_mut().filter(|s| s.data.folder == dir) {
+                Some(session) => session,
+                None => {
+                    self.status_message = "Failed to save face data: it was changed by another app".to_string();
+                    self.log_activity(self.status_message.clone(), true);
+                    return;
+                }
+            },
+        };
+        edits.append(&mut session.pending_group_edits);
+        session.pending_group_edits = edits;
+        match crate::jersey_review::save_session_to_folder(session) {
+            Ok(db) => {
+                self.sports.ui.db_dirty = false;
+                self.adopt_reloaded_face_db(db);
+            }
+            Err(e) => {
+                self.sports.ui.db_dirty = true;
+                self.status_message = format!("Failed to save face data: {e}");
+                self.log_activity(self.status_message.clone(), true);
+            }
+        }
     }
 
     /// After the match setup changes: hand-picked sides referred to the old teams, so they are
@@ -251,6 +283,7 @@ impl PhotoApp {
     /// displayed folder's face database and its logged, reserved save; another folder through a
     /// reserved read-modify-write of its face data.
     pub(crate) fn save_jersey_review_session(&mut self) {
+        self.settle_background_face_save();
         let Some(session) = self.sports.review.as_mut() else { return };
         let mut adopted = None;
         let result =
@@ -335,7 +368,7 @@ impl PhotoApp {
                 let mut done = false;
                 let alive = this
                     .update_in(cx, |app, _window, cx| {
-                        done = app.handle_jersey_scan_events(batch);
+                        done = app.handle_jersey_scan_events(batch, cx);
                         cx.notify();
                     })
                     .is_ok();
@@ -348,38 +381,39 @@ impl PhotoApp {
     }
 
     /// Stop the running jersey pass; what was read is kept and saved.
-    #[allow(dead_code)] // For the face manager's Cancel button (S8 UI hooks).
     pub(crate) fn cancel_jersey_scan(&mut self) {
         if let Some(cancel) = &self.sports.jersey_scan_cancel {
             cancel.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Feed worker events into the pass; returns true once it has finished.
-    fn handle_jersey_scan_events(&mut self, events: Vec<ScanEvent>) -> bool {
+    /// Feed worker events into the pass; returns true once it has finished. The pass's saves
+    /// go into the face data in memory and reach the disk on a worker thread (S8).
+    fn handle_jersey_scan_events(&mut self, events: Vec<ScanEvent>, cx: &mut Context<Self>) -> bool {
+        use super::jersey_workspace::stage_jersey_session;
         let cancelled = self.sports.jersey_scan_cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed));
         let displayed = self.current_dir.clone();
         let face_db = &mut self.face_db;
+        let unsaved = &mut self.sports.ui.unsaved_group_edits;
         let Some(pass) = self.sports.jersey_pass.as_mut() else { return true };
         let now = Instant::now();
         for event in events {
             pass.handle_event(event, cancelled, now);
         }
-        let mut adopted = None;
+        let mut dirty = false;
         if !pass.finished {
             if pass.should_save(now) {
-                let _ = pass.save(now, |s| persist_jersey_session(s, face_db, displayed.as_deref(), &mut adopted));
+                let _ = pass.save(now, |s| stage_jersey_session(s, face_db, unsaved, displayed.as_deref(), &mut dirty));
             }
             let progress = jersey_scan::progress_text(pass.processed, pass.total);
-            self.adopt_reloaded_face_db(adopted);
+            self.after_jersey_pass_save(dirty, false, cx);
             if !cancelled {
                 self.activity_text = progress;
             }
             return false;
         }
         let completion =
-            pass.finish(cancelled, now, |s| persist_jersey_session(s, face_db, displayed.as_deref(), &mut adopted));
-        self.adopt_reloaded_face_db(adopted);
+            pass.finish(cancelled, now, |s| stage_jersey_session(s, face_db, unsaved, displayed.as_deref(), &mut dirty));
         let Some(pass) = self.sports.jersey_pass.take() else { return true };
         self.sports.jersey_scan_cancel = None;
         let found = pass.session.jersey_number_count();
@@ -393,9 +427,20 @@ impl PhotoApp {
             None => format!("Jersey scan complete: {found} number(s) in {} photo(s)", completion.processed),
         };
         let is_error = completion.persistence_error.is_some() || completion.failures > 0;
-        self.status_message = summary.clone();
-        self.log_activity(summary, is_error);
+        self.after_jersey_pass_save(dirty, true, cx);
+        self.defer_scan_summary(summary, is_error);
         true
+    }
+
+    /// A pass save staged the session in `face_db`: write it in the background.
+    fn after_jersey_pass_save(&mut self, dirty: bool, finished: bool, cx: &mut Context<Self>) {
+        if dirty {
+            self.sports.ui.db_dirty = true;
+        }
+        self.sports.ui.synced = Some((self.face_db.data_revision, self.face_db.user_edit_revision));
+        if dirty || finished {
+            self.start_background_face_save(cx);
+        }
     }
 }
 

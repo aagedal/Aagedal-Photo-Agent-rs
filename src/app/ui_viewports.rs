@@ -337,13 +337,19 @@ impl PhotoApp {
                                         .rounded_sm(),
                                 )
                             })
+                            .children((!zoomed).then(|| {
+                                self.loupe_number_overlays(&entry.file_name, self.show_face_boxes && self.show_loupe_hud)
+                            }).unwrap_or_default())
                             .children(face_overlays.into_iter().map(
                                 |(face_id, cid, bbox, name_opt, cluster_sz)| {
                                     let is_renaming = self.active_input
                                         == Some(InputFieldId::RenameFaceCluster(cid));
-                                    let display_name = name_opt
-                                        .clone()
-                                        .unwrap_or_else(|| format!("Person #{cid}"));
+                                    let naming_other = !is_renaming
+                                        && matches!(self.active_input, Some(InputFieldId::RenameFaceCluster(_)));
+                                    let display_name = self.loupe_face_label(
+                                        cid,
+                                        &name_opt.clone().unwrap_or_else(|| format!("Person #{cid}")),
+                                    );
                                     let edit_seed = name_opt.unwrap_or_default();
                                     div()
                                         .absolute()
@@ -358,6 +364,7 @@ impl PhotoApp {
                                             rgb(ACCENT_ORANGE)
                                         })
                                         .rounded_sm()
+                                        .when(naming_other, |d| d.opacity(0.35))
                                         .child(
                                             div()
                                                 .absolute()
@@ -436,6 +443,7 @@ impl PhotoApp {
                                                                             face_id,
                                                                         )
                                                                     {
+                                                                        app.settle_background_face_save();
                                                                         if let Some(d) =
                                                                             &app.current_dir
                                                                         {
@@ -481,6 +489,7 @@ impl PhotoApp {
                                                                         .face_db
                                                                         .delete_detection(face_id)
                                                                     {
+                                                                        app.settle_background_face_save();
                                                                         if let Some(d) =
                                                                             &app.current_dir
                                                                         {

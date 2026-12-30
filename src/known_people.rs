@@ -822,6 +822,44 @@ impl KnownPeopleDatabase {
         true
     }
 
+    /// Stores a person's Person Names link note (`updatePersonNamesLinkInBackground`). A note
+    /// found on its own is not an edit of the person and leaves `updatedAt` alone; one the user
+    /// confirmed is. Returns whether anything changed.
+    pub fn set_person_names_link(&mut self, id: PersonId, note: Value, user_confirmed: bool) -> bool {
+        let Some(person) = self.person_mut(id) else {
+            return false;
+        };
+        if person.person_names_link.as_ref() == Some(&note) {
+            return false;
+        }
+        person.person_names_link = Some(note);
+        if user_confirmed {
+            person.touch();
+        }
+        true
+    }
+
+    /// Sets a person's role (the sidebar's Role field). Blank clears it.
+    pub fn set_role(&mut self, id: PersonId, role: &str) -> bool {
+        let trimmed = role.trim();
+        let next = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        let Some(person) = self.person_mut(id) else {
+            return false;
+        };
+        if person.role == next {
+            return false;
+        }
+        person.role = next;
+        person.touch();
+        true
+    }
+
+    /// `thumbnails/<personUUID>.jpg`, when it exists.
+    pub fn person_thumbnail_path(&self, id: PersonId) -> Option<PathBuf> {
+        let path = self.root.as_ref()?.join("thumbnails").join(format!("{id}.jpg"));
+        path.exists().then_some(path)
+    }
+
     pub fn rename_person(&mut self, id: PersonId, new_name: &str) -> bool {
         let trimmed = new_name.trim();
         if trimmed.is_empty() {

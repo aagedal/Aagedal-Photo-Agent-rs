@@ -1632,6 +1632,9 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::LIST_SEPARATORS_KEY,
+                            ]))
                             .child(
                                 div()
                                     .flex()
@@ -1823,6 +1826,9 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::AFFIX_RULES_KEY,
+                            ]))
                             .child(
                                 div()
                                     .text_size(px(11.0))

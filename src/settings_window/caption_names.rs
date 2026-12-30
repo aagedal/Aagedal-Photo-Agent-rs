@@ -5,6 +5,26 @@ use super::*;
 use gpui::AnyElement;
 use crate::caption_names::{CaptionLanguage, CaptionNameListStyle};
 
+/// Shown under a setting whose SwiftUI preference is iCloud-synced while this app holds its
+/// own value for it (`SwiftDefaults::is_sync_shadowed`).
+pub(super) const SYNC_SHADOW_NOTE: &str =
+    "Synced from Photo Agent on Mac; this change stays in this app while iCloud preference sync is on.";
+
+/// The sync note for a card, when any of its `keys` is shadowed.
+pub(super) fn sync_shadow_note(keys: &[&str]) -> Option<gpui::Div> {
+    let defaults = crate::swift_defaults::shared();
+    keys.iter().any(|key| defaults.is_sync_shadowed(key)).then(|| {
+        div()
+            .flex()
+            .items_start()
+            .gap_1p5()
+            .text_size(px(11.0))
+            .text_color(rgb(crate::ui::theme::ACCENT_ORANGE))
+            .child(icons::icon(icons::INFO_CIRCLE, 12.0, crate::ui::theme::ACCENT_ORANGE).mt(px(1.0)))
+            .child(SYNC_SHADOW_NOTE)
+    })
+}
+
 impl SettingsWindow {
     pub(super) fn render_caption_name_list_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let language = CaptionLanguage::caption_default();
@@ -80,7 +100,11 @@ impl SettingsWindow {
                              language, now {}.",
                             language.label()
                         )),
-                ),
+                )
+                .children(sync_shadow_note(&[
+                    crate::caption_names::DIRECTION_PHRASE_KEY,
+                    crate::caption_names::CONJUNCTION_KEY,
+                ])),
         )
     }
 }

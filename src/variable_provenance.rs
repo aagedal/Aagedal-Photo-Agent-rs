@@ -37,23 +37,33 @@ fn next_uid(_kind: &str) -> String {
 /// `{persons:titleFirst}`, `{persons:titleAfter}`, and `{keywords}`) join multiple values.
 /// Spaces are preserved literally in all separator fields so users can write `", "`, `"; "`,
 /// `" og "`, `" and "`, etc.
+///
+/// Encoded like SwiftUI's `VariableListSeparatorSettings` (camelCase, missing keys default);
+/// the snake_case names earlier Rust builds wrote are still accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct VariableListSeparatorSettings {
     /// Separator between items for `{persons}`, `{persons:title}`, and `{persons:titleFirst}`.
+    #[serde(alias = "person_separator")]
     pub person_separator: String,
     /// Optional separator between the second-to-last and last item for people lists (e.g. `" og "` or `" and "`).
+    #[serde(alias = "person_final_separator")]
     pub person_final_separator: String,
     /// Separator between items for `{persons:titleAfter}` (defaults to `"; "` because each titled item contains a comma).
+    #[serde(alias = "person_title_after_separator")]
     pub person_title_after_separator: String,
     /// Optional final separator for `{persons:titleAfter}`.
+    #[serde(alias = "person_title_after_final_separator")]
     pub person_title_after_final_separator: String,
     /// When true (default), `{persons:titleAfter}` falls back to `person_separator` / `person_final_separator`
     /// if none of the people on the photo have a title in Structured Person Shown.
+    #[serde(alias = "person_title_after_fallback_to_person_separator")]
     pub person_title_after_fallback_to_person_separator: bool,
     /// Separator between items for `{keywords}`.
+    #[serde(alias = "keyword_separator")]
     pub keyword_separator: String,
     /// Optional final separator for `{keywords}`.
+    #[serde(alias = "keyword_final_separator")]
     pub keyword_final_separator: String,
 }
 
@@ -197,22 +207,57 @@ fn lookup_title(name: &str, map: &HashMap<String, String>) -> Option<String> {
     }
 }
 
+/// `UserDefaultsKeys.variableListSeparators`: JSON `Data`, removed when default. Synced.
+pub const LIST_SEPARATORS_KEY: &str = "variableListSeparators";
+/// `UserDefaultsKeys.variableAffixRules`: JSON `Data` array, removed when empty. Synced.
+pub const AFFIX_RULES_KEY: &str = "variableAffixRules";
+const LEGACY_LIST_SEPARATORS_FILE: &str = "variable_list_separators.json";
+const LEGACY_AFFIX_RULES_FILE: &str = "variable_affix_rules.json";
+
+/// Reads a file earlier Rust builds wrote, once: it is renamed to `<name>.migrated` after its
+/// contents reach the SwiftUI defaults, so clearing the setting later does not bring it back.
+fn take_legacy_settings_file<T: serde::de::DeserializeOwned>(
+    legacy_dir: &Path,
+    name: &str,
+    store: impl FnOnce(&T) -> anyhow::Result<()>,
+) -> Option<T> {
+    let path = legacy_dir.join(name);
+    let value: T = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    if store(&value).is_ok() {
+        let _ = std::fs::rename(&path, legacy_dir.join(format!("{name}.migrated")));
+    }
+    Some(value)
+}
+
 pub fn load_variable_list_separators() -> VariableListSeparatorSettings {
-    let path = app_config_dir().join("variable_list_separators.json");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    load_variable_list_separators_from(crate::swift_defaults::shared(), &app_config_dir())
+}
+
+fn load_variable_list_separators_from(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    legacy_dir: &Path,
+) -> VariableListSeparatorSettings {
+    if defaults.get(LIST_SEPARATORS_KEY).is_some() {
+        return defaults.json(LIST_SEPARATORS_KEY).unwrap_or_default();
+    }
+    take_legacy_settings_file(legacy_dir, LEGACY_LIST_SEPARATORS_FILE, |s| {
+        save_variable_list_separators_to(defaults, s)
+    })
+    .unwrap_or_default()
 }
 
 pub fn save_variable_list_separators(settings: &VariableListSeparatorSettings) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("variable_list_separators.json");
+    let _ = save_variable_list_separators_to(crate::swift_defaults::shared(), settings);
+}
+
+fn save_variable_list_separators_to(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    settings: &VariableListSeparatorSettings,
+) -> anyhow::Result<()> {
     if settings.is_default() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_string_pretty(settings) {
-        let _ = std::fs::write(&path, json);
+        defaults.remove(LIST_SEPARATORS_KEY)
+    } else {
+        defaults.set_json(LIST_SEPARATORS_KEY, settings)
     }
 }
 
@@ -362,22 +407,77 @@ pub fn effective_affixes(
     EffectiveAffix::default()
 }
 
+/// SwiftUI's `VariableAffixRule` encoding (`id` is a `UUID`).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwiftAffixRule {
+    id: String,
+    variable_token: String,
+    prefix: String,
+    suffix: String,
+    is_enabled: bool,
+}
+
+impl From<&VariableAffixRule> for SwiftAffixRule {
+    fn from(rule: &VariableAffixRule) -> Self {
+        Self {
+            id: sidecar_id(&rule.id),
+            variable_token: rule.variable_token.clone(),
+            prefix: rule.prefix.clone(),
+            suffix: rule.suffix.clone(),
+            is_enabled: rule.is_enabled,
+        }
+    }
+}
+
+impl From<SwiftAffixRule> for VariableAffixRule {
+    fn from(rule: SwiftAffixRule) -> Self {
+        Self {
+            id: rule.id,
+            variable_token: rule.variable_token,
+            prefix: rule.prefix,
+            suffix: rule.suffix,
+            is_enabled: rule.is_enabled,
+        }
+    }
+}
+
 pub fn load_variable_affix_rules() -> Vec<VariableAffixRule> {
-    let path = app_config_dir().join("variable_affix_rules.json");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    load_variable_affix_rules_from(crate::swift_defaults::shared(), &app_config_dir())
+}
+
+fn load_variable_affix_rules_from(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    legacy_dir: &Path,
+) -> Vec<VariableAffixRule> {
+    if defaults.get(AFFIX_RULES_KEY).is_some() {
+        // Like SwiftUI, an undecodable value reads as no rules.
+        return defaults
+            .json::<Vec<SwiftAffixRule>>(AFFIX_RULES_KEY)
+            .unwrap_or_default()
+            .into_iter()
+            .map(VariableAffixRule::from)
+            .collect();
+    }
+    take_legacy_settings_file(legacy_dir, LEGACY_AFFIX_RULES_FILE, |rules: &Vec<VariableAffixRule>| {
+        save_variable_affix_rules_to(defaults, rules)
+    })
+    .unwrap_or_default()
 }
 
 pub fn save_variable_affix_rules(rules: &[VariableAffixRule]) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("variable_affix_rules.json");
+    let _ = save_variable_affix_rules_to(crate::swift_defaults::shared(), rules);
+}
+
+fn save_variable_affix_rules_to(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    rules: &[VariableAffixRule],
+) -> anyhow::Result<()> {
     if rules.is_empty() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_string_pretty(rules) {
-        let _ = std::fs::write(&path, json);
+        defaults.remove(AFFIX_RULES_KEY)
+    } else {
+        let encoded: Vec<SwiftAffixRule> = rules.iter().map(SwiftAffixRule::from).collect();
+        defaults.set_json(AFFIX_RULES_KEY, &encoded)
     }
 }
 
@@ -1891,6 +1991,83 @@ mod tests {
         assert!(json.get("schema_version").is_none());
         assert_eq!(json["sourceFile"], "IMG_1.jpg");
         assert_eq!(json["variableProvenance"]["fields"]["title"]["spans"][0]["location"], 12);
+    }
+
+    fn defaults_in(dir: &Path) -> crate::swift_defaults::SwiftDefaults {
+        crate::swift_defaults::SwiftDefaults::json_file(dir.join("defaults.json"))
+    }
+
+    #[test]
+    fn affix_rules_live_in_swift_defaults_and_migrate_once() {
+        let dir = crate::metadata_sidecar::tests::temp_folder("affix-defaults");
+        let defaults = defaults_in(&dir);
+        std::fs::write(
+            dir.join(LEGACY_AFFIX_RULES_FILE),
+            r#"[{"id":"affix-1-1","variable_token":"{field:city}","prefix":"","suffix":": ","is_enabled":true}]"#,
+        )
+        .unwrap();
+
+        let migrated = load_variable_affix_rules_from(&defaults, &dir);
+        assert_eq!(migrated.len(), 1);
+        assert!(!dir.join(LEGACY_AFFIX_RULES_FILE).exists());
+        assert!(dir.join(format!("{LEGACY_AFFIX_RULES_FILE}.migrated")).exists());
+        let stored: serde_json::Value = defaults.json(AFFIX_RULES_KEY).unwrap();
+        let rule = &stored[0];
+        assert!(crate::metadata_sidecar::is_uuid_string(rule["id"].as_str().unwrap()));
+        assert_eq!(rule["variableToken"], "{field:city}");
+        assert_eq!(rule["suffix"], ": ");
+        assert_eq!(rule["isEnabled"], true);
+        assert_eq!(rule.as_object().unwrap().len(), 5);
+
+        // SwiftUI's own value wins, and its ids survive a save.
+        let swift = r#"[{"id":"8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11","variableToken":"{gps}","prefix":"(","suffix":")","isEnabled":false}]"#;
+        defaults
+            .set(AFFIX_RULES_KEY, Some(crate::swift_defaults::DefaultsValue::data(swift.as_bytes().to_vec())))
+            .unwrap();
+        let rules = load_variable_affix_rules_from(&defaults, &dir);
+        assert_eq!(rules[0].id, "8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11");
+        assert!(!rules[0].is_enabled);
+        save_variable_affix_rules_to(&defaults, &rules).unwrap();
+        assert_eq!(defaults.data(AFFIX_RULES_KEY).unwrap(), swift.as_bytes());
+
+        // Clearing removes the key, and the migrated file does not come back.
+        save_variable_affix_rules_to(&defaults, &[]).unwrap();
+        assert!(defaults.get(AFFIX_RULES_KEY).is_none());
+        assert!(load_variable_affix_rules_from(&defaults, &dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_separators_live_in_swift_defaults_and_migrate_once() {
+        let dir = crate::metadata_sidecar::tests::temp_folder("separator-defaults");
+        let defaults = defaults_in(&dir);
+        std::fs::write(
+            dir.join(LEGACY_LIST_SEPARATORS_FILE),
+            r#"{"person_separator":", ","person_final_separator":" og "}"#,
+        )
+        .unwrap();
+        let migrated = load_variable_list_separators_from(&defaults, &dir);
+        assert_eq!(migrated.person_final_separator, " og ");
+        assert_eq!(migrated.person_title_after_separator, "; ");
+        let stored: serde_json::Value = defaults.json(LIST_SEPARATORS_KEY).unwrap();
+        assert_eq!(stored["personFinalSeparator"], " og ");
+        assert_eq!(stored["personTitleAfterFallbackToPersonSeparator"], true);
+
+        // SwiftUI omits nothing, but decodes missing keys as defaults; so does this.
+        defaults
+            .set(
+                LIST_SEPARATORS_KEY,
+                Some(crate::swift_defaults::DefaultsValue::data(br#"{"keywordFinalSeparator":" and "}"#.to_vec())),
+            )
+            .unwrap();
+        let loaded = load_variable_list_separators_from(&defaults, &dir);
+        assert_eq!(loaded.keyword_final_separator, " and ");
+        assert_eq!(loaded.person_final_separator, "");
+
+        save_variable_list_separators_to(&defaults, &VariableListSeparatorSettings::default()).unwrap();
+        assert!(defaults.get(LIST_SEPARATORS_KEY).is_none());
+        assert!(load_variable_list_separators_from(&defaults, &dir).is_default());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1762,6 +1762,12 @@ impl PhotoApp {
         develop_subtab: Option<DevelopSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
+        // Pick up SwiftUI preference changes (and the sync-shadow state Settings shows).
+        crate::swift_defaults::shared().refresh();
+        if self.settings_window.is_none() {
+            self.variable_list_separators = load_variable_list_separators();
+            self.variable_affix_rules = load_variable_affix_rules();
+        }
         if let Some(handle) = self.settings_window {
             let ok = handle
                 .update(cx, |win_view, window, cx| {

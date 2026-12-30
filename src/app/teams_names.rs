@@ -296,24 +296,13 @@ impl PhotoApp {
     pub(crate) fn save_team_library_now(&mut self) -> bool {
         self.teams_names.save_generation = self.teams_names.save_generation.wrapping_add(1);
         let root = crate::team_storage::library_root();
-        // Rows still waiting for a name (just added) stay on screen but aren't written, as
-        // SwiftUI's editor drops blank players and staff when it saves.
-        let has_blank = self.team_store.teams.iter().any(|t| {
-            t.members.iter().any(|m| m.name.trim().is_empty()) || t.staff.iter().any(|s| s.name.trim().is_empty())
-        });
-        let cleaned;
-        let store = if has_blank {
-            let mut copy = self.team_store.clone();
-            for team in &mut copy.teams {
-                team.members.retain(|m| !m.name.trim().is_empty());
-                team.staff.retain(|s| !s.name.trim().is_empty());
-            }
-            cleaned = copy;
-            &cleaned
-        } else {
-            &self.team_store
-        };
-        match crate::team_storage::save_team_store_to(&root, store) {
+        // SwiftUI's save rules (trimmed names, blank players and staff dropped, roster by
+        // number) apply to what is written; rows still waiting for a name stay on screen.
+        let mut store = self.team_store.clone();
+        for team in &mut store.teams {
+            *team = team.cleaned_for_save();
+        }
+        match crate::team_storage::save_team_store_to(&root, &store) {
             Ok(_) => {
                 self.teams_names.save_error = None;
                 true

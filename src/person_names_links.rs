@@ -8,9 +8,6 @@
 //! the team name (`resolve_team_member`). The resolver is built once per Person Names revision
 //! (`StructuredListsState::person_names_revision`).
 
-// Pure logic for wave 2 (Known People / Teams links); only tests use it so far.
-#![allow(dead_code)]
-
 use crate::structured_import::{StructuredKeywordNode, sanitized_structured_title};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -61,6 +58,8 @@ pub enum PersonNamesLinkStatus {
     NotFound,
 }
 
+// SwiftUI's `resolvedEntry` / `needsAttention`; like there, only tests call them.
+#[allow(dead_code)]
 impl PersonNamesLinkStatus {
     /// The entry whose title, keywords and categories apply, when the link is certain.
     pub fn resolved_entry(&self) -> Option<&PersonNamesEntry> {

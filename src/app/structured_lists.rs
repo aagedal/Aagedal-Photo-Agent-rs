@@ -350,7 +350,6 @@ impl StructuredListsState {
     }
 
     /// Bumps whenever the installed Person Names tree or its load state changes.
-    #[allow(dead_code)] // Wave 2: the Known People / Teams link resolver keys its cache on this.
     pub(crate) fn person_names_revision(&self) -> u64 {
         self.person_names.revision()
     }

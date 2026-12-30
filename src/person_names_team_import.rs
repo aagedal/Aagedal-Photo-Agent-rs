@@ -8,8 +8,6 @@
 //! (ids are any stable string, e.g. the roster entry's UUID) and pass the sport as its SwiftUI
 //! `TeamSport` raw value (`person_names_vocabulary::TEAM_SPORTS`).
 
-// Pure logic for wave 2 (the Add to Person Names sheet); only tests use it so far.
-#![allow(dead_code)]
 
 use crate::person_names_links::{PersonNamesEntry, PersonNamesLinkResolver, name_key};
 use crate::person_names_vocabulary::{

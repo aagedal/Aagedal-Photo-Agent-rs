@@ -551,6 +551,8 @@ impl SwiftSettings<'_> {
     }
 
     /// Moves `folder` to the front of `recentFolders` (max 10), like `RecentFoldersStore.track`.
+    /// The app itself tracks folders through `crate::recent_folders::track` (which also feeds
+    /// the Open Recent menu); this accessor is kept for the bridge API and its tests.
     pub fn track_recent_folder(&self, folder: &Path) -> anyhow::Result<()> {
         let folder = normalize_dir(folder);
         let mut paths = self.recent_folders();

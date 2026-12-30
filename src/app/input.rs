@@ -1195,7 +1195,6 @@ impl PhotoApp {
                 match key {
                     "down" => {
                         self.inline_mention_cursor = (clamped_idx + 1) % count;
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1205,7 +1204,6 @@ impl PhotoApp {
                         } else {
                             clamped_idx - 1
                         };
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1213,23 +1211,21 @@ impl PhotoApp {
                         self.inline_mention_dismissed_key =
                             Some((field_id, mention_query.start_byte, mention_query.query));
                         self.inline_mention_cursor = 0;
-                        self.inline_mention_moved = false;
                         cx.notify();
                         return;
                     }
                     "space" => {
-                        // Bare `@` or `#` stays untouched on Space unless user moved selection.
-                        if !mention_query.query.is_empty() || self.inline_mention_moved {
-                            let picked = mention_matches[clamped_idx].clone();
-                            self.apply_inline_mention(
-                                field_id,
-                                &mention_query,
-                                &picked,
-                                InlineMentionConfirmAction::Space,
-                                cx,
-                            );
-                            return;
-                        }
+                        // Space immediately inserts the highlighted row, even on a bare `@` / `#`
+                        // (SwiftUI f4486458); → keeps the literal trigger instead.
+                        let picked = mention_matches[clamped_idx].clone();
+                        self.apply_inline_mention(
+                            field_id,
+                            &mention_query,
+                            &picked,
+                            InlineMentionConfirmAction::Space,
+                            cx,
+                        );
+                        return;
                     }
                     "enter" if !mods.shift => {
                         let picked = mention_matches[clamped_idx].clone();
@@ -1288,7 +1284,6 @@ impl PhotoApp {
                             InputFieldId::Description | InputFieldId::ExtendedDescription
                         ) {
                             self.inline_mention_cursor = 0;
-                            self.inline_mention_moved = false;
                             self.inline_mention_dismissed_key = None;
                         }
                         // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter

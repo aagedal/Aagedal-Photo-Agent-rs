@@ -6,7 +6,6 @@ impl PhotoApp {
         self.active_chip_popover = None;
         self.show_c2pa_force_embed_popover = false;
         self.inline_mention_cursor = 0;
-        self.inline_mention_moved = false;
         self.inline_mention_dismissed_key = None;
         if self.selected_indices.is_empty() {
             let Some(idx) = self.primary_index else {

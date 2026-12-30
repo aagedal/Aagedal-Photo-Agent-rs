@@ -270,7 +270,6 @@ pub struct PhotoApp {
     /// Inline `@person` / `#keyword` mention state & persisted prefix-pick memory (PR #163–#165).
     pub(crate) inline_mention_memory: InlineMentionMemoryStore,
     pub(crate) inline_mention_cursor: usize,
-    pub(crate) inline_mention_moved: bool,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
     /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
     pub(crate) inline_mention_hint: Option<InlineMentionHintState>,
@@ -999,7 +998,6 @@ impl PhotoApp {
             show_variable_provenance_overlay: false,
             inline_mention_memory: InlineMentionMemoryStore::load(),
             inline_mention_cursor: 0,
-            inline_mention_moved: false,
             inline_mention_dismissed_key: None,
             inline_mention_hint: None,
             inline_mention_hint_dismissed: None,
@@ -2859,7 +2857,6 @@ impl PhotoApp {
         }
 
         self.inline_mention_cursor = 0;
-        self.inline_mention_moved = false;
         self.inline_mention_dismissed_key = None;
         cx.notify();
     }

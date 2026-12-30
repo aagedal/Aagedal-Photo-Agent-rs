@@ -1816,6 +1816,7 @@ impl SettingsWindow {
                             ),
                     ),
             )
+            .child(self.render_caption_name_list_card(cx))
             // 3. Conditional Non-Empty Prefixes & Suffixes (PR #162 & #165)
             .child(
                 self.render_group_card("Conditional Prefixes & Suffixes (Description & Extended Description)")

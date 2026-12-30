@@ -4,6 +4,7 @@ mod ai_masking;
 mod analysis;
 mod app;
 mod c2pa_signing;
+mod caption_names;
 mod conflict_recovery;
 mod deadline;
 mod decoder;

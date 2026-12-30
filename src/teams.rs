@@ -884,6 +884,44 @@ Ståle Solbakken (Head Coach)
     }
 
     #[test]
+    fn mcp_get_and_update_team_round_trip_through_team_store() {
+        use serde_json::json;
+        let tmp = std::env::temp_dir().join(format!("apa_mcp_team_keys_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut store = TeamStore::default();
+        let tid = store.create_team("Rosenborg".into(), "RBK".into(), "Football".into(), String::new());
+        store.import_roster_text(&tid, "9\tOle Sæter");
+        std::fs::write(tmp.join("teams.json"), serde_json::to_string(&store).unwrap()).unwrap();
+
+        let server = crate::mcp::McpServer::new(tmp.clone());
+        let call = |name: &str, args: serde_json::Value| {
+            server
+                .handle_request(&json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": name, "arguments": args }
+                }))
+                .unwrap()
+        };
+        let got = call("get_team", json!({ "code": "rbk" }));
+        assert_eq!(got["result"]["structuredContent"]["id"], tid.as_str());
+
+        call(
+            "update_team",
+            json!({ "team_id": tid, "code": "rbk2", "sport": "Handball",
+                    "members": [{ "number": 7, "name": "New Player" }] }),
+        );
+        let text = std::fs::read_to_string(tmp.join("teams.json")).unwrap();
+        let reloaded: TeamStore = serde_json::from_str(&text).unwrap();
+        assert_eq!(reloaded.teams[0].short_code, "RBK2");
+        assert_eq!(reloaded.teams[0].category, "Handball");
+        assert_eq!(reloaded.teams[0].members.len(), 1);
+        assert_eq!(reloaded.teams[0].members[0].number, "7");
+        assert_eq!(reloaded.teams[0].members[0].name, "New Player");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn match_setup_validation_persistence_and_roster_pdf_export_work() {
         let mut store = TeamStore::default();
         let home_id = store.create_team(

@@ -1275,7 +1275,8 @@ impl McpServer {
                         arr.iter().find(|t| {
                             team_id.is_some_and(|id| t.get("id").and_then(Value::as_str) == Some(id))
                                 || code.is_some_and(|c| {
-                                    t.get("code")
+                                    // `TeamStore` serialises the team prefix as `short_code`.
+                                    t.get("short_code")
                                         .and_then(Value::as_str)
                                         .is_some_and(|tc| tc.eq_ignore_ascii_case(c))
                                 })
@@ -1306,55 +1307,37 @@ impl McpServer {
                 if let Some(n) = args.get("name").and_then(Value::as_str) {
                     team["name"] = json!(n.trim());
                 }
+                // Write the keys `TeamStore` actually deserialises (`short_code`, `category`);
+                // `code` / `sport` were silently dropped on the next load.
                 if let Some(c) = args.get("code").and_then(Value::as_str) {
-                    team["code"] = json!(c.trim());
+                    team["short_code"] = json!(c.trim().to_ascii_uppercase());
                 }
                 if let Some(sp) = args.get("sport").and_then(Value::as_str) {
-                    team["sport"] = json!(sp.trim());
+                    team["category"] = json!(sp.trim());
                 }
                 if let Some(new_members) = args.get("members").and_then(Value::as_array) {
-                    // Preserve existing linked Known People face IDs by member number/name (`PR #149/#152`)
-                    let existing_links: BTreeMap<String, Value> = team
-                        .get("members")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| {
-                                    let link = m.get("linked_known_person_id")?.clone();
-                                    if link.is_null() {
-                                        return None;
-                                    }
-                                    let key = m
-                                        .get("number")
-                                        .and_then(Value::as_str)
-                                        .filter(|s| !s.is_empty())
-                                        .or_else(|| m.get("name").and_then(Value::as_str))?
-                                        .to_ascii_lowercase();
-                                    Some((key, link))
-                                })
-                                .collect()
+                    // Only the fields `TeamMember` stores survive a reload; unknown keys such as
+                    // the former `linked_known_person_id` were dropped by serde anyway.
+                    let merged: Vec<Value> = new_members
+                        .iter()
+                        .map(|m| {
+                            let field = |k: &str| {
+                                m.get(k)
+                                    .map(|v| match v {
+                                        Value::String(s) => s.trim().to_string(),
+                                        Value::Number(n) => n.to_string(),
+                                        _ => String::new(),
+                                    })
+                                    .unwrap_or_default()
+                            };
+                            json!({
+                                "number": field("number"),
+                                "name": field("name"),
+                                "role": field("role"),
+                                "code": field("code"),
+                            })
                         })
-                        .unwrap_or_default();
-                    let mut merged = Vec::with_capacity(new_members.len());
-                    for m in new_members {
-                        let mut mc = m.clone();
-                        if mc.get("linked_known_person_id").is_none()
-                            || mc["linked_known_person_id"].is_null()
-                        {
-                            let key = mc
-                                .get("number")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .or_else(|| mc.get("name").and_then(Value::as_str))
-                                .map(|s| s.to_ascii_lowercase());
-                            if let Some(k) = key
-                                && let Some(link) = existing_links.get(&k)
-                            {
-                                mc["linked_known_person_id"] = link.clone();
-                            }
-                        }
-                        merged.push(mc);
-                    }
+                        .collect();
                     team["members"] = Value::Array(merged);
                 }
                 let updated = team.clone();

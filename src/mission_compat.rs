@@ -43,10 +43,7 @@ use crate::swift_codable::{
 };
 
 /// SwiftUI's `mission_plans.json` file name.
-pub const MISSION_PLANS_FILE: &str = "mission_plans.json";
-/// Distributed notification SwiftUI's `MissionPlanStore` observes to reload after another
-/// process (its MCP helper, or this app) rewrote `mission_plans.json`.
-pub const MISSION_PLANS_CHANGED_NOTIFICATION: &str = "com.aagedal.photo-agent.mission-plans-changed";
+pub const MISSION_PLANS_FILE: &str = crate::mission_plans_file::FILE_NAME;
 /// Migration marker id for the one-shot `missions.json` import.
 pub const MIGRATION_ID: &str = "missions-json-v1";
 
@@ -1112,25 +1109,7 @@ fn merge_items<'a, T: 'a>(
 
 /// Tells a running SwiftUI app to reload `mission_plans.json` (macOS only).
 pub fn post_mission_plans_changed() {
-    #[cfg(target_os = "macos")]
-    {
-        use core_foundation::base::TCFType;
-        use core_foundation::string::CFString;
-        use core_foundation_sys::notification_center::{
-            CFNotificationCenterGetDistributedCenter, CFNotificationCenterPostNotification,
-        };
-        let name = CFString::new(MISSION_PLANS_CHANGED_NOTIFICATION);
-        // SAFETY: the distributed center is a process-wide singleton; `name` outlives the call.
-        unsafe {
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDistributedCenter(),
-                name.as_concrete_TypeRef(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            );
-        }
-    }
+    crate::mission_plans_file::post_changed();
 }
 
 /// A fresh mission id (uppercase UUID, as SwiftUI requires).

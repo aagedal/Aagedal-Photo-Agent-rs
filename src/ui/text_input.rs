@@ -1,4 +1,10 @@
 use gpui::{ClipboardItem, KeyDownEvent};
+use std::cell::RefCell;
+
+thread_local! {
+    /// Cocoa-style kill buffer shared by every text field (⌃K / ⌃Y on macOS).
+    static KILL_BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
+}
 
 /// Outcome of handling a key event on a text field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,6 +328,169 @@ impl TextFieldBuffer {
         self.move_cursor(dest, extend_selection);
     }
 
+    /// Character index of the start of the line containing `at`.
+    fn line_start(&self, at: usize) -> usize {
+        let chars: Vec<char> = self.value.chars().collect();
+        let mut i = at.min(chars.len());
+        while i > 0 && chars[i - 1] != '\n' {
+            i -= 1;
+        }
+        i
+    }
+
+    /// Character index of the end of the line containing `at` (before its newline).
+    fn line_end(&self, at: usize) -> usize {
+        let chars: Vec<char> = self.value.chars().collect();
+        let mut i = at.min(chars.len());
+        while i < chars.len() && chars[i] != '\n' {
+            i += 1;
+        }
+        i
+    }
+
+    /// Removes characters `[start, end)` with one undo step. Returns whether anything changed.
+    fn delete_char_range(&mut self, start: usize, end: usize) -> bool {
+        let end = end.min(self.char_len());
+        if start >= end {
+            return false;
+        }
+        self.push_undo();
+        let bs = self.char_to_byte(start);
+        let be = self.char_to_byte(end);
+        self.value.replace_range(bs..be, "");
+        self.cursor = start;
+        self.anchor = None;
+        true
+    }
+
+    /// Cocoa's standard Control-key bindings (`StandardKeyBinding.dict`) on macOS. Every
+    /// ⌃+letter is consumed so it never reaches an app command while typing.
+    fn handle_cocoa_control_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        alt: bool,
+        write_clipboard: impl FnOnce(ClipboardItem),
+    ) -> TextKeyAction {
+        if alt {
+            return TextKeyAction::Ignored;
+        }
+        match key {
+            // ⌃A / ⌃E: beginning / end of line (paragraph).
+            "a" => {
+                let t = self.line_start(self.cursor);
+                self.move_cursor(t, shift);
+                TextKeyAction::CursorMoved
+            }
+            "e" => {
+                let t = self.line_end(self.cursor);
+                self.move_cursor(t, shift);
+                TextKeyAction::CursorMoved
+            }
+            // ⌃B / ⌃F: back / forward one character.
+            "b" => {
+                self.move_cursor(self.cursor.saturating_sub(1), shift);
+                TextKeyAction::CursorMoved
+            }
+            "f" => {
+                self.move_cursor((self.cursor + 1).min(self.char_len()), shift);
+                TextKeyAction::CursorMoved
+            }
+            // ⌃P / ⌃N: previous / next line.
+            "p" => {
+                if self.multiline {
+                    self.move_vertical(-1, shift);
+                } else {
+                    self.move_cursor(0, shift);
+                }
+                TextKeyAction::CursorMoved
+            }
+            "n" => {
+                if self.multiline {
+                    self.move_vertical(1, shift);
+                } else {
+                    self.move_cursor(self.char_len(), shift);
+                }
+                TextKeyAction::CursorMoved
+            }
+            // ⌃D: delete forward. ⌃H: delete backward.
+            "d" => {
+                if self.selected_range().is_some() {
+                    self.push_undo();
+                    self.delete_selection_internal();
+                } else {
+                    self.delete_char_range(self.cursor, self.cursor + 1);
+                }
+                TextKeyAction::Changed
+            }
+            "h" => {
+                if self.selected_range().is_some() {
+                    self.push_undo();
+                    self.delete_selection_internal();
+                } else if self.cursor > 0 {
+                    self.delete_char_range(self.cursor - 1, self.cursor);
+                }
+                TextKeyAction::Changed
+            }
+            // ⌃K: kill to the end of the line (or the newline itself at line end) into the
+            // kill buffer. ⌃Y: yank it back.
+            "k" => {
+                let end = self.line_end(self.cursor);
+                let end = if end == self.cursor && end < self.char_len() { end + 1 } else { end };
+                let bs = self.char_to_byte(self.cursor);
+                let be = self.char_to_byte(end);
+                let killed = self.value[bs..be].to_string();
+                if !killed.is_empty() {
+                    KILL_BUFFER.with(|k| *k.borrow_mut() = killed);
+                    self.delete_char_range(self.cursor, end);
+                }
+                TextKeyAction::Changed
+            }
+            "y" => {
+                let text = KILL_BUFFER.with(|k| k.borrow().clone());
+                if !text.is_empty() {
+                    let clean = if self.multiline { text } else { text.replace('\n', " ") };
+                    self.insert_str(&clean);
+                }
+                TextKeyAction::Changed
+            }
+            // ⌃T: transpose the characters around the caret.
+            "t" => {
+                let len = self.char_len();
+                if len >= 2 && self.cursor > 0 {
+                    let pos = if self.cursor >= len { len - 1 } else { self.cursor };
+                    let mut chars: Vec<char> = self.value.chars().collect();
+                    self.push_undo();
+                    chars.swap(pos - 1, pos);
+                    self.value = chars.into_iter().collect();
+                    self.cursor = (pos + 1).min(len);
+                    self.anchor = None;
+                }
+                TextKeyAction::Changed
+            }
+            // ⌃O: open a line after the caret (multi-line fields only).
+            "o" => {
+                if self.multiline {
+                    let at = self.cursor;
+                    self.insert_str("\n");
+                    self.cursor = at;
+                }
+                TextKeyAction::Changed
+            }
+            // ⌃V: page down; with one line, the end of the text.
+            "v" => {
+                self.move_cursor(self.char_len(), shift);
+                TextKeyAction::CursorMoved
+            }
+            // ⌃C / ⌃X / ⌃Z and other letters do nothing in Cocoa text, but stay consumed.
+            k if k.chars().count() == 1 && k.chars().all(char::is_alphabetic) => {
+                let _ = write_clipboard;
+                TextKeyAction::CursorMoved
+            }
+            _ => TextKeyAction::Ignored,
+        }
+    }
+
     pub fn handle_key(
         &mut self,
         event: &KeyDownEvent,
@@ -329,35 +498,46 @@ impl TextFieldBuffer {
         write_clipboard: impl FnOnce(ClipboardItem),
     ) -> TextKeyAction {
         let ks = &event.keystroke;
-        let cmd = ks.modifiers.platform || ks.modifiers.control;
-        let alt = ks.modifiers.alt;
-        let shift = ks.modifiers.shift;
+        // Canonical modifiers: `cmd` is ⌘ on macOS and Ctrl elsewhere; `ctrl` is ⌃ on macOS
+        // (Super elsewhere). Control is never treated as Command on macOS.
+        let mods = crate::keyboard::canonical_modifiers(&ks.modifiers);
+        let cmd = mods.command();
+        let ctrl = mods.control();
+        let alt = mods.option();
+        let shift = mods.shift();
         let key = ks.key.as_str();
+        let mac = cfg!(target_os = "macos");
 
-        // Cmd/Ctrl+Enter = Save & Next (and Cmd/Ctrl+Shift+Enter = Save, Expand & Next)
-        if cmd && key == "enter" {
+        // ⌘↩ submits and advances (Cmd/Ctrl+Shift+Enter: Save, Expand & Next). On macOS ⌃↩
+        // is SwiftUI's default Save & Next; the caption workspace routes ⌃⌥↩ (Write & Next)
+        // before the field sees it.
+        if key == "enter" && (cmd || (mac && ctrl)) {
             return TextKeyAction::SubmitAndNext { expand_vars: shift };
         }
 
-        if cmd {
+        // Cocoa's Control-key text bindings (macOS). While a text field owns input, every
+        // ⌃+letter stays with the field and never reaches app commands.
+        if mac && ctrl && !cmd {
+            return self.handle_cocoa_control_key(key, shift, alt, write_clipboard);
+        }
+
+        if cmd && !ctrl {
             match key {
                 "c" => {
-                    let text = self
-                        .selected_text()
-                        .unwrap_or(&self.value)
-                        .to_string();
-                    write_clipboard(ClipboardItem::new_string(text));
+                    // Like Cocoa: Copy with no selection does nothing.
+                    if let Some(text) = self.selected_text().map(str::to_string) {
+                        write_clipboard(ClipboardItem::new_string(text));
+                    }
                     return TextKeyAction::CursorMoved;
                 }
                 "x" => {
-                    if let Some(sel) = self.selected_text().map(|s| s.to_string()) {
-                        write_clipboard(ClipboardItem::new_string(sel));
-                        self.push_undo();
-                        self.delete_selection_internal();
-                    } else {
-                        write_clipboard(ClipboardItem::new_string(self.value.clone()));
-                        self.clear();
-                    }
+                    // Like Cocoa: Cut with no selection does nothing.
+                    let Some(sel) = self.selected_text().map(|s| s.to_string()) else {
+                        return TextKeyAction::CursorMoved;
+                    };
+                    write_clipboard(ClipboardItem::new_string(sel));
+                    self.push_undo();
+                    self.delete_selection_internal();
                     return TextKeyAction::Changed;
                 }
                 "v" => {
@@ -384,13 +564,13 @@ impl TextFieldBuffer {
                     self.redo();
                     return TextKeyAction::Changed;
                 }
-                "y" => {
+                "y" if !mac => {
                     self.redo();
                     return TextKeyAction::Changed;
                 }
                 "left" => {
-                    let target = if ks.modifiers.platform {
-                        0
+                    let target = if mac {
+                        self.line_start(self.cursor)
                     } else {
                         self.prev_word_boundary(self.cursor)
                     };
@@ -398,30 +578,34 @@ impl TextFieldBuffer {
                     return TextKeyAction::CursorMoved;
                 }
                 "right" => {
-                    let target = if ks.modifiers.platform {
-                        self.char_len()
+                    let target = if mac {
+                        self.line_end(self.cursor)
                     } else {
                         self.next_word_boundary(self.cursor)
                     };
                     self.move_cursor(target, shift);
                     return TextKeyAction::CursorMoved;
                 }
+                "up" if mac => {
+                    self.move_cursor(0, shift);
+                    return TextKeyAction::CursorMoved;
+                }
+                "down" if mac => {
+                    self.move_cursor(self.char_len(), shift);
+                    return TextKeyAction::CursorMoved;
+                }
                 "backspace" => {
                     if self.selected_range().is_some() {
                         self.push_undo();
                         self.delete_selection_internal();
-                    } else if ks.modifiers.platform {
-                        self.clear();
+                    } else if mac {
+                        // ⌘⌫ deletes to the beginning of the line (Cocoa).
+                        let start = self.line_start(self.cursor);
+                        self.delete_char_range(start, self.cursor);
                     } else {
-                        // Ctrl+Backspace on Linux = delete previous word
+                        // Ctrl+Backspace on Linux/Windows = delete previous word
                         let start_ch = self.prev_word_boundary(self.cursor);
-                        if start_ch < self.cursor {
-                            self.push_undo();
-                            let bs = self.char_to_byte(start_ch);
-                            let be = self.char_to_byte(self.cursor);
-                            self.value.replace_range(bs..be, "");
-                            self.cursor = start_ch;
-                        }
+                        self.delete_char_range(start_ch, self.cursor);
                     }
                     return TextKeyAction::Changed;
                 }
@@ -429,19 +613,22 @@ impl TextFieldBuffer {
                     if self.selected_range().is_some() {
                         self.push_undo();
                         self.delete_selection_internal();
+                    } else if mac {
+                        // ⌘⌦ deletes to the end of the line (Cocoa).
+                        let end = self.line_end(self.cursor);
+                        self.delete_char_range(self.cursor, end);
                     } else {
                         let end_ch = self.next_word_boundary(self.cursor);
-                        if end_ch > self.cursor {
-                            self.push_undo();
-                            let bs = self.char_to_byte(self.cursor);
-                            let be = self.char_to_byte(end_ch);
-                            self.value.replace_range(bs..be, "");
-                        }
+                        self.delete_char_range(self.cursor, end_ch);
                     }
                     return TextKeyAction::Changed;
                 }
                 _ => return TextKeyAction::Ignored,
             }
+        }
+        if cmd || ctrl {
+            // Any other ⌘/⌃ (Ctrl/Super) combination is not text input.
+            return TextKeyAction::Ignored;
         }
 
         // Alt/Option word navigation & deletion (macOS + Linux standard)
@@ -644,6 +831,72 @@ impl TextFieldBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(source: &str) -> KeyDownEvent {
+        let os = if cfg!(target_os = "macos") {
+            gpui::OperatingSystem::Mac
+        } else {
+            gpui::OperatingSystem::Linux
+        };
+        KeyDownEvent {
+            keystroke: gpui::Keystroke::parse_with_os(source, os).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn copy_and_cut_without_selection_do_nothing() {
+        let mut buf = TextFieldBuffer::single_line("Oslo");
+        let mut wrote = false;
+        let copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+        let cut = if cfg!(target_os = "macos") { "cmd-x" } else { "ctrl-x" };
+        assert_eq!(buf.handle_key(&key(copy), None, |_| wrote = true), TextKeyAction::CursorMoved);
+        assert!(!wrote);
+        assert_eq!(buf.handle_key(&key(cut), None, |_| wrote = true), TextKeyAction::CursorMoved);
+        assert!(!wrote);
+        assert_eq!(buf.value, "Oslo");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cocoa_control_bindings_edit_text_and_stay_in_the_field() {
+        let mut buf = TextFieldBuffer::single_line("hello world");
+        // ⌃A / ⌃E move to the line edges.
+        assert_eq!(buf.handle_key(&key("ctrl-a"), None, |_| {}), TextKeyAction::CursorMoved);
+        assert_eq!(buf.cursor, 0);
+        assert_eq!(buf.handle_key(&key("ctrl-e"), None, |_| {}), TextKeyAction::CursorMoved);
+        assert_eq!(buf.cursor, 11);
+        // ⌃B, ⌃H delete backward; ⌃D forward.
+        buf.handle_key(&key("ctrl-b"), None, |_| {});
+        assert_eq!(buf.cursor, 10);
+        buf.handle_key(&key("ctrl-h"), None, |_| {});
+        assert_eq!(buf.value, "hello word");
+        buf.handle_key(&key("ctrl-d"), None, |_| {});
+        assert_eq!(buf.value, "hello wor");
+        // ⌃K kills to the end of the line; ⌃Y yanks it back.
+        buf.handle_key(&key("ctrl-a"), None, |_| {});
+        buf.handle_key(&key("ctrl-f"), None, |_| {});
+        buf.handle_key(&key("ctrl-k"), None, |_| {});
+        assert_eq!(buf.value, "h");
+        buf.handle_key(&key("ctrl-y"), None, |_| {});
+        assert_eq!(buf.value, "hello wor");
+        // ⌃T transposes.
+        let mut t = TextFieldBuffer::single_line("ab");
+        t.handle_key(&key("ctrl-t"), None, |_| {});
+        assert_eq!(t.value, "ba");
+        // Other ⌃ letters are consumed without editing (they never reach app commands).
+        assert_ne!(t.handle_key(&key("ctrl-s"), None, |_| {}), TextKeyAction::Ignored);
+        assert_eq!(t.value, "ba");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_backspace_deletes_to_line_start() {
+        let mut buf = TextFieldBuffer::multi_line("first\nsecond");
+        buf.handle_key(&key("cmd-backspace"), None, |_| {});
+        assert_eq!(buf.value, "first\n");
+    }
 
     #[test]
     fn select_all_replace_and_undo_redo_work() {

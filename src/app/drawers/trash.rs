@@ -39,7 +39,11 @@ impl PhotoApp {
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!("Folder Trash ({})", items.len())),
+                                            .child(if crate::trash::uses_system_trash() {
+                                                format!("Legacy Trash ({})", items.len())
+                                            } else {
+                                                format!("Folder Trash ({})", items.len())
+                                            }),
                                     ),
                             )
                             .child(
@@ -60,7 +64,14 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child(if items.is_empty() {
+                            .child(if crate::trash::uses_system_trash() {
+                                // New deletions go to the system Trash, as in the SwiftUI app.
+                                format!(
+                                    "{} item(s) · {size_summary} left in .apa_trash/ by an older version. \
+                                     Restore them, or empty this folder trash. New deletions go to the Trash.",
+                                    items.len()
+                                )
+                            } else if items.is_empty() {
                                 "No trashed photos in this folder's .apa_trash/ directory."
                                     .to_string()
                             } else {

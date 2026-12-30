@@ -2282,7 +2282,7 @@ impl PhotoApp {
 
         let menu_row = |id: &'static str,
                         label: String,
-                        shortcut: &'static str,
+                        shortcut: &str,
                         danger: bool| {
             div()
                 .id(id)
@@ -2312,7 +2312,7 @@ impl PhotoApp {
                         .child(label),
                 )
                 .when(!shortcut.is_empty(), |row| {
-                    row.child(div().text_color(rgb(TEXT_MUTED)).child(shortcut))
+                    row.child(div().text_color(rgb(TEXT_MUTED)).child(shortcut.to_string()))
                 })
         };
 
@@ -2662,7 +2662,7 @@ impl PhotoApp {
                                 } else {
                                     "Move to Trash".to_string()
                                 },
-                                "X",
+                                &commands::shortcut_label(cx, crate::keyboard::Command::DeleteSelected),
                                 true,
                             )
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -2786,7 +2786,12 @@ impl PhotoApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap_4()
-                                .children(SHORTCUT_GROUPS.iter().map(|group| {
+                                .children({
+                                    let keymap = cx.global::<Keymap>();
+                                    shortcut_groups(keymap.profile(), keymap.os())
+                                }
+                                .into_iter()
+                                .map(|group| {
                                     div()
                                         .w(px(390.0))
                                         .p_3()
@@ -2807,7 +2812,7 @@ impl PhotoApp {
                                                 .text_color(rgb(0x93c5fd))
                                                 .child(group.title),
                                         )
-                                        .children(group.items.iter().map(|doc| {
+                                        .children(group.items.into_iter().map(|doc| {
                                             div()
                                                 .flex()
                                                 .items_center()
@@ -3039,7 +3044,7 @@ impl PhotoApp {
             .child(
                 div()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Space: Loupe  ⌘E: Develop  ⌘G: Organize  ⇧⌘D: Compare  C: Crop (Develop)  0-5: Stars  6-9: Color  X: Trash  ⌘Z: Undo  ?: Shortcuts"),
+                    .child(status_bar_hints(cx)),
             )
     }
     pub(super) fn render_quick_template_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -3822,8 +3827,13 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_MUTED))
                                 .child(if is_develop_mode {
                                     "↑/↓ select • Enter apply • + New from Image saves current edits"
+                                        .to_string()
+                                } else if cfg!(target_os = "macos") {
+                                    "↑/↓ select • ↩ replace • ⌥↩ fill empty • ⇧↩ append • ⌘, manage"
+                                        .to_string()
                                 } else {
-                                    "↑/↓ select • Enter apply • ⌃1–9 instant apply assigned slot"
+                                    "↑/↓ select • Enter replace • Alt+Enter fill empty • Shift+Enter append • Ctrl+, manage"
+                                        .to_string()
                                 })
                                 .child(if is_develop_mode {
                                     "Esc close"
@@ -4516,4 +4526,33 @@ impl PhotoApp {
     }
 
 
+}
+
+/// The status-bar key hints, read from the shortcut profile so they never advertise a key that
+/// does something else.
+fn status_bar_hints(cx: &gpui::App) -> String {
+    use crate::keyboard::Command;
+    let label = |command| commands::shortcut_label(cx, command);
+    let mut parts = vec!["Space: Loupe".to_string()];
+    for (command, what) in [
+        (Command::OpenInEditor, "Develop"),
+        (Command::Organize, "Organize"),
+        (Command::CompareTwoImages, "Compare"),
+    ] {
+        let key = label(command);
+        if !key.is_empty() {
+            parts.push(format!("{key}: {what}"));
+        }
+    }
+    parts.push("C: Crop (Develop)".to_string());
+    parts.push("0-5: Stars".to_string());
+    parts.push("6-9: Color".to_string());
+    for (command, what) in [(Command::DeleteSelected, "Trash"), (Command::ShortcutsHelp, "Shortcuts")] {
+        let key = label(command);
+        if !key.is_empty() {
+            parts.push(format!("{key}: {what}"));
+        }
+    }
+    parts.push(if cfg!(target_os = "macos") { "⌘Z: Undo" } else { "Ctrl+Z: Undo" }.to_string());
+    parts.join("  ")
 }

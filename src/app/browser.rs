@@ -48,6 +48,10 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_dir.as_deref() != Some(dir.as_path()) {
+            crate::recent_folders::track(crate::swift_defaults::shared(), &dir);
+            crate::menus::refresh(cx);
+        }
         for (_, thumb) in self.thumbnails.drain() {
             let _ = window.drop_image(thumb.image);
         }
@@ -223,6 +227,14 @@ impl PhotoApp {
                     raw_count,
                     dir.display()
                 );
+                if crate::trash::uses_system_trash() && !self.folder_trash_items.is_empty() {
+                    // Photos trashed by an older version still sit in `.apa_trash/`; offer them back.
+                    self.status_message.push_str(&format!(
+                        " — {} photo(s) from an older version are in this folder's .apa_trash. \
+                         Open Legacy Trash in the sidebar to restore or empty them.",
+                        self.folder_trash_items.len()
+                    ));
+                }
                 self.current_dir = Some(dir.clone());
                 if self.browser_tabs.is_empty() {
                     self.browser_tabs.push(dir.clone());
@@ -1640,6 +1652,11 @@ impl PhotoApp {
             }
             self.refresh_scope_from_selection(window);
             cx.notify();
+            return;
+        }
+
+        // A loupe opened on a multi-selection steps through the selected photos only.
+        if self.loupe_step_within_selection(delta, extend, &visible, window, cx) {
             return;
         }
 

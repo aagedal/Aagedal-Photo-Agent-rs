@@ -2982,6 +2982,51 @@ mod tests {
         assert_eq!(tpls[1].shortcut_slot, None);
     }
 
+    /// M16: white balance is one relative model (0/0 = as shot) for RAW and non-RAW photos, so
+    /// a develop template carries the same correction either way and a reset returns to as shot.
+    #[test]
+    fn develop_template_white_balance_stays_relative_between_raw_and_jpeg() {
+        use crate::edits::EditSettings;
+        use crate::metadata::xmp::{parse_xmp, serialize_xmp};
+        let wb = |e: &EditSettings| (e.temperature, e.tint);
+        let template_from = |settings: &EditSettings| DevelopTemplate {
+            id: "wb".into(),
+            name: "WB".into(),
+            settings: settings.clone(),
+            include_crop: false,
+            shortcut_slot: None,
+        };
+
+        // Saved from a RAW file (round-tripped through its XMP sidecar), applied to a JPEG.
+        let mut raw_edit = EditSettings::default();
+        raw_edit.temperature = 18.0;
+        raw_edit.tint = -6.0;
+        let raw_xmp = serialize_xmp(&PhotoMetadata::default(), Some(&raw_edit));
+        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"18\""));
+        let raw_saved = parse_xmp(&raw_xmp).edits.expect("edits in sidecar");
+        assert_eq!(wb(&raw_saved), (18.0, -6.0));
+        let mut jpeg = EditSettings::default();
+        jpeg.temperature = -40.0;
+        jpeg.tint = 25.0;
+        template_from(&raw_saved).apply_to(&mut jpeg);
+        assert_eq!(wb(&jpeg), (18.0, -6.0));
+
+        // And the reverse: saved from that JPEG, applied to a RAW with its own correction.
+        let mut raw = EditSettings::default();
+        raw.temperature = 5.0;
+        template_from(&jpeg).apply_to(&mut raw);
+        assert_eq!(wb(&raw), (18.0, -6.0));
+
+        // Re-applying is stable, and a reset template returns both to as shot.
+        template_from(&jpeg).apply_to(&mut raw);
+        assert_eq!(wb(&raw), (18.0, -6.0));
+        let reset = template_from(&EditSettings::default());
+        reset.apply_to(&mut raw);
+        reset.apply_to(&mut jpeg);
+        assert_eq!(wb(&raw), (0.0, 0.0));
+        assert_eq!(wb(&jpeg), (0.0, 0.0));
+    }
+
     #[test]
     fn develop_template_apply_respects_include_crop_and_preserves_versions() {
         let mut tpl_settings = crate::edits::EditSettings::default();

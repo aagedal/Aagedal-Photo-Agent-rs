@@ -12,13 +12,14 @@
 use super::*;
 use crate::app_paths::SharedLibrary;
 use crate::list_store::{ListFileRead, ListFileTracker, ListReload, ListSaveError};
+use crate::list_watcher::{LIST_WATCH_INTERVAL, ListWatcher};
 use crate::structured_import::{StructuredKeywordNode, empty_structured_person_shown};
 use crate::swift_lists::{
-    KEYWORDS_REL_PATH, LIBRARY_REL_PATH, LegacyListMigration, LibraryDocument,
-    MY_KEYWORDS_LIST_ID, PERSON_SHOWN_REL_PATH, decode_managed_text, keyword_lists_from_swift,
-    keyword_lists_to_swift, migrate_legacy_rust_lists, normalize_keyword_lists_for_swift,
-    parse_swift_structured_text, read_managed_list_file, request_icloud_download,
-    serialize_swift_structured,
+    EVICTED_MESSAGE, KEYWORDS_REL_PATH, LIBRARY_REL_PATH, LegacyListMigration, LibraryDocument,
+    MY_KEYWORDS_LIST_ID, PERSON_SHOWN_REL_PATH, decode_managed_text, icloud_placeholder_path,
+    keyword_lists_from_swift, keyword_lists_to_swift, migrate_legacy_rust_lists,
+    normalize_keyword_lists_for_swift, parse_swift_structured_text, read_managed_list_file,
+    request_icloud_download, serialize_swift_structured,
 };
 
 /// Banner titles used in save error messages.
@@ -90,6 +91,16 @@ fn set_deliberately_cleared(relative_path: &str, cleared: bool) {
     let _ = crate::swift_defaults::shared().set(DELIBERATELY_CLEARED_KEY, Some(value));
 }
 
+/// A save next to an evicted `.<name>.icloud` placeholder would fork the iCloud copy, so it is
+/// refused like a read failure (the watcher may not have seen the eviction yet).
+fn refuse_beside_placeholder(path: &Path) -> Result<(), ListSaveError> {
+    if icloud_placeholder_path(path).exists() && !path.exists() {
+        request_icloud_download(path);
+        return Err(ListSaveError::ReadFailed(EVICTED_MESSAGE.to_string()));
+    }
+    Ok(())
+}
+
 fn parse_person_names(bytes: &[u8]) -> Result<StructuredKeywordList, String> {
     let text = decode_managed_text(bytes)?;
     Ok(StructuredKeywordList {
@@ -114,6 +125,8 @@ pub(crate) struct StructuredListsState {
     library_doc: LibraryDocument,
     /// What the one-time legacy Rust JSON migration did at launch.
     pub(crate) migration: LegacyListMigration,
+    /// Bumps before every write, so the watcher can drop a read that raced with one.
+    write_generation: u64,
 }
 
 impl StructuredListsState {
@@ -125,6 +138,7 @@ impl StructuredListsState {
             library: ListFileTracker::default(),
             library_doc: LibraryDocument::default(),
             migration: LegacyListMigration::default(),
+            write_generation: 0,
         }
     }
 
@@ -138,6 +152,16 @@ impl StructuredListsState {
             StructuredListFile::MyKeywords => &mut self.keywords_text,
             StructuredListFile::Library => &mut self.library,
         }
+    }
+
+    /// Forgets every baseline when the Lists folder moves (iCloud lists turned on or off in
+    /// the SwiftUI app); the watcher then reads every list from the new folder.
+    fn adopt_root(&mut self, root: PathBuf) {
+        self.root = root;
+        for file in StructuredListFile::ALL {
+            self.tracker_mut(file).reset();
+        }
+        self.library_doc = LibraryDocument::default();
     }
 
     /// Migrates the legacy Rust JSON lists (once), then reads the SwiftUI files.
@@ -180,7 +204,10 @@ impl StructuredListsState {
         (state, lists, person_names)
     }
 
-    fn keyword_lists_with(&self, my_keywords: Vec<StructuredKeywordNode>) -> Vec<StructuredKeywordList> {
+    fn keyword_lists_with(
+        &self,
+        my_keywords: Vec<StructuredKeywordNode>,
+    ) -> Vec<StructuredKeywordList> {
         let mut lists = keyword_lists_from_swift("", &self.library_doc);
         if let Some(first) = lists.first_mut() {
             first.nodes = my_keywords;
@@ -189,6 +216,7 @@ impl StructuredListsState {
     }
 
     /// Bumps whenever the installed Person Names tree or its load state changes.
+    #[allow(dead_code)] // Wave 2: the Known People / Teams link resolver keys its cache on this.
     pub(crate) fn person_names_revision(&self) -> u64 {
         self.person_names.revision()
     }
@@ -235,7 +263,16 @@ impl PhotoApp {
         }
         let text = serialize_swift_structured(&next.nodes);
         let path = self.person_names_path();
-        match self.structured_lists.person_names.save(&path, text.as_bytes()) {
+        if let Err(err) = refuse_beside_placeholder(&path) {
+            self.reload_structured_list_file(StructuredListFile::PersonNames);
+            return Err(err);
+        }
+        self.structured_lists.write_generation += 1;
+        match self
+            .structured_lists
+            .person_names
+            .save(&path, text.as_bytes())
+        {
             Ok(()) => {
                 set_deliberately_cleared(PERSON_SHOWN_REL_PATH, text.trim().is_empty());
                 self.structured_person_shown = next;
@@ -257,6 +294,11 @@ impl PhotoApp {
             return Err(ListSaveError::Unavailable);
         }
         let path = self.person_names_path();
+        if let Err(err) = refuse_beside_placeholder(&path) {
+            self.reload_structured_list_file(StructuredListFile::PersonNames);
+            return Err(err);
+        }
+        self.structured_lists.write_generation += 1;
         match self.structured_lists.person_names.delete(&path) {
             Ok(()) => {
                 set_deliberately_cleared(PERSON_SHOWN_REL_PATH, true);
@@ -297,14 +339,25 @@ impl PhotoApp {
                 .unwrap_or_default()
         };
         let (text, doc) = keyword_lists_to_swift(&next, &self.structured_lists.library_doc);
-        let text_changed = my_nodes(&next) != my_nodes(&self.structured_keyword_lists) || read_failed;
+        let text_changed =
+            my_nodes(&next) != my_nodes(&self.structured_keyword_lists) || read_failed;
         let library_changed = doc != self.structured_lists.library_doc || read_failed;
         let text_path = self.structured_lists.path(StructuredListFile::MyKeywords);
         let library_path = self.structured_lists.path(StructuredListFile::Library);
+        self.structured_lists.write_generation += 1;
 
         // Check both files before writing either, so a refused save writes nothing.
+        let beside_placeholder = refuse_beside_placeholder(&text_path)
+            .and_then(|()| refuse_beside_placeholder(&library_path));
+        if let Err(err) = beside_placeholder {
+            self.reload_structured_list_file(StructuredListFile::MyKeywords);
+            self.reload_structured_list_file(StructuredListFile::Library);
+            return Err(err);
+        }
         let checked = (if text_changed {
-            self.structured_lists.keywords_text.check_writable(&text_path)
+            self.structured_lists
+                .keywords_text
+                .check_writable(&text_path)
         } else {
             Ok(())
         })
@@ -318,14 +371,18 @@ impl PhotoApp {
         let saved = checked
             .and_then(|()| {
                 if text_changed {
-                    self.structured_lists.keywords_text.save(&text_path, text.as_bytes())?;
+                    self.structured_lists
+                        .keywords_text
+                        .save(&text_path, text.as_bytes())?;
                     set_deliberately_cleared(KEYWORDS_REL_PATH, text.trim().is_empty());
                 }
                 Ok(())
             })
             .and_then(|()| {
                 if library_changed {
-                    self.structured_lists.library.save(&library_path, &doc.encode())?;
+                    self.structured_lists
+                        .library
+                        .save(&library_path, &doc.encode())?;
                     self.structured_lists.library_doc = doc;
                 }
                 Ok(())
@@ -363,7 +420,11 @@ impl PhotoApp {
     ) -> bool {
         match file {
             StructuredListFile::PersonNames => {
-                match self.structured_lists.person_names.apply_read(read, parse_person_names) {
+                match self
+                    .structured_lists
+                    .person_names
+                    .apply_read(read, parse_person_names)
+                {
                     ListReload::Unchanged => false,
                     ListReload::Loaded(list) => {
                         self.structured_person_shown = list;
@@ -378,7 +439,11 @@ impl PhotoApp {
                 }
             }
             StructuredListFile::MyKeywords => {
-                let nodes = match self.structured_lists.keywords_text.apply_read(read, parse_keywords_text) {
+                let nodes = match self
+                    .structured_lists
+                    .keywords_text
+                    .apply_read(read, parse_keywords_text)
+                {
                     ListReload::Unchanged => return false,
                     ListReload::Loaded(nodes) => nodes,
                     ListReload::Missing => Vec::new(),
@@ -391,13 +456,18 @@ impl PhotoApp {
                 {
                     Some(my) => my.nodes = nodes,
                     None => {
-                        self.structured_keyword_lists = self.structured_lists.keyword_lists_with(nodes);
+                        self.structured_keyword_lists =
+                            self.structured_lists.keyword_lists_with(nodes);
                     }
                 }
                 true
             }
             StructuredListFile::Library => {
-                let doc = match self.structured_lists.library.apply_read(read, LibraryDocument::decode) {
+                let doc = match self
+                    .structured_lists
+                    .library
+                    .apply_read(read, LibraryDocument::decode)
+                {
                     ListReload::Unchanged => return false,
                     ListReload::Loaded(doc) => doc,
                     ListReload::Missing => LibraryDocument::default(),
@@ -416,28 +486,95 @@ impl PhotoApp {
         }
     }
 
-    /// Follows SwiftUI when the Lists folder moves (iCloud lists turned on or off): forgets the
-    /// old baselines and reads every list from the new folder. Returns `true` when it moved.
-    pub(crate) fn refresh_structured_lists_root(&mut self) -> bool {
-        let root = lists_root();
-        if root == self.structured_lists.root {
-            return false;
-        }
-        self.structured_lists.root = root;
-        for file in StructuredListFile::ALL {
-            self.structured_lists.tracker_mut(file).reset();
-        }
-        self.structured_lists.library_doc = LibraryDocument::default();
-        self.reload_structured_list_files();
-        true
-    }
-
-    /// Re-reads every list file (Reload button, watcher full rescan).
+    /// Re-reads every list file (Reload button), following the Lists folder if it moved.
     pub(crate) fn reload_structured_list_files(&mut self) -> bool {
-        let mut changed = false;
+        let root = lists_root();
+        let moved = root != self.structured_lists.root;
+        if moved {
+            self.structured_lists.adopt_root(root);
+        }
+        let mut changed = moved;
         for file in StructuredListFile::ALL {
             changed |= self.reload_structured_list_file(file);
         }
         changed
+    }
+
+    /// Polls SwiftUI's list files once a second (SwiftUI `KeywordListsLocalFileWatcher`) and
+    /// installs outside edits: the SwiftUI app, another Mac through iCloud Drive, a text editor.
+    /// Stat and reads run off the UI thread; unchanged content (including the app's own
+    /// writes) is a no-op.
+    pub(crate) fn start_structured_list_watcher(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut watcher = ListWatcher::<StructuredListFile>::new();
+            loop {
+                cx.background_executor().timer(LIST_WATCH_INTERVAL).await;
+                let Ok(generation) =
+                    this.update(cx, |app, _| app.structured_lists.write_generation)
+                else {
+                    break;
+                };
+                let (returned, root, reads) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let root = lists_root();
+                        let files: Vec<_> = StructuredListFile::ALL
+                            .iter()
+                            .map(|file| (*file, root.join(file.relative_path())))
+                            .collect();
+                        let reads: Vec<_> = watcher
+                            .poll(&files)
+                            .into_iter()
+                            .map(|file| {
+                                let path = root.join(file.relative_path());
+                                let read = read_managed_list_file(&path);
+                                if matches!(read, ListFileRead::Unreadable(_)) {
+                                    request_icloud_download(&path);
+                                }
+                                (file, read)
+                            })
+                            .collect();
+                        (watcher, root, reads)
+                    })
+                    .await;
+                watcher = returned;
+                if reads.is_empty() {
+                    continue;
+                }
+                let Ok(stale) = this.update(cx, |app, cx| {
+                    app.apply_list_watch(generation, root, reads, cx)
+                }) else {
+                    break;
+                };
+                watcher.forget(&stale);
+            }
+        })
+        .detach();
+    }
+
+    /// Installs the watcher's reads. Returns the lists whose read was dropped because the app
+    /// wrote in the meantime (the watcher looks at them again on the next poll).
+    fn apply_list_watch(
+        &mut self,
+        generation: u64,
+        root: PathBuf,
+        reads: Vec<(StructuredListFile, ListFileRead)>,
+        cx: &mut Context<Self>,
+    ) -> Vec<StructuredListFile> {
+        if generation != self.structured_lists.write_generation {
+            return reads.into_iter().map(|(file, _)| file).collect();
+        }
+        let mut changed = false;
+        if root != self.structured_lists.root {
+            self.structured_lists.adopt_root(root);
+            changed = true;
+        }
+        for (file, read) in reads {
+            changed |= self.install_structured_list_read(file, read);
+        }
+        if changed {
+            cx.notify();
+        }
+        Vec::new()
     }
 }

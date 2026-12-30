@@ -45,15 +45,16 @@ pub fn icloud_placeholder_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.icloud"))
 }
 
+/// Read error for a list file iCloud Drive has evicted from this Mac.
+pub const EVICTED_MESSAGE: &str =
+    "The file is in iCloud Drive but hasn't been downloaded to this Mac yet.";
+
 /// Reads a managed list file. An evicted iCloud placeholder counts as an unreadable file,
 /// never as a missing one, so it can't be replaced by an empty list.
 pub fn read_managed_list_file(path: &Path) -> ListFileRead {
     match crate::list_store::read_list_file(path) {
         ListFileRead::Missing if icloud_placeholder_path(path).exists() => {
-            ListFileRead::Unreadable(
-                "The file is in iCloud Drive but hasn't been downloaded to this Mac yet."
-                    .to_string(),
-            )
+            ListFileRead::Unreadable(EVICTED_MESSAGE.to_string())
         }
         other => other,
     }
@@ -145,7 +146,10 @@ fn swift_lines(text: &str) -> Vec<&str> {
     let mut start = 0usize;
     let mut chars = text.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
-        let is_break = matches!(ch, '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}');
+        let is_break = matches!(
+            ch,
+            '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        );
         if is_break {
             lines.push(&text[start..idx]);
             let mut end = idx + ch.len_utf8();
@@ -288,7 +292,10 @@ fn sanitized_single_line(value: &str) -> String {
 }
 
 fn is_line_break(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}')
+    matches!(
+        c,
+        '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// `StructuredKeyword.sanitizedTitle`.
@@ -445,8 +452,7 @@ impl LibraryDocument {
     }
 
     fn invalid() -> String {
-        "The structured keyword library has an unsupported format or invalid list data."
-            .to_string()
+        "The structured keyword library has an unsupported format or invalid list data.".to_string()
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -512,7 +518,10 @@ impl LibraryDocument {
         let Value::Array(items) = self.raw.get("activeIDs")? else {
             return None;
         };
-        items.iter().map(|v| v.as_str().map(str::to_string)).collect()
+        items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect()
     }
 
     pub fn lists(&self) -> Vec<LibraryList> {
@@ -529,7 +538,10 @@ impl LibraryDocument {
     pub fn with_lists(&self, lists: &[LibraryList], active: &[(String, bool)]) -> Self {
         let mut raw = self.raw.clone();
         let previous: Vec<Map<String, Value>> = match raw.get("lists") {
-            Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_object().cloned()).collect(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|v| v.as_object().cloned())
+                .collect(),
             _ => Vec::new(),
         };
         let new_lists: Vec<Value> = lists
@@ -555,9 +567,8 @@ impl LibraryDocument {
             .map(|l| l.id.as_str())
             .chain([IPTC_MEDIA_TOPICS_LIST_ID, MY_KEYWORDS_LIST_ID])
             .collect();
-        let wanted = |id: &str| -> Option<bool> {
-            active.iter().find(|(a, _)| a == id).map(|(_, on)| *on)
-        };
+        let wanted =
+            |id: &str| -> Option<bool> { active.iter().find(|(a, _)| a == id).map(|(_, on)| *on) };
         let mut ids: Vec<String> = self
             .active_ids()
             .into_iter()
@@ -798,12 +809,14 @@ pub fn migrate_legacy_rust_lists(
     if legacy.is_file() && !managed_item_exists(&dest) && !cleared(PERSON_SHOWN_REL_PATH) {
         match std::fs::read(&legacy)
             .map_err(|e| e.to_string())
-            .and_then(|b| serde_json::from_slice::<StructuredKeywordList>(&b).map_err(|e| e.to_string()))
-        {
+            .and_then(|b| {
+                serde_json::from_slice::<StructuredKeywordList>(&b).map_err(|e| e.to_string())
+            }) {
             Ok(list) => {
                 let text = serialize_swift_structured(&list.nodes);
                 let written = text.is_empty()
-                    || crate::list_store::write_list_file_checked(&dest, text.as_bytes(), None).is_ok();
+                    || crate::list_store::write_list_file_checked(&dest, text.as_bytes(), None)
+                        .is_ok();
                 if written {
                     report.person_names = !text.is_empty();
                     retire(&legacy, &mut report);
@@ -823,9 +836,11 @@ pub fn migrate_legacy_rust_lists(
         && !managed_item_exists(&library_dest)
         && !cleared(KEYWORDS_REL_PATH)
     {
-        match std::fs::read(&legacy).map_err(|e| e.to_string()).and_then(|b| {
-            serde_json::from_slice::<Vec<StructuredKeywordList>>(&b).map_err(|e| e.to_string())
-        }) {
+        match std::fs::read(&legacy)
+            .map_err(|e| e.to_string())
+            .and_then(|b| {
+                serde_json::from_slice::<Vec<StructuredKeywordList>>(&b).map_err(|e| e.to_string())
+            }) {
             Ok(mut lists) => {
                 adopt_legacy_rust_keyword_lists(&mut lists);
                 let mut ok = true;
@@ -834,10 +849,20 @@ pub fn migrate_legacy_rust_lists(
                     let base = LibraryDocument::default();
                     let (text, library) = keyword_lists_to_swift(&lists, &base);
                     if !text.is_empty() {
-                        ok &= crate::list_store::write_list_file_checked(&keywords_dest, text.as_bytes(), None).is_ok();
+                        ok &= crate::list_store::write_list_file_checked(
+                            &keywords_dest,
+                            text.as_bytes(),
+                            None,
+                        )
+                        .is_ok();
                     }
                     if ok && library != base {
-                        ok &= crate::list_store::write_list_file_checked(&library_dest, &library.encode(), None).is_ok();
+                        ok &= crate::list_store::write_list_file_checked(
+                            &library_dest,
+                            &library.encode(),
+                            None,
+                        )
+                        .is_ok();
                     }
                 }
                 if ok {
@@ -894,7 +919,11 @@ mod tests {
     fn legacy_rust_person_names_migrate_once_into_swift_text() {
         let root = temp_dir("mig-root");
         let legacy = temp_dir("mig-legacy");
-        std::fs::write(legacy.join(LEGACY_PERSON_NAMES_JSON), legacy_person_names_json(&["Kari Nordmann"])).unwrap();
+        std::fs::write(
+            legacy.join(LEGACY_PERSON_NAMES_JSON),
+            legacy_person_names_json(&["Kari Nordmann"]),
+        )
+        .unwrap();
         let report = migrate_legacy_rust_lists(&root, &legacy, &[]);
         assert!(report.person_names, "{report:?}");
         assert_eq!(
@@ -902,7 +931,11 @@ mod tests {
             "[Politikk]\n\tKari Nordmann\n\t\t@Statsråd\n"
         );
         assert!(!legacy.join(LEGACY_PERSON_NAMES_JSON).exists());
-        assert!(legacy.join("structured_person_shown.json.migrated").exists());
+        assert!(
+            legacy
+                .join("structured_person_shown.json.migrated")
+                .exists()
+        );
         // Never again, even after the SwiftUI file is deleted (cleared).
         std::fs::remove_file(root.join(PERSON_SHOWN_REL_PATH)).unwrap();
         let again = migrate_legacy_rust_lists(&root, &legacy, &[]);
@@ -918,19 +951,27 @@ mod tests {
         let legacy = temp_dir("mig-wins-legacy");
         std::fs::create_dir_all(root.join("structured")).unwrap();
         std::fs::write(root.join(PERSON_SHOWN_REL_PATH), "Swift Person\n").unwrap();
-        std::fs::write(legacy.join(LEGACY_PERSON_NAMES_JSON), legacy_person_names_json(&["Rust Person"])).unwrap();
+        std::fs::write(
+            legacy.join(LEGACY_PERSON_NAMES_JSON),
+            legacy_person_names_json(&["Rust Person"]),
+        )
+        .unwrap();
         // An evicted My Keywords file also counts as existing.
         std::fs::write(icloud_placeholder_path(&root.join(KEYWORDS_REL_PATH)), b"").unwrap();
         std::fs::write(legacy.join(LEGACY_KEYWORD_LISTS_JSON), "[]").unwrap();
         let report = migrate_legacy_rust_lists(&root, &legacy, &[]);
         assert_eq!(report, LegacyListMigration::default());
-        assert_eq!(std::fs::read_to_string(root.join(PERSON_SHOWN_REL_PATH)).unwrap(), "Swift Person\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join(PERSON_SHOWN_REL_PATH)).unwrap(),
+            "Swift Person\n"
+        );
         assert!(legacy.join(LEGACY_PERSON_NAMES_JSON).exists());
         assert!(legacy.join(LEGACY_KEYWORD_LISTS_JSON).exists());
 
         // A list the user cleared on purpose in SwiftUI isn't brought back.
         std::fs::remove_file(root.join(PERSON_SHOWN_REL_PATH)).unwrap();
-        let report = migrate_legacy_rust_lists(&root, &legacy, &[PERSON_SHOWN_REL_PATH.to_string()]);
+        let report =
+            migrate_legacy_rust_lists(&root, &legacy, &[PERSON_SHOWN_REL_PATH.to_string()]);
         assert!(!report.person_names);
         assert!(!root.join(PERSON_SHOWN_REL_PATH).exists());
         let _ = std::fs::remove_dir_all(root);
@@ -957,11 +998,19 @@ mod tests {
                 nodes: parse_swift_structured_text("Ullevaal\n"),
             },
         ];
-        std::fs::write(legacy.join(LEGACY_KEYWORD_LISTS_JSON), serde_json::to_string(&lists).unwrap()).unwrap();
+        std::fs::write(
+            legacy.join(LEGACY_KEYWORD_LISTS_JSON),
+            serde_json::to_string(&lists).unwrap(),
+        )
+        .unwrap();
         let report = migrate_legacy_rust_lists(&root, &legacy, &[]);
         assert!(report.keyword_lists, "{report:?}");
-        assert_eq!(std::fs::read_to_string(root.join(KEYWORDS_REL_PATH)).unwrap(), "News\n\tPolitics\n");
-        let library = LibraryDocument::decode(&std::fs::read(root.join(LIBRARY_REL_PATH)).unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(KEYWORDS_REL_PATH)).unwrap(),
+            "News\n\tPolitics\n"
+        );
+        let library =
+            LibraryDocument::decode(&std::fs::read(root.join(LIBRARY_REL_PATH)).unwrap()).unwrap();
         let back = keyword_lists_from_swift("News\n\tPolitics\n", &library);
         assert_eq!(back.len(), 2);
         assert_eq!(back[1].name, "Venues");
@@ -1063,7 +1112,10 @@ mod tests {
         }];
         let updated = doc.with_lists(
             &lists,
-            &[(MY_KEYWORDS_LIST_ID.to_string(), false), (id.to_string(), true)],
+            &[
+                (MY_KEYWORDS_LIST_ID.to_string(), false),
+                (id.to_string(), true),
+            ],
         );
         let encoded = String::from_utf8(updated.encode()).unwrap();
         assert!(encoded.contains("\"name\" : \"Places\\/Venues\""));
@@ -1077,13 +1129,22 @@ mod tests {
     #[test]
     fn library_document_rejects_invalid_documents_and_keeps_unknown_keys() {
         assert!(LibraryDocument::decode(b"{\"schemaVersion\": 99}").is_err());
-        assert!(LibraryDocument::decode(b"{\"lists\": [{\"id\": \"not-a-uuid\", \"name\": \"A\", \"text\": \"\"}]}").is_err());
+        assert!(
+            LibraryDocument::decode(
+                b"{\"lists\": [{\"id\": \"not-a-uuid\", \"name\": \"A\", \"text\": \"\"}]}"
+            )
+            .is_err()
+        );
         assert!(LibraryDocument::decode(b"{\"activeIDs\": [\"unknown\"]}").is_err());
         assert!(LibraryDocument::decode(b"[1, 2]").is_err());
         assert!(LibraryDocument::decode(b"\xff\xfe").is_err());
         let doc = LibraryDocument::decode(b"{\"futureKey\": {\"a\": 1}}").unwrap();
         assert_eq!(doc.mode(), "multiple");
-        assert!(String::from_utf8(doc.encode()).unwrap().contains("\"futureKey\" : {\n    \"a\" : 1\n  }"));
+        assert!(
+            String::from_utf8(doc.encode())
+                .unwrap()
+                .contains("\"futureKey\" : {\n    \"a\" : 1\n  }")
+        );
     }
 
     #[test]
@@ -1108,7 +1169,10 @@ mod tests {
         assert_eq!(back[1].name, "Teams");
         assert!(!back[1].enabled);
         assert_eq!(back[1].nodes[0].name, "Brann");
-        assert_eq!(library.active_ids(), ["iptc-media-topics", "legacy-keywords"]);
+        assert_eq!(
+            library.active_ids(),
+            ["iptc-media-topics", "legacy-keywords"]
+        );
 
         // My Keywords moved or missing is put back first.
         let mut odd = vec![back[1].clone()];

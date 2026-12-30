@@ -1551,6 +1551,7 @@ impl PhotoApp {
             app.load_directory(dir, window, cx);
         }
         app.schedule_face_model_auto_download(window, cx);
+        app.start_structured_list_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.

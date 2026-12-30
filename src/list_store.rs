@@ -229,11 +229,6 @@ impl ListFileTracker {
         }
     }
 
-    /// True when `bytes` are what was last read or written.
-    pub fn matches(&self, bytes: &[u8]) -> bool {
-        self.fingerprint == Some(ContentFingerprint::of(bytes))
-    }
-
     /// Forgets the baseline, e.g. after the storage root moved. The next read installs anew.
     pub fn reset(&mut self) {
         self.state = ListLoadState::Missing;
@@ -413,7 +408,10 @@ mod tests {
         let mut tracker = ListFileTracker::default();
         let _ = tracker.apply_read(read_list_file(&path), parse_lines);
         std::fs::write(&path, b"Ada\nOutside\n").unwrap();
-        assert_eq!(tracker.save(&path, b"Ada\nMine\n"), Err(ListSaveError::Conflict));
+        assert_eq!(
+            tracker.save(&path, b"Ada\nMine\n"),
+            Err(ListSaveError::Conflict)
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"Ada\nOutside\n");
         // After a reload the save goes through.
         assert!(matches!(
@@ -473,8 +471,14 @@ mod tests {
 
     #[test]
     fn fingerprint_tells_contents_apart() {
-        assert_eq!(ContentFingerprint::of(b"abc"), ContentFingerprint::of(b"abc"));
-        assert_ne!(ContentFingerprint::of(b"abc"), ContentFingerprint::of(b"abd"));
+        assert_eq!(
+            ContentFingerprint::of(b"abc"),
+            ContentFingerprint::of(b"abc")
+        );
+        assert_ne!(
+            ContentFingerprint::of(b"abc"),
+            ContentFingerprint::of(b"abd")
+        );
         assert_ne!(ContentFingerprint::of(b""), ContentFingerprint::of(b"\0"));
     }
 }

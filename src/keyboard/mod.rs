@@ -15,6 +15,7 @@ pub mod apple_json;
 pub mod caption_advance;
 pub mod chord;
 pub mod command;
+pub mod keymap;
 pub mod profile;
 pub mod registry;
 
@@ -26,6 +27,8 @@ pub use command::{Category, Command, CullingAction};
 pub use profile::{Preset, Profile};
 #[allow(unused_imports)]
 pub use registry::{Registry, UserPreset};
+#[allow(unused_imports)]
+pub use keymap::Keymap;
 
 /// Whether `ks` is exactly canonical ⌘ + `key` (⌘ on macOS, Ctrl elsewhere), for window-level
 /// chords such as ⌘W.

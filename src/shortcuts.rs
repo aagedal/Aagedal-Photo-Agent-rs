@@ -1,9 +1,16 @@
+//! Key resolution for the main window.
+//!
+//! A key press resolves in this order (see [`resolve_key`]):
+//! 1. Built-in gestures that SwiftUI also handles outside its profile: navigation, Space, Tab,
+//!    Escape, Return, the clipboard and undo chords, and per-workspace single keys (Develop
+//!    tools, loupe keys, Compare and Planning deletes).
+//! 2. The user's shortcut profile ([`crate::keyboard`]), shared with the SwiftUI app.
+//!
+//! In Planning, Deliver and Analysis the selection is hidden, so commands that change selected
+//! photos do nothing there (SwiftUI `suppressesHiddenSelectionCommand`).
+
+use crate::keyboard::{Command, CullingAction, KeyChord, KeyMods, KeyOs, Profile};
 use crate::metadata::ColorLabel;
-use crate::templates::app_config_dir;
-use anyhow::{Result, anyhow};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
 
 /// Active UI view mode used to disambiguate context-sensitive keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +118,6 @@ pub enum ShortcutAction {
     ToggleUploadDrawer,
     OpenQuickTemplateModal,
     ApplyTemplateShortcut(u8),
-    ApplyTemplateSlot(usize),
 
     // Editing, geometry, zoom & export
     RotateCcw,
@@ -151,328 +157,30 @@ pub enum ShortcutAction {
     OpenTemplateEditor,
     ToggleShortcutsHelp,
     Quit,
+
+    // Profile commands without a dedicated action above (see `crate::app::commands`).
+    Run(Command),
+    /// ⌥⌘K: the shortcut editor.
+    OpenKeyboardShortcuts,
+    /// Return in the grid: open the selected photos in their default app.
+    OpenInDefaultApp,
+    /// Develop single-key tools (SwiftUI workspace gestures).
+    Develop(DevelopGesture),
+    /// E in the loupe: show or hide develop edits.
+    ToggleLoupeEdits,
 }
 
-/// Serializable keyboard chord used by customizable primary & alternate shortcuts.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct KeyChord {
-    pub key: String,
-    #[serde(default)]
-    pub primary: bool,
-    #[serde(default)]
-    pub control: bool,
-    #[serde(default)]
-    pub shift: bool,
-    #[serde(default)]
-    pub alt: bool,
-}
-
-impl KeyChord {
-    pub fn new(key: &str, primary: bool, control: bool, shift: bool, alt: bool) -> Self {
-        Self {
-            key: key.trim().to_ascii_lowercase(),
-            primary,
-            control,
-            shift,
-            alt,
-        }
-    }
-
-    pub fn normalized(&self) -> Self {
-        Self {
-            key: self.key.trim().to_ascii_lowercase(),
-            primary: self.primary,
-            control: self.control,
-            shift: self.shift,
-            alt: self.alt,
-        }
-    }
-
-    pub fn matches(&self, key: &str, mods: ShortcutModifiers) -> bool {
-        self.key.eq_ignore_ascii_case(key)
-            && self.primary == mods.primary
-            && self.control == mods.control
-            && self.shift == mods.shift
-            && self.alt == mods.alt
-    }
-
-    #[allow(dead_code)]
-    pub fn display_label(&self) -> String {
-        let mut s = String::new();
-        if self.control {
-            s.push('⌃');
-        }
-        if self.alt {
-            s.push('⌥');
-        }
-        if self.shift {
-            s.push('⇧');
-        }
-        if self.primary {
-            #[cfg(target_os = "macos")]
-            s.push('⌘');
-            #[cfg(not(target_os = "macos"))]
-            s.push_str("Ctrl+");
-        }
-        s.push_str(&self.key.to_ascii_uppercase());
-        s
-    }
-}
-
-/// Primary + optional Alternate shortcut pair for a single command ID.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommandBinding {
-    pub primary: Option<KeyChord>,
-    pub alternate: Option<KeyChord>,
-}
-
-/// Built-in read-only shortcut presets (plus user Custom profile).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum ShortcutPresetKind {
-    #[default]
-    PhotoAgent,
-    PhotoMechanic,
-    AdobeBridge,
-    Custom,
-}
-
-impl ShortcutPresetKind {
-    pub const BUILTINS: [ShortcutPresetKind; 3] = [
-        Self::PhotoAgent,
-        Self::PhotoMechanic,
-        Self::AdobeBridge,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PhotoAgent => "Photo Agent (Default)",
-            Self::PhotoMechanic => "Photo Mechanic-like",
-            Self::AdobeBridge => "Adobe Bridge-like",
-            Self::Custom => "Custom",
-        }
-    }
-}
-
-/// Customizable shortcut profile supporting primary + alternate chords per command and `.apkeys`
-/// import/export with conflict & reserved-chord validation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ShortcutProfile {
-    pub version: u32,
-    pub preset: ShortcutPresetKind,
-    pub name: String,
-    pub bindings: BTreeMap<String, CommandBinding>,
-}
-
-impl Default for ShortcutProfile {
-    fn default() -> Self {
-        Self::from_preset(ShortcutPresetKind::PhotoAgent)
-    }
-}
-
-/// Guard against macOS/system-reserved chords (e.g. `Cmd+Q`, `Ctrl+F1..F8`, bare `F11`).
-pub fn is_reserved_chord(chord: &KeyChord) -> bool {
-    let k = chord.key.trim().to_ascii_lowercase();
-    if k.is_empty() {
-        return true;
-    }
-    if chord.primary && !chord.alt && !chord.shift && k == "q" {
-        return true;
-    }
-    if !chord.primary && !chord.alt && !chord.shift && !chord.control && k == "f11" {
-        return true;
-    }
-    if chord.control && matches!(k.as_str(), "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8") {
-        return true;
-    }
-    if chord.primary && k == "f5" {
-        return true;
-    }
-    false
-}
-
-impl ShortcutProfile {
-    pub fn from_preset(preset: ShortcutPresetKind) -> Self {
-        let mut bindings = BTreeMap::new();
-        match preset {
-            ShortcutPresetKind::PhotoAgent | ShortcutPresetKind::Custom => {
-                bindings.insert(
-                    "auto_draft".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("a", true, false, true, false)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "new_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("t", true, false, false, true)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "close_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("w", true, false, false, false)),
-                        alternate: None,
-                    },
-                );
-            }
-            ShortcutPresetKind::PhotoMechanic => {
-                // Photo Mechanic-familiar alternate chords alongside defaults
-                bindings.insert(
-                    "open_caption".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("i", true, false, false, false)),
-                        alternate: Some(KeyChord::new("m", true, false, true, false)),
-                    },
-                );
-                bindings.insert(
-                    "toggle_ingest".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("g", true, false, false, false)),
-                        alternate: Some(KeyChord::new("i", true, false, true, false)),
-                    },
-                );
-                bindings.insert(
-                    "auto_draft".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("a", true, false, true, false)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "new_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("t", true, false, false, true)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "close_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("w", true, false, false, false)),
-                        alternate: None,
-                    },
-                );
-            }
-            ShortcutPresetKind::AdobeBridge => {
-                bindings.insert(
-                    "toggle_loupe".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("space", false, false, false, false)),
-                        alternate: Some(KeyChord::new("return", false, false, false, false)),
-                    },
-                );
-                bindings.insert(
-                    "toggle_rename".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("r", true, false, true, false)),
-                        alternate: Some(KeyChord::new("f2", false, false, false, false)),
-                    },
-                );
-                bindings.insert(
-                    "auto_draft".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("a", true, false, true, false)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "new_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("t", true, false, false, true)),
-                        alternate: None,
-                    },
-                );
-                bindings.insert(
-                    "close_tab".to_string(),
-                    CommandBinding {
-                        primary: Some(KeyChord::new("w", true, false, false, false)),
-                        alternate: None,
-                    },
-                );
-            }
-        }
-        Self {
-            version: 1,
-            preset,
-            name: preset.label().to_string(),
-            bindings,
-        }
-    }
-
-    /// Normalize chords and drop reserved or duplicate bindings, returning the count dropped.
-    pub fn sanitize(&mut self) -> usize {
-        let mut seen: HashSet<KeyChord> = HashSet::new();
-        let mut dropped = 0usize;
-        for binding in self.bindings.values_mut() {
-            for slot in [&mut binding.primary, &mut binding.alternate] {
-                if let Some(ch) = slot.take() {
-                    let norm = ch.normalized();
-                    if is_reserved_chord(&norm) || !seen.insert(norm.clone()) {
-                        dropped += 1;
-                    } else {
-                        *slot = Some(norm);
-                    }
-                }
-            }
-        }
-        dropped
-    }
-
-    /// Look up a command ID matching `(key, mods)` across primary and alternate bindings.
-    pub fn match_action(&self, key: &str, mods: ShortcutModifiers) -> Option<ShortcutAction> {
-        for (cmd_id, binding) in &self.bindings {
-            let hit = binding
-                .primary
-                .as_ref()
-                .map(|c| c.matches(key, mods))
-                .unwrap_or(false)
-                || binding
-                    .alternate
-                    .as_ref()
-                    .map(|c| c.matches(key, mods))
-                    .unwrap_or(false);
-            if hit && let Some(act) = command_id_to_action(cmd_id) {
-                return Some(act);
-            }
-        }
-        None
-    }
-}
-
-fn command_id_to_action(id: &str) -> Option<ShortcutAction> {
-    match id {
-        "auto_draft" => Some(ShortcutAction::AutoDraftBatch),
-        "open_caption" => Some(ShortcutAction::OpenCaption),
-        "open_edit" => Some(ShortcutAction::OpenEdit),
-        "open_browser" => Some(ShortcutAction::OpenBrowser),
-        "toggle_compare" => Some(ShortcutAction::ToggleCompare),
-        "toggle_loupe" => Some(ShortcutAction::ToggleLoupe),
-        "toggle_auto_advance" => Some(ShortcutAction::ToggleAutoAdvance),
-        "toggle_reject" => Some(ShortcutAction::ToggleRejectFlag),
-        "trash_selection" => Some(ShortcutAction::TrashSelection),
-        "toggle_ingest" => Some(ShortcutAction::ToggleIngestDrawer),
-        "toggle_upload" => Some(ShortcutAction::ToggleUploadDrawer),
-        "toggle_rename" => Some(ShortcutAction::ToggleRenameDrawer),
-        "toggle_export" => Some(ShortcutAction::ToggleExportDrawer),
-        "toggle_templates" => Some(ShortcutAction::ToggleTemplatesDrawer),
-        "toggle_keywords" => Some(ShortcutAction::ToggleKeywordsDrawer),
-        "toggle_teams" => Some(ShortcutAction::ToggleTeamsDrawer),
-        "toggle_face_view" => Some(ShortcutAction::ToggleExpandedFaceView),
-        "auto_tone" => Some(ShortcutAction::AutoTone),
-        "toggle_before_after" => Some(ShortcutAction::ToggleBeforeAfter),
-        "toggle_clipping" => Some(ShortcutAction::ToggleClippingOverlay),
-        "toggle_mask_overlay" => Some(ShortcutAction::ToggleMaskOverlay),
-        "cycle_mask_overlay_style" => Some(ShortcutAction::CycleMaskOverlayStyle),
-        "toggle_crop" => Some(ShortcutAction::ToggleCropTool),
-        "toggle_wb_eyedropper" => Some(ShortcutAction::ToggleWbEyedropper),
-        "cycle_scope" => Some(ShortcutAction::CycleScopeMode),
-        "new_tab" => Some(ShortcutAction::NewTab),
-        "close_tab" => Some(ShortcutAction::CloseTab),
-        _ => None,
-    }
+/// Develop gestures handled before any profile lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevelopGesture {
+    AddBrushMask,
+    AddRadialMask,
+    AddGradientMask,
+    BrushSmaller,
+    BrushLarger,
+    BrushSofter,
+    BrushHarder,
+    RemoveSelectedLayer,
 }
 
 /// Visual color category for keycaps in the interactive keyboard layout map.
@@ -687,39 +395,6 @@ pub fn keyboard_rows(layout: KeyboardLayoutKind) -> Vec<Vec<KeyCapDef>> {
     vec![row1, row2, row3, row4, row5]
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct CustomizableCommand {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub category: ShortcutCategory,
-}
-
-pub const CUSTOMIZABLE_COMMANDS: &[CustomizableCommand] = &[
-    CustomizableCommand { id: "toggle_loupe", label: "Toggle Loupe Preview", category: ShortcutCategory::Navigation },
-    CustomizableCommand { id: "open_edit", label: "Open Edit / Develop", category: ShortcutCategory::Navigation },
-    CustomizableCommand { id: "open_caption", label: "Open Caption Workspace", category: ShortcutCategory::Navigation },
-    CustomizableCommand { id: "toggle_compare", label: "Toggle Compare Mode", category: ShortcutCategory::Navigation },
-    CustomizableCommand { id: "new_tab", label: "New Browser Tab", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "close_tab", label: "Close Browser Tab", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "toggle_auto_advance", label: "Toggle Auto-Advance", category: ShortcutCategory::Culling },
-    CustomizableCommand { id: "toggle_reject", label: "Toggle Reject Flag", category: ShortcutCategory::Culling },
-    CustomizableCommand { id: "trash_selection", label: "Move Selection to Trash", category: ShortcutCategory::Culling },
-    CustomizableCommand { id: "toggle_ingest", label: "Ingest / Import Photos", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "toggle_upload", label: "Upload / Delivery Queue", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "toggle_rename", label: "Batch Rename Drawer", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "toggle_export", label: "Export Studio Drawer", category: ShortcutCategory::Workspace },
-    CustomizableCommand { id: "toggle_templates", label: "Metadata Templates Drawer", category: ShortcutCategory::Metadata },
-    CustomizableCommand { id: "toggle_keywords", label: "Structured Keywords Drawer", category: ShortcutCategory::Metadata },
-    CustomizableCommand { id: "toggle_teams", label: "Team Manager & Rosters", category: ShortcutCategory::Metadata },
-    CustomizableCommand { id: "toggle_face_view", label: "Expanded Face Groups View", category: ShortcutCategory::Metadata },
-    CustomizableCommand { id: "auto_draft", label: "Auto Draft Batch Develop", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "auto_tone", label: "Auto Tone (Edit)", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "toggle_before_after", label: "Before / After Original", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "toggle_clipping", label: "Clipping Overlay (J)", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "toggle_crop", label: "Toggle Crop Tool", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "toggle_wb_eyedropper", label: "WB Eyedropper", category: ShortcutCategory::Editing },
-    CustomizableCommand { id: "cycle_scope", label: "Cycle Scopes", category: ShortcutCategory::Editing },
-];
 
 /// Return `(short_keycap_label, full_description, category)` for any resolved `ShortcutAction`.
 pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str, ShortcutCategory) {
@@ -779,7 +454,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::ToggleIngestDrawer => ("Ing", "Photo Ingest drawer", Workspace),
         ShortcutAction::ToggleUploadDrawer => ("Up", "Upload / Delivery Queue", Workspace),
         ShortcutAction::OpenQuickTemplateModal => ("QTpl", "Quick-Apply Template palette", Metadata),
-        ShortcutAction::ApplyTemplateShortcut(_) | ShortcutAction::ApplyTemplateSlot(_) => ("Tpl#", "Apply template shortcut", Metadata),
+        ShortcutAction::ApplyTemplateShortcut(_) => ("Tpl#", "Apply template shortcut", Metadata),
         ShortcutAction::RotateCcw => ("RotL", "Rotate 90° CCW", Editing),
         ShortcutAction::RotateCw => ("RotR", "Rotate 90° CW", Editing),
         ShortcutAction::ToggleBeforeAfter => ("B/A", "Before / After Original", Editing),
@@ -815,1150 +490,815 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::OpenTemplateEditor => ("TplE", "Open Template Editor", Metadata),
         ShortcutAction::ToggleShortcutsHelp => ("Help", "Shortcuts cheatsheet", Workspace),
         ShortcutAction::Quit => ("Quit", "Quit application", Workspace),
+        ShortcutAction::Run(cmd) => (cmd.short_title(), cmd.title(), category_for(cmd)),
+        ShortcutAction::OpenKeyboardShortcuts => ("Keys", "Keyboard Shortcuts editor", Workspace),
+        ShortcutAction::OpenInDefaultApp => ("Open", "Open in default app", Workspace),
+        ShortcutAction::Develop(g) => match g {
+            DevelopGesture::AddBrushMask => ("Brush", "Brush mask", Editing),
+            DevelopGesture::AddRadialMask => ("Radial", "Radial mask", Editing),
+            DevelopGesture::AddGradientMask => ("Grad", "Gradient mask", Editing),
+            DevelopGesture::BrushSmaller => ("Size−", "Smaller brush", Editing),
+            DevelopGesture::BrushLarger => ("Size+", "Larger brush", Editing),
+            DevelopGesture::BrushSofter => ("Soft", "Softer brush", Editing),
+            DevelopGesture::BrushHarder => ("Hard", "Harder brush", Editing),
+            DevelopGesture::RemoveSelectedLayer => ("−Layer", "Remove or reset selected layer", Editing),
+        },
+        ShortcutAction::ToggleLoupeEdits => ("Edits", "Show / hide edits", Editing),
     }
 }
 
-impl ShortcutProfile {
-    /// Assign a custom primary key chord to `cmd_id`, validating against reserved chords and
-    /// clearing any conflicting custom binding on other commands.
-    pub fn set_command_binding(&mut self, cmd_id: &str, chord: KeyChord) -> Result<(), String> {
-        let norm = chord.normalized();
-        if is_reserved_chord(&norm) {
-            return Err(format!(
-                "{} is reserved by the OS and cannot be assigned",
-                norm.display_label()
-            ));
-        }
-        // Clear any existing custom binding that uses this exact chord
-        for (other_id, binding) in self.bindings.iter_mut() {
-            if other_id == cmd_id {
-                continue;
+
+pub fn category_for(cmd: Command) -> ShortcutCategory {
+    use crate::keyboard::Category as C;
+    match cmd.category() {
+        C::RatingAndLabel => ShortcutCategory::Culling,
+        C::Browser => ShortcutCategory::Navigation,
+        C::Metadata | C::Templates => ShortcutCategory::Metadata,
+        C::Develop | C::Scopes | C::Image => ShortcutCategory::Editing,
+        C::File | C::Export | C::View | C::Upload => ShortcutCategory::Workspace,
+    }
+}
+
+/// The action a profile command runs in `ctx`.
+pub fn command_action(cmd: Command, ctx: ShortcutContext) -> ShortcutAction {
+    use Command as C;
+    use ShortcutAction as A;
+    if let Some(action) = cmd.culling_action() {
+        return match action {
+            CullingAction::Rating(n) => A::SetRating(n),
+            CullingAction::ColorLabel(i) => {
+                A::SetColor(ColorLabel::from_shortcut_index(i as usize).unwrap_or_default())
             }
-            if binding.primary.as_ref() == Some(&norm) {
-                binding.primary = None;
-            }
-            if binding.alternate.as_ref() == Some(&norm) {
-                binding.alternate = None;
-            }
-        }
-        let entry = self.bindings.entry(cmd_id.to_string()).or_default();
-        entry.primary = Some(norm);
-        self.preset = ShortcutPresetKind::Custom;
-        self.name = "Custom".to_string();
-        Ok(())
+        };
     }
-
-    /// Remove a custom override for `cmd_id` (falling back to default preset behavior).
-    pub fn clear_command_binding(&mut self, cmd_id: &str) {
-        self.bindings.remove(cmd_id);
-        self.preset = ShortcutPresetKind::Custom;
-        self.name = "Custom".to_string();
+    if let Some(slot) = cmd.template_slot() {
+        return A::ApplyTemplateShortcut(slot);
     }
-
-    /// Inspect what action (if any) a key triggers under `(mods, ctx)` for the visual keyboard map.
-    pub fn inspect_key_for_mods(
-        &self,
-        key: &str,
-        mods: ShortcutModifiers,
-        ctx: ShortcutContext,
-    ) -> Option<(&'static str, &'static str, ShortcutCategory)> {
-        let act = resolve_shortcut_with_profile(key, None, mods, ctx, self)?;
-        Some(action_visual_info(act))
-    }
-
-    /// Return all modifier layers where `key` triggers an action in `ctx` (for keycap click inspector).
-    pub fn all_bindings_for_key(
-        &self,
-        key: &str,
-        ctx: ShortcutContext,
-    ) -> Vec<(String, &'static str, ShortcutCategory)> {
-        let layers: [(&str, ShortcutModifiers); 6] = [
-            ("Bare", ShortcutModifiers::default()),
-            ("⇧", ShortcutModifiers { shift: true, ..Default::default() }),
-            ("⌘/Ctrl", ShortcutModifiers { primary: true, ..Default::default() }),
-            ("⇧⌘/Ctrl", ShortcutModifiers { primary: true, shift: true, ..Default::default() }),
-            ("⌥/Alt", ShortcutModifiers { alt: true, ..Default::default() }),
-            ("⌃Ctrl", ShortcutModifiers { control: true, ..Default::default() }),
-        ];
-        let mut out = Vec::new();
-        for (prefix, mods) in layers {
-            if let Some(act) = resolve_shortcut_with_profile(key, None, mods, ctx, self) {
-                let (_, desc, cat) = action_visual_info(act);
-                let chord_lbl = if prefix == "Bare" {
-                    key.to_ascii_uppercase()
-                } else {
-                    format!("{prefix} + {}", key.to_ascii_uppercase())
-                };
-                out.push((chord_lbl, desc, cat));
-            }
-        }
-        out
-    }
-}
-
-pub fn load_shortcut_profile() -> ShortcutProfile {
-    let path = app_config_dir().join("shortcuts.json");
-    if let Ok(raw) = std::fs::read_to_string(&path)
-        && let Ok(mut prof) = serde_json::from_str::<ShortcutProfile>(&raw)
-    {
-        prof.sanitize();
-        return prof;
-    }
-    ShortcutProfile::default()
-}
-
-pub fn save_shortcut_profile(profile: &ShortcutProfile) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(profile) {
-        let _ = crate::metadata::jpeg::atomic_write(&dir.join("shortcuts.json"), json.as_bytes());
+    match cmd {
+        C::OpenFolder | C::OpenFolderKey => A::OpenFolder,
+        C::ShowImport => A::ToggleIngestDrawer,
+        C::RenderSelected | C::QuickExport => A::ExportSelection,
+        C::AdvancedExportSelected | C::ExportDrawer => A::ToggleExportDrawer,
+        C::RenameSelected | C::RenameDrawer => A::ToggleRenameDrawer,
+        C::OpenInEditor => A::OpenEdit,
+        C::DeleteSelected => A::TrashSelection,
+        C::RotateClockwise => A::RotateCw,
+        C::RotateCounterclockwise => A::RotateCcw,
+        C::AutoDraft => A::AutoDraftBatch,
+        C::ResetAllEdits => A::ResetEdits,
+        C::ProcessVariablesSelected => A::SaveAndExpandVariables,
+        C::WriteAllPendingMetadata => A::Save,
+        C::ShowTemplatePalette => A::OpenQuickTemplateModal,
+        C::ShowVariableReference | C::VariablesDrawer => A::ToggleVariablesDrawer,
+        C::ShowStructuredKeywords | C::KeywordsDrawer => A::ToggleKeywordsDrawer,
+        C::CopyIptcMetadata => A::CopyMetadata,
+        C::PasteIptcMetadata => A::PasteMetadata,
+        C::OpenCaptionWorkspace | C::CaptionWorkspaceKey => A::OpenCaption,
+        C::SelectPreviousImage => A::NavLeft { extend: false },
+        C::SelectNextImage => A::NavRight { extend: false },
+        C::UploadSelected | C::UploadDrawer => A::ToggleUploadDrawer,
+        C::NewBrowserTab => A::NewTab,
+        C::TemplatesDrawer => A::ToggleTemplatesDrawer,
+        C::TeamsDrawer => A::ToggleTeamsDrawer,
+        C::MetadataTools => A::ToggleMetadataToolsDrawer,
+        C::FocusHeadline => A::FocusHeadline,
+        C::FocusAddKeyword => A::FocusAddKeyword,
+        C::FocusAddPerson => A::FocusAddPerson,
+        C::NextMissingMetadata => A::FixNextMetadataIssue,
+        C::CopyPreviousMetadata => A::CopyPreviousMetadata,
+        C::TemplateEditor => A::OpenTemplateEditor,
+        C::RefreshFolder => A::RefreshFolder,
+        C::CopyImagePaths => A::CopyImagePaths,
+        C::Organize => A::OpenBrowser,
+        C::CompareTwoImages => A::ToggleCompare,
+        C::FocusSearch => A::FocusSearch,
+        C::CycleSortField => A::CycleSortField,
+        C::ReverseSortOrder => A::ToggleSortDirection,
+        C::SortBySimilarity => A::SortBySimilarity,
+        C::DeselectOthers => A::DeselectOthers,
+        C::ClearFilters => A::ClearFilters,
+        C::FilterAllRatings => A::FilterMinRating(0),
+        C::FilterOneStar => A::FilterMinRating(1),
+        C::FilterTwoStars => A::FilterMinRating(2),
+        C::FilterThreeStars => A::FilterMinRating(3),
+        C::FilterFourStars => A::FilterMinRating(4),
+        C::FilterFiveStars => A::FilterMinRating(5),
+        C::FilterRed => A::FilterColor(ColorLabel::Red),
+        C::FilterYellow => A::FilterColor(ColorLabel::Yellow),
+        C::FilterGreen => A::FilterColor(ColorLabel::Green),
+        C::FilterBlue => A::FilterColor(ColorLabel::Blue),
+        C::ToggleRejectFlag => A::ToggleRejectFlag,
+        C::ToggleAutoAdvance => A::ToggleAutoAdvance,
+        C::ToggleSidebar => A::ToggleSidebar,
+        C::ToggleInspector => match ctx {
+            ShortcutContext::Loupe | ShortcutContext::Compare => A::ToggleInfoHud,
+            _ => A::ToggleInspector,
+        },
+        C::ToggleFaces => A::ToggleFaceUi,
+        C::ExpandedFaceGroups => A::ToggleExpandedFaceView,
+        C::ZoomIn => A::ZoomInOrGridLarger,
+        C::ZoomOut => A::ZoomOutOrGridSmaller,
+        C::CycleScopes => A::CycleScopeMode,
+        C::BeforeAfter => A::ToggleBeforeAfter,
+        C::CopyDevelopSettings => A::CopyEdits,
+        C::PasteDevelopSettings => A::PasteEdits,
+        C::ShortcutsHelp => A::ToggleShortcutsHelp,
+        other => A::Run(other),
     }
 }
 
-/// Export a shortcut profile to an `.apkeys` JSON file.
-pub fn export_shortcut_profile_to_path(profile: &ShortcutProfile, path: &Path) -> Result<()> {
-    let json = serde_json::to_string_pretty(profile)?;
-    crate::metadata::jpeg::atomic_write(path, json.as_bytes())
+/// SwiftUI `suppressesHiddenSelectionCommand`: Planning, Deliver and Analysis hide the photo
+/// selection, so commands that change selected photos must not run there.
+pub fn suppressed_on_hidden_selection(cmd: Command, ctx: ShortcutContext) -> bool {
+    use Command as C;
+    let (planning, analysis, deliver) = (
+        ctx == ShortcutContext::Planning,
+        ctx == ShortcutContext::Analysis,
+        ctx == ShortcutContext::Deliver,
+    );
+    if !(planning || analysis || deliver) {
+        return false;
+    }
+    if cmd.is_culling() || cmd.template_slot().is_some() {
+        return true;
+    }
+    match cmd {
+        C::DeleteSelected
+        | C::MoveRejectedToFolder
+        | C::RotateClockwise
+        | C::RotateCounterclockwise
+        | C::RenameSelected
+        | C::RenameDrawer
+        | C::DuplicateSelected
+        | C::AutoDraft
+        | C::ResetAllEdits
+        | C::RemoveAllIptc
+        | C::ProcessVariablesSelected
+        | C::ProcessVariablesAll
+        | C::ShowTemplatePalette
+        | C::PasteIptcMetadata
+        | C::AddNewMask
+        | C::RemoveOrResetSelectedEditLayer
+        | C::ToggleRejectFlag
+        | C::CopyPreviousMetadata
+        | C::PasteDevelopSettings => true,
+        C::RenderSelected
+        | C::AdvancedExportSelected
+        | C::RenderAll
+        | C::SaveAsJpeg
+        | C::SaveAsPng
+        | C::RenderAndSignSelected
+        | C::UploadSelected
+        | C::UploadAll
+        | C::OpenInEditor
+        | C::CopyIptcMetadata
+        | C::WriteAllPendingMetadata
+        | C::QuickExport
+        | C::ExportDrawer
+        | C::UploadDrawer => planning || analysis,
+        C::SelectPreviousImage | C::SelectNextImage => planning,
+        _ => false,
+    }
 }
 
-/// Import and validate an `.apkeys` shortcut file (size-capped at 256 KB, rejects newer schema
-/// versions, strips reserved/duplicate chords and returns `(profile, dropped_count)`).
-pub fn import_shortcut_profile_from_path(path: &Path) -> Result<(ShortcutProfile, usize)> {
-    let meta = std::fs::metadata(path)?;
-    if meta.len() > 256 * 1024 {
-        return Err(anyhow!("Shortcut preset file exceeds 256 KB limit"));
-    }
-    let raw = std::fs::read_to_string(path)?;
-    let mut profile: ShortcutProfile = serde_json::from_str(&raw)?;
-    if profile.version == 0 || profile.version > 1 {
-        return Err(anyhow!(
-            "Unsupported shortcut preset version: {}",
-            profile.version
-        ));
-    }
-    let dropped = profile.sanitize();
-    Ok((profile, dropped))
+/// Rust-only single-key commands that still run in Develop, where single keys are tools.
+fn runs_in_develop(cmd: Command) -> bool {
+    matches!(
+        cmd,
+        Command::CycleScopes
+            | Command::ToggleInspector
+            | Command::BeforeAfter
+            | Command::ZoomIn
+            | Command::ZoomOut
+            | Command::RenameDrawer
+            | Command::ToggleSidebar
+            | Command::ToggleAutoAdvance
+            | Command::ToggleRejectFlag
+    )
 }
 
-/// Resolve a keystroke honoring the active `ShortcutProfile` (primary + alternate bindings) before
-/// falling back to the built-in context-aware shortcut table.
-pub fn resolve_shortcut_with_profile(
+/// Everything [`resolve_key`] needs to know about the press and the window.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolveContext {
+    pub ctx: ShortcutContext,
+    pub os: KeyOs,
+    pub is_repeat: bool,
+    /// A Develop brush (or AI brush) layer is selected, so `[`/`]` size the brush and X erases.
+    pub brush_active: bool,
+}
+
+/// Resolves a key press when no text field owns input.
+pub fn resolve_key(
     key: &str,
     key_char: Option<&str>,
     mods: ShortcutModifiers,
-    ctx: ShortcutContext,
-    profile: &ShortcutProfile,
+    kc: ResolveContext,
+    profile: &Profile,
 ) -> Option<ShortcutAction> {
-    if let Some(act) = profile.match_action(key, mods) {
-        return Some(act);
+    let chord = KeyChord::new(&crate::keyboard::chord::swift_key_from_gpui(key), mods.to_key_mods());
+    if let Some(action) = builtin_gesture(&chord, key_char, kc, profile) {
+        return Some(action);
     }
-    let fallback = resolve_shortcut(key, key_char, mods, ctx)?;
-    // If this action is explicitly managed by `profile.bindings`, do not fire its old
-    // built-in default chord after the user rebound or cleared it.
-    let managed_by_profile = profile
-        .bindings
-        .keys()
-        .any(|id| command_id_to_action(id) == Some(fallback));
-    if managed_by_profile {
-        None
-    } else {
-        Some(fallback)
-    }
+    profile_action(&chord, kc, profile)
 }
 
-/// SwiftUI's ⌃⇧P "Copy People Only". On macOS Control is not the primary modifier, so the
-/// chord is free. Elsewhere Ctrl+Shift+P is Copy Previous, so it becomes Ctrl+Alt+Shift+P.
-pub fn is_copy_previous_people_only_chord(key: &str, mods: ShortcutModifiers) -> bool {
-    key.eq_ignore_ascii_case("p")
-        && mods.control
-        && mods.shift
-        && if cfg!(target_os = "macos") { !mods.alt } else { mods.alt }
-}
-
-/// Resolve a keystroke (when no text input is focused) into a `ShortcutAction`.
-///
-/// Note: Global shortcuts that also work while typing in a text field (like `Cmd/Ctrl+S`
-/// and `Cmd/Ctrl+Shift+S`) are checked first in `PhotoApp::handle_key_down`, and also
-/// resolved cleanly here.
-pub fn resolve_shortcut(
+/// Resolves a key press that the focused text field didn't use. Only chords a native menu
+/// would take reach the app: ⌘ or ⌃ chords and F-keys. Text editing chords (⌘A, ⌘Z…) stay with
+/// the field, and culling runs only through its menu chord.
+pub fn resolve_key_while_typing(
     key: &str,
     key_char: Option<&str>,
     mods: ShortcutModifiers,
-    ctx: ShortcutContext,
+    kc: ResolveContext,
+    profile: &Profile,
 ) -> Option<ShortcutAction> {
-    let k = key.to_ascii_lowercase();
-    let ch = key_char.unwrap_or("");
-
-    // Help overlay: `?` (Shift+/) or `Cmd/Ctrl + /` or `H` (in Edit, `H` toggles HDR Headroom Map; in Loupe, `H` toggles overlays)
-    if !mods.control
-        && (ch == "?"
-            || (mods.primary && k == "/")
-            || (!mods.primary
-                && !mods.alt
-                && !mods.shift
-                && k == "h"
-                && !matches!(ctx, ShortcutContext::Edit | ShortcutContext::Loupe))
-            || (!mods.primary && !mods.alt && mods.shift && k == "/"))
-    {
-        return Some(ShortcutAction::ToggleShortcutsHelp);
-    }
-
-    // Primary + Alt shortcuts (macOS Finder standard: Cmd+Option+C = Copy Pathname, Alt+Cmd+T = New Tab)
-    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "c" {
-        return Some(ShortcutAction::CopyImagePaths);
-    }
-    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "t" {
-        return Some(ShortcutAction::NewTab);
-    }
-    if mods.primary && mods.alt && !mods.shift && !mods.control && k == "e" {
-        return Some(ShortcutAction::ExportSelection);
-    }
-    if is_copy_previous_people_only_chord(&k, mods) {
-        return Some(ShortcutAction::CopyPreviousPeopleOnly);
-    }
-
-    // Control + 1..9 assigned template shortcuts (dedicated ⌃1..⌃9 on macOS, Ctrl+1..9 everywhere)
-    if mods.control && !mods.primary && !mods.alt && !mods.shift && k.len() == 1 {
-        if let Some(d) = k.chars().next().and_then(|c| c.to_digit(10))
-            && (1..=9).contains(&d)
-        {
-            return Some(ShortcutAction::ApplyTemplateShortcut(d as u8));
-        }
-    }
-
-    // Primary modifier (Cmd on macOS, Ctrl on Linux/Windows) shortcuts
-    if mods.primary && !mods.alt && !mods.control {
-        return match (k.as_str(), mods.shift) {
-            ("s", false) => Some(ShortcutAction::Save),
-            ("s", true) => Some(ShortcutAction::SaveAndExpandVariables),
-            (",", false) => Some(ShortcutAction::OpenSettings),
-            ("t", false) => Some(ShortcutAction::OpenQuickTemplateModal),
-            ("t", true) => Some(ShortcutAction::OpenTemplateEditor),
-            ("a", false) => Some(ShortcutAction::SelectAll),
-            ("a", true) => Some(ShortcutAction::AutoDraftBatch),
-            ("d", false) => Some(ShortcutAction::DeselectOthers),
-            ("d", true) => Some(ShortcutAction::ToggleCompare),
-            ("c", false) => Some(ShortcutAction::CopyMetadata),
-            ("v", false) => Some(ShortcutAction::PasteMetadata),
-            ("p", true) => Some(ShortcutAction::CopyPreviousMetadata),
-            ("m", true) => Some(ShortcutAction::OpenCaption),
-            ("c", true) => Some(ShortcutAction::CopyEdits),
-            ("v", true) => Some(ShortcutAction::PasteEdits),
-            ("z", false) => Some(ShortcutAction::Undo),
-            ("z", true) | ("y", false) => Some(ShortcutAction::Redo),
-            ("f", false) => Some(ShortcutAction::FocusSearch),
-            ("f", true) => Some(ShortcutAction::ToggleExpandedFaceView),
-            ("g", false) => Some(ShortcutAction::OpenBrowser),
-            ("h", true) => Some(ShortcutAction::ToggleMetadataToolsDrawer),
-            ("o", false) => Some(ShortcutAction::OpenFolder),
-            ("w", false) => Some(ShortcutAction::CloseTab),
-            ("q", false) => Some(ShortcutAction::Quit),
-            ("e", false) => Some(ShortcutAction::OpenEdit),
-            ("e", true) => Some(ShortcutAction::ToggleExportDrawer),
-            ("i", true) => Some(ShortcutAction::ToggleIngestDrawer),
-            ("u", false) => Some(ShortcutAction::ToggleUploadDrawer),
-            ("r", false) => Some(ShortcutAction::RefreshFolder),
-            ("r", true) => Some(ShortcutAction::ToggleRenameDrawer),
-            ("1", false) => Some(ShortcutAction::ApplyTemplateSlot(0)),
-            ("2", false) => Some(ShortcutAction::ApplyTemplateSlot(1)),
-            ("3", false) => Some(ShortcutAction::ApplyTemplateSlot(2)),
-            ("4", false) => Some(ShortcutAction::ApplyTemplateSlot(3)),
-            ("5", false) => Some(ShortcutAction::ApplyTemplateSlot(4)),
-            ("6", false) => Some(ShortcutAction::ApplyTemplateSlot(5)),
-            ("7", false) => Some(ShortcutAction::ApplyTemplateSlot(6)),
-            ("8", false) => Some(ShortcutAction::ApplyTemplateSlot(7)),
-            ("9", false) => Some(ShortcutAction::ApplyTemplateSlot(8)),
-            ("\\", false) => Some(ShortcutAction::ToggleSidebar),
-            ("i", false) => Some(ShortcutAction::ToggleInspector),
-            ("backspace", false) | ("delete", false) => Some(ShortcutAction::TrashSelection),
-            ("=", _) | ("+", _) => Some(ShortcutAction::ZoomInOrGridLarger),
-            ("-", _) => Some(ShortcutAction::ZoomOutOrGridSmaller),
-            ("0", false) => Some(ShortcutAction::ToggleZoom),
-            _ => None,
-        };
-    }
-
-    // Alt / Option quick-filtering shortcuts (Alt+0..5 stars, Alt+6..9 colors, Alt+X clear filters)
-    if mods.alt && !mods.primary && !mods.control {
-        return match k.as_str() {
-            "0" => Some(ShortcutAction::FilterMinRating(0)),
-            "1" => Some(ShortcutAction::FilterMinRating(1)),
-            "2" => Some(ShortcutAction::FilterMinRating(2)),
-            "3" => Some(ShortcutAction::FilterMinRating(3)),
-            "4" => Some(ShortcutAction::FilterMinRating(4)),
-            "5" => Some(ShortcutAction::FilterMinRating(5)),
-            "6" => Some(ShortcutAction::FilterColor(ColorLabel::Red)),
-            "7" => Some(ShortcutAction::FilterColor(ColorLabel::Yellow)),
-            "8" => Some(ShortcutAction::FilterColor(ColorLabel::Green)),
-            "9" => Some(ShortcutAction::FilterColor(ColorLabel::Blue)),
-            "x" => Some(ShortcutAction::ClearFilters),
-            "n" => Some(ShortcutAction::FixNextMetadataIssue),
-            "backspace" | "delete" => Some(ShortcutAction::ToggleRejectFlag),
-            _ => None,
-        };
-    }
-
-    // ⌃ chords other than the template slots belong to the system (Spaces, Mission Control)
-    // and to Cocoa text editing; never treat them as app shortcuts.
-    if mods.control {
+    use ShortcutAction as A;
+    let chord = KeyChord::new(&crate::keyboard::chord::swift_key_from_gpui(key), mods.to_key_mods());
+    let m = chord.modifiers;
+    if !(m.command() || m.control() || chord.is_function_key()) {
         return None;
     }
+    match builtin_gesture(&chord, key_char, kc, profile) {
+        Some(
+            action @ (A::Quit
+            | A::OpenSettings
+            | A::OpenKeyboardShortcuts
+            | A::CloseTab
+            | A::ToggleShortcutsHelp
+            | A::CopyPreviousPeopleOnly),
+        ) => return Some(action),
+        Some(_) => return None,
+        None => {}
+    }
+    let cmd = profile.command_for(&chord)?;
+    if let Some(action) = cmd.culling_action()
+        && profile.menu_chord_for_culling(action).as_ref() != Some(&chord)
+    {
+        return None;
+    }
+    if kc.ctx == ShortcutContext::Edit && cmd.has_develop_context_override(&chord) {
+        return None;
+    }
+    if suppressed_on_hidden_selection(cmd, kc.ctx) {
+        return None;
+    }
+    Some(command_action(cmd, kc.ctx))
+}
 
-    // Navigation arrows (Shift extends selection in Browser)
-    match k.as_str() {
-        "left" => {
-            return Some(ShortcutAction::NavLeft {
-                extend: mods.shift && ctx == ShortcutContext::Browser,
-            });
+/// The profile's command for `chord` in this context, after SwiftUI's routing rules.
+pub fn profile_command(chord: &KeyChord, kc: ResolveContext, profile: &Profile) -> Option<Command> {
+    let ctx = kc.ctx;
+    let cmd = profile.command_for(chord)?;
+    if cmd.is_culling() {
+        // The focus-aware culling router: never on repeat, only character or F-keys.
+        crate::keyboard::profile::route_culling(profile, chord, false, kc.is_repeat)?;
+    }
+    if ctx == ShortcutContext::Edit {
+        if cmd.has_develop_context_override(chord) {
+            return None;
         }
-        "right" => {
-            return Some(ShortcutAction::NavRight {
-                extend: mods.shift && ctx == ShortcutContext::Browser,
-            });
+        if !cmd.is_swift() && KeyMods::SHIFT.contains(chord.modifiers) && !runs_in_develop(cmd) {
+            return None;
         }
-        "up" => {
-            return Some(ShortcutAction::NavUp {
-                extend: mods.shift && ctx == ShortcutContext::Browser,
-            });
+    }
+    if suppressed_on_hidden_selection(cmd, ctx) {
+        return None;
+    }
+    Some(cmd)
+}
+
+fn profile_action(chord: &KeyChord, kc: ResolveContext, profile: &Profile) -> Option<ShortcutAction> {
+    if kc.ctx == ShortcutContext::Edit && profile.has_develop_forward_delete_fallback(chord) {
+        return Some(ShortcutAction::Develop(DevelopGesture::RemoveSelectedLayer));
+    }
+    profile_command(chord, kc, profile).map(|cmd| command_action(cmd, kc.ctx))
+}
+
+fn builtin_gesture(
+    chord: &KeyChord,
+    key_char: Option<&str>,
+    kc: ResolveContext,
+    profile: &Profile,
+) -> Option<ShortcutAction> {
+    use ShortcutAction as A;
+    use ShortcutContext as X;
+    let ctx = kc.ctx;
+    let m = chord.modifiers;
+    let key = chord.key.as_str();
+    let cmd_only = m == KeyMods::COMMAND;
+    let bare = m.is_empty();
+    let shift_only = m == KeyMods::SHIFT;
+
+    // App and window chords (SwiftUI's reserved list).
+    if m.command() && key == "q" && m.without(KeyMods::SHIFT) == KeyMods::COMMAND {
+        return Some(A::Quit);
+    }
+    if cmd_only && key == "," {
+        return Some(A::OpenSettings);
+    }
+    if m == KeyMods::COMMAND | KeyMods::OPTION && key == "k" {
+        return Some(A::OpenKeyboardShortcuts);
+    }
+    if cmd_only && key == "w" {
+        return Some(A::CloseTab);
+    }
+    if cmd_only && key == "a" {
+        return Some(A::SelectAll);
+    }
+    if cmd_only && key == "z" {
+        return Some(A::Undo);
+    }
+    if (m == KeyMods::COMMAND | KeyMods::SHIFT && key == "z") || (kc.os == KeyOs::Other && cmd_only && key == "y") {
+        return Some(A::Redo);
+    }
+    // Help: ⌘? (⇧⌘/ on U.S. keyboards, ⇧⌘+ on Norwegian ones) and a bare `?`.
+    if key_char == Some("?") && !m.command() && !m.control() && !m.option()
+        || (m.command() && (key == "?" || (m == KeyMods::COMMAND | KeyMods::SHIFT && (key == "/" || key == "+"))))
+    {
+        return Some(A::ToggleShortcutsHelp);
+    }
+    // SwiftUI's caption ⌃⇧P copies only the previous photo's people, also while typing.
+    if key == "p" && m == copy_people_only_mods(kc.os) {
+        return (!kc.is_repeat).then_some(A::CopyPreviousPeopleOnly);
+    }
+    // ⌘F toggles Full Screen (the loupe) from the grid.
+    if cmd_only && key == "f" && matches!(ctx, X::Browser | X::Loupe) {
+        return Some(A::ToggleLoupe);
+    }
+    // ⌘C / ⌘V / ⇧⌘V and ⌥V copy and paste develop settings in Develop; elsewhere ⌘C / ⌘V
+    // belong to the system (text fields handle them before this).
+    if ctx == X::Edit {
+        if cmd_only && key == "c" {
+            return Some(A::CopyEdits);
         }
-        "down" => {
-            return Some(ShortcutAction::NavDown {
-                extend: mods.shift && ctx == ShortcutContext::Browser,
-            });
+        if (cmd_only || m == KeyMods::COMMAND | KeyMods::SHIFT) && key == "v" {
+            return Some(A::PasteEdits);
         }
-        "home" => return Some(ShortcutAction::NavFirst),
-        "end" => return Some(ShortcutAction::NavLast),
-        "escape" => return Some(ShortcutAction::Escape),
+        if m == KeyMods::OPTION
+            && key == "v"
+            && profile.command_for(chord) == Some(Command::ShowVariableReference)
+        {
+            return Some(A::PasteEdits);
+        }
+    }
+
+    // Navigation.
+    let nav_mods = bare || shift_only;
+    match key {
+        "left" if nav_mods => return Some(A::NavLeft { extend: shift_only && ctx == X::Browser }),
+        "right" if nav_mods => return Some(A::NavRight { extend: shift_only && ctx == X::Browser }),
+        "up" if nav_mods => return Some(A::NavUp { extend: shift_only && ctx == X::Browser }),
+        "down" if nav_mods => return Some(A::NavDown { extend: shift_only && ctx == X::Browser }),
+        "home" if bare => return Some(A::NavFirst),
+        "end" if bare => return Some(A::NavLast),
+        "escape" if bare => return Some(A::Escape),
+        "space" if bare && matches!(ctx, X::Browser | X::Loupe | X::Compare) => return Some(A::ToggleLoupe),
+        "tab" if bare && ctx == X::Compare => return Some(A::SwapCompareCandidate),
+        "return" if bare && ctx == X::Browser => return Some(A::OpenInDefaultApp),
         _ => {}
     }
 
-    // Shift-modified bare shortcuts (auto-advance, sort direction). The full label set lives
-    // on ⌘0–⌘8 like SwiftUI.
-    if mods.shift && !mods.primary && !mods.alt && !mods.control {
-        match (k.as_str(), ch) {
-            ("a", _) => return Some(ShortcutAction::ToggleAutoAdvance),
-            ("c", _) => return Some(ShortcutAction::OpenCaption),
-            ("x", _) => return Some(ShortcutAction::ToggleRejectFlag),
-            ("s", _) => return Some(ShortcutAction::ToggleSortDirection),
-            ("k", _) => return Some(ShortcutAction::ToggleKeywordsDrawer),
-            ("t", _) => return Some(ShortcutAction::ToggleTeamsDrawer),
-            ("f", _) => return Some(ShortcutAction::ToggleExpandedFaceView),
-            ("v", _) => return Some(ShortcutAction::SortBySimilarity),
-            ("i", _) => return Some(ShortcutAction::ToggleInspector),
-            ("w", _) if ctx == ShortcutContext::Edit => {
-                return Some(ShortcutAction::ToggleWbEyedropper);
+    // Deletes: the focused Comparison photo, the selected Planning mission. Elsewhere a bare
+    // ⌫ does nothing (Move to Trash is ⌘⌫ in the profile).
+    if matches!(key, "delete" | "forwarddelete") && bare {
+        return match ctx {
+            X::Compare | X::Planning => Some(A::TrashSelection),
+            _ => None,
+        };
+    }
+    if ctx == X::Planning && key == "delete" && cmd_only {
+        return Some(A::TrashSelection);
+    }
+
+    // The loupe (SwiftUI Full Screen): ⌘0–5 rate, ⌘⌥0–8 label, C compares, E toggles edits.
+    if ctx == X::Loupe {
+        if let Some(d) = key.parse::<u8>().ok().filter(|_| key.len() == 1) {
+            if cmd_only && d <= 5 {
+                return Some(A::SetRating(d));
             }
-            ("o", _) if ctx == ShortcutContext::Edit => {
-                return Some(ShortcutAction::CycleMaskOverlayStyle);
+            if m == KeyMods::COMMAND | KeyMods::OPTION && d <= 8 {
+                return ColorLabel::from_shortcut_index(d as usize).map(A::SetColor);
             }
-            ("\\", _) | (_, "|") if ctx == ShortcutContext::Edit => {
-                return Some(ShortcutAction::ToggleBeforeAfterSplit);
+        }
+        if bare {
+            match key {
+                "c" => return Some(A::ToggleCompare),
+                "e" => return Some(A::ToggleLoupeEdits),
+                "h" => return Some(A::ToggleInfoHud),
+                "z" => return Some(A::ToggleZoom),
+                _ => {}
             }
-            ("=", _) | ("+", _) | (_, "+") => return Some(ShortcutAction::ZoomInOrGridLarger),
-            _ => {}
         }
     }
 
-    // Bare (unmodified) photojournalism culling & editing hotkeys
-    if !mods.primary && !mods.alt && !mods.shift && !mods.control {
-        match k.as_str() {
-            // Star ratings (Photo Mechanic / Bridge / Lightroom standard)
-            "0" => return Some(ShortcutAction::SetRating(0)),
-            "1" => return Some(ShortcutAction::SetRating(1)),
-            "2" => return Some(ShortcutAction::SetRating(2)),
-            "3" => return Some(ShortcutAction::SetRating(3)),
-            "4" => return Some(ShortcutAction::SetRating(4)),
-            "5" => return Some(ShortcutAction::SetRating(5)),
-
-            // Color labels
-            "6" => return Some(ShortcutAction::SetColor(ColorLabel::Red)),
-            "7" => return Some(ShortcutAction::SetColor(ColorLabel::Yellow)),
-            "8" => return Some(ShortcutAction::SetColor(ColorLabel::Green)),
-            "9" => return Some(ShortcutAction::SetColor(ColorLabel::Blue)),
-
-            // Within-view preview & culling actions (view changes use Cmd chords: ⌘E, ⌘G, ⇧⌘D, ⇧⌘M)
-            "space"
-                if matches!(
-                    ctx,
-                    ShortcutContext::Browser | ShortcutContext::Loupe | ShortcutContext::Compare
-                ) =>
-            {
-                return Some(ShortcutAction::ToggleLoupe);
+    // Develop tools (SwiftUI workspace gestures and Develop keys).
+    if ctx == X::Edit {
+        if bare {
+            match key {
+                "a" => return Some(A::AutoTone),
+                "h" => return Some(A::ToggleHdrVisualize),
+                "c" | "k" => return Some(A::ToggleCropTool),
+                "b" => return Some(A::Develop(DevelopGesture::AddBrushMask)),
+                "j" => return Some(A::Develop(DevelopGesture::AddRadialMask)),
+                "g" => return Some(A::Develop(DevelopGesture::AddGradientMask)),
+                "o" => return Some(A::ToggleMaskOverlay),
+                "z" => return Some(A::ToggleZoom),
+                "x" if kc.brush_active => return Some(A::ToggleBrushErase),
+                "[" if kc.brush_active => return Some(A::Develop(DevelopGesture::BrushSmaller)),
+                "]" if kc.brush_active => return Some(A::Develop(DevelopGesture::BrushLarger)),
+                _ => {}
             }
-            "tab" if ctx == ShortcutContext::Compare => {
-                return Some(ShortcutAction::SwapCompareCandidate);
+        }
+        if shift_only {
+            match key {
+                "w" => return Some(A::ToggleWbEyedropper),
+                "o" => return Some(A::CycleMaskOverlayStyle),
+                "j" => return Some(A::ToggleClippingOverlay),
+                "\\" => return Some(A::ToggleBeforeAfterSplit),
+                "[" if kc.brush_active => return Some(A::Develop(DevelopGesture::BrushSofter)),
+                "]" if kc.brush_active => return Some(A::Develop(DevelopGesture::BrushHarder)),
+                _ => {}
             }
-
-            // Culling / Trash (in Edit mode, X flips the brush between Add and Erase)
-            "x" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleBrushErase),
-            "x" | "delete" | "backspace" => return Some(ShortcutAction::TrashSelection),
-
-            // Develop in-view tools (C triggers Crop in Develop; K also supported)
-            "c" | "k" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleCropTool),
-
-            // Metadata focus & in-view drawers (not active in Edit so single keys stay Develop-scoped)
-            "/" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusSearch),
-            "m" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusHeadline),
-            "k" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusAddKeyword),
-            "p" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::FocusAddPerson),
-            "t" if ctx != ShortcutContext::Edit => {
-                return Some(ShortcutAction::ToggleTemplatesDrawer);
-            }
-            "v" if ctx != ShortcutContext::Edit => {
-                return Some(ShortcutAction::ToggleVariablesDrawer);
-            }
-
-            // Geometry, zoom & editing
-            "[" => return Some(ShortcutAction::RotateCcw),
-            "]" => return Some(ShortcutAction::RotateCw),
-            "\\" => return Some(ShortcutAction::ToggleBeforeAfter),
-            "j" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleClippingOverlay),
-            "h" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleHdrVisualize),
-            "h" if ctx == ShortcutContext::Loupe => return Some(ShortcutAction::ToggleInfoHud),
-            "a" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::AutoTone),
-            "r" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ResetEdits),
-            "z" => return Some(ShortcutAction::ToggleZoom),
-            "=" | "+" => return Some(ShortcutAction::ZoomInOrGridLarger),
-            "-" => return Some(ShortcutAction::ZoomOutOrGridSmaller),
-            "e" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleExportDrawer),
-            "u" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleUploadDrawer),
-            "f2" => return Some(ShortcutAction::ToggleRenameDrawer),
-
-            // Panels, sorting & folder
-            "b" => return Some(ShortcutAction::ToggleSidebar),
-            "i" => {
-                return Some(match ctx {
-                    ShortcutContext::Loupe | ShortcutContext::Compare => {
-                        ShortcutAction::ToggleInfoHud
-                    }
-                    ShortcutContext::Browser
-                    | ShortcutContext::Planning
-                    | ShortcutContext::Caption
-                    | ShortcutContext::Deliver
-                    | ShortcutContext::Analysis
-                    | ShortcutContext::Faces
-                    | ShortcutContext::Edit => {
-                        ShortcutAction::ToggleInspector
-                    }
-                });
-            }
-            "f" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::ToggleFaceUi),
-            "w" => return Some(ShortcutAction::CycleScopeMode),
-            "s" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::CycleSortField),
-            "o" if ctx == ShortcutContext::Edit => return Some(ShortcutAction::ToggleMaskOverlay),
-            "o" if ctx != ShortcutContext::Edit => return Some(ShortcutAction::OpenFolder),
-            _ => {}
         }
     }
-
     None
 }
 
-/// Entry displayed inside the interactive Keyboard Shortcuts Cheatsheet modal.
-#[derive(Debug, Clone, Copy)]
+/// Copy People Only: ⌃⇧P on macOS. Linux and Windows desktops own Super (canonical ⌃) chords,
+/// so there it is Ctrl+Alt+Shift+P.
+pub fn copy_people_only_mods(os: KeyOs) -> KeyMods {
+    match os {
+        KeyOs::Mac => KeyMods::CONTROL | KeyMods::SHIFT,
+        KeyOs::Other => KeyMods::COMMAND | KeyMods::OPTION | KeyMods::SHIFT,
+    }
+}
+
+impl ShortcutModifiers {
+    pub fn to_key_mods(self) -> KeyMods {
+        KeyMods::new(self.primary, self.alt, self.control, self.shift)
+    }
+}
+
+/// What `key` with `mods` does in `ctx`, for the editor's keyboard map.
+pub fn describe_key(
+    key: &str,
+    mods: ShortcutModifiers,
+    ctx: ShortcutContext,
+    profile: &Profile,
+) -> Option<(&'static str, &'static str, ShortcutCategory)> {
+    let kc = ResolveContext { ctx, os: KeyOs::current(), is_repeat: false, brush_active: true };
+    let key_char = (mods.shift && key == "/").then_some("?");
+    resolve_key(key, key_char, mods, kc, profile).map(action_visual_info)
+}
+
+/// Every modifier layer where `key` does something in `ctx`, for the keyboard map's inspector.
+pub fn all_bindings_for_key(
+    key: &str,
+    ctx: ShortcutContext,
+    profile: &Profile,
+) -> Vec<(String, &'static str, ShortcutCategory)> {
+    let layers: [KeyMods; 8] = [
+        KeyMods::NONE,
+        KeyMods::SHIFT,
+        KeyMods::COMMAND,
+        KeyMods::COMMAND | KeyMods::SHIFT,
+        KeyMods::OPTION,
+        KeyMods::COMMAND | KeyMods::OPTION,
+        KeyMods::CONTROL,
+        KeyMods::CONTROL | KeyMods::OPTION,
+    ];
+    let mut out = Vec::new();
+    for m in layers {
+        if let Some((_, desc, cat)) = describe_key(key, ShortcutModifiers::from_mods(m), ctx, profile) {
+            let label = KeyChord::new(&crate::keyboard::chord::swift_key_from_gpui(key), m).display_name();
+            out.push((label, desc, cat));
+        }
+    }
+    out
+}
+
+/// Entry displayed inside the Keyboard Shortcuts cheatsheet.
+#[derive(Debug, Clone)]
 pub struct ShortcutDoc {
-    pub keys: &'static str,
-    pub description: &'static str,
+    pub keys: String,
+    pub description: String,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ShortcutGroup {
-    pub title: &'static str,
-    pub items: &'static [ShortcutDoc],
+    pub title: String,
+    pub items: Vec<ShortcutDoc>,
 }
 
-pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
-    ShortcutGroup {
-        title: "Views & Navigation",
-        items: &[
-            ShortcutDoc {
-                keys: "Space (Organize)",
-                description: "Toggle Loupe full-screen preview",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + E",
-                description: "Open selected photo in Develop (Edit) mode",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + D",
-                description: "Toggle Side-by-Side Compare mode",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + M",
-                description: "Open Review / Caption Workspace",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + G / Esc",
-                description: "Return to Organize Grid (or close overlay)",
-            },
-            ShortcutDoc {
-                keys: "← → ↑ ↓",
-                description: "Navigate photos (grid-aware in Browser)",
-            },
-            ShortcutDoc {
-                keys: "Shift + Arrows",
-                description: "Extend multi-selection in Browser",
-            },
-            ShortcutDoc {
-                keys: "Home / End",
-                description: "Jump to first / last photo",
-            },
-            ShortcutDoc {
-                keys: "Tab (Compare)",
-                description: "Promote candidate to pinned Select",
-            },
+fn doc(keys: impl Into<String>, description: impl Into<String>) -> ShortcutDoc {
+    ShortcutDoc { keys: keys.into(), description: description.into() }
+}
+
+/// The cheatsheet: the profile's shortcuts by category, then the fixed gestures.
+pub fn shortcut_groups(profile: &Profile, os: KeyOs) -> Vec<ShortcutGroup> {
+    use crate::keyboard::Category;
+    let mut groups: Vec<ShortcutGroup> = Vec::new();
+    for category in Category::ALL {
+        let items: Vec<ShortcutDoc> = Command::ALL
+            .iter()
+            .filter(|c| c.category() == category)
+            .filter_map(|&c| {
+                let chords = profile.chords_for(c);
+                if chords.is_empty() {
+                    return None;
+                }
+                let keys: Vec<String> = chords.iter().map(|k| k.display_name_for(os)).collect();
+                Some(doc(keys.join("  "), c.title()))
+            })
+            .collect();
+        if !items.is_empty() {
+            groups.push(ShortcutGroup { title: category.title().to_string(), items });
+        }
+    }
+    let cmd = |k: &str, m: KeyMods| KeyChord::new(k, m).display_name_for(os);
+    groups.push(ShortcutGroup {
+        title: "Fixed Keys".to_string(),
+        items: vec![
+            doc("← → ↑ ↓  Home  End", "Move the selection (⇧ extends in the grid)"),
+            doc("Space", "Full Screen loupe"),
+            doc(cmd("f", KeyMods::COMMAND), "Full Screen loupe from the grid"),
+            doc("Return", "Open the selected photos in their default app"),
+            doc("Esc", "Back / close"),
+            doc(cmd("z", KeyMods::COMMAND), "Undo"),
+            doc(cmd("z", KeyMods::COMMAND | KeyMods::SHIFT), "Redo"),
+            doc(cmd("a", KeyMods::COMMAND), "Select all"),
+            doc(cmd("w", KeyMods::COMMAND), "Close tab, or the window"),
+            doc(cmd("k", KeyMods::COMMAND | KeyMods::OPTION), "Keyboard Shortcuts editor"),
+            doc(cmd("p", copy_people_only_mods(os)), "Copy only the previous photo's people"),
+            doc("?", "This cheatsheet"),
+            doc("Hold D / Hold M", "Hide edits / show the uncropped original (loupe, Develop)"),
         ],
-    },
-    ShortcutGroup {
-        title: "Culling, Ratings & Trash",
-        items: &[
-            ShortcutDoc {
-                keys: "0 – 5",
-                description: "Set star rating (0 clears; saves to XMP)",
-            },
-            ShortcutDoc {
-                keys: "6 – 9",
-                description: "Set color label (Red / Yellow / Green / Blue)",
-            },
-            ShortcutDoc {
-                keys: "⌘0 – ⌘8",
-                description: "No label / Red / Yellow / Green / Blue / Purple / Cyan / Brown / Trash",
-            },
-            ShortcutDoc {
-                keys: "Shift + A",
-                description: "Toggle Auto-Advance after rating/labeling",
-            },
-            ShortcutDoc {
-                keys: "X / Backspace",
-                description: "Move selected photo(s) to reversible Trash",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Z",
-                description: "Undo Trash restore or last Edit change",
-            },
-            ShortcutDoc {
-                keys: "Alt + 0–5 / 6–9",
-                description: "Quick-filter by min stars or color label",
-            },
-            ShortcutDoc {
-                keys: "Alt + X",
-                description: "Clear all active filters",
-            },
+    });
+    groups.push(ShortcutGroup {
+        title: "Full Screen & Compare".to_string(),
+        items: vec![
+            doc(format!("{} – {}", cmd("0", KeyMods::COMMAND), cmd("5", KeyMods::COMMAND)), "Rate (loupe)"),
+            doc(
+                format!(
+                    "{} – {}",
+                    cmd("0", KeyMods::COMMAND | KeyMods::OPTION),
+                    cmd("8", KeyMods::COMMAND | KeyMods::OPTION)
+                ),
+                "Label (loupe)",
+            ),
+            doc("C", "Compare (loupe)"),
+            doc("E", "Show / hide edits (loupe)"),
+            doc("H / I", "Info overlay (loupe)"),
+            doc("Z", "Zoom"),
+            doc("Tab", "Switch the focused Compare photo"),
+            doc("⌫", "Remove the focused Compare photo"),
         ],
-    },
-    ShortcutGroup {
-        title: "Metadata, Variables & Templates",
-        items: &[
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + S",
-                description: "Save IPTC/XMP metadata (or edits in Edit)",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + H",
-                description: "Batch Find & Replace / Shift Date & Time",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + S",
-                description: "Save & Expand {variables} on selection",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Enter",
-                description: "Save Metadata & Advance to Next photo (Caption flow)",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + P",
-                description: "Copy Previous photo's metadata into current photo",
-            },
-            ShortcutDoc {
-                keys: if cfg!(target_os = "macos") {
-                    "Control + Shift + P"
-                } else {
-                    "Ctrl + Alt + Shift + P"
-                },
-                description: "Copy only the previous photo's people into Person Shown",
-            },
-            ShortcutDoc {
-                keys: "Alt + N",
-                description: "Jump to Next photo missing required editorial metadata",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + C / V",
-                description: "Copy / Paste IPTC metadata",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Alt + C",
-                description: "Copy selected image file path(s) to clipboard",
-            },
-            ShortcutDoc {
-                keys: "M / K / P",
-                description: "Focus Headline / Keyword / Person input",
-            },
-            ShortcutDoc {
-                keys: "Tab / Shift + Tab",
-                description: "Next / Previous field in Metadata Inspector",
-            },
-            ShortcutDoc {
-                keys: "/ or Cmd/Ctrl + F",
-                description: "Focus metadata search bar",
-            },
-            ShortcutDoc {
-                keys: "T / V / Shift+K / Shift+T",
-                description: "Toggle Templates / Variables / Keywords / Team Manager drawer",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + ,",
-                description: "Open Settings window (General, Metadata, Templates, Keywords, Faces, Import)",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + T / Shift+T",
-                description: "Quick-Apply Template palette / Open Full Template Editor",
-            },
-            ShortcutDoc {
-                keys: "Control + 1–9",
-                description: "Apply metadata template assigned to shortcut slot ⌃1–⌃9",
-            },
-            ShortcutDoc {
-                keys: "F2 / Cmd+Shift+R",
-                description: "Open Batch Rename drawer (syncs XMP & pairs)",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + A / D",
-                description: "Select all visible / Deselect extras",
-            },
+    });
+    groups.push(ShortcutGroup {
+        title: "Develop Tools".to_string(),
+        items: vec![
+            doc("A", "Auto Tone"),
+            doc("C / K", "Crop"),
+            doc("B / J / G", "Brush / radial / gradient mask"),
+            doc("[ ]  ⇧[ ⇧]", "Brush size / hardness (brush selected)"),
+            doc("X", "Brush add / erase (brush selected)"),
+            doc("H", "HDR headroom map"),
+            doc("O / ⇧O", "Mask overlay / overlay style"),
+            doc("⇧J", "Clipping overlay"),
+            doc("⇧W", "White balance eyedropper"),
+            doc(cmd("c", KeyMods::COMMAND), "Copy develop settings"),
+            doc(cmd("v", KeyMods::COMMAND), "Paste develop settings"),
         ],
-    },
-    ShortcutGroup {
-        title: "Editing, Zoom & Export",
-        items: &[
-            ShortcutDoc {
-                keys: "[ / ]",
-                description: "Rotate 90° CCW / CW (saves to XMP)",
-            },
-            ShortcutDoc {
-                keys: "\\ / Shift+\\",
-                description: "Toggle Before / After (Full or Split Wipe in Edit)",
-            },
-            ShortcutDoc {
-                keys: "C / J / Shift+W (Edit)",
-                description: "Interactive Crop / Clipping Overlay / WB Eyedropper",
-            },
-            ShortcutDoc {
-                keys: "Hold Q / Y / L / N (Edit)",
-                description: "Speed Edit: hold + glide mouse or scroll for Exposure / Temp / Clarity / NR (Alt+key for all sliders; tap Q to pin HUD)",
-            },
-            ShortcutDoc {
-                keys: "A (Edit)",
-                description: "Auto Tone (exposure, contrast, whites/blacks)",
-            },
-            ShortcutDoc {
-                keys: "R (Edit)",
-                description: "Reset all edits to default",
-            },
-            ShortcutDoc {
-                keys: "X (Edit)",
-                description: "Invert Brush mode (Add ↔ Erase)",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + C/V",
-                description: "Copy / Paste Edit adjustments to selection",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + Z",
-                description: "Redo Edit adjustment",
-            },
-            ShortcutDoc {
-                keys: "Z / + / -",
-                description: "Toggle 100% Zoom / Zoom in-out (or Grid size)",
-            },
-            ShortcutDoc {
-                keys: "Cmd+Shift+E / Cmd+Alt+E",
-                description: "Open Export Studio / Quick Export with preset",
-            },
-        ],
-    },
-    ShortcutGroup {
-        title: "Workspace & Panels",
-        items: &[
-            ShortcutDoc {
-                keys: "B / Cmd/Ctrl + \\",
-                description: "Toggle Left Sidebar",
-            },
-            ShortcutDoc {
-                keys: "H / I (Full Screen)",
-                description: "Hide / Show full-screen overlays and Info HUD (I toggles Inspector in Organize)",
-            },
-            ShortcutDoc {
-                keys: "F / Shift+F",
-                description: "Toggle Face Bar (or Loupe Boxes) / Expanded Face Group View",
-            },
-            ShortcutDoc {
-                keys: "W",
-                description: "Cycle Scopes (Waveform → Parade → Vectorscope → Histogram)",
-            },
-            ShortcutDoc {
-                keys: "S / Shift+S / Shift+V",
-                description: "Cycle Sort / Reverse order / Sort by Similarity",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Shift + I",
-                description: "Open Photo Ingest / Import from folder or card",
-            },
-            ShortcutDoc {
-                keys: "U / Cmd/Ctrl + U",
-                description: "Open Upload & Delivery Queue (Local / FTP / FTPS / SFTP)",
-            },
-            ShortcutDoc {
-                keys: "O / Cmd/Ctrl + R",
-                description: "Open Folder / Refresh current folder",
-            },
-            ShortcutDoc {
-                keys: "? or H",
-                description: "Show / Hide this Keyboard Shortcuts sheet",
-            },
-            ShortcutDoc {
-                keys: "Cmd/Ctrl + Q",
-                description: "Quit Aagedal Photo Agent",
-            },
-        ],
-    },
-];
+    });
+    groups
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard::Preset;
 
     fn gpui_mods(control: bool, alt: bool, shift: bool, platform: bool) -> gpui::Modifiers {
         gpui::Modifiers { control, alt, shift, platform, function: false }
     }
 
-    fn canonical(os: crate::keyboard::KeyOs, m: gpui::Modifiers) -> ShortcutModifiers {
+    fn canonical(os: KeyOs, m: gpui::Modifiers) -> ShortcutModifiers {
         ShortcutModifiers::from_mods(crate::keyboard::chord::canonical_modifiers_for(os, &m))
+    }
+
+    fn kc(ctx: ShortcutContext) -> ResolveContext {
+        ResolveContext { ctx, os: KeyOs::Mac, is_repeat: false, brush_active: false }
+    }
+
+    fn m(spec: &str) -> ShortcutModifiers {
+        let chord = crate::keyboard::profile::c("x", spec);
+        ShortcutModifiers::from_mods(chord.modifiers)
+    }
+
+    fn resolve(key: &str, mods: &str, ctx: ShortcutContext) -> Option<ShortcutAction> {
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        resolve_key(key, None, m(mods), kc(ctx), &profile)
+    }
+
+    fn typing(key: &str, mods: &str, ctx: ShortcutContext) -> Option<ShortcutAction> {
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        resolve_key_while_typing(key, None, m(mods), kc(ctx), &profile)
+    }
+
+    #[test]
+    fn typing_lets_menu_chords_through_but_never_bare_keys() {
+        use ShortcutAction as A;
+        use ShortcutContext::Caption;
+        // Menu commands still run from a caption field, as SwiftUI's menu key equivalents do.
+        assert_eq!(typing("n", "cmd", Caption), Some(A::NavRight { extend: false }));
+        assert_eq!(typing("w", "cmd-shift", Caption), Some(A::Save));
+        assert_eq!(typing("1", "ctrl", Caption), Some(A::ApplyTemplateShortcut(1)));
+        assert_eq!(typing("q", "cmd", Caption), Some(A::Quit));
+        // Text editing chords stay with the field; bare and ⌥ keys type.
+        assert_eq!(typing("a", "cmd", Caption), None);
+        assert_eq!(typing("z", "cmd", Caption), None);
+        assert_eq!(typing("t", "", Caption), None);
+        assert_eq!(typing("3", "", Caption), None);
+        assert_eq!(typing("n", "opt", Caption), None);
+        // Culling never runs while typing unless it has a menu (⌘) chord.
+        let mut profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        profile.set(Some(crate::keyboard::profile::c("3", "ctrl-shift")), Command::RateThree, 1);
+        let ctrl_shift = m("ctrl-shift");
+        assert_eq!(resolve_key_while_typing("3", None, ctrl_shift, kc(Caption), &profile), None);
+    }
+
+    #[test]
+    fn copy_people_only_is_control_shift_p_on_mac_and_ctrl_alt_shift_p_elsewhere() {
+        use ShortcutAction as A;
+        assert_eq!(resolve("p", "ctrl-shift", ShortcutContext::Caption), Some(A::CopyPreviousPeopleOnly));
+        assert_eq!(typing("p", "ctrl-shift", ShortcutContext::Caption), Some(A::CopyPreviousPeopleOnly));
+        // ⇧⌘P keeps SwiftUI's meaning.
+        assert_eq!(resolve("p", "cmd-shift", ShortcutContext::Browser), Some(A::Run(Command::ProcessVariablesAll)));
+        let repeat = ResolveContext { is_repeat: true, ..kc(ShortcutContext::Caption) };
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        assert_eq!(resolve_key("p", None, m("ctrl-shift"), repeat, &profile), None);
+        let linux_profile = Preset::PhotoAgent.profile(KeyOs::Other);
+        let linux = ResolveContext { os: KeyOs::Other, ..kc(ShortcutContext::Caption) };
+        let ctrl_alt_shift = canonical(KeyOs::Other, gpui_mods(true, true, true, false));
+        assert_eq!(resolve_key("p", None, ctrl_alt_shift, linux, &linux_profile), Some(A::CopyPreviousPeopleOnly));
+        let ctrl_shift = canonical(KeyOs::Other, gpui_mods(true, false, true, false));
+        assert_eq!(
+            resolve_key("p", None, ctrl_shift, linux, &linux_profile),
+            Some(A::Run(Command::ProcessVariablesAll))
+        );
     }
 
     #[test]
     fn mac_control_is_never_command() {
-        use crate::keyboard::KeyOs;
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
         let ctrl = canonical(KeyOs::Mac, gpui_mods(true, false, false, false));
         assert!(ctrl.control && !ctrl.primary);
+        let browser = kc(ShortcutContext::Browser);
         // ⌃E must not open Develop (it is Cocoa's end-of-line while typing).
-        assert_eq!(resolve_shortcut("e", None, ctrl, ShortcutContext::Browser), None);
-        // ⌃⌘S is the system sidebar toggle, not Save.
+        assert_eq!(resolve_key("e", None, ctrl, browser, &profile), None);
+        // ⌃⌘S toggles the sidebar (macOS standard), never Save or Render.
         let ctrl_cmd = canonical(KeyOs::Mac, gpui_mods(true, false, false, true));
-        assert_eq!(resolve_shortcut("s", None, ctrl_cmd, ShortcutContext::Browser), None);
-        // ⌃Q does not quit.
-        assert_eq!(resolve_shortcut("q", None, ctrl, ShortcutContext::Browser), None);
-        // ⌃1 still applies template slot 1.
+        assert_eq!(resolve_key("s", None, ctrl_cmd, browser, &profile), Some(ShortcutAction::ToggleSidebar));
+        assert_eq!(resolve_key("q", None, ctrl, browser, &profile), None);
         assert_eq!(
-            resolve_shortcut("1", None, ctrl, ShortcutContext::Browser),
+            resolve_key("1", None, ctrl, browser, &profile),
             Some(ShortcutAction::ApplyTemplateShortcut(1))
         );
     }
 
     #[test]
     fn recorded_control_chord_fires() {
-        use crate::keyboard::KeyOs;
-        let mut prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
-        // The recorder stores canonical modifiers; the handler matches the same.
-        prof.set_command_binding("toggle_compare", KeyChord::new("x", false, true, false, false))
-            .unwrap();
-        let pressed = canonical(KeyOs::Mac, gpui_mods(true, false, false, false));
+        let mut profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        let chord = crate::keyboard::profile::c("x", "ctrl-cmd");
+        assert_eq!(profile.validation_error(&chord, Command::CompareTwoImages, 1, KeyOs::Mac), None);
+        profile.set(Some(chord), Command::CompareTwoImages, 1);
+        let pressed = canonical(KeyOs::Mac, gpui_mods(true, false, false, true));
         assert_eq!(
-            resolve_shortcut_with_profile("x", None, pressed, ShortcutContext::Browser, &prof),
+            resolve_key("x", None, pressed, kc(ShortcutContext::Browser), &profile),
             Some(ShortcutAction::ToggleCompare)
         );
     }
 
     #[test]
-    fn linux_ctrl_w_closes_tab() {
-        use crate::keyboard::KeyOs;
-        let prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
+    fn linux_ctrl_w_closes_tab_and_ctrl_shift_digits_apply_templates() {
+        let profile = Preset::PhotoAgent.profile(KeyOs::Other);
+        let linux = ResolveContext { os: KeyOs::Other, ..kc(ShortcutContext::Browser) };
         let ctrl = canonical(KeyOs::Other, gpui_mods(true, false, false, false));
         assert!(ctrl.primary && !ctrl.control);
-        assert_eq!(
-            resolve_shortcut_with_profile("w", None, ctrl, ShortcutContext::Browser, &prof),
-            Some(ShortcutAction::CloseTab)
-        );
-        // Ctrl+Shift+A (Auto Draft) and Ctrl+Alt+T (New Tab) work too.
+        assert_eq!(resolve_key("w", None, ctrl, linux, &profile), Some(ShortcutAction::CloseTab));
         let ctrl_shift = canonical(KeyOs::Other, gpui_mods(true, false, true, false));
         assert_eq!(
-            resolve_shortcut_with_profile("a", None, ctrl_shift, ShortcutContext::Browser, &prof),
-            Some(ShortcutAction::AutoDraftBatch)
-        );
-        let ctrl_alt = canonical(KeyOs::Other, gpui_mods(true, true, false, false));
-        assert_eq!(
-            resolve_shortcut_with_profile("t", None, ctrl_alt, ShortcutContext::Browser, &prof),
-            Some(ShortcutAction::NewTab)
-        );
-    }
-
-    #[test]
-    fn resolves_culling_ratings_and_extended_colors() {
-        let bare = ShortcutModifiers::default();
-        let alt = ShortcutModifiers {
-            alt: true,
-            ..Default::default()
-        };
-
-        assert_eq!(
-            resolve_shortcut("3", Some("3"), bare, ShortcutContext::Loupe),
-            Some(ShortcutAction::SetRating(3))
-        );
-        assert_eq!(
-            resolve_shortcut("6", Some("6"), bare, ShortcutContext::Browser),
-            Some(ShortcutAction::SetColor(ColorLabel::Red))
-        );
-        assert_eq!(
-            resolve_shortcut("4", None, alt, ShortcutContext::Browser),
-            Some(ShortcutAction::FilterMinRating(4))
-        );
-        assert_eq!(
-            resolve_shortcut("x", Some("x"), bare, ShortcutContext::Loupe),
-            Some(ShortcutAction::TrashSelection)
-        );
-        assert_eq!(
-            resolve_shortcut("x", Some("x"), bare, ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleBrushErase)
-        );
-    }
-
-    #[test]
-    fn distinguishes_modified_and_context_specific_shortcuts() {
-        let primary = ShortcutModifiers {
-            primary: true,
-            ..Default::default()
-        };
-        let primary_shift = ShortcutModifiers {
-            primary: true,
-            shift: true,
-            ..Default::default()
-        };
-        let bare = ShortcutModifiers::default();
-
-        assert_eq!(
-            resolve_shortcut("r", None, primary, ShortcutContext::Edit),
-            Some(ShortcutAction::RefreshFolder)
-        );
-        assert_eq!(
-            resolve_shortcut("r", Some("r"), bare, ShortcutContext::Edit),
-            Some(ShortcutAction::ResetEdits)
-        );
-        assert_eq!(
-            resolve_shortcut("r", Some("r"), bare, ShortcutContext::Browser),
-            None
-        );
-        assert_eq!(
-            resolve_shortcut("c", None, primary_shift, ShortcutContext::Browser),
-            Some(ShortcutAction::CopyEdits)
-        );
-        assert_eq!(
-            resolve_shortcut("i", Some("i"), bare, ShortcutContext::Loupe),
-            Some(ShortcutAction::ToggleInfoHud)
-        );
-        assert_eq!(
-            resolve_shortcut("h", Some("h"), bare, ShortcutContext::Loupe),
-            Some(ShortcutAction::ToggleInfoHud)
-        );
-        assert_eq!(
-            resolve_shortcut("i", Some("i"), bare, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleInspector)
-        );
-        assert_eq!(
-            resolve_shortcut("/", Some("?"), ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleShortcutsHelp)
-        );
-        assert_eq!(
-            resolve_shortcut("1", None, primary, ShortcutContext::Browser),
-            Some(ShortcutAction::ApplyTemplateSlot(0))
-        );
-        assert_eq!(
-            resolve_shortcut("r", None, primary_shift, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleRenameDrawer)
-        );
-        assert_eq!(
-            resolve_shortcut("e", None, primary, ShortcutContext::Browser),
-            Some(ShortcutAction::OpenEdit)
-        );
-        assert_eq!(
-            resolve_shortcut("e", None, primary_shift, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleExportDrawer)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "e",
-                None,
-                ShortcutModifiers {
-                    primary: true,
-                    alt: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
-            Some(ShortcutAction::ExportSelection)
-        );
-        assert_eq!(
-            resolve_shortcut("g", None, primary, ShortcutContext::Edit),
-            Some(ShortcutAction::OpenBrowser)
-        );
-        assert_eq!(
-            resolve_shortcut("d", None, primary_shift, ShortcutContext::Browser),
-            Some(ShortcutAction::ToggleCompare)
-        );
-        // Single-key shortcuts do not switch views; C in Develop triggers Crop
-        assert_eq!(
-            resolve_shortcut("d", Some("d"), bare, ShortcutContext::Browser),
-            None
-        );
-        assert_eq!(
-            resolve_shortcut("g", Some("g"), bare, ShortcutContext::Edit),
-            None
-        );
-        assert_eq!(
-            resolve_shortcut("c", Some("c"), bare, ShortcutContext::Browser),
-            None
-        );
-        assert_eq!(
-            resolve_shortcut("c", Some("c"), bare, ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleCropTool)
-        );
-        assert_eq!(
-            resolve_shortcut("space", None, bare, ShortcutContext::Edit),
-            None
-        );
-        assert_eq!(
-            resolve_shortcut("v", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
-            Some(ShortcutAction::SortBySimilarity)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "c",
-                None,
-                ShortcutModifiers {
-                    primary: true,
-                    alt: true,
-                    shift: false,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
-            Some(ShortcutAction::CopyImagePaths)
-        );
-        assert_eq!(
-            resolve_shortcut("q", None, primary, ShortcutContext::Browser),
-            Some(ShortcutAction::Quit)
-        );
-        // New Caption, Culling & Develop shortcuts
-        assert_eq!(
-            resolve_shortcut("c", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Browser),
-            Some(ShortcutAction::OpenCaption)
-        );
-        assert_eq!(
-            resolve_shortcut("x", None, ShortcutModifiers { shift: true, ..Default::default() }, ShortcutContext::Loupe),
-            Some(ShortcutAction::ToggleRejectFlag)
-        );
-        assert_eq!(
-            resolve_shortcut("p", None, primary_shift, ShortcutContext::Caption),
-            Some(ShortcutAction::CopyPreviousMetadata)
-        );
-        // ⌃⇧P on macOS (Control counts as primary there too); Ctrl+Alt+Shift+P elsewhere,
-        // where Ctrl+Shift+P must stay Copy Previous.
-        let control_shift = ShortcutModifiers { primary: true, control: true, shift: true, alt: false };
-        let control_alt_shift = ShortcutModifiers { alt: true, ..control_shift };
-        let (people_chord, copy_previous_chord) = if cfg!(target_os = "macos") {
-            (control_shift, ShortcutModifiers { control: false, ..control_shift })
-        } else {
-            (control_alt_shift, control_shift)
-        };
-        assert_eq!(
-            resolve_shortcut("p", None, people_chord, ShortcutContext::Caption),
-            Some(ShortcutAction::CopyPreviousPeopleOnly)
-        );
-        assert_eq!(
-            resolve_shortcut("p", None, copy_previous_chord, ShortcutContext::Browser),
-            Some(ShortcutAction::CopyPreviousMetadata)
-        );
-        assert_eq!(
-            resolve_shortcut("n", None, ShortcutModifiers { alt: true, ..Default::default() }, ShortcutContext::Caption),
-            Some(ShortcutAction::FixNextMetadataIssue)
-        );
-        assert_eq!(
-            resolve_shortcut("k", None, ShortcutModifiers::default(), ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleCropTool)
-        );
-        assert_eq!(
-            resolve_shortcut("k", None, ShortcutModifiers::default(), ShortcutContext::Browser),
-            Some(ShortcutAction::FocusAddKeyword)
-        );
-        assert_eq!(
-            resolve_shortcut("j", None, ShortcutModifiers::default(), ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleClippingOverlay)
-        );
-        assert_eq!(
-            resolve_shortcut("h", None, ShortcutModifiers::default(), ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleHdrVisualize)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "f",
-                None,
-                ShortcutModifiers {
-                    shift: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
-            Some(ShortcutAction::ToggleExpandedFaceView)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "t",
-                None,
-                ShortcutModifiers {
-                    shift: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
-            Some(ShortcutAction::ToggleTeamsDrawer)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "t",
-                None,
-                ShortcutModifiers {
-                    primary: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
-            Some(ShortcutAction::OpenQuickTemplateModal)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "3",
-                None,
-                ShortcutModifiers {
-                    control: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser
-            ),
+            resolve_key("3", None, ctrl_shift, linux, &profile),
             Some(ShortcutAction::ApplyTemplateShortcut(3))
         );
+        assert_eq!(resolve_key("a", None, ctrl_shift, linux, &profile), Some(ShortcutAction::AutoDraftBatch));
+        assert_eq!(resolve_key("y", None, ctrl, linux, &profile), Some(ShortcutAction::Redo));
     }
 
     #[test]
-    fn shortcut_profile_presets_alternates_and_apkeys_import_hardening() {
-        let pm = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoMechanic);
-        let primary = ShortcutModifiers {
-            primary: true,
-            ..Default::default()
-        };
-        // Photo Mechanic preset binds Cmd+G to Ingest (primary) and Cmd+Shift+I (alternate)
-        assert_eq!(
-            resolve_shortcut_with_profile("g", None, primary, ShortcutContext::Browser, &pm),
-            Some(ShortcutAction::ToggleIngestDrawer)
-        );
-        assert_eq!(
-            resolve_shortcut_with_profile(
-                "i",
-                None,
-                ShortcutModifiers {
-                    primary: true,
-                    shift: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser,
-                &pm
-            ),
-            Some(ShortcutAction::ToggleIngestDrawer)
-        );
-
-        // Sanitize drops reserved Cmd+Q and duplicate chords
-        let mut custom = ShortcutProfile::from_preset(ShortcutPresetKind::Custom);
-        custom.bindings.insert(
-            "toggle_export".to_string(),
-            CommandBinding {
-                primary: Some(KeyChord::new("q", true, false, false, false)), // reserved!
-                alternate: Some(KeyChord::new("a", true, false, true, false)), // duplicates auto_draft!
-            },
-        );
-        let dropped = custom.sanitize();
-        assert_eq!(dropped, 2);
-        assert!(custom.bindings["toggle_export"].primary.is_none());
-        assert!(custom.bindings["toggle_export"].alternate.is_none());
-
-        // .apkeys roundtrip + version rejection
-        let tmp = std::env::temp_dir().join(format!(
-            "apa_shortcuts_{}.apkeys",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        export_shortcut_profile_to_path(&pm, &tmp).unwrap();
-        let (reloaded, d) = import_shortcut_profile_from_path(&tmp).unwrap();
-        assert_eq!(d, 0);
-        assert_eq!(reloaded.preset, ShortcutPresetKind::PhotoMechanic);
-        let _ = std::fs::remove_file(&tmp);
+    fn command_chords_take_swiftui_meanings() {
+        use ShortcutAction as A;
+        use ShortcutContext::Browser;
+        assert_eq!(resolve("s", "cmd", Browser), Some(A::ExportSelection));
+        assert_eq!(resolve("s", "cmd-shift", Browser), Some(A::Run(Command::RenderAll)));
+        assert_eq!(resolve("p", "cmd", Browser), Some(A::SaveAndExpandVariables));
+        assert_eq!(resolve("p", "cmd-shift", Browser), Some(A::Run(Command::ProcessVariablesAll)));
+        assert_eq!(resolve("w", "cmd-shift", Browser), Some(A::Save));
+        assert_eq!(resolve("d", "cmd", Browser), Some(A::Run(Command::DuplicateSelected)));
+        assert_eq!(resolve("r", "cmd", Browser), Some(A::RotateCw));
+        assert_eq!(resolve("r", "cmd-shift", Browser), Some(A::RotateCcw));
+        assert_eq!(resolve("i", "cmd", Browser), Some(A::Run(Command::ShowRawMetadata)));
+        assert_eq!(resolve("c", "cmd-opt", Browser), Some(A::CopyMetadata));
+        assert_eq!(resolve("v", "cmd-opt", Browser), Some(A::PasteMetadata));
+        assert_eq!(resolve("c", "cmd", Browser), None);
+        assert_eq!(resolve("f", "cmd-shift", Browser), Some(A::Run(Command::ToggleCleanFeed)));
+        assert_eq!(resolve("f", "cmd", Browser), Some(A::ToggleLoupe));
+        assert_eq!(resolve("1", "cmd", Browser), Some(A::SetColor(ColorLabel::Red)));
+        assert_eq!(resolve("8", "cmd", Browser), Some(A::SetColor(ColorLabel::Trash)));
+        assert_eq!(resolve("0", "cmd", Browser), Some(A::SetColor(ColorLabel::None)));
+        assert_eq!(resolve("b", "cmd", Browser), Some(A::NavLeft { extend: false }));
+        assert_eq!(resolve("n", "cmd", Browser), Some(A::NavRight { extend: false }));
+        assert_eq!(resolve("t", "cmd", Browser), Some(A::OpenQuickTemplateModal));
+        assert_eq!(resolve("t", "cmd-shift", Browser), None); // Reserved for Person Names.
+        assert_eq!(resolve("e", "cmd", Browser), Some(A::OpenEdit));
+        assert_eq!(resolve("backspace", "cmd", Browser), Some(A::TrashSelection));
     }
 
     #[test]
-    fn visual_keyboard_layouts_and_custom_rebinding_work() {
-        let ansi = keyboard_rows(KeyboardLayoutKind::Ansi);
-        let iso = keyboard_rows(KeyboardLayoutKind::Iso);
-        assert_eq!(ansi.len(), 5);
-        assert_eq!(iso.len(), 5);
-        // ISO row 4 includes the extra `<>` key next to Z
-        assert!(iso[3].iter().any(|k| k.code == "<"));
-        assert!(!ansi[3].iter().any(|k| k.code == "<"));
+    fn bare_keys_are_never_destructive() {
+        use ShortcutAction as A;
+        use ShortcutContext::*;
+        assert_eq!(resolve("x", "", Browser), Some(A::SetColor(ColorLabel::Trash)));
+        assert_eq!(resolve("backspace", "", Browser), None);
+        assert_eq!(resolve("delete", "", Loupe), None);
+        assert_eq!(resolve("r", "", Edit), None);
+        assert_eq!(resolve("[", "", Browser), None);
+        // X erases only while a brush is selected in Develop.
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        let brush = ResolveContext { brush_active: true, ..kc(Edit) };
+        assert_eq!(resolve_key("x", None, m(""), brush, &profile), Some(A::ToggleBrushErase));
+        assert_eq!(resolve("x", "", Edit), Some(A::SetColor(ColorLabel::Trash)));
+        // Compare and Planning keep their focused-item deletes.
+        assert_eq!(resolve("backspace", "", Compare), Some(A::TrashSelection));
+        assert_eq!(resolve("backspace", "", Planning), Some(A::TrashSelection));
+    }
 
-        let mut prof = ShortcutProfile::from_preset(ShortcutPresetKind::PhotoAgent);
-        // Bare 'e' opens Export Studio in Browser
-        let info = prof
-            .inspect_key_for_mods("e", ShortcutModifiers::default(), ShortcutContext::Browser)
-            .expect("bare E should be bound");
-        assert_eq!(info.2, ShortcutCategory::Workspace);
+    #[test]
+    fn hidden_selections_suppress_culling() {
+        use ShortcutAction as A;
+        use ShortcutContext::*;
+        for ctx in [Planning, Analysis, Deliver] {
+            assert_eq!(resolve("3", "", ctx), None, "{ctx:?}");
+            assert_eq!(resolve("1", "cmd", ctx), None, "{ctx:?}");
+            assert_eq!(resolve("r", "cmd", ctx), None, "{ctx:?}");
+            assert_eq!(resolve("1", "ctrl", ctx), None, "{ctx:?}");
+        }
+        assert_eq!(resolve("s", "cmd", Deliver), Some(A::ExportSelection));
+        assert_eq!(resolve("s", "cmd", Planning), None);
+        assert_eq!(resolve("n", "cmd", Planning), None);
+        assert_eq!(resolve("n", "cmd", Analysis), Some(A::NavRight { extend: false }));
+        // Repeats never re-rate.
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        let held = ResolveContext { is_repeat: true, ..kc(Browser) };
+        assert_eq!(resolve_key("3", None, m(""), held, &profile), None);
+    }
 
-        // Rebind `toggle_compare` to Alt+C
-        let chord = KeyChord::new("c", false, false, false, true);
-        prof.set_command_binding("toggle_compare", chord.clone()).unwrap();
-        assert_eq!(prof.preset, ShortcutPresetKind::Custom);
+    #[test]
+    fn workspace_keys_and_rust_single_keys() {
+        use ShortcutAction as A;
+        use ShortcutContext::*;
+        assert_eq!(resolve("t", "", Browser), Some(A::ToggleTemplatesDrawer));
+        assert_eq!(resolve("t", "", Edit), None);
+        assert_eq!(resolve("w", "", Edit), Some(A::CycleScopeMode));
+        assert_eq!(resolve("i", "", Loupe), Some(A::ToggleInfoHud));
+        assert_eq!(resolve("i", "", Browser), Some(A::ToggleInspector));
+        assert_eq!(resolve("c", "", Loupe), Some(A::ToggleCompare));
+        assert_eq!(resolve("e", "", Loupe), Some(A::ToggleLoupeEdits));
+        assert_eq!(resolve("3", "cmd", Loupe), Some(A::SetRating(3)));
+        assert_eq!(resolve("6", "cmd-opt", Loupe), Some(A::SetColor(ColorLabel::Cyan)));
+        assert_eq!(resolve("j", "", Edit), Some(A::Develop(DevelopGesture::AddRadialMask)));
+        assert_eq!(resolve("j", "shift", Edit), Some(A::ToggleClippingOverlay));
+        assert_eq!(resolve("c", "cmd", Edit), Some(A::CopyEdits));
+        assert_eq!(resolve("v", "opt", Edit), Some(A::PasteEdits));
+        assert_eq!(resolve("v", "opt", Browser), Some(A::ToggleVariablesDrawer));
+        assert_eq!(resolve("enter", "", Browser), Some(A::OpenInDefaultApp));
+        assert_eq!(resolve("/", "shift-cmd", Browser), Some(A::ToggleShortcutsHelp));
+        assert_eq!(resolve("k", "cmd-opt", Browser), Some(A::OpenKeyboardShortcuts));
         assert_eq!(
-            resolve_shortcut_with_profile(
-                "c",
-                None,
-                ShortcutModifiers {
-                    alt: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Browser,
-                &prof
-            ),
-            Some(ShortcutAction::ToggleCompare)
+            resolve("delete", "ctrl-opt", Edit),
+            Some(A::Develop(DevelopGesture::RemoveSelectedLayer))
         );
+    }
 
-        // Reserved chord Cmd+Q must be rejected
-        assert!(
-            prof.set_command_binding("toggle_compare", KeyChord::new("q", true, false, false, false))
-                .is_err()
-        );
-
-        // Develop O / Shift+O mask overlay shortcuts
-        assert_eq!(
-            resolve_shortcut("o", Some("o"), ShortcutModifiers::default(), ShortcutContext::Edit),
-            Some(ShortcutAction::ToggleMaskOverlay)
-        );
-        assert_eq!(
-            resolve_shortcut(
-                "o",
-                Some("O"),
-                ShortcutModifiers {
-                    shift: true,
-                    ..Default::default()
-                },
-                ShortcutContext::Edit
-            ),
-            Some(ShortcutAction::CycleMaskOverlayStyle)
-        );
+    #[test]
+    fn cheatsheet_follows_the_profile() {
+        let mut profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        let groups = shortcut_groups(&profile, KeyOs::Mac);
+        let export = groups.iter().find(|g| g.title == "Export").unwrap();
+        assert!(export.items.iter().any(|d| d.description == "Render Selected" && d.keys == "⌘S"));
+        profile.set(None, Command::RenderSelected, 0);
+        let groups = shortcut_groups(&profile, KeyOs::Mac);
+        let export = groups.iter().find(|g| g.title == "Export").unwrap();
+        assert!(!export.items.iter().any(|d| d.description == "Render Selected"));
     }
 }

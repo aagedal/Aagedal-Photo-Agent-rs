@@ -110,12 +110,11 @@ impl ColorLabel {
     }
 
     /// SwiftUI `shortcutIndex`: None 0, Red 1 … Trash 8. Legacy labels have none.
-    #[allow(dead_code)] // TODO(keyboard): drop once the profile commands use it.
+    #[allow(dead_code)] // Mirrors SwiftUI's API; only tests read it so far.
     pub fn shortcut_index(self) -> Option<usize> {
         Self::ALL.iter().position(|c| *c == self)
     }
 
-    #[allow(dead_code)] // TODO(keyboard): drop once the profile commands use it.
     pub fn from_shortcut_index(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
     }

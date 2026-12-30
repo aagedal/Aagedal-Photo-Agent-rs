@@ -2786,7 +2786,12 @@ impl PhotoApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap_4()
-                                .children(SHORTCUT_GROUPS.iter().map(|group| {
+                                .children({
+                                    let keymap = cx.global::<Keymap>();
+                                    shortcut_groups(keymap.profile(), keymap.os())
+                                }
+                                .into_iter()
+                                .map(|group| {
                                     div()
                                         .w(px(390.0))
                                         .p_3()
@@ -2807,7 +2812,7 @@ impl PhotoApp {
                                                 .text_color(rgb(0x93c5fd))
                                                 .child(group.title),
                                         )
-                                        .children(group.items.iter().map(|doc| {
+                                        .children(group.items.into_iter().map(|doc| {
                                             div()
                                                 .flex()
                                                 .items_center()

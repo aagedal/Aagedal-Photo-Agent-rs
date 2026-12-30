@@ -308,6 +308,7 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
+        cx.set_global(keyboard::Keymap::load_shared());
         cx.on_action(|_: &menu_actions::Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
         cx.bind_keys([

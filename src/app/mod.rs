@@ -102,9 +102,10 @@ use crate::settings_window::{
     DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
     SettingsWindow,
 };
+use crate::keyboard::{KeyOs, Keymap};
 use crate::shortcuts::{
-    SHORTCUT_GROUPS, ShortcutAction, ShortcutContext, ShortcutModifiers, ShortcutProfile,
-    load_shortcut_profile, resolve_shortcut_with_profile,
+    DevelopGesture, ResolveContext, ShortcutAction, ShortcutContext, ShortcutModifiers,
+    resolve_key, shortcut_groups,
 };
 use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
@@ -172,6 +173,7 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+mod commands;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -400,7 +402,12 @@ pub struct PhotoApp {
     active_tab_index: usize,
     browser_split_mode: BrowserSplitMode,
     secondary_pane: SecondaryBrowserPane,
-    pub(crate) shortcut_profile: ShortcutProfile,
+    /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
+    context_key_layers: Vec<commands::ContextKeyLayer>,
+    /// Set while handling a key press that nothing used, so the press reaches the menu bar.
+    key_unhandled: bool,
+    /// Toggle HDR: show HDR photos tone-mapped to SDR.
+    hdr_display_disabled: bool,
     pub(crate) photos: Vec<PhotoEntry>,
     paired_raw_indices: HashSet<usize>,
     paired_jpeg_indices: HashSet<usize>,
@@ -918,7 +925,6 @@ impl PhotoApp {
                 None
             }
         });
-        let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
             StructuredListsState::load(&ws.approved_keywords);
@@ -1118,7 +1124,9 @@ impl PhotoApp {
             active_tab_index: restored_tab_idx,
             browser_split_mode: BrowserSplitMode::Single,
             secondary_pane: SecondaryBrowserPane::new(),
-            shortcut_profile,
+            context_key_layers: Vec::new(),
+            key_unhandled: false,
+            hdr_display_disabled: false,
             photos: Vec::new(),
             paired_raw_indices: HashSet::new(),
             paired_jpeg_indices: HashSet::new(),
@@ -3579,7 +3587,13 @@ impl Render for PhotoApp {
                 }),
             )
             .on_key_down(cx.listener(|app, ev, window, cx| {
+                // A press the app used must not also fire the menu item that shows the same
+                // chord (macOS sends unhandled key equivalents on to the menu bar).
+                app.key_unhandled = false;
                 app.handle_key_down(ev, window, cx);
+                if !app.key_unhandled {
+                    cx.stop_propagation();
+                }
             }))
             .on_key_up(cx.listener(|app, ev, window, cx| {
                 app.handle_key_up(ev, window, cx);

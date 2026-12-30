@@ -1,0 +1,312 @@
+//! Running keyboard-profile commands, shared by key presses and menu items so a chord and its
+//! menu item can never diverge, plus the API other features use to add context-specific keys.
+//!
+//! # Adding keys for a feature
+//!
+//! Register a [`ContextKeyLayer`] with [`PhotoApp::register_context_key_layer`]. While the layer
+//! is active it sees key presses after modal dialogs and text fields, and before workspace
+//! gestures and the shortcut profile. Return [`KeyOutcome::Handled`] to consume the press.
+//!
+//! ```ignore
+//! app.register_context_key_layer(ContextKeyLayer {
+//!     name: "face-review",
+//!     is_active: |app| app.mode == ViewMode::Faces,
+//!     handle: |app, press, window, cx| match (press.chord.key.as_str(), press.chord.modifiers) {
+//!         ("g", m) if m == KeyMods::COMMAND => { app.group_selected_faces(window, cx); KeyOutcome::Handled }
+//!         _ => KeyOutcome::Ignored,
+//!     },
+//! });
+//! ```
+//!
+//! Keys that should be user-configurable and appear in menus belong in
+//! [`crate::keyboard::Command`] instead: add a variant (Rust-only ids start with `rust.`), give
+//! it defaults in `Command::default_chords`, map it in `crate::shortcuts::command_action` (or
+//! handle it in [`PhotoApp::run_app_command`]) and list it in `crate::menus`.
+
+// The layer API is for feature streams (face review, Match Setup) that register their own keys.
+#![allow(dead_code)]
+
+use super::*;
+use crate::keyboard::{Command, KeyChord};
+
+/// What a context key layer did with a press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOutcome {
+    Handled,
+    Ignored,
+}
+
+/// A key press, in canonical form.
+#[derive(Debug, Clone)]
+pub struct KeyPress {
+    pub chord: KeyChord,
+    /// The character the key types, if any (`?` for ⇧/ on U.S. layouts).
+    pub key_char: Option<String>,
+    pub is_repeat: bool,
+}
+
+/// Context-specific keys for a feature (face review, Match Setup, Analysis tools…).
+#[derive(Clone, Copy)]
+pub struct ContextKeyLayer {
+    pub name: &'static str,
+    pub is_active: fn(&PhotoApp) -> bool,
+    pub handle: fn(&mut PhotoApp, &KeyPress, &mut Window, &mut Context<PhotoApp>) -> KeyOutcome,
+}
+
+impl PhotoApp {
+    /// Adds (or replaces, by name) a context key layer.
+    pub(crate) fn register_context_key_layer(&mut self, layer: ContextKeyLayer) {
+        self.context_key_layers.retain(|l| l.name != layer.name);
+        self.context_key_layers.push(layer);
+    }
+
+    pub(crate) fn unregister_context_key_layer(&mut self, name: &str) {
+        self.context_key_layers.retain(|l| l.name != name);
+    }
+
+    /// Offers a press to the active context layers, most recently registered first.
+    pub(super) fn dispatch_context_key_layers(
+        &mut self,
+        press: &KeyPress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let layers: Vec<ContextKeyLayer> = self.context_key_layers.iter().rev().copied().collect();
+        for layer in layers {
+            if (layer.is_active)(self) && (layer.handle)(self, press, window, cx) == KeyOutcome::Handled {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Runs a profile command from a menu item. Menu items follow the same rules as keys,
+    /// including SwiftUI's hidden-selection rule.
+    pub(crate) fn run_menu_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        let ctx = self.mode.shortcut_context();
+        if crate::shortcuts::suppressed_on_hidden_selection(command, ctx) {
+            return;
+        }
+        let action = crate::shortcuts::command_action(command, ctx);
+        self.perform_shortcut_action(action, window, cx);
+    }
+
+    /// ⇧⌘W Write All Pending Metadata, and Rust's former "Save Metadata": persists Develop
+    /// edits, applies the metadata form to the selection and writes everything queued.
+    pub(crate) fn write_all_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Edit {
+            self.flush_active_develop_drag(window, cx);
+            self.persist_current_edits_to_xmp();
+            self.status_message = "Wrote pending edits to the photo's XMP".to_string();
+        } else {
+            self.apply_form_to_selection(false, cx);
+        }
+        self.drain_metadata_writer();
+        cx.notify();
+    }
+
+    /// Commands with no dedicated [`ShortcutAction`].
+    pub(super) fn run_app_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::ShowWebImport => self.open_web_import_modal(cx),
+            Command::BackupEditedFiles => {
+                self.active_drawer = ActiveDrawer::Export;
+                self.status_message = "Back up edited files from the Export drawer".to_string();
+                cx.notify();
+            }
+            Command::RenderAll => {
+                let saved = self.selected_indices.clone();
+                let visible = self.visible_indices();
+                if visible.is_empty() {
+                    return;
+                }
+                self.selected_indices = visible.into_iter().collect();
+                self.export_selected_photo(window, cx);
+                self.selected_indices = saved;
+                cx.notify();
+            }
+            Command::ProcessVariablesAll => {
+                let saved = self.selected_indices.clone();
+                self.selected_indices = self.visible_indices().into_iter().collect();
+                self.apply_form_to_selection(true, cx);
+                self.selected_indices = saved;
+                cx.notify();
+            }
+            Command::ShowRawMetadata => {
+                self.show_raw_metadata_modal = !self.show_raw_metadata_modal;
+                cx.notify();
+            }
+            Command::RenderAndSignSelected => {
+                self.active_drawer = ActiveDrawer::Export;
+                self.status_message =
+                    "Render and Sign: enable Content Credentials in the Export drawer, then export".to_string();
+                cx.notify();
+            }
+            Command::AddNewMask => {
+                if self.mode == ViewMode::Edit {
+                    self.add_mask_layer(MaskKind::Brush, false, window, cx);
+                }
+            }
+            Command::RemoveOrResetSelectedEditLayer => {
+                if self.mode == ViewMode::Edit {
+                    self.delete_selected_layer(window, cx);
+                }
+            }
+            Command::ToggleHdr => {
+                self.hdr_display_disabled = !self.hdr_display_disabled;
+                self.status_message = if self.hdr_display_disabled {
+                    "HDR display off".to_string()
+                } else {
+                    "HDR display on".to_string()
+                };
+                cx.notify();
+            }
+            Command::ScopeWaveform | Command::ScopeParade | Command::ScopeVectorscope | Command::ScopeGamut => {
+                self.scope_mode = match command {
+                    Command::ScopeWaveform => ScopeMode::Waveform,
+                    Command::ScopeParade => ScopeMode::Parade,
+                    Command::ScopeVectorscope => ScopeMode::Vectorscope,
+                    _ => ScopeMode::Chromaticity,
+                };
+                if self.mode == ViewMode::Edit && self.working.is_some() {
+                    self.reprocess_preview(window, cx);
+                } else {
+                    self.refresh_scope_from_selection(window);
+                    cx.notify();
+                }
+            }
+            Command::ToggleGamutClipping => {
+                self.gamut_proof_target = if self.gamut_proof_target == GamutProofTarget::Off {
+                    GamutProofTarget::Srgb
+                } else {
+                    GamutProofTarget::Off
+                };
+                if self.mode == ViewMode::Edit && self.working.is_some() {
+                    self.reprocess_preview(window, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            Command::ToggleCleanFeed => self.toggle_clean_feed_window(cx),
+            Command::UploadAll => {
+                self.selected_indices = self.visible_indices().into_iter().collect();
+                self.active_drawer = ActiveDrawer::Upload;
+                cx.notify();
+            }
+            Command::ShowNextBrowserTab | Command::ShowPreviousBrowserTab => {
+                let count = self.browser_tabs.len();
+                if count > 1 {
+                    let next = if command == Command::ShowNextBrowserTab {
+                        (self.active_tab_index + 1) % count
+                    } else {
+                        (self.active_tab_index + count - 1) % count
+                    };
+                    self.switch_browser_tab(next, window, cx);
+                }
+            }
+            Command::SaveAsJpeg
+            | Command::SaveAsPng
+            | Command::DuplicateSelected
+            | Command::MoveRejectedToFolder
+            | Command::RemoveAllIptc => {
+                self.status_message = format!("{} is not available in this version yet", command.title());
+                cx.notify();
+            }
+            other => {
+                // Every other command maps to a ShortcutAction (crate::shortcuts::command_action).
+                let action = crate::shortcuts::command_action(other, self.mode.shortcut_context());
+                if action != ShortcutAction::Run(other) {
+                    self.perform_shortcut_action(action, window, cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn run_develop_gesture(&mut self, gesture: DevelopGesture, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != ViewMode::Edit {
+            return;
+        }
+        match gesture {
+            DevelopGesture::AddBrushMask => self.add_mask_layer(MaskKind::Brush, false, window, cx),
+            DevelopGesture::AddRadialMask => self.add_mask_layer(MaskKind::Radial, false, window, cx),
+            DevelopGesture::AddGradientMask => self.add_mask_layer(MaskKind::Linear, false, window, cx),
+            DevelopGesture::BrushSmaller => {
+                self.brush_size = (self.brush_size / 1.15).max(1.0);
+                cx.notify();
+            }
+            DevelopGesture::BrushLarger => {
+                self.brush_size = (self.brush_size * 1.15).min(1000.0);
+                cx.notify();
+            }
+            DevelopGesture::BrushSofter => {
+                self.brush_hardness = (self.brush_hardness - 10.0).max(0.0);
+                cx.notify();
+            }
+            DevelopGesture::BrushHarder => {
+                self.brush_hardness = (self.brush_hardness + 10.0).min(100.0);
+                cx.notify();
+            }
+            DevelopGesture::RemoveSelectedLayer => self.delete_selected_layer(window, cx),
+        }
+    }
+
+    /// Whether a Develop brush (or AI brush) layer is selected: `[`/`]` size it and X erases.
+    pub(super) fn brush_context_active(&self) -> bool {
+        if self.mode != ViewMode::Edit {
+            return false;
+        }
+        let Some(id) = self.selected_layer_id else {
+            return false;
+        };
+        self.current_edits()
+            .layers
+            .iter()
+            .any(|l| l.id == id && matches!(l.kind, MaskKind::Brush | MaskKind::AiMask))
+    }
+
+    /// Return in the grid: open the selected photos in their default app (SwiftUI does the
+    /// same on double-click).
+    pub(super) fn open_selection_in_default_app(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self
+            .selected_indices_in_display_order()
+            .into_iter()
+            .filter_map(|i| self.photos.get(i).map(|p| p.path.clone()))
+            .collect();
+        for path in &paths {
+            open_with_default_app(path);
+        }
+        if !paths.is_empty() {
+            self.status_message = format!(
+                "Opened {} photo{} in the default app",
+                paths.len(),
+                if paths.len() == 1 { "" } else { "s" }
+            );
+            cx.notify();
+        }
+    }
+
+    /// ⌘W: close the tab when the Browser has more than one, otherwise the window (which quits,
+    /// confirming first while background work runs).
+    pub(super) fn close_tab_or_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Browser && self.browser_tabs.len() > 1 {
+            let idx = self.active_tab_index;
+            self.close_browser_tab(idx, window, cx);
+        } else {
+            self.request_quit(cx);
+        }
+    }
+}
+
+fn open_with_default_app(path: &Path) {
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    let _ = cmd.arg(path).spawn();
+}

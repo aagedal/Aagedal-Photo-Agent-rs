@@ -398,3 +398,155 @@ fn angled_crop_round_trips_through_a_sidecar_and_is_preserved_when_untouched() {
     assert!((reread.crop.x - changed.crop.x).abs() < 1e-4);
     assert!((reread.crop.w - changed.crop.w).abs() < 1e-4);
 }
+
+// ---------------------------------------------------------------------------------------------
+// D13: write-mode preset and pending changes
+// ---------------------------------------------------------------------------------------------
+
+const SWIFT_PENDING_SIDECAR: &str =
+    include_str!("../../tests/fixtures/swift_compat/pending_changes.meta.json");
+
+fn meta_json(photo: &Path) -> serde_json::Value {
+    let path = crate::metadata_sidecar::sidecar_path(photo).unwrap();
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn swiftui_pending_edits_show_as_the_photos_metadata_and_a_write_clears_the_flag() {
+    let tmp = TempDir::new("pending_swift");
+    let jpg = tmp.join("IMG_2001.JPG");
+    write_test_jpeg(&jpg);
+    let dir = tmp.join(".photo_metadata");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("IMG_2001.JPG.meta.json"), SWIFT_PENDING_SIDECAR).unwrap();
+
+    // The file has nothing yet; the pending record is what the user sees.
+    let shown = read_metadata(&jpg).metadata;
+    assert_eq!(shown.headline, "Pending headline from the Mac");
+    assert_eq!(shown.keywords, vec!["harbour", "rain"]);
+    assert_eq!(shown.location_created.city, "Bergen");
+    assert_eq!(shown.rating, 3);
+    assert!(crate::pending_metadata::has_pending(&jpg));
+
+    // Write All Pending puts it in the file (Professional: JPEG embeds) and clears the flag.
+    let summary = crate::pending_metadata::write_all_pending(&[jpg.clone()], true);
+    assert_eq!(summary.written, vec![jpg.clone()], "{summary:?}");
+    let in_file = read_metadata_unlocked(&jpg).metadata;
+    assert_eq!(in_file.headline, "Pending headline from the Mac");
+    assert_eq!(in_file.keywords, vec!["harbour", "rain"]);
+    let sidecar = meta_json(&jpg);
+    assert_eq!(sidecar["pendingChanges"], false);
+    assert_eq!(sidecar["metadata"]["title"], "Pending headline from the Mac");
+    assert_eq!(sidecar["imageMetadataSnapshot"]["title"], "Pending headline from the Mac");
+    // SwiftUI data this app doesn't model is kept.
+    assert_eq!(sidecar["futureSidecarKey"]["kept"], true);
+    assert_eq!(sidecar["metadata"]["captureDate"], "2026-11-30T18:04:11");
+    assert_eq!(sidecar["metadata"]["digitalSourceType"], "computationalCapture");
+    assert_eq!(sidecar["history"][0]["eventID"], "9B0C1D2E-3F40-4A5B-8C6D-7E8F90A1B2C3");
+    assert!(crate::pending_metadata::photos_with_pending(tmp.path()).is_empty());
+}
+
+#[test]
+fn history_only_keeps_the_file_untouched_until_write_all_pending() {
+    let tmp = TempDir::new("pending_history_only");
+    let jpg = tmp.join("IMG_2002.JPG");
+    write_test_jpeg(&jpg);
+    let original = std::fs::read(&jpg).unwrap();
+    let mut meta = read_metadata(&jpg).metadata;
+    meta.headline = "Saved to history".into();
+    meta.keywords = vec!["one".into()];
+
+    let history_only = [
+        (crate::metadata_write_policy::PRESET_KEY, "custom"),
+        (crate::metadata_write_policy::MODE_NON_C2PA_KEY, "historyOnly"),
+    ];
+    crate::metadata_write_policy::with_test_prefs(&history_only, || {
+        write_metadata(&jpg, &meta, None).unwrap();
+        meta.keywords.push("two".into());
+        write_metadata(&jpg, &meta, None).unwrap();
+        assert_eq!(std::fs::read(&jpg).unwrap(), original, "the image file must not change");
+        // Write All leaves photos whose mode is Save History Only alone.
+        let summary = crate::pending_metadata::write_all_pending(&[jpg.clone()], true);
+        assert_eq!(summary.history_only, vec![jpg.clone()]);
+    });
+
+    let sidecar = meta_json(&jpg);
+    assert_eq!(sidecar["pendingChanges"], true);
+    assert_eq!(sidecar["sourceFile"], "IMG_2002.JPG");
+    assert_eq!(sidecar["metadata"]["title"], "Saved to history");
+    assert_eq!(sidecar["metadata"]["keywords"], serde_json::json!(["one", "two"]));
+    let history = sidecar["history"].as_array().unwrap();
+    assert!(history.iter().any(|e| e["fieldID"] == "title" && e["newValue"] == "Saved to history"));
+    assert!(history.iter().any(|e| e["fieldID"] == "keywords" && e["newValue"] == r#"["one","two"]"#));
+    assert_eq!(read_metadata(&jpg).metadata.headline, "Saved to history");
+    assert_eq!(crate::pending_metadata::photos_with_pending(tmp.path()), vec![jpg.clone()]);
+
+    // With the default preset, Write All Pending embeds it and clears the flag.
+    let summary = crate::pending_metadata::write_all_pending(&[jpg.clone()], true);
+    assert_eq!(summary.written, vec![jpg.clone()]);
+    assert_eq!(read_metadata_unlocked(&jpg).metadata.headline, "Saved to history");
+    assert_eq!(meta_json(&jpg)["pendingChanges"], false);
+}
+
+#[test]
+fn write_to_file_and_sidecar_writes_both_and_unsupported_formats_say_so() {
+    let tmp = TempDir::new("write_both");
+    let jpg = tmp.join("IMG_2003.JPG");
+    write_test_jpeg(&jpg);
+    let mut meta = PhotoMetadata::default();
+    meta.headline = "Both places".into();
+    let both = [
+        (crate::metadata_write_policy::PRESET_KEY, "custom"),
+        (crate::metadata_write_policy::MODE_NON_C2PA_KEY, "writeToFileAndXMPSidecar"),
+    ];
+    crate::metadata_write_policy::with_test_prefs(&both, || {
+        write_metadata(&jpg, &meta, None).unwrap();
+    });
+    assert_eq!(read_metadata_unlocked(&jpg).metadata.headline, "Both places");
+    let sidecar = std::fs::read_to_string(sidecar_xmp_path(&jpg)).unwrap();
+    assert!(sidecar.contains("Both places"));
+
+    // No embedded writer for HEIC: an XMP sidecar, and the message says why.
+    let heic = tmp.join("IMG_2004.HEIC");
+    std::fs::write(&heic, b"synthetic heic placeholder").unwrap();
+    let message = write_metadata(&heic, &meta, None).unwrap();
+    assert!(message.contains("HEIC"), "{message}");
+    assert!(std::fs::read_to_string(sidecar_xmp_path(&heic)).unwrap().contains("Both places"));
+
+    // Sidecar mode leaves the JPEG itself alone.
+    let jpg2 = tmp.join("IMG_2005.JPG");
+    write_test_jpeg(&jpg2);
+    let original = std::fs::read(&jpg2).unwrap();
+    let sidecar_only = [
+        (crate::metadata_write_policy::PRESET_KEY, "custom"),
+        (crate::metadata_write_policy::MODE_NON_C2PA_KEY, "writeToXMPSidecar"),
+    ];
+    crate::metadata_write_policy::with_test_prefs(&sidecar_only, || {
+        write_metadata(&jpg2, &meta, None).unwrap();
+    });
+    assert_eq!(std::fs::read(&jpg2).unwrap(), original);
+    assert_eq!(read_metadata(&jpg2).metadata.headline, "Both places");
+}
+
+#[test]
+fn history_only_develop_save_writes_develop_but_no_pending_record() {
+    let tmp = TempDir::new("pending_develop_only");
+    let jpg = tmp.join("IMG_2006.JPG");
+    write_test_jpeg(&jpg);
+    let meta = read_metadata(&jpg).metadata;
+    let edits = EditSettings {
+        exposure: 0.75,
+        ..Default::default()
+    };
+    let history_only = [
+        (crate::metadata_write_policy::PRESET_KEY, "custom"),
+        (crate::metadata_write_policy::MODE_NON_C2PA_KEY, "historyOnly"),
+    ];
+    crate::metadata_write_policy::with_test_prefs(&history_only, || {
+        write_metadata(&jpg, &meta, Some(&edits)).unwrap();
+    });
+    // Develop settings have no pending store, so they still reach the file.
+    let after = read_metadata(&jpg);
+    assert!((after.edits.unwrap().exposure - 0.75).abs() < 1e-6);
+    assert!(!crate::metadata_sidecar::sidecar_path(&jpg).unwrap().exists());
+}

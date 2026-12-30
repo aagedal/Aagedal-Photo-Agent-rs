@@ -86,10 +86,17 @@ pub fn acquire_photo_write_reservation(
 /// installs files by atomic rename, so a reader never sees a torn file, and a reader that
 /// took the reservation would fail whenever SwiftUI holds a long folder-wide lock (face scan,
 /// batch rename).
-pub fn with_photo_write_lock<T>(path: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
+///
+/// `f` gets the reservation so it can update the photo's other files (the `.photo_metadata`
+/// sidecar, through `metadata_sidecar::modify_under`) without taking the same lock twice:
+/// `flock` is not re-entrant within one process. `None` off unix.
+pub fn with_photo_write_lease<T>(
+    path: &Path,
+    f: impl FnOnce(Option<&crate::reservation_lock::ReservationLease>) -> Result<T>,
+) -> Result<T> {
     with_photo_io_lock(path, || {
-        let _lease = acquire_photo_write_reservation(path)?;
-        f()
+        let lease = acquire_photo_write_reservation(path)?;
+        f(lease.as_ref())
     })
 }
 
@@ -112,8 +119,15 @@ pub fn alt_sidecar_xmp_path(photo_path: &Path) -> PathBuf {
 /// 1. Embedded EXIF/MakerNote/ICC/C2PA/IPTC/XMP inside JPEG, PNG, TIFF, WebP, JXL, HEIC/HEIF/AVIF, or RAW
 /// 2. External `.xmp` sidecar (`photo.xmp` or `photo.ext.xmp`), overriding embedded descriptive metadata
 /// 3. Legacy `.edits.json` sidecar if no `apa:`/`crs:` edits were found in XMP
+///
+/// Edits SwiftUI holds as pending in `.photo_metadata/<file>.meta.json` (Save History Only, or a
+/// draft not yet written) replace the file's descriptive metadata, as SwiftUI shows them.
 pub fn read_metadata(path: &Path) -> MetadataBundle {
-    with_photo_io_lock(path, || read_metadata_unlocked(path))
+    with_photo_io_lock(path, || {
+        let mut bundle = read_metadata_unlocked(path);
+        crate::pending_metadata::overlay_pending(path, &mut bundle.metadata);
+        bundle
+    })
 }
 
 fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
@@ -267,12 +281,16 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
 ///   falling back to `.xmp` sidecar for BigTIFF/SubIFD files.
 /// - **WebP**: Losslessly embeds XMP (`XMP ` RIFF chunk + `VP8X` flags).
 /// - **JXL / HEIC / HEIF / AVIF / other**: Verified atomic `<stem>.xmp` sidecar.
+///
+/// Where descriptive metadata goes follows SwiftUI's write preset (`metadataWritePreset` and the
+/// custom per-category modes, see [`crate::metadata_write_policy`]). Under Save History Only it
+/// is kept as pending in the photo's `.photo_metadata` sidecar instead.
 pub fn write_metadata(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_write_lock(path, || write_metadata_unlocked(path, meta, edits, false))
+    with_photo_write_lease(path, |lease| write_with_policy(path, meta, edits, false, lease))
 }
 
 /// Explicitly embed metadata directly into a non-RAW image file even if it carries C2PA Content
@@ -283,7 +301,52 @@ pub fn write_metadata_force_embed(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_write_lock(path, || write_metadata_unlocked(path, meta, edits, true))
+    with_photo_write_lease(path, |lease| write_with_policy(path, meta, edits, true, lease))
+}
+
+/// Resolves the write target and writes. A file write is followed by
+/// [`crate::pending_metadata::acknowledge_written`], so an existing sidecar's pending flag is
+/// cleared and its history records the change.
+fn write_with_policy(
+    path: &Path,
+    meta: &PhotoMetadata,
+    edits: Option<&EditSettings>,
+    force_embed_c2pa: bool,
+    lease: Option<&crate::reservation_lock::ReservationLease>,
+) -> Result<String> {
+    use crate::metadata_write_policy::WriteTarget;
+    let has_c2pa = !is_raw_path(path) && !is_view_only_path(path) && file_has_embedded_c2pa(path);
+    let mut target = crate::metadata_write_policy::current_target(path, has_c2pa);
+    // The C2PA warning's "Write Anyway" embeds even when the preset would use a sidecar.
+    if force_embed_c2pa && !target.writes_embedded() && target != WriteTarget::HistoryOnly {
+        target = WriteTarget::Embedded;
+    }
+    let has_sidecar = crate::metadata_sidecar::sidecar_path(path).is_some_and(|p| p.exists())
+        || crate::metadata_sidecar::legacy_sidecar_path(path).is_some_and(|p| p.exists());
+    let on_disk = (has_sidecar || target == WriteTarget::HistoryOnly)
+        .then(|| read_metadata_unlocked(path));
+
+    if target == WriteTarget::HistoryOnly {
+        let on_disk = on_disk.unwrap_or_default();
+        crate::pending_metadata::store_pending(lease, path, &on_disk.metadata, meta)?;
+        // Develop settings have no pending store: they still go to their carrier, with the
+        // file's descriptive metadata left as it is.
+        if edits.is_some() && !edits_equivalent(edits, on_disk.edits.as_ref()) {
+            let develop_target = if has_c2pa {
+                WriteTarget::XmpSidecar
+            } else {
+                WriteTarget::Embedded
+            };
+            write_metadata_unlocked(path, &on_disk.metadata, edits, develop_target)?;
+        }
+        return Ok("Saved to history only (Save History Only): not written to the file".into());
+    }
+
+    let message = write_metadata_unlocked(path, meta, edits, target)?;
+    if let Some(on_disk) = on_disk {
+        crate::pending_metadata::acknowledge_written(lease, path, &on_disk.metadata, meta)?;
+    }
+    Ok(message)
 }
 
 /// Normalize a description string for XMP vs IPTC-IIM conflict detection (PR #161):
@@ -336,7 +399,7 @@ fn write_metadata_unlocked(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
-    force_embed_c2pa: bool,
+    target: crate::metadata_write_policy::WriteTarget,
 ) -> Result<String> {
     // Hard safety boundary: view-only PSD/PSB files are never written or mutated
     if is_view_only_path(path) {
@@ -352,12 +415,15 @@ fn write_metadata_unlocked(
         return write_sidecar_verified(path, meta, edits);
     }
 
-    // C2PA Content Credentials safety boundary: rewriting embedded JPEG/PNG/TIFF/WebP segments
-    // breaks the cryptographic C2PA manifest hash, so route writes non-destructively to XMP sidecar
-    // unless the user explicitly confirmed Force Embed in the C2PA warning popover (PR #161).
-    if !force_embed_c2pa && file_has_embedded_c2pa(path) {
+    // C2PA Content Credentials: the write preset routes signed files to the sidecar (rewriting
+    // embedded segments breaks the manifest hash) unless the user chose to embed anyway.
+    if !target.writes_embedded() {
         write_non_raw_sidecar(path, meta, edits)?;
-        return Ok("Wrote XMP sidecar (C2PA signature preserved)".to_string());
+        return Ok(if file_has_embedded_c2pa(path) {
+            "Wrote XMP sidecar (C2PA signature preserved)".to_string()
+        } else {
+            "Wrote XMP sidecar".to_string()
+        });
     }
 
     let ext = path
@@ -366,40 +432,54 @@ fn write_metadata_unlocked(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    match ext.as_str() {
+    let embedded: Result<&str> = match ext.as_str() {
         "jpg" | "jpeg" => {
             let embedded = carrier_edits(path, path, edits);
             jpeg::write_jpeg_metadata(path, meta, embedded.as_ref())?;
             develop_xmp::note_written(path, embedded.as_ref());
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded IPTC + XMP in JPEG".to_string())
+            Ok("Embedded IPTC + XMP in JPEG")
         }
         "png" => {
             let embedded = carrier_edits(path, path, edits);
             png::write_png_metadata(path, meta, embedded.as_ref())?;
             develop_xmp::note_written(path, embedded.as_ref());
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded XMP in PNG".to_string())
+            Ok("Embedded XMP in PNG")
         }
         "tif" | "tiff" => {
             let embedded = carrier_edits(path, path, edits);
             match tiff::write_tiff_metadata(path, meta, embedded.as_ref()) {
                 Ok(()) => {
                     develop_xmp::note_written(path, embedded.as_ref());
-                    sync_existing_sidecars(path, meta, edits)?;
-                    Ok("Embedded IPTC + XMP in TIFF".to_string())
+                    Ok("Embedded IPTC + XMP in TIFF")
                 }
-                Err(_) => write_non_raw_sidecar(path, meta, edits),
+                // BigTIFF / SubIFD layouts this writer can't rewrite safely.
+                Err(_) => Err(anyhow!("this TIFF layout")),
             }
         }
         "webp" => {
             let embedded = carrier_edits(path, path, edits);
             webp::write_webp_metadata(path, meta, embedded.as_ref())?;
             develop_xmp::note_written(path, embedded.as_ref());
-            sync_existing_sidecars(path, meta, edits)?;
-            Ok("Embedded XMP in WebP".to_string())
+            Ok("Embedded XMP in WebP")
         }
-        _ => write_non_raw_sidecar(path, meta, edits),
+        // JPEG XL, HEIC/HEIF, AVIF and others have no embedded writer here yet.
+        _ => Err(anyhow!("{} files", ext.to_ascii_uppercase())),
+    };
+    match embedded {
+        Ok(message) => {
+            if target.writes_sidecar() {
+                write_non_raw_sidecar(path, meta, edits)?;
+                return Ok(format!("{message}, and wrote XMP sidecar"));
+            }
+            sync_existing_sidecars(path, meta, edits)?;
+            Ok(message.to_string())
+        }
+        Err(unsupported) => {
+            write_non_raw_sidecar(path, meta, edits)?;
+            Ok(format!(
+                "Wrote XMP sidecar: this app can't write metadata into {unsupported} yet"
+            ))
+        }
     }
 }
 
@@ -1872,7 +1952,8 @@ mod tests {
         std::fs::write(&photo, b"RAW").unwrap();
         // While the write lock is held, SwiftUI (or its MCP helper) can't reserve the photo,
         // nor take the folder exclusively for a batch rename.
-        with_photo_write_lock(&photo, || {
+        with_photo_write_lease(&photo, |lease| {
+            assert!(lease.is_some_and(|l| l.covers_photo(&photo)));
             assert!(crate::reservation_lock::acquire_photo(&photo).is_err());
             assert!(crate::reservation_lock::acquire_folder(tmp.path()).is_err());
             Ok(())

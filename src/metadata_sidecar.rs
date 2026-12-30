@@ -28,7 +28,6 @@ use serde_json::{Map, Value};
 pub const DIRECTORY_NAME: &str = ".photo_metadata";
 pub const CURRENT_SCHEMA_VERSION: i64 = 1;
 /// SwiftUI `MetadataSidecar.historyLimit`.
-#[allow(dead_code)] // For the pending-changes model built on this module.
 pub const HISTORY_LIMIT: usize = 20;
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -365,10 +364,33 @@ pub fn modify<R>(
     photo: &Path,
     mutate: impl FnOnce(&mut MetadataSidecar) -> R,
 ) -> Result<R, SidecarError> {
-    let filename = photo_filename(photo).ok_or(SidecarError::InvalidPath)?;
-    let path = sidecar_path(photo).ok_or(SidecarError::InvalidPath)?;
     let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_TIMEOUT)
         .map_err(SidecarError::Busy)?;
+    modify_reserved(photo, mutate)
+}
+
+/// [`modify`] for a caller that already holds the photo's reservation, such as a metadata
+/// write that updates the sidecar after the image file. `flock` on a second descriptor is not
+/// re-entrant, so taking the reservation again here would wait on this process's own lock.
+pub fn modify_under<R>(
+    lease: &crate::reservation_lock::ReservationLease,
+    photo: &Path,
+    mutate: impl FnOnce(&mut MetadataSidecar) -> R,
+) -> Result<R, SidecarError> {
+    if !lease.covers_photo(photo) {
+        return Err(SidecarError::Busy(
+            crate::reservation_lock::ReservationError::Unavailable,
+        ));
+    }
+    modify_reserved(photo, mutate)
+}
+
+fn modify_reserved<R>(
+    photo: &Path,
+    mutate: impl FnOnce(&mut MetadataSidecar) -> R,
+) -> Result<R, SidecarError> {
+    let filename = photo_filename(photo).ok_or(SidecarError::InvalidPath)?;
+    let path = sidecar_path(photo).ok_or(SidecarError::InvalidPath)?;
 
     let mut sidecar = match read_at(&path)? {
         Read::Parsed(sidecar) => sidecar,

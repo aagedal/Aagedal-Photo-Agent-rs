@@ -745,6 +745,12 @@ pub fn resolve_key_while_typing(
     Some(command_action(cmd, kc.ctx))
 }
 
+/// Whether the profile binds this press to any command (in any context).
+pub fn profile_knows(key: &str, mods: ShortcutModifiers, profile: &Profile) -> bool {
+    let chord = KeyChord::new(&crate::keyboard::chord::swift_key_from_gpui(key), mods.to_key_mods());
+    profile.command_for(&chord).is_some()
+}
+
 /// The profile's command for `chord` in this context, after SwiftUI's routing rules.
 pub fn profile_command(chord: &KeyChord, kc: ResolveContext, profile: &Profile) -> Option<Command> {
     let ctx = kc.ctx;

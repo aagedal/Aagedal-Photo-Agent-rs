@@ -27,7 +27,7 @@
 #![allow(dead_code)]
 
 use super::*;
-use crate::keyboard::{Command, KeyChord};
+use crate::keyboard::{Command, KeyChord, KeyOs};
 
 /// What a context key layer did with a press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,7 +292,117 @@ impl PhotoApp {
             let idx = self.active_tab_index;
             self.close_browser_tab(idx, window, cx);
         } else {
+            self.quit_with_warning(true, window, cx);
+        }
+    }
+
+    /// Quit (or close the main window, which quits), asking first while background work runs, as
+    /// SwiftUI's "Background Work Still Running" alert does.
+    pub(super) fn quit_with_warning(&mut self, closing_window: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quit_prompt_open {
+            return;
+        }
+        let Some(jobs) = self.active_background_jobs_summary().filter(|_| !self.confirm_quit_while_busy) else {
             self.request_quit(cx);
+            return;
+        };
+        let verb = if jobs.contains(',') { "are" } else { "is" };
+        let (detail, confirm) = if closing_window {
+            (format!("{jobs} {verb} still running. Close the main window anyway?"), "Close Anyway")
+        } else {
+            (
+                format!(
+                    "{jobs} {verb} still running. Quit anyway? Quitting first waits for metadata writes; other work stops."
+                ),
+                "Quit Anyway",
+            )
+        };
+        self.quit_prompt_open = true;
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Background Work Still Running",
+            Some(&detail),
+            &["Keep Running", confirm],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await;
+            let _ = this.update(cx, |app, cx| {
+                app.quit_prompt_open = false;
+                if let Ok(1) = choice {
+                    app.confirm_quit_while_busy = true;
+                    app.request_quit(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    // -----------------------------------------------------------------------
+    // Entry points for the menu bar (crate::menus)
+    // -----------------------------------------------------------------------
+
+    /// A fixed menu item (Undo, Copy…) does exactly what its key does.
+    pub(crate) fn menu_press_chord(&mut self, chord: &KeyChord, window: &mut Window, cx: &mut Context<Self>) {
+        let m = chord.modifiers;
+        let (platform, control) = match KeyOs::current() {
+            KeyOs::Mac => (m.command(), m.control()),
+            KeyOs::Other => (m.control(), m.command()),
+        };
+        let event = KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers { control, alt: m.option(), shift: m.shift(), platform, function: false },
+                key: crate::keyboard::chord::gpui_key_from_swift(&chord.key),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.handle_key_down(&event, window, cx);
+    }
+
+    pub(crate) fn perform_menu_action(&mut self, action: ShortcutAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.perform_shortcut_action(action, window, cx);
+    }
+
+    pub(crate) fn menu_request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quit_with_warning(false, window, cx);
+    }
+
+    pub(crate) fn menu_close_tab_or_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_tab_or_window(window, cx);
+    }
+
+    /// View › Close Tab: closes the active Browser tab, never the window.
+    pub(crate) fn menu_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browser_tabs.len() > 1 {
+            let idx = self.active_tab_index;
+            self.close_browser_tab(idx, window, cx);
+        }
+    }
+
+    pub(crate) fn menu_open_settings(&mut self, shortcuts: bool, cx: &mut Context<Self>) {
+        let tab = if shortcuts { SettingsTab::Shortcuts } else { SettingsTab::General };
+        self.open_settings_window(tab, cx);
+    }
+
+    pub(crate) fn menu_toggle_cheatsheet(&mut self, cx: &mut Context<Self>) {
+        self.show_shortcuts_help = !self.show_shortcuts_help;
+        cx.notify();
+    }
+
+    pub(crate) fn menu_show_status(&mut self, message: String, cx: &mut Context<Self>) {
+        self.status_message = message;
+        cx.notify();
+    }
+
+    /// File › Open Recent.
+    pub(crate) fn menu_open_recent(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if path.is_dir() {
+            self.load_directory(path, window, cx);
+        } else {
+            self.status_message = format!("“{}” is no longer available", path.display());
+            cx.notify();
         }
     }
 }

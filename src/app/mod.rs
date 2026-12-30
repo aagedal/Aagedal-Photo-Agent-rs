@@ -408,6 +408,8 @@ pub struct PhotoApp {
     key_unhandled: bool,
     /// Toggle HDR: show HDR photos tone-mapped to SDR.
     hdr_display_disabled: bool,
+    /// The quit / close warning is on screen.
+    quit_prompt_open: bool,
     pub(crate) photos: Vec<PhotoEntry>,
     paired_raw_indices: HashSet<usize>,
     paired_jpeg_indices: HashSet<usize>,
@@ -1127,6 +1129,7 @@ impl PhotoApp {
             context_key_layers: Vec::new(),
             key_unhandled: false,
             hdr_display_disabled: false,
+            quit_prompt_open: false,
             photos: Vec::new(),
             paired_raw_indices: HashSet::new(),
             paired_jpeg_indices: HashSet::new(),
@@ -3253,8 +3256,8 @@ impl Render for PhotoApp {
             .bg(rgb(BG_CANVAS))
             .text_color(rgb(TEXT_PRIMARY))
             // Native macOS / Cross-Platform Application Menu Bar Actions
-            .on_action(cx.listener(|app, _: &menu_actions::Quit, _, cx| {
-                app.request_quit(cx);
+            .on_action(cx.listener(|app, _: &menu_actions::Quit, window, cx| {
+                app.quit_with_warning(false, window, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::OpenFolder, window, cx| {
                 app.open_folder_picker(window, cx);

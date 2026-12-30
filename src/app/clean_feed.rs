@@ -35,6 +35,7 @@ impl CleanFeedWindow {
     ) {
         let key = event.keystroke.key.as_str();
         if key == "escape" || crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             self.app.update(cx, |app, cx| {
                 app.clean_feed_window = None;
                 cx.notify();

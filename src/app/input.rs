@@ -1321,7 +1321,13 @@ impl PhotoApp {
                     );
                     match typing_action {
                         Some(action) => self.perform_shortcut_action(action, window, cx),
-                        None => self.key_unhandled = true,
+                        None => {
+                            self.key_unhandled = !crate::shortcuts::profile_knows(
+                                key,
+                                mods,
+                                cx.global::<Keymap>().profile(),
+                            )
+                        }
                     }
                 }
             }
@@ -1493,7 +1499,10 @@ impl PhotoApp {
         let Some(action) =
             resolve_key(key, key_char, mods, resolve_ctx, cx.global::<Keymap>().profile())
         else {
-            self.key_unhandled = true;
+            // A profile chord suppressed here (hidden selection, Develop override) is still
+            // consumed, so its menu item can't run it; only unknown chords reach the menu bar.
+            self.key_unhandled =
+                !crate::shortcuts::profile_knows(key, mods, cx.global::<Keymap>().profile());
             return;
         };
 
@@ -2178,9 +2187,7 @@ impl PhotoApp {
                 self.show_shortcuts_help = !self.show_shortcuts_help;
                 cx.notify();
             }
-            ShortcutAction::Quit => {
-                self.request_quit(cx);
-            }
+            ShortcutAction::Quit => self.quit_with_warning(false, window, cx),
             ShortcutAction::Run(command) => self.run_app_command(command, window, cx),
             ShortcutAction::OpenKeyboardShortcuts => {
                 self.open_settings_window(SettingsTab::Shortcuts, cx);

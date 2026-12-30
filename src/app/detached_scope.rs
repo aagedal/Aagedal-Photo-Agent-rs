@@ -169,6 +169,7 @@ impl DetachedScopeWindow {
     fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if key == "escape" || crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             let id = self.id;
             self.app.update(cx, |app, cx| {
                 app.detached_scope_windows.remove(&id);

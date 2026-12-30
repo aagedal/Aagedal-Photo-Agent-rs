@@ -1230,24 +1230,30 @@ impl SettingsWindow {
         let mods = crate::keyboard::canonical_modifiers(&event.keystroke.modifiers);
 
         // Cmd/Ctrl+W closes Settings window cleanly
+        // Keys this window uses are consumed, so a menu item with the same chord can't also run
+        // in the main window.
         if crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             window.remove_window();
             return;
         }
 
         // Structured list editors: Move sheet keys, and ⇧⌘T (Move To…).
         if self.handle_move_sheet_key(key, cx) {
+            cx.stop_propagation();
             return;
         }
         if mods == crate::keyboard::KeyMods::COMMAND | crate::keyboard::KeyMods::SHIFT
             && key.eq_ignore_ascii_case("t")
             && self.move_selected_row_shortcut(cx)
         {
+            cx.stop_propagation();
             return;
         }
 
         if let Some(field) = self.active_input {
             if self.handle_template_autocomplete_key(field, event, cx) {
+                cx.stop_propagation();
                 return;
             }
             let clip = cx.read_from_clipboard().and_then(|c| c.text());
@@ -1259,6 +1265,9 @@ impl SettingsWindow {
             };
             if let Some(item) = pending_clip {
                 cx.write_to_clipboard(item);
+            }
+            if !matches!(action, TextKeyAction::Ignored) {
+                cx.stop_propagation();
             }
             match action {
                 TextKeyAction::Changed => {
@@ -1309,6 +1318,7 @@ impl SettingsWindow {
         }
 
         if key == "escape" {
+            cx.stop_propagation();
             window.remove_window();
         }
     }

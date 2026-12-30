@@ -518,6 +518,8 @@ fn version_settings(
         Some((false, full)) => {
             let mut e = crate::camera_raw_settings::to_edit_settings(settings, is_raw, geometry);
             develop_xmp::copy_apa_only(&mut e, &full);
+            // The catalog's HSL has no orange or purple band: the companion keeps them.
+            crate::camera_raw_settings::keep_rust_only_hsl(&mut e, &full);
             e
         }
         None => crate::camera_raw_settings::to_edit_settings(settings, is_raw, geometry),
@@ -1193,6 +1195,22 @@ mod tests {
         let url = file_url(path);
         assert_eq!(url, "file:///Users/me/Pictures/Fjord%20trip/%C3%86r%C3%B8y%20%231.jpg");
         assert_eq!(path_from_file_url(&url).as_deref(), Some(path));
+    }
+
+    #[test]
+    fn orange_and_purple_survive_a_swiftui_change_to_the_version() {
+        let mut full = EditSettings::default();
+        full.hsl[1].saturation = 25.0; // Orange
+        full.hsl[6].hue = -12.0; // Purple
+        full.hsl[0].saturation = 5.0;
+        let extras = json!({"settings": serde_json::to_value(&full).unwrap(), "catalogSettings": {"exposure": 0.1}});
+        // SwiftUI changed the version: its catalog values win, the bands it can't hold stay.
+        let swift = json!({"exposure2012": 0.5, "hslAdjustments": {"red": {"saturation": 30}}});
+        let e = version_settings(&swift, Some(&extras), false, None);
+        assert!((e.exposure - 0.5).abs() < 1e-6);
+        assert_eq!(e.hsl[0].saturation, 30.0);
+        assert_eq!(e.hsl[1].saturation, 25.0);
+        assert_eq!(e.hsl[6].hue, -12.0);
     }
 
     #[test]

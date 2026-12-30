@@ -37,6 +37,8 @@ mod teams;
 mod template_autocomplete;
 mod template_preview;
 mod templates;
+#[cfg(test)]
+mod test_support;
 mod trash;
 mod ui;
 mod upload;

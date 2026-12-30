@@ -449,6 +449,42 @@ pub fn build_rename_plan(
     plan
 }
 
+/// Takes the cross-process `folder:` reservation (exclusive) for every folder a rename touches,
+/// in sorted order so two renamers can't deadlock. Waits while SwiftUI holds the folder.
+fn reserve_rename_folders(
+    ops: &[(PathBuf, PathBuf)],
+) -> Result<Vec<crate::reservation_lock::ReservationLease>> {
+    if cfg!(not(unix)) {
+        return Ok(Vec::new());
+    }
+    // Key by the canonical reservation path so two spellings of one folder (symlinks, `..`)
+    // don't make this process wait on its own lock.
+    let mut folders: Vec<(String, PathBuf)> = ops
+        .iter()
+        .flat_map(|(src, dst)| [src.parent(), dst.parent()])
+        .flatten()
+        .filter(|p| p.is_absolute())
+        .filter_map(|p| {
+            crate::reservation_lock::canonical_path(p)
+                .ok()
+                .map(|key| (key, p.to_path_buf()))
+        })
+        .collect();
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    folders.dedup_by(|a, b| a.0 == b.0);
+    folders
+        .iter()
+        .map(|(_, folder)| folder)
+        .map(|folder| {
+            crate::reservation_lock::acquire_folder_waiting(
+                folder,
+                std::time::Duration::from_secs(10),
+            )
+            .map_err(|err| anyhow!("{err}"))
+        })
+        .collect()
+}
+
 /// Execute a batch rename plan using a two-phase temporary rename strategy with rollback,
 /// preventing cyclic swaps or partial renames from clobbering files.
 pub fn execute_rename_plan(plan: &[RenamePlanItem]) -> Result<Vec<ExecutedRename>> {
@@ -469,6 +505,10 @@ pub fn execute_rename_plan(plan: &[RenamePlanItem]) -> Result<Vec<ExecutedRename
     if ops.is_empty() {
         return Ok(Vec::new());
     }
+
+    // SwiftUI's BatchRename holds the `folder:` reservation exclusively while it moves files,
+    // so neither app (nor the MCP helper) writes a sidecar into a half-renamed folder.
+    let _folder_leases = reserve_rename_folders(&ops)?;
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -47,6 +47,51 @@ pub fn with_photo_io_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// How long a writer waits for SwiftUI (or its MCP helper) to release a photo before failing.
+const PHOTO_WRITE_RESERVATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Takes SwiftUI's cross-process photo reservation (`folder:` shared + `photo:<stem>` exclusive,
+/// see [`crate::reservation_lock`]) for a write to `path` or any of its same-stem carriers
+/// (`IMG.xmp`, the paired JPEG, the version catalog). Waits while the photo is busy.
+///
+/// Off unix there is no SwiftUI app to coordinate with, so this is a no-op lease.
+pub fn acquire_photo_write_reservation(
+    path: &Path,
+) -> Result<Option<crate::reservation_lock::ReservationLease>> {
+    #[cfg(unix)]
+    {
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        };
+        crate::reservation_lock::acquire_photo_waiting(&absolute, PHOTO_WRITE_RESERVATION_TIMEOUT)
+            .map(Some)
+            .map_err(|err| anyhow!("{err}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// The write-side counterpart of [`with_photo_io_lock`]: the in-process per-photo mutex plus
+/// SwiftUI's cross-process photo reservation, held for the whole read-merge-write of `f`.
+///
+/// Reads deliberately take only the in-process mutex. Every writer (this app and SwiftUI)
+/// installs files by atomic rename, so a reader never sees a torn file, and a reader that
+/// took the reservation would fail whenever SwiftUI holds a long folder-wide lock (face scan,
+/// batch rename).
+pub fn with_photo_write_lock<T>(path: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    with_photo_io_lock(path, || {
+        let _lease = acquire_photo_write_reservation(path)?;
+        f()
+    })
+}
+
 /// Standard XMP sidecar path (`photo.CR3` -> `photo.xmp`).
 pub fn sidecar_xmp_path(photo_path: &Path) -> PathBuf {
     photo_path.with_extension("xmp")
@@ -215,7 +260,7 @@ pub fn write_metadata(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, false))
+    with_photo_write_lock(path, || write_metadata_unlocked(path, meta, edits, false))
 }
 
 /// Explicitly embed metadata directly into a non-RAW image file even if it carries C2PA Content
@@ -226,7 +271,7 @@ pub fn write_metadata_force_embed(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> Result<String> {
-    with_photo_io_lock(path, || write_metadata_unlocked(path, meta, edits, true))
+    with_photo_write_lock(path, || write_metadata_unlocked(path, meta, edits, true))
 }
 
 /// Normalize a description string for XMP vs IPTC-IIM conflict detection (PR #161):
@@ -1711,6 +1756,24 @@ mod tests {
         assert_eq!(parse_xmp_gps_coord("185.0", false), None);
         assert_eq!(parse_xmp_gps_coord("59,61N", true), None);
         assert_eq!(parse_xmp_gps_coord("10,20E", true), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_writes_hold_swiftui_photo_reservation() {
+        let tmp = crate::test_support::TempDir::new("write_reservation");
+        let photo = tmp.join("IMG_0001.CR3");
+        std::fs::write(&photo, b"RAW").unwrap();
+        // While the write lock is held, SwiftUI (or its MCP helper) can't reserve the photo,
+        // nor take the folder exclusively for a batch rename.
+        with_photo_write_lock(&photo, || {
+            assert!(crate::reservation_lock::acquire_photo(&photo).is_err());
+            assert!(crate::reservation_lock::acquire_folder(tmp.path()).is_err());
+            Ok(())
+        })
+        .unwrap();
+        // Released afterwards.
+        assert!(crate::reservation_lock::acquire_photo(&photo).is_ok());
     }
 
     #[test]

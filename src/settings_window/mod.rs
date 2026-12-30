@@ -54,6 +54,7 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod shortcuts_window;
 mod structured_editor;
 mod template_live;
 mod templates;
@@ -652,6 +653,8 @@ pub struct SettingsWindow {
     kb_preset_name_buf: TextFieldBuffer,
     kb_pane: shortcuts::KbPane,
     kb_category: Option<crate::keyboard::Category>,
+    /// The Keyboard Shortcuts window: only the shortcut editor.
+    standalone_shortcuts: bool,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -812,6 +815,7 @@ impl SettingsWindow {
             kb_preset_name_buf: TextFieldBuffer::single_line(""),
             kb_pane: shortcuts::KbPane::default(),
             kb_category: None,
+            standalone_shortcuts: false,
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -2370,6 +2374,9 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_structured_request(window, cx);
+        if self.standalone_shortcuts {
+            return self.render_shortcuts_window(cx).into_any_element();
+        }
         #[cfg(target_os = "macos")]
         let top_inset = 36.0_f32;
         #[cfg(not(target_os = "macos"))]
@@ -2642,12 +2649,13 @@ impl Render for SettingsWindow {
                                     self.render_structured_import_tab(cx).into_any_element()
                                 }
                                 SettingsTab::Shortcuts => {
-                                    self.render_shortcuts_tab(cx).into_any_element()
+                                    self.render_shortcuts_pointer(cx).into_any_element()
                                 }
                             }),
                     ),
             )
             .children(self.render_structured_editor_overlays(cx))
+            .into_any_element()
     }
 }
 

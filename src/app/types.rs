@@ -555,13 +555,6 @@ pub enum ToolbarPopover {
     InspectorTools,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct PhotoContextMenu {
-    pub(super) x: f32,
-    pub(super) y: f32,
-    pub(super) photo_index: usize,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveDrawer {
     None,
@@ -733,6 +726,8 @@ pub enum InputFieldId {
     // AI Description Assistant & Web Import inputs
     DescAssistPrompt,
     WebImportUrl,
+    /// The context menus' name prompt (New Subfolder…, Rename…).
+    NamePrompt,
     // Teams library, Person Names team import, Match Setup creator, colour picker
     TeamsNames(super::teams_names::TnField),
 }

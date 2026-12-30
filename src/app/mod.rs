@@ -165,6 +165,9 @@ use std::time::Instant;
 
 use crate::ui::theme::*;
 
+mod activity_popover;
+mod analysis_keys;
+mod app_structure;
 mod batch_ops;
 mod browser;
 mod caption_tools;
@@ -173,11 +176,21 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+pub(crate) mod clean_feed_output;
 mod commands;
 mod compare_keys;
+mod context_menu;
+mod context_menus;
+mod develop_keys;
+mod thumbnail_controls;
+mod video_keys;
+mod keyboard_shortcuts_window;
+mod metadata_review;
+pub(crate) mod whats_new_window;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod file_commands;
 mod face_grid_keys;
 mod face_workspace;
 mod faces_core;
@@ -900,7 +913,8 @@ pub struct PhotoApp {
     tone_curve_drag: Option<usize>,
 
     // Activity & Status
-    context_menu: Option<PhotoContextMenu>,
+    context_menu: Option<context_menu::ContextMenu>,
+    structure: app_structure::AppStructureState,
     show_sidebar_activity: bool,
     activity_text: String,
     activity_log: VecDeque<ActivityLogEntry>,
@@ -1591,6 +1605,7 @@ impl PhotoApp {
             tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
             tone_curve_drag: None,
             context_menu: None,
+            structure: Default::default(),
             show_sidebar_activity: false,
             activity_text: "Idle".to_string(),
             activity_log: VecDeque::new(),
@@ -1601,6 +1616,9 @@ impl PhotoApp {
 
         app.sync_mission_editor_buffers();
 
+        // Before this run writes folder history (SwiftUI's sign of an earlier installation).
+        app.decide_whats_new_at_launch();
+        app.start_clean_feed_monitor(window, cx);
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
@@ -1743,6 +1761,10 @@ impl PhotoApp {
 
     /// Open (or focus & switch tab in) the native macOS-style Settings window.
     pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        // The shortcut editor is its own window, as in SwiftUI.
+        if tab == SettingsTab::Shortcuts {
+            return self.open_keyboard_shortcuts_window(cx);
+        }
         self.open_settings_window_inner(tab, None, None, cx);
     }
 
@@ -3219,6 +3241,7 @@ impl Render for PhotoApp {
         div()
             .id("root-app")
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|app, _, _, _| app.clear_develop_control_focus()))
             .size_full()
             .relative()
             .flex()
@@ -3980,7 +4003,7 @@ impl Render for PhotoApp {
                         }
                     } else {
                         app.analysis_dragging_arrow_mid_id = None;
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                 } else if let Some(_start) = app.analysis_ann_drag_start {
@@ -4158,7 +4181,7 @@ impl Render for PhotoApp {
                         }
                     }
                     if app.analysis_dragging_arrow_mid_id.take().is_some() {
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                     if let (Some((x0, y0)), Some((x1, y1))) = (
@@ -4194,13 +4217,13 @@ impl Render for PhotoApp {
                                         y0,
                                         x1,
                                         y1,
-                                        color_hex,
+                                        color_hex: app.analysis_annotation_color(color_hex),
                                         ..AnalysisAnnotation::default()
                                     },
                                 );
                                 app.analysis_selected_ann_ids.clear();
                                 app.analysis_selected_ann_ids.insert(new_id);
-                                save_analysis_annotations(&app.analysis_annotations);
+                                app.commit_analysis_annotations();
                                 app.status_message = format!("Added {} markup", tool.label());
                             }
                         }
@@ -4247,6 +4270,9 @@ impl Render for PhotoApp {
                             .child(match self.mode {
                                 ViewMode::Planning => {
                                     self.render_planning_center(cx).into_any_element()
+                                }
+                                ViewMode::Browser if self.structure.review.active => {
+                                    self.render_metadata_review(cx).into_any_element()
                                 }
                                 ViewMode::Browser => {
                                     self.render_browser_center(cx).into_any_element()
@@ -4309,6 +4335,8 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
+            .children(self.render_name_prompt(cx))
+            .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_c2pa_detail_modal(cx))

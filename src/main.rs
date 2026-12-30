@@ -1,3 +1,4 @@
+mod activity_history;
 mod ai_assist;
 mod ai_mask_downloads;
 mod ai_masking;
@@ -22,6 +23,7 @@ mod dictation;
 mod dng_converter;
 mod edits;
 mod export;
+mod file_ops;
 mod face_models;
 mod face_data_store;
 mod face_id;
@@ -64,6 +66,7 @@ mod mcp_templates;
 mod menus;
 mod metadata;
 mod metadata_sidecar;
+mod metadata_strip;
 mod metadata_tools;
 mod mission_compat;
 mod mission_match_seed;
@@ -115,6 +118,7 @@ mod variable_provenance;
 mod video_tools;
 mod voice_memo;
 mod web_import;
+mod whats_new;
 
 use app::PhotoApp;
 use gpui::{

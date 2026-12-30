@@ -180,6 +180,7 @@ mod compare_keys;
 mod context_menu;
 mod context_menus;
 mod develop_keys;
+mod video_keys;
 mod detached_scope;
 mod drawers;
 mod editor;

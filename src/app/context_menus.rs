@@ -73,8 +73,9 @@ impl PhotoApp {
         if is_video {
             let path = self.photos.get(idx).map(|p| p.path.clone());
             items.push(CtxItem::action("Extract still(s) from video…", move |app, _, cx| {
-                app.video_active_path = path.clone();
-                app.open_video_player_dialog(cx);
+                if let Some(path) = path.clone() {
+                    app.open_video_in_player(path, cx);
+                }
             }));
         }
         if let Some(editor) = external_editor {

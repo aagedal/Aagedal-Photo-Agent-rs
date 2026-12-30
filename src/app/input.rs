@@ -454,7 +454,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
         let mut layer = MaskLayer::new(next_id, kind, name.clone());
@@ -487,7 +487,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -544,7 +544,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.watermarks.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let default_text = if !self.default_creator.trim().is_empty() {
             format!("© {}", self.default_creator.trim())
         } else {
@@ -575,7 +575,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -651,8 +651,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let cur = self.current_edits();
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
         layer.anonymizer_enabled = true;
         layer.anon_blur = true;
@@ -698,7 +697,7 @@ impl PhotoApp {
     /// Delete layer `lid` (layer-card hover `×`, context actions, or Delete Layer). Deleting the
     /// selected layer advances selection to the adjacent remaining layer (or Global); deleting an
     /// unselected layer keeps the current selection (SwiftUI `deleteLayer(_:in:)`, PR #167).
-    pub(super) fn delete_layer(&mut self, lid: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn delete_layer(&mut self, lid: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let edits = self.current_edits();
         let Some(index) = edits.layers.iter().position(|l| l.id == lid) else {
             if self.selected_layer_id == Some(lid) {
@@ -711,7 +710,7 @@ impl PhotoApp {
             self.hovered_layer_card = None;
         }
         if was_selected {
-            let remaining: Vec<u64> = edits
+            let remaining: Vec<crate::layer_id::LayerId> = edits
                 .layers
                 .iter()
                 .filter(|l| l.id != lid)

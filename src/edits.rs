@@ -692,7 +692,7 @@ impl WatermarkLayerPos {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WatermarkLayer {
-    pub id: u64,
+    pub id: crate::layer_id::LayerId,
     pub name: String,
     pub enabled: bool,
     pub text: String,
@@ -707,7 +707,7 @@ pub struct WatermarkLayer {
 impl Default for WatermarkLayer {
     fn default() -> Self {
         Self {
-            id: 1,
+            id: crate::layer_id::LayerId::new(),
             name: "Watermark 1".to_string(),
             enabled: true,
             text: "© PHOTO AGENT".to_string(),
@@ -770,7 +770,7 @@ impl MaskOverlayStyle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MaskLayer {
-    pub id: u64,
+    pub id: crate::layer_id::LayerId,
     pub name: String,
     pub kind: MaskKind,
     pub enabled: bool,
@@ -778,7 +778,7 @@ pub struct MaskLayer {
     pub opacity: f32,
     /// Optional Resolve-style linked source mask ID: shares geometry/alpha with independent
     /// invert, luminance range, opacity, and tonal/anonymizer adjustments.
-    pub linked_mask_id: Option<u64>,
+    pub linked_mask_id: Option<crate::layer_id::LayerId>,
 
     // Luminance range gating (0.0..=1.0 perceptual luma; 0.0..=1.0 = full range / disabled)
     pub lum_range_min: f32,
@@ -862,7 +862,7 @@ fn default_ai_white_point() -> f32 {
 impl Default for MaskLayer {
     fn default() -> Self {
         Self {
-            id: 1,
+            id: crate::layer_id::LayerId::new(),
             name: "Brush 1".to_string(),
             kind: MaskKind::Brush,
             enabled: true,
@@ -918,7 +918,7 @@ impl Default for MaskLayer {
 }
 
 impl MaskLayer {
-    pub fn new(id: u64, kind: MaskKind, name: String) -> Self {
+    pub fn new(id: crate::layer_id::LayerId, kind: MaskKind, name: String) -> Self {
         let mut layer = Self {
             id,
             name,
@@ -1999,7 +1999,7 @@ impl EditSettings {
                 resolved.redactions.push(*r);
             }
         }
-        let mut next_layer_id = resolved.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let mut next_layer_id = crate::layer_id::LayerId::new();
         for main_layer in &self.layers {
             if main_layer.enabled
                 && main_layer.anonymizer_enabled
@@ -2011,7 +2011,7 @@ impl EditSettings {
                 let mut mat = main_layer.clone();
                 mat.materialize_from_source(&self.layers);
                 mat.id = next_layer_id;
-                next_layer_id += 1;
+                next_layer_id = crate::layer_id::LayerId::new();
                 resolved.layers.push(mat);
             }
         }
@@ -2019,7 +2019,7 @@ impl EditSettings {
     }
 
     /// Remove a layer by ID, first materializing geometry onto any linked layers that pointed to it (PR #153).
-    pub fn remove_layer_preserving_links(&mut self, layer_id: u64) -> bool {
+    pub fn remove_layer_preserving_links(&mut self, layer_id: crate::layer_id::LayerId) -> bool {
         let snapshot = self.layers.clone();
         for layer in &mut self.layers {
             if layer.linked_mask_id == Some(layer_id) {
@@ -2156,7 +2156,7 @@ impl EditSettings {
                 })
                 .collect();
             self.layers = source.layers.clone();
-            let mut next_id = self.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+            let mut next_id = crate::layer_id::LayerId::new();
             for mut anon in preserved_anon {
                 let dup = self.layers.iter().any(|dst| {
                     dst.is_active_anonymizer()
@@ -2171,7 +2171,7 @@ impl EditSettings {
                 if !dup {
                     if self.layers.iter().any(|l| l.id == anon.id) {
                         anon.id = next_id;
-                        next_id += 1;
+                        next_id = crate::layer_id::LayerId::new();
                     }
                     self.layers.push(anon);
                 }
@@ -3992,7 +3992,7 @@ impl LinearImage {
     pub fn render_bgra8_rotated_with_overlay(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
     ) -> (u32, u32, Vec<u8>) {
         self.render_bgra8_full_options(settings, overlay_layer_id, false, true)
     }
@@ -4150,7 +4150,7 @@ impl LinearImage {
     pub fn render_with_linear_output(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
         show_clipping: bool,
         apply_crop: bool,
         hdr_visualize_headroom: bool,
@@ -4168,7 +4168,7 @@ impl LinearImage {
     pub fn render_with_linear_output_styled(
         &self,
         settings: &EditSettings,
-        overlay: Option<(u64, MaskOverlayStyle)>,
+        overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
         show_clipping: bool,
         apply_crop: bool,
         hdr_visualize_headroom: bool,
@@ -4308,7 +4308,7 @@ impl LinearImage {
     pub fn render_bgra8_full_options(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
         show_clipping: bool,
         apply_crop: bool,
     ) -> (u32, u32, Vec<u8>) {
@@ -4355,7 +4355,7 @@ impl LinearImage {
         &self,
         settings: &EditSettings,
         apply_crop: bool,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
     ) -> Vec<u8> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -5352,7 +5352,7 @@ pub fn apply_post_layers_bgra(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay_layer_id: Option<u64>,
+    overlay_layer_id: Option<crate::layer_id::LayerId>,
 ) {
     apply_post_layers_bgra_with_crop(
         bgra,
@@ -5370,7 +5370,7 @@ pub fn apply_post_layers_bgra_styled(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_post_layers_bgra_with_crop(bgra, w, h, settings, overlay, true);
 }
@@ -5380,7 +5380,7 @@ fn apply_post_layers_bgra_with_crop(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
     apply_crop: bool,
 ) {
     let cropped = apply_crop && !settings.crop.is_full();
@@ -5549,7 +5549,7 @@ fn apply_mask_anon_and_overlay_bgra(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_mask_layers_bgra_impl(bgra, w, h, layers, overlay, false);
 }
@@ -5560,7 +5560,7 @@ fn apply_mask_layers_bgra(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_mask_layers_bgra_impl(bgra, w, h, layers, overlay, true);
 }
@@ -5570,7 +5570,7 @@ fn apply_mask_layers_bgra_impl(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
     apply_tonal: bool,
 ) {
     if w < 2 || h < 2 {
@@ -7755,7 +7755,7 @@ mod tests {
         }
         let lin = LinearImage::from_srgb_rgb8(32, 32, &rgb);
 
-        let mut brush = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        let mut brush = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Brush, "Brush 1".to_string());
         brush.dabs.push(BrushDab {
             x: 0.25,
             y: 0.25,
@@ -7766,7 +7766,7 @@ mod tests {
         });
         brush.exposure = 1.5;
 
-        let mut radial = MaskLayer::new(2, MaskKind::Radial, "Radial 1".to_string());
+        let mut radial = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Radial, "Radial 1".to_string());
         radial.cx = 0.75;
         radial.cy = 0.75;
         radial.rx = 0.2;
@@ -7803,7 +7803,7 @@ mod tests {
         }
         let lin = LinearImage::from_srgb_rgb8(64, 64, &rgb);
 
-        let mut layer1 = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        let mut layer1 = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Brush, "Brush 1".to_string());
         layer1.anonymizer_enabled = true;
         layer1.anon_blur = false;
         layer1.anon_mosaic = true;
@@ -7898,7 +7898,7 @@ mod tests {
 
         // Linear mask tonal pass recovers RAW highlight > 1.0
         let bright_raw = LinearImage::new(16, 16, [2.0, 2.0, 2.0].repeat(16 * 16));
-        let mut layer = MaskLayer::new(1, MaskKind::Box, "Recover".to_string());
+        let mut layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Box, "Recover".to_string());
         layer.cx = 0.5;
         layer.cy = 0.5;
         layer.rx = 0.5;
@@ -8318,17 +8318,17 @@ mod tests {
                 .take(64 * 64 * 3)
                 .collect(),
         );
-        let mut lut_layer = MaskLayer::new(1, MaskKind::Lut, "Swap LUT".to_string());
+        let mut lut_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Lut, "Swap LUT".to_string());
         lut_layer.lut_path = Some(tmp.to_string_lossy().to_string());
         lut_layer.opacity = 1.0;
 
-        let mut global_layer = MaskLayer::new(2, MaskKind::Global, "Extra Global".to_string());
+        let mut global_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Global, "Extra Global".to_string());
         global_layer.exposure = 0.5;
         let gm = global_layer.rasterize_mask(8, 8);
         assert!(gm.iter().all(|&v| (v - 1.0).abs() < 1e-4));
 
         let wm = WatermarkLayer {
-            id: 1,
+            id: crate::layer_id::LayerId::legacy(1),
             name: "Proof".to_string(),
             enabled: true,
             text: "TEST".to_string(),
@@ -8465,15 +8465,15 @@ mod tests {
     fn linked_masks_luminance_range_versions_and_redaction_safe_holds() {
         // 1. Linked mask shares source geometry, applies own invert, and materializes on source delete
         let mut s = EditSettings::default();
-        let mut src = MaskLayer::new(1, MaskKind::Radial, "Subject".to_string());
+        let mut src = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Subject".to_string());
         src.cx = 0.25;
         src.cy = 0.25;
         src.rx = 0.2;
         src.ry = 0.2;
         src.feather = 0.05;
 
-        let mut linked = MaskLayer::new(2, MaskKind::Brush, "Background".to_string());
-        linked.linked_mask_id = Some(1);
+        let mut linked = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Brush, "Background".to_string());
+        linked.linked_mask_id = Some(crate::layer_id::LayerId::legacy(1));
         linked.inverted = true;
         linked.anonymizer_enabled = true;
         linked.exposure = 1.5;
@@ -8502,7 +8502,7 @@ mod tests {
         assert!(before.has_active_redactions());
 
         // Deleting source materializes linked layer geometry
-        assert!(s.remove_layer_preserving_links(1));
+        assert!(s.remove_layer_preserving_links(crate::layer_id::LayerId::legacy(1)));
         assert_eq!(s.layers.len(), 1);
         assert_eq!(s.layers[0].linked_mask_id, None);
         assert_eq!(s.layers[0].kind, MaskKind::Radial);
@@ -8518,7 +8518,7 @@ mod tests {
                 lin[o + 2] = 0.85;
             }
         }
-        let mut lum_layer = MaskLayer::new(10, MaskKind::Global, "Highlights".to_string());
+        let mut lum_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(10), MaskKind::Global, "Highlights".to_string());
         lum_layer.lum_range_min = 0.6;
         lum_layer.lum_range_max = 1.0;
         lum_layer.lum_range_smoothness = 0.05;
@@ -8608,7 +8608,7 @@ mod tests {
                 w: 0.8,
                 h: 0.8,
             },
-            layers: vec![MaskLayer::new(1, MaskKind::Radial, "Subject".to_string())],
+            layers: vec![MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Subject".to_string())],
             ..Default::default()
         };
         target.hsl[0].hue = -12.0;
@@ -8644,7 +8644,7 @@ mod tests {
 
         // 1. Local clarity/sharpness modifies masked center without touching unmasked corners
         let base_bgra = lin.render_bgra8(&EditSettings::default());
-        let mut detail_layer = MaskLayer::new(1, MaskKind::Radial, "Detail".to_string());
+        let mut detail_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Detail".to_string());
         detail_layer.cx = 0.5;
         detail_layer.cy = 0.5;
         detail_layer.rx = 0.25;
@@ -8664,7 +8664,7 @@ mod tests {
         assert!(center_diff > 5, "masked center edge must show local clarity/sharpness delta");
 
         // 2. Masked Anonymizer Blackout fills masked center to dark black
-        let mut blk_layer = MaskLayer::new(2, MaskKind::Radial, "Blackout".to_string());
+        let mut blk_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Radial, "Blackout".to_string());
         blk_layer.cx = 0.5;
         blk_layer.cy = 0.5;
         blk_layer.rx = 0.25;
@@ -8696,11 +8696,11 @@ mod tests {
         assert_eq!(hex_bgra.len(), w * h * 4);
 
         // 4. Selective paste with layers=true preserves materialized linked anonymizer on target
-        let mut src_mask = MaskLayer::new(10, MaskKind::Radial, "Face".to_string());
+        let mut src_mask = MaskLayer::new(crate::layer_id::LayerId::legacy(10), MaskKind::Radial, "Face".to_string());
         src_mask.cx = 0.4;
         src_mask.cy = 0.4;
-        let mut linked_anon = MaskLayer::new(11, MaskKind::Radial, "Anon".to_string());
-        linked_anon.linked_mask_id = Some(10);
+        let mut linked_anon = MaskLayer::new(crate::layer_id::LayerId::legacy(11), MaskKind::Radial, "Anon".to_string());
+        linked_anon.linked_mask_id = Some(crate::layer_id::LayerId::legacy(10));
         linked_anon.anonymizer_enabled = true;
         linked_anon.anon_blackout = true;
         let mut dst = EditSettings {
@@ -8708,7 +8708,7 @@ mod tests {
             ..Default::default()
         };
         let paste_src = EditSettings {
-            layers: vec![MaskLayer::new(1, MaskKind::Linear, "Sky".to_string())],
+            layers: vec![MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Linear, "Sky".to_string())],
             ..Default::default()
         };
         dst.apply_selective(

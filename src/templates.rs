@@ -2786,7 +2786,7 @@ impl DevelopTemplate {
         target.versions = keep_versions;
         target.default_version_id = keep_default_version_id;
         if !keep_anon_layers.is_empty() {
-            let mut next_id = target.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+            let mut next_id = crate::layer_id::LayerId::new();
             for mut al in keep_anon_layers {
                 if !target.layers.iter().any(|l| {
                     l.is_active_anonymizer()
@@ -2797,7 +2797,7 @@ impl DevelopTemplate {
                 }) {
                     if target.layers.iter().any(|l| l.id == al.id) {
                         al.id = next_id;
-                        next_id += 1;
+                        next_id = crate::layer_id::LayerId::new();
                     }
                     target.layers.push(al);
                 }

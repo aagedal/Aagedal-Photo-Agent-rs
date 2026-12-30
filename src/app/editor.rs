@@ -1368,7 +1368,7 @@ impl PhotoApp {
             |s| {
                 if let Some(pos) = s.layers.iter().position(|l| l.id == lid) {
                     let mut dup = s.layers[pos].clone();
-                    let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                    let next_id = crate::layer_id::LayerId::new();
                     dup.id = next_id;
                     if invert_copy {
                         dup.inverted = !dup.inverted;

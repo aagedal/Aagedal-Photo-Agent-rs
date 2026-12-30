@@ -1153,7 +1153,7 @@ mod tests {
                 ..crate::edits::RedactRegion::default()
             }],
             layers: vec![crate::edits::MaskLayer {
-                id: 1,
+                id: crate::layer_id::LayerId::legacy(1),
                 name: "Brush 1".to_string(),
                 exposure: 0.75,
                 anonymizer_enabled: true,

@@ -31,6 +31,7 @@ mod face_doubt;
 mod face_review;
 mod faces;
 mod known_people;
+mod layer_id;
 mod known_people_match;
 mod swift_codec;
 mod geo;

@@ -4096,7 +4096,7 @@ impl PhotoApp {
                         })
                         // Linked Mask & Quick Mask Actions (PR #153) + Collapsible Luminance Range (PR #156)
                         .child({
-                            let link_candidates: Vec<(u64, String)> = cur_edits
+                            let link_candidates: Vec<(crate::layer_id::LayerId, String)> = cur_edits
                                 .layers
                                 .iter()
                                 .filter(|l| {

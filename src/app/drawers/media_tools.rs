@@ -403,7 +403,7 @@ impl PhotoApp {
     /// SkySeg, SAM 2.1 Large) never block the GPUI event loop.
     pub(crate) fn regenerate_ai_mask_layer(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -506,27 +506,27 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let mut created_id = 0u64;
+        let mut created_id: Option<crate::layer_id::LayerId> = None;
         self.update_current_edits(
             |s| {
                 if s.layers.len() >= crate::edits::MAX_MASK_LAYERS {
                     return;
                 }
-                let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                let next_id = crate::layer_id::LayerId::new();
                 let mut layer = MaskLayer::new(
                     next_id,
                     MaskKind::AiMask,
                     target.default_layer_name().to_string(),
                 );
                 layer.ai_target = Some(target);
-                created_id = next_id;
+                created_id = Some(next_id);
                 s.layers.push(layer);
             },
             true,
             window,
             cx,
         );
-        if created_id > 0 {
+        if let Some(created_id) = created_id {
             self.selected_layer_id = Some(created_id);
             self.brush_painting = false;
             self.ai_mask_point_subtract_mode = false;
@@ -545,7 +545,7 @@ impl PhotoApp {
 
     pub(crate) fn switch_ai_mask_target(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         target: AiMaskTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -597,7 +597,7 @@ impl PhotoApp {
 
     pub(crate) fn set_ai_mask_selection_size(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         size: AiMaskSelectionSize,
         window: &mut Window,
         cx: &mut Context<Self>,

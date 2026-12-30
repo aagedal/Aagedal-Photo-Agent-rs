@@ -1125,6 +1125,10 @@ impl PhotoApp {
             }
         }
 
+        if self.handle_match_setup_key(key, key_char, mods.primary || mods.control, cx) {
+            return;
+        }
+
         // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
         if self.show_quick_template_modal {
             if key == "escape" {

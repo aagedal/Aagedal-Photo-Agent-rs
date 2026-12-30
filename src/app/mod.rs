@@ -184,6 +184,7 @@ mod map_geo;
 mod mention_hint;
 mod mention_popover;
 mod scopes_workspace;
+mod sports;
 mod structured_lists;
 mod types;
 mod ui_analysis;
@@ -191,6 +192,7 @@ mod ui_browser;
 mod ui_chrome;
 mod ui_deliver;
 mod ui_edit_inspector;
+mod ui_match_setup;
 mod ui_editor;
 mod ui_face_models;
 mod ui_faces;
@@ -265,8 +267,6 @@ pub struct PhotoApp {
     web_import_candidates: Vec<crate::web_import::WebImportCandidate>,
     web_import_history: crate::web_import::WebImportHistory,
     web_import_busy: bool,
-    show_jersey_scan_modal: bool,
-    jersey_scan_candidates: Vec<crate::ai_masking::JerseyScanCandidate>,
     pub(crate) show_c2pa_detail_modal: bool,
     pub(crate) whisper_ffmpeg_path: String,
     pub(crate) whisper_model_path: String,
@@ -637,7 +637,7 @@ pub struct PhotoApp {
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
-    match_setup: crate::teams::MatchSetupConfig,
+    sports: sports::SportsState,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -1004,8 +1004,6 @@ impl PhotoApp {
             web_import_candidates: Vec::new(),
             web_import_history: crate::web_import::WebImportHistory::default(),
             web_import_busy: false,
-            show_jersey_scan_modal: false,
-            jersey_scan_candidates: Vec::new(),
             show_c2pa_detail_modal: false,
             whisper_ffmpeg_path: ws.whisper_ffmpeg_path.clone(),
             whisper_model_path: ws.whisper_model_path.clone(),
@@ -1347,7 +1345,7 @@ impl PhotoApp {
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
-            match_setup: crate::teams::MatchSetupConfig::default(),
+            sports: sports::SportsState::default(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),
@@ -3158,7 +3156,7 @@ impl PhotoApp {
 }
 
 impl Render for PhotoApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
         self.faces_core_tick(cx);
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
@@ -4281,7 +4279,7 @@ impl Render for PhotoApp {
             .children(self.render_voice_transcription_modal(cx))
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
-            .children(self.render_jersey_scan_modal(cx))
+            .children(self.render_match_setup_sheet(window, cx))
     }
 }
 

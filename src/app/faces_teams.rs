@@ -808,7 +808,7 @@ impl PhotoApp {
             number: self.team_member_num.value.trim().to_string(),
             name: name.clone(),
             role: self.team_member_role.value.trim().to_string(),
-            code: String::new(),
+            ..Default::default()
         };
         if self.team_store.upsert_member(&tid, member) {
             save_team_store(&self.team_store);

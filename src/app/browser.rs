@@ -189,6 +189,8 @@ impl PhotoApp {
         self.deliver_scope = DeliverSelectionScope::Selected;
         self.tab_context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
+        self.load_folder_match_roster(&dir);
+        self.load_folder_jersey_state(dir.clone(), window, cx);
 
         match scan_directory(&dir) {
             Ok(entries) => {
@@ -493,21 +495,8 @@ impl PhotoApp {
         if let Some((loaded, owner)) = load_folder_mission_context_with_owner(dir) {
             let reconciled = self.mission_store.reconcile_opened_folder(&owner, loaded);
             save_mission_store(&self.mission_store);
-            // Auto-activate any match team rosters linked to this mission
-            if let Some(m) = self.mission_store.mission(&reconciled.mission_id)
-                && !m.match_team_ids.is_empty()
-            {
-                let mut changed = false;
-                for tid in &m.match_team_ids {
-                    if !self.team_store.active_team_ids.contains(tid) {
-                        self.team_store.active_team_ids.push(tid.clone());
-                        changed = true;
-                    }
-                }
-                if changed {
-                    save_team_store(&self.team_store);
-                }
-            }
+            // Mission teams reach the folder through its match setup (see
+            // `load_folder_match_roster`), not by activating teams library-wide.
             self.active_folder_mission_context = Some(reconciled);
             self.active_folder_mission_owner = Some(owner);
         } else if let Some(m) = self.mission_store.mission_for_folder(dir).cloned() {
@@ -535,6 +524,12 @@ impl PhotoApp {
                     .map(|m| m.prioritized_people.clone())
             })
             .unwrap_or_default();
+        // SwiftUI `FolderPrioritizedPeopleMerger.merge`: mission people, then the folder's
+        // Match/Event Roster players and staff.
+        if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
+            let (store, team_ids) = roster.snapshot_store();
+            return merge_mission_and_roster_people(&mission_people, &store, &team_ids);
+        }
         let team_ids: Vec<String> = self
             .active_folder_mission_context
             .as_ref()

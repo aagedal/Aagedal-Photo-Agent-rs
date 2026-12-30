@@ -20,7 +20,6 @@ impl PhotoApp {
 
     /// The person `@` query being typed in a mention field, published for the Person Shown
     /// priority strip (SwiftUI `activePersonMentionQuery`, MP:190). `Some("")` on a bare `@`.
-    #[allow(dead_code)] // Read by the priority strip.
     pub(super) fn active_person_mention_query(&self) -> Option<String> {
         self.active_inline_mention_query_for_input()
             .filter(|(_, q)| q.kind == InlineMentionTriggerKind::Person)

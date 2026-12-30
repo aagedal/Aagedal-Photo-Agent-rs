@@ -647,7 +647,6 @@ pub struct MentionSlot {
     pub source_badge: String,
 }
 
-#[allow(dead_code)] // Matching and staff helpers are for the priority strip and roster slots.
 impl MentionSlot {
     pub const STAFF_BADGE: &'static str = "Staff";
 

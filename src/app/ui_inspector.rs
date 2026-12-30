@@ -196,6 +196,8 @@ impl PhotoApp {
             .unwrap_or_default();
         let add_person_focused = self.active_input == Some(InputFieldId::AddPerson);
         let add_person_query = self.form.add_person.value.trim();
+        let priority_strip = self.render_priority_people_strip(cx);
+        let has_priority_strip = priority_strip.is_some();
         let person_shown_suggestions: Vec<PrioritizedSuggestion> =
             if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
                 let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
@@ -1937,6 +1939,8 @@ impl PhotoApp {
                         })),
                 )
             })
+            // Priority strip: every folder priority slot as a toggle (SwiftUI MP:467-760)
+            .children(priority_strip)
             // Person Shown chips + add input + Priority People editor & Team Manager buttons
             .child(
                 div()
@@ -2631,7 +2635,11 @@ impl PhotoApp {
                     )
                 },
             )
-            .when(!person_shown_suggestions.is_empty(), |col| {
+            // With the priority strip showing, this list is only the typeahead for the typed name.
+            .when(
+                !person_shown_suggestions.is_empty()
+                    && (!add_person_query.is_empty() || !has_priority_strip),
+                |col| {
                 let header_text = if add_person_query.is_empty() {
                     if let Some(ref mt) = active_mission_title {
                         Some(format!("Mission priority · {mt}:"))

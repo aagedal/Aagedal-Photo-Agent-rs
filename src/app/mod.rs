@@ -170,6 +170,7 @@ mod browser;
 mod caption_tools;
 mod dictation_ui;
 mod previous_people;
+mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
 mod detached_scope;

@@ -4,7 +4,68 @@ use super::*;
 const APPROVED_MODE_BUSY_MESSAGE: &str =
     "Approved keyword settings are being changed elsewhere. Try again in a moment.";
 
+/// SwiftUI's `ApprovedListMode.allCases`, the "When typing a non-approved keyword" choices.
+fn approved_picker_modes() -> impl Iterator<Item = ApprovedKeywordsMode> {
+    ApprovedKeywordsMode::ALL
+        .into_iter()
+        .filter(|m| *m != ApprovedKeywordsMode::Off)
+}
+
+/// The mode the picker shows: the active one, or SwiftUI's saved mode (default Warn) while the
+/// list is off, which turning the list on restores.
+fn approved_picker_mode(
+    active: ApprovedKeywordsMode,
+    stored_raw: Option<&str>,
+) -> ApprovedKeywordsMode {
+    if active != ApprovedKeywordsMode::Off {
+        return active;
+    }
+    crate::approved_keywords_settings::mode_from_swift(true, stored_raw)
+}
+
+/// `ApprovedListMode.displayName`.
+fn approved_mode_title(mode: ApprovedKeywordsMode) -> &'static str {
+    match mode {
+        ApprovedKeywordsMode::Suggest => "Suggest only",
+        ApprovedKeywordsMode::Strict => "Strict — reject",
+        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => "Warn",
+    }
+}
+
+/// `ApprovedListMode.description`.
+fn approved_mode_description(mode: ApprovedKeywordsMode) -> &'static str {
+    match mode {
+        ApprovedKeywordsMode::Suggest => {
+            "Show suggestions while typing. Any keyword can be added; no warning for non-approved entries."
+        }
+        ApprovedKeywordsMode::Strict => {
+            "Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed."
+        }
+        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => {
+            "Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed."
+        }
+    }
+}
+
 impl SettingsWindow {
+    /// The "Use approved keywords list" switch and the mode picker. Saved to SwiftUI's keys
+    /// first; refused while SwiftUI or its MCP helper is changing keyword settings.
+    fn set_approved_keywords_mode(&mut self, mode: ApprovedKeywordsMode, cx: &mut Context<Self>) {
+        let saved = self.app.update(cx, |a, cx| {
+            if !crate::app::save_approved_keywords_mode_setting(mode) {
+                return false;
+            }
+            a.approved_keywords_mode = mode;
+            a.save_workspace_settings();
+            cx.notify();
+            true
+        });
+        if !saved {
+            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+        }
+        cx.notify();
+    }
+
     /// Switch to the Keywords tab on a specific subtab (e.g. from the inline `#` missing-list
     /// hint, PR #169).
     pub fn select_keywords_subtab(&mut self, subtab: KeywordsSettingsSubtab, cx: &mut Context<Self>) {
@@ -96,6 +157,13 @@ impl SettingsWindow {
                 crate::app::lists_storage_unavailable(),
             )
         };
+        let enabled = mode != ApprovedKeywordsMode::Off;
+        let picker_mode = approved_picker_mode(
+            mode,
+            crate::swift_defaults::shared()
+                .string(crate::approved_keywords_settings::MODE_KEY)
+                .as_deref(),
+        );
         div()
             .flex()
             .flex_col()
@@ -105,63 +173,88 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked."),
-                            )
+                            .child(self.render_toggle_row(
+                                "appkw-enabled",
+                                "Use approved keywords list",
+                                "Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked.",
+                                enabled,
+                                move |win, cx| {
+                                    let next = if enabled {
+                                        ApprovedKeywordsMode::Off
+                                    } else {
+                                        picker_mode
+                                    };
+                                    win.set_approved_keywords_mode(next, cx);
+                                },
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
+                                    .flex_col()
+                                    .gap_1()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(if enabled {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
                                             .child("When typing a non-approved keyword"),
                                     )
-                                    .child(
+                                    .children(approved_picker_modes().map(|m| {
+                                        let active = picker_mode == m;
                                         div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "appkw-mode-{}",
+                                                m.label()
+                                            ))))
                                             .flex()
                                             .items_center()
-                                            .gap_1()
-                                            .children(ApprovedKeywordsMode::ALL.into_iter().map(|m| {
-                                                let active = mode == m;
+                                            .gap_1p5()
+                                            .py(px(2.0))
+                                            .text_size(px(11.5))
+                                            .text_color(if enabled {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .child(
                                                 div()
-                                                    .id(ElementId::Name(SharedString::from(format!(
-                                                        "appkw-mode-{m:?}"
-                                                    ))))
-                                                    .px_2p5()
-                                                    .py(px(3.0))
-                                                    .rounded_sm()
-                                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
-                                                    .text_size(px(11.0))
-                                                    .text_color(if active {
-                                                        rgb(0xffffff)
+                                                    .size(px(12.0))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(if active && enabled {
+                                                        rgb(ACCENT_BLUE)
                                                     } else {
-                                                        rgb(TEXT_SECONDARY)
+                                                        rgb(BORDER_STRONG)
                                                     })
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |win, _, _, cx| {
-                                                        let saved = win.app.update(cx, |a, cx| {
-                                                            if !crate::app::save_approved_keywords_mode_setting(m) {
-                                                                return false;
-                                                            }
-                                                            a.approved_keywords_mode = m;
-                                                            a.save_workspace_settings();
-                                                            cx.notify();
-                                                            true
-                                                        });
-                                                        if !saved {
-                                                            win.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                                    .child(m.label())
-                                            })),
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when(active, |d| {
+                                                        d.child(
+                                                            div().size(px(6.0)).rounded_full().bg(if enabled {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(TEXT_MUTED)
+                                                            }),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(approved_mode_title(m))
+                                            .when(enabled && !active, |d| {
+                                                d.cursor_pointer().on_click(cx.listener(move |win, _, _, cx| {
+                                                    win.set_approved_keywords_mode(m, cx);
+                                                }))
+                                            })
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(approved_mode_description(picker_mode)),
                                     ),
                             )
                             .child(Self::hairline())
@@ -1834,4 +1927,26 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
     // Tab 6: Structured Metadata Import (CSV/TSV/JSON) + PM Code Replacements + Backup
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_picker_restores_swiftui_mode_and_texts() {
+        use ApprovedKeywordsMode::*;
+        assert_eq!(approved_picker_mode(Strict, Some("suggest")), Strict);
+        assert_eq!(approved_picker_mode(Off, Some("suggest")), Suggest);
+        assert_eq!(approved_picker_mode(Off, Some("strict")), Strict);
+        assert_eq!(approved_picker_mode(Off, None), Warn);
+        assert_eq!(approved_picker_mode(Off, Some("bogus")), Warn);
+        assert_eq!(
+            approved_picker_modes()
+                .map(approved_mode_title)
+                .collect::<Vec<_>>(),
+            ["Suggest only", "Warn", "Strict — reject"]
+        );
+        assert!(approved_mode_description(Warn).starts_with("Show suggestions and visually flag"));
+    }
 }

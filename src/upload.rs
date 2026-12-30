@@ -178,6 +178,10 @@ pub fn evaluate_upload_render_decision(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UploadDestination {
+    /// Stable id; for FTP/FTPS/SFTP it is the SwiftUI `FTPConnection.id` (see
+    /// [`crate::swift_ftp`]).
+    #[serde(default = "crate::swift_codable::new_uuid")]
+    pub id: String,
     pub name: String,
     pub protocol: UploadProtocol,
     /// Local directory path (for `LocalFolder`) or `host[:port]/remote/dir` (for FTP/FTPS/SFTP).
@@ -198,6 +202,7 @@ impl Default for UploadDestination {
             .unwrap_or_else(|| PathBuf::from("."))
             .join("Uploaded");
         Self {
+            id: crate::swift_codable::new_uuid(),
             name: "Local Agency Hotfolder".to_string(),
             protocol: UploadProtocol::LocalFolder,
             target: default_dir.to_string_lossy().to_string(),
@@ -216,6 +221,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
         .join("Uploaded");
     vec![
         UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Local Agency Hotfolder".to_string(),
             protocol: UploadProtocol::LocalFolder,
             target: uploaded_dir.to_string_lossy().to_string(),
@@ -225,6 +231,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
             render_mode: UploadRenderMode::RawAndEdited,
         },
         UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Wire Desk FTPS".to_string(),
             protocol: UploadProtocol::Ftps,
             target: "ftp.agency.example/incoming".to_string(),
@@ -234,6 +241,7 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
             render_mode: UploadRenderMode::RawAndEdited,
         },
         UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Newsroom SFTP".to_string(),
             protocol: UploadProtocol::Sftp,
             target: "sftp.newsroom.example/uploads".to_string(),
@@ -245,18 +253,41 @@ pub fn default_upload_destinations() -> Vec<UploadDestination> {
     ]
 }
 
+/// Upload destinations. On macOS, FTP/FTPS/SFTP destinations are SwiftUI's `ftpConnections`
+/// with keychain passwords, and `upload_destinations.json` keeps local folders (see
+/// [`crate::swift_ftp`]).
 pub fn load_upload_destinations() -> Vec<UploadDestination> {
     let path = app_config_dir().join("upload_destinations.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<UploadDestination>>(&text)
-        && !list.is_empty()
-    {
-        return list;
+    let stored = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<UploadDestination>>(&text).ok());
+    if let Some(store) = crate::swift_ftp::shared() {
+        let (list, migrated) = store.load(stored.as_deref().unwrap_or_default());
+        // Passwords now live in the keychain: rewrite the file without remote destinations.
+        // (Never under the data-dir override, which this config path doesn't follow.)
+        if migrated && crate::app_paths::data_dir_override().is_none() {
+            crate::swift_ftp::backup_legacy_file(&path);
+            write_upload_destinations_file(&store.save(&list));
+        }
+        if !list.is_empty() {
+            return list;
+        }
+        // Not the placeholder FTP servers: they would be written to SwiftUI's list.
+        return vec![UploadDestination::default()];
     }
-    default_upload_destinations()
+    stored
+        .filter(|list| !list.is_empty())
+        .unwrap_or_else(default_upload_destinations)
 }
 
 pub fn save_upload_destinations(dests: &[UploadDestination]) {
+    match crate::swift_ftp::shared() {
+        Some(store) => write_upload_destinations_file(&store.save(dests)),
+        None => write_upload_destinations_file(dests),
+    }
+}
+
+fn write_upload_destinations_file(dests: &[UploadDestination]) {
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(dests) {
@@ -769,6 +800,7 @@ mod tests {
         std::fs::write(&src_file, b"fake-jpeg-bytes").unwrap();
 
         let dest = UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Agency Hotfolder".to_string(),
             protocol: UploadProtocol::LocalFolder,
             target: dst_dir.to_string_lossy().to_string(),
@@ -807,6 +839,7 @@ mod tests {
     #[test]
     fn remote_upload_plan_uses_atomic_temp_name_and_post_rename() {
         let ftps = UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Wire FTPS".to_string(),
             protocol: UploadProtocol::Ftps,
             target: "ftp.agency.example/incoming/sports/".to_string(),
@@ -833,6 +866,7 @@ mod tests {
         );
 
         let sftp = UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Desk SFTP".to_string(),
             protocol: UploadProtocol::Sftp,
             target: "sftp://desk.example/uploads".to_string(),
@@ -865,6 +899,7 @@ mod tests {
         let src = base.join("a.jpg");
         std::fs::write(&src, b"bytes").unwrap();
         let dest = UploadDestination {
+            id: crate::swift_codable::new_uuid(),
             name: "Local".to_string(),
             protocol: UploadProtocol::LocalFolder,
             target: base.join("out").to_string_lossy().to_string(),

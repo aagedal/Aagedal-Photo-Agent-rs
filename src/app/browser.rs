@@ -178,6 +178,7 @@ impl PhotoApp {
         self.tab_context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
         self.load_folder_match_roster(&dir);
+        self.load_folder_jersey_state(dir.clone(), window, cx);
 
         match scan_directory(&dir) {
             Ok(entries) => {

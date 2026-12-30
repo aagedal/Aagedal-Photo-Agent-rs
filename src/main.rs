@@ -23,6 +23,7 @@ mod jersey_detect;
 mod jersey_ocr;
 mod jersey_resolve;
 mod jersey_review;
+mod jersey_scan;
 mod inline_mentions;
 mod lightroom;
 mod macos_edr;

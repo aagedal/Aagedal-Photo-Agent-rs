@@ -1587,11 +1587,10 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(0x93c5fd))
                                         .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.status_message = "Jersey numbers are read by Add Jersey Numbers in Sports mode.".to_string();
-                                            cx.notify();
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.scan_jerseys_only(window, cx);
                                         }))
-                                        .child("Jerseys & Clothing"),
+                                        .child("Scan Jerseys Only"),
                                 )
                                 .child(
                                     div()

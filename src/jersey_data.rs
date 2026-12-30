@@ -335,6 +335,8 @@ pub struct FolderJerseyData {
     pub number_detections: Vec<NumberDetection>,
     /// SwiftUI `FolderFaceData.activeLens` raw value (`face`, `redCarpet`, `sports`, …).
     pub active_lens: Option<String>,
+    /// How many photos the face scan has recorded (SwiftUI `scannedFiles`).
+    pub scanned_photo_count: usize,
 }
 
 impl FolderJerseyData {
@@ -478,6 +480,7 @@ pub fn parse_face_data(folder: &Path, root: &Value) -> FolderJerseyData {
         }
     }
     data.active_lens = root.get("activeLens").and_then(Value::as_str).map(str::to_string);
+    data.scanned_photo_count = root.get("scannedFiles").and_then(Value::as_object).map_or(0, Map::len);
     data
 }
 
@@ -499,6 +502,7 @@ pub fn load_face_data(folder: &Path) -> Result<Option<FolderJerseyData>> {
 pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> FolderJerseyData {
     let mut data = FolderJerseyData::empty(folder);
     data.source = FaceDataSource::RustFaceDatabase;
+    data.scanned_photo_count = db.scanned_photos.len();
     let cluster_of: HashMap<u64, u64> = db
         .clusters
         .iter()

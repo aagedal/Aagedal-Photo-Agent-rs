@@ -1117,6 +1117,18 @@ impl SettingsWindow {
         };
         let neural_status = self.neural_face_status;
         let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_installed);
+        // Face settings Rust writes that SwiftUI syncs through iCloud (see swift_defaults).
+        let shadowed_face_settings: Vec<&str> = {
+            let defaults = crate::swift_defaults::shared();
+            [
+                (crate::faces::FACE_TILED_DETECTION_KEY, "Thorough Tiled Detection"),
+                (crate::faces::FACE_MIN_QUALITY_KEY, "the Sharpness filter"),
+            ]
+            .into_iter()
+            .filter(|(key, _)| defaults.is_sync_shadowed(key))
+            .map(|(_, label)| label)
+            .collect()
+        };
 
         let q = self.known_search_buf.value.trim().to_ascii_lowercase();
         let filtered_people: Vec<_> = people
@@ -1530,6 +1542,24 @@ impl SettingsWindow {
                             },
                             cx,
                         ))
+                        .when(!shadowed_face_settings.is_empty(), |card| {
+                            let subject = shadowed_face_settings.join(" and ");
+                            let mut subject_chars = subject.chars();
+                            let subject: String = subject_chars
+                                .next()
+                                .map(|c| c.to_uppercase().chain(subject_chars).collect())
+                                .unwrap_or_default();
+                            let verb = if shadowed_face_settings.len() > 1 { "are" } else { "is" };
+                            card.child(
+                                div()
+                                    .pb_2()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(format!(
+                                        "{subject} {verb} saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."
+                                    )),
+                            )
+                        })
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-auto-match-kp",

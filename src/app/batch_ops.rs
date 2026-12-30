@@ -1446,10 +1446,8 @@ impl PhotoApp {
                     }
                 }
                 self.rebuild_paired_raw_index();
-                if face_changed
-                    && let Some(dir) = &self.current_dir
-                {
-                    let _ = self.face_db.save(dir);
+                if face_changed {
+                    self.save_face_db_logged();
                 }
                 if upload_changed
                     && let Some(dir) = &self.current_dir
@@ -2466,13 +2464,14 @@ impl PhotoApp {
                                     .record_ingested_folder(&latest_mission.id, folder);
                             }
                             save_mission_store(&app.mission_store);
+                            // SwiftUI saves the mission's match setup into each ingested folder.
                             if !latest_mission.match_team_ids.is_empty() {
-                                for tid in &latest_mission.match_team_ids {
-                                    if !app.team_store.active_team_ids.contains(tid) {
-                                        app.team_store.active_team_ids.push(tid.clone());
-                                    }
+                                for folder in &summary.copied_folders {
+                                    app.seed_match_roster_from_mission(
+                                        folder,
+                                        &latest_mission.match_team_ids,
+                                    );
                                 }
-                                save_team_store(&app.team_store);
                             }
                         }
                         app.status_message = if summary.cancelled {

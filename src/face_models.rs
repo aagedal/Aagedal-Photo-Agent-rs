@@ -1279,24 +1279,17 @@ pub fn align_face_112(
         if p0.0 > p1.0 {
             std::mem::swap(&mut p0, &mut p1);
         }
-        let (src_pts, dst_pts): (Vec<(f32, f32)>, Vec<(f32, f32)>) =
-            if let (Some(n), Some(ml), Some(mr)) = (lm.nose, lm.left_mouth, lm.right_mouth) {
-                (
-                    vec![
-                        p0,
-                        p1,
-                        (n.0 * iw as f32, n.1 * ih as f32),
-                        (ml.0 * iw as f32, ml.1 * ih as f32),
-                        (mr.0 * iw as f32, mr.1 * ih as f32),
-                    ],
-                    ARCFACE_TEMPLATE_5PT.to_vec(),
-                )
-            } else {
-                (
-                    vec![p0, p1],
-                    vec![ARCFACE_TEMPLATE_5PT[0], ARCFACE_TEMPLATE_5PT[1]],
-                )
-            };
+        // SwiftUI (`createArcFaceAlignedCrop`) aligns on the two eyes only, and only when they
+        // are at least 20 px apart; matching it keeps both apps' embeddings in one space.
+        let eye_dist = ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt();
+        let (src_pts, dst_pts): (Vec<(f32, f32)>, Vec<(f32, f32)>) = if eye_dist >= 20.0 {
+            (
+                vec![p0, p1],
+                vec![ARCFACE_TEMPLATE_5PT[0], ARCFACE_TEMPLATE_5PT[1]],
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         if let Some((a, b, tx, ty)) = estimate_similarity_2d(&src_pts, &dst_pts) {
             let det = a * a + b * b;
@@ -1322,11 +1315,17 @@ pub fn align_face_112(
         }
     }
 
-    // Fallback: crop bounding box and resize cleanly to 112×112
-    let x0 = (bbox.0 * iw as f32).round().clamp(0.0, (iw - 1) as f32) as u32;
-    let y0 = (bbox.1 * ih as f32).round().clamp(0.0, (ih - 1) as f32) as u32;
-    let cw = (bbox.2 * iw as f32).round().clamp(4.0, (iw - x0) as f32) as u32;
-    let ch = (bbox.3 * ih as f32).round().clamp(4.0, (ih - y0) as f32) as u32;
+    // Fallback (SwiftUI): the face box expanded by 15 %, resized to 112×112.
+    let (bx, by, bw, bh) = (
+        bbox.0 - bbox.2 * 0.075,
+        bbox.1 - bbox.3 * 0.075,
+        bbox.2 * 1.15,
+        bbox.3 * 1.15,
+    );
+    let x0 = (bx * iw as f32).round().clamp(0.0, (iw - 1) as f32) as u32;
+    let y0 = (by * ih as f32).round().clamp(0.0, (ih - 1) as f32) as u32;
+    let cw = (bw * iw as f32).round().clamp(4.0, (iw - x0) as f32) as u32;
+    let ch = (bh * ih as f32).round().clamp(4.0, (ih - y0) as f32) as u32;
     let sub = image::imageops::crop_imm(rgb, x0, y0, cw, ch).to_image();
     image::imageops::resize(&sub, 112, 112, image::imageops::FilterType::Triangle)
 }

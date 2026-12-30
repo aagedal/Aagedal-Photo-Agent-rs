@@ -122,8 +122,6 @@ impl PhotoApp {
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
             InputFieldId::GpsMapSearch => &mut self.gps_map_search_buf,
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
-            InputFieldId::KnownPeopleSearch => &mut self.known_people_search_buf,
-            InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
             InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
@@ -208,8 +206,6 @@ impl PhotoApp {
                 | InputFieldId::MissionNotes
                 | InputFieldId::GpsMapSearch
                 | InputFieldId::AnalysisNewNote
-                | InputFieldId::KnownPeopleSearch
-                | InputFieldId::KnownPeopleRename
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
                 | InputFieldId::NamePrompt
@@ -1618,7 +1614,6 @@ impl PhotoApp {
                 | ViewMode::Compare
                 | ViewMode::Caption
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Edit
                 | ViewMode::Planning
                 | ViewMode::Deliver
@@ -2365,19 +2360,6 @@ impl PhotoApp {
                 } else {
                     self.active_input = None;
                 }
-            }
-            InputFieldId::KnownPeopleRename => {
-                if self.known_people_selected_ids.len() == 1
-                    && let Some(&pid) = self.known_people_selected_ids.iter().next()
-                {
-                    let new_name = self.known_people_rename_buf.value.trim().to_string();
-                    if !new_name.is_empty() && self.known_people.rename_person(pid, &new_name) {
-                        self.save_known_people_logged();
-                        self.status_message = format!("Renamed known person to '{new_name}'");
-                    }
-                }
-                self.active_input = None;
-                cx.notify();
             }
             InputFieldId::NewTemplateName => {
                 if self.show_quick_template_modal && self.editing_template_index.is_none() {

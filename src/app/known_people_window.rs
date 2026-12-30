@@ -19,6 +19,7 @@ use gpui::{
     Styled, Subscription, Window, WindowControlArea, div, px, rgb,
 };
 
+mod galleries;
 mod person_names;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,11 @@ pub struct ExpandedKnownPeopleWindow {
     active_input: Option<KpInput>,
     merge_source_id: Option<crate::face_id::PersonId>,
     confirm_purge_all: bool,
+    /// "Sort: Samples ↓" instead of name order (carried over from the retired Known People
+    /// workspace view).
+    sort_by_samples: bool,
+    /// The face sample whose details show under the selected person's samples.
+    selected_sample: Option<crate::face_id::FaceId>,
     banner: Option<(bool, String)>,
     /// The selected person's edit sidebar (Name, Role, Person Names).
     sidebar: person_names::SidebarState,
@@ -60,6 +66,8 @@ impl ExpandedKnownPeopleWindow {
             active_input: None,
             merge_source_id: None,
             confirm_purge_all: false,
+            sort_by_samples: false,
+            selected_sample: None,
             banner: None,
             sidebar: person_names::SidebarState::default(),
         }
@@ -151,6 +159,18 @@ impl ExpandedKnownPeopleWindow {
     }
 }
 
+/// Name order (case-insensitive), or most samples first with names breaking ties.
+fn sort_people(people: &mut [crate::known_people::KnownPerson], by_samples: bool) {
+    people.sort_by(|a, b| {
+        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        if by_samples {
+            b.sample_count().cmp(&a.sample_count()).then(by_name)
+        } else {
+            by_name
+        }
+    });
+}
+
 impl Render for ExpandedKnownPeopleWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Person Names notes that changed on their own are saved while this window is shown
@@ -160,7 +180,7 @@ impl Render for ExpandedKnownPeopleWindow {
         let db: KnownPeopleDatabase = self.app.read(cx).known_people.clone();
         let summary = db.migration_summary();
         let query = self.search_buf.value.trim().to_ascii_lowercase();
-        let filtered: Vec<_> = db
+        let mut filtered: Vec<_> = db
             .people
             .iter()
             .filter(|p| {
@@ -172,6 +192,7 @@ impl Render for ExpandedKnownPeopleWindow {
             })
             .cloned()
             .collect();
+        sort_people(&mut filtered, self.sort_by_samples);
 
         let search_focused = self.active_input == Some(KpInput::Search);
         let merge_src = self.merge_source_id;
@@ -351,6 +372,54 @@ impl Render for ExpandedKnownPeopleWindow {
                             .flex_wrap()
                             .items_center()
                             .gap_1p5()
+                            .child(
+                                div()
+                                    .id("btn-kp-sort")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_HAIRLINE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|w, _, _, cx| {
+                                        w.sort_by_samples = !w.sort_by_samples;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.sort_by_samples {
+                                        "Sort: Samples ↓"
+                                    } else {
+                                        "Sort: Name A–Z"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-kp-automatch")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x1f3629))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_GREEN))
+                                    .hover(|s| s.bg(rgb(0x284936)))
+                                    .text_xs()
+                                    .text_color(rgb(0x86efac))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|w, _, _, cx| {
+                                        let n = w.app.update(cx, |app, cx| {
+                                            app.match_folder_against_known_people(cx)
+                                        });
+                                        if n == 0 {
+                                            w.set_banner(true, "No new folder matches found in Known People");
+                                        } else {
+                                            w.set_banner(true, format!("Auto-matched {n} face group(s) in the current folder"));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Auto-Match Folder"),
+                            )
                             .child(
                                 div()
                                     .id("btn-kp-export-archive")

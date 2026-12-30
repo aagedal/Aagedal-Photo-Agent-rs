@@ -1697,7 +1697,6 @@ impl PhotoApp {
             ViewMode::Browser
             | ViewMode::Compare
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {
@@ -1750,7 +1749,6 @@ impl PhotoApp {
             }
             ViewMode::Browser
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {

@@ -50,7 +50,7 @@ use crate::face_models::{
     face_model_progress_label, face_model_progress_percent, remove_installed_model,
 };
 use crate::faces::{
-    FaceDatabase, KnownPeopleDatabase, KnownPerson, crop_face_avatar, detect_faces_in_image,
+    FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
     detect_faces_in_image_with_options,
 };
 use crate::geo::{
@@ -662,15 +662,10 @@ pub struct PhotoApp {
     selected_face_detections: HashSet<crate::face_id::FaceId>,
     selected_face_groups: HashSet<crate::face_id::GroupId>,
     face_move_picker_open: bool,
-    // Known People full-workspace state
-    known_people_search_buf: TextFieldBuffer,
-    known_people_selected_ids: HashSet<crate::face_id::PersonId>,
     /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
     faces_core: faces_core::FacesCoreState,
     /// The face grid and review queue (`face_workspace`).
     face_ws: face_workspace::FaceWorkspace,
-    known_people_rename_buf: TextFieldBuffer,
-    known_people_sort_by_samples: bool,
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
@@ -1384,12 +1379,8 @@ impl PhotoApp {
             selected_face_detections: HashSet::new(),
             selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
-            known_people_search_buf: TextFieldBuffer::single_line(""),
-            known_people_selected_ids: HashSet::new(),
             faces_core: Default::default(),
             face_ws: Default::default(),
-            known_people_rename_buf: TextFieldBuffer::single_line(""),
-            known_people_sort_by_samples: false,
             team_store,
             sports: sports::SportsState::default(),
             teams_names: teams_names::TeamsNamesState::new(),
@@ -4288,9 +4279,6 @@ impl Render for PhotoApp {
                                     self.render_analysis_center(cx).into_any_element()
                                 }
                                 ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
-                                ViewMode::KnownPeople => {
-                                    self.render_known_people_center(cx).into_any_element()
-                                }
                                 ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
                             })
                             .children(self.render_drawer(cx))
@@ -4303,7 +4291,6 @@ impl Render for PhotoApp {
                                             | ViewMode::Deliver
                                             | ViewMode::Analysis
                                             | ViewMode::Faces
-                                            | ViewMode::KnownPeople
                                     ),
                                 |row| {
                                     row.child(match self.mode {
@@ -4317,8 +4304,7 @@ impl Render for PhotoApp {
                                         | ViewMode::Caption
                                         | ViewMode::Deliver
                                         | ViewMode::Analysis
-                                        | ViewMode::Faces
-                                        | ViewMode::KnownPeople => {
+                                        | ViewMode::Faces => {
                                             self.render_metadata_inspector(cx).into_any_element()
                                         }
                                     })

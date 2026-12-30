@@ -445,7 +445,6 @@ impl PhotoApp {
                             ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
                             ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
                             ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),
-                            ViewMode::KnownPeople => (icons::TEAM_USERS, "Known People"),
                             _ => (icons::VIEW_GRID, "Back"),
                         };
                         row.child(

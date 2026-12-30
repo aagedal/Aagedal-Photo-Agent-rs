@@ -662,14 +662,7 @@ impl PhotoApp {
                                 self.known_people.people.len()
                             )))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.set_main_view_mode(ViewMode::KnownPeople);
-                                if app.known_people_selected_ids.is_empty()
-                                    && let Some(first) = app.known_people.people.first()
-                                {
-                                    app.known_people_selected_ids.insert(first.id);
-                                    app.known_people_rename_buf.set_value(&first.name);
-                                }
-                                cx.notify();
+                                app.open_known_people_window(cx);
                             }))
                             .child(icons::icon(icons::BOOKMARK_STAR, 14.0, 0x86efac)),
                     )

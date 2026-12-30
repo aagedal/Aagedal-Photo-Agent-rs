@@ -272,7 +272,6 @@ pub enum ViewMode {
     Deliver,
     Analysis,
     Faces,
-    KnownPeople,
     Edit,
 }
 
@@ -286,7 +285,7 @@ impl ViewMode {
             Self::Caption => ShortcutContext::Caption,
             Self::Deliver => ShortcutContext::Deliver,
             Self::Analysis => ShortcutContext::Analysis,
-            Self::Faces | Self::KnownPeople => ShortcutContext::Faces,
+            Self::Faces => ShortcutContext::Faces,
             Self::Edit => ShortcutContext::Edit,
         }
     }
@@ -300,7 +299,7 @@ impl ViewMode {
             Self::Caption => Some(PrimaryWorkspaceTab::Review),
             Self::Deliver => Some(PrimaryWorkspaceTab::Deliver),
             Self::Analysis => Some(PrimaryWorkspaceTab::Analysis),
-            Self::Loupe | Self::Compare | Self::Faces | Self::KnownPeople => None,
+            Self::Loupe | Self::Compare | Self::Faces => None,
         }
     }
 
@@ -308,7 +307,7 @@ impl ViewMode {
     pub(super) fn uses_focused_workspace(self) -> bool {
         matches!(
             self,
-            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver | Self::KnownPeople
+            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver
         )
     }
 }
@@ -720,9 +719,6 @@ pub enum InputFieldId {
     GpsMapSearch,
     // Analysis Notes input
     AnalysisNewNote,
-    // Known People full-workspace inputs
-    KnownPeopleSearch,
-    KnownPeopleRename,
     // AI Description Assistant & Web Import inputs
     DescAssistPrompt,
     WebImportUrl,

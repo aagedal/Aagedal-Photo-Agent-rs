@@ -56,14 +56,20 @@ impl Render for CleanFeedWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (image_opt, title, rating, color_label, is_edited, mode_label) = {
             let app = self.app.read(cx);
-            let active_path = if app.mode == ViewMode::Edit {
+            // A review queue's photo comes first (`CleanFeedController.setReviewPreview`).
+            let review = app.review_preview_image();
+            let active_path = if let Some((path, _)) = &review {
+                Some(path.clone())
+            } else if app.mode == ViewMode::Edit {
                 app.editing_path.clone()
             } else {
                 app.primary_index
                     .and_then(|i| app.photos.get(i))
                     .map(|p| p.path.clone())
             };
-            let img = if app.mode == ViewMode::Edit {
+            let img = if let Some((_, image)) = review {
+                image
+            } else if app.mode == ViewMode::Edit {
                 app.rendered_preview.clone()
             } else {
                 active_path.as_ref().and_then(|p| {

@@ -1571,10 +1571,6 @@ mod tests {
     #[test]
     fn resolves_culling_ratings_and_extended_colors() {
         let bare = ShortcutModifiers::default();
-        let shift = ShortcutModifiers {
-            shift: true,
-            ..Default::default()
-        };
         let alt = ShortcutModifiers {
             alt: true,
             ..Default::default()

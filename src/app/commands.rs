@@ -147,6 +147,7 @@ impl PhotoApp {
     pub(super) fn run_app_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::ShowWebImport => self.open_web_import_modal(cx),
+            Command::MetadataReview => self.open_metadata_review(window, cx),
             Command::BackupEditedFiles => {
                 self.active_drawer = ActiveDrawer::Export;
                 self.status_message = "Back up edited files from the Export drawer".to_string();

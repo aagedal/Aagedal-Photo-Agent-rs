@@ -226,7 +226,9 @@ impl PhotoApp {
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
         let has_visible_photo = !self.visible_indices().is_empty();
-        let active_primary_tab = self.mode.primary_workspace_tab();
+        // Metadata Review is a secondary mode of Organize, with a Back button (SwiftUI toolbar).
+        let reviewing = self.mode == ViewMode::Browser && self.structure.review.active;
+        let active_primary_tab = self.mode.primary_workspace_tab().filter(|_| !reviewing);
         let show_full_browser_filters = self.mode == ViewMode::Browser;
         let show_shared_detail_filters = matches!(
             self.mode,
@@ -439,6 +441,7 @@ impl PhotoApp {
                     // Back button when in secondary view modes (Loupe / Compare / Face Groups)
                     .when(active_primary_tab.is_none(), |row| {
                         let (secondary_icon, secondary_label) = match self.mode {
+                            ViewMode::Browser if reviewing => (icons::VIEW_GRID, "Metadata Review"),
                             ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
                             ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
                             ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),

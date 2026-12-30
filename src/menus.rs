@@ -247,6 +247,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::action("Deliver", menu_actions::ViewDeliver),
         MenuItem::action("Image Analysis", menu_actions::ViewAnalysis),
         b.cmd("Compare Two Images", C::CompareTwoImages),
+        b.cmd("Metadata Review", C::MetadataReview),
         MenuItem::separator(),
         b.cmd("Previous Image", C::SelectPreviousImage),
         b.cmd("Next Image", C::SelectNextImage),

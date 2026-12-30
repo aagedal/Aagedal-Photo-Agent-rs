@@ -183,6 +183,7 @@ mod context_menus;
 mod develop_keys;
 mod thumbnail_controls;
 mod video_keys;
+mod metadata_review;
 pub(crate) mod whats_new_window;
 mod detached_scope;
 mod drawers;
@@ -4238,6 +4239,9 @@ impl Render for PhotoApp {
                             .child(match self.mode {
                                 ViewMode::Planning => {
                                     self.render_planning_center(cx).into_any_element()
+                                }
+                                ViewMode::Browser if self.structure.review.active => {
+                                    self.render_metadata_review(cx).into_any_element()
                                 }
                                 ViewMode::Browser => {
                                     self.render_browser_center(cx).into_any_element()

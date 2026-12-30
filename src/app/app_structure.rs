@@ -11,4 +11,5 @@ pub(crate) struct AppStructureState {
     pub(crate) analysis: super::analysis_keys::AnalysisKeyState,
     pub(crate) develop: super::develop_keys::DevelopKeyState,
     pub(crate) activity: super::activity_popover::ActivityPopoverState,
+    pub(crate) review: super::metadata_review::MetadataReviewState,
 }

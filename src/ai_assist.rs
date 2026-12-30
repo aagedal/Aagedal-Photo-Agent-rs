@@ -693,6 +693,12 @@ pub fn shared_description_model_locations(home: &Path) -> Vec<(PathBuf, &'static
         .unwrap_or_else(|| home.join(".ollama/models"));
     let app_support = home.join("Library/Application Support");
     vec![
+        // Models downloaded by Photo Agent (SwiftUI)'s Description Assistant (D8).
+        (
+            crate::app_paths::swift_app_support_dir().join("DescriptionModels"),
+            "Photo Agent (SwiftUI)",
+            false,
+        ),
         (hf_hub, "Hugging Face", false),
         (home.join(".cache/huggingface/hub"), "Hugging Face", false),
         (llama_cache, "llama.cpp", false),
@@ -720,7 +726,7 @@ pub fn shared_description_model_locations(home: &Path) -> Vec<(PathBuf, &'static
     ]
 }
 
-/// Read-only scan of shared local AI model caches (Hugging Face, llama.cpp, Ollama,
+/// Read-only scan of shared local AI model caches (Photo Agent (SwiftUI), Hugging Face, llama.cpp, Ollama,
 /// Aagedal Agent Superviser, Aagedal Media Converter, Handy, Unsloth Studio, LM Studio).
 pub fn discover_shared_description_models() -> Vec<DiscoveredDescriptionModel> {
     let Some(home) = dirs::home_dir() else {

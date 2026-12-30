@@ -189,6 +189,7 @@ mod map_geo;
 mod mention_hint;
 mod mention_popover;
 mod scopes_workspace;
+mod settings_links;
 mod sports;
 mod structured_lists;
 mod teams_names;

@@ -1413,7 +1413,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
+            .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
                 self.render_group_card("Neural Face Recognition Models (ONNX Runtime)")
                     .child(
                         Self::card_body()
@@ -1573,8 +1573,8 @@ impl SettingsWindow {
                                 cx,
                             )),
                     ),
-            )
-            .child(
+            ))
+            .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
                 self.render_group_card("Face Detection & Clustering").child(
                     Self::card_body()
                         .child(
@@ -1748,9 +1748,9 @@ impl SettingsWindow {
                             cx,
                         )),
                 ),
-            )
+            ))
             // Global Known People Library
-            .child(
+            .when(self.active_tab == SettingsTab::KnownPeople, |d| d.child(
                 self.render_group_card("Global Known People Library").child(
                     Self::card_body()
                         .gap_2p5()
@@ -1937,7 +1937,7 @@ impl SettingsWindow {
                                 .into_any_element()
                         }),
                 ),
-            )
+            ))
     }
 
     // -----------------------------------------------------------------------

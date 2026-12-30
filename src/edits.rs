@@ -1709,6 +1709,11 @@ pub struct EditSettings {
     pub hdr_enabled: bool,
     /// Target HDR highlight headroom above SDR white in stops (0.5..=4.0, default 2.0 stops ≈ 812 nits)
     pub hdr_headroom_stops: f32,
+
+    /// Which XMP packet these settings were read from, and their values then: the base of the
+    /// develop three-way merge on save. Never serialized and ignored by equality.
+    #[serde(skip)]
+    pub xmp_provenance: crate::metadata::develop_xmp::XmpProvenance,
 }
 
 /// Individual Develop adjustment sections that can be temporarily muted (Eye toggle, matching SwiftUI).
@@ -1853,6 +1858,7 @@ impl Default for EditSettings {
             default_version_id: None,
             hdr_enabled: false,
             hdr_headroom_stops: 2.0,
+            xmp_provenance: Default::default(),
         }
     }
 }

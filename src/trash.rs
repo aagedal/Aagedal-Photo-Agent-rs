@@ -1,6 +1,6 @@
 use crate::decoder::PhotoEntry;
 use crate::edits::EditSettings;
-use crate::metadata::{PhotoMetadata, TechnicalMeta, alt_sidecar_xmp_path, sidecar_xmp_path};
+use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,37 +26,6 @@ pub struct TrashedPhoto {
 #[derive(Debug, Clone)]
 pub struct TrashBatch {
     pub items: Vec<TrashedPhoto>,
-}
-
-/// The sidecars a photo owns, decided before it leaves the folder (SwiftUI
-/// `exclusivelyOwnedSidecars`): the shared `<stem>.xmp` unless another photo with that stem stays,
-/// `<name>.xmp`, Rust's `.edits.json`, and `.photo_metadata` records whose `sourceFile` names it.
-fn owned_sidecars(photo: &Path, parent: &Path) -> Vec<PathBuf> {
-    let mut owned = Vec::new();
-    let shared_xmp = sidecar_xmp_path(photo);
-    if shared_xmp != photo && !has_other_photo_with_same_stem(parent, photo) {
-        owned.push(shared_xmp);
-    }
-    owned.push(alt_sidecar_xmp_path(photo));
-    owned.push(EditSettings::sidecar_path(photo));
-    let file_name = photo.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    for record in [
-        crate::metadata_sidecar::sidecar_path(photo),
-        crate::metadata_sidecar::legacy_sidecar_path(photo),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let belongs = std::fs::read(&record)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|json| json.get("sourceFile").and_then(|v| v.as_str()) == Some(file_name));
-        if belongs && !owned.contains(&record) {
-            owned.push(record);
-        }
-    }
-    owned.retain(|p| p != photo && p.is_file());
-    owned
 }
 
 /// Moves files to the Trash for one photo.
@@ -121,18 +90,18 @@ pub fn move_photo_to_trash(
         std::time::Duration::from_secs(2),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
-    move_photo_with(Mover::new(parent), entry, parent, metadata, technical, edits)
+    move_photo_with(Mover::new(parent), entry, metadata, technical, edits)
 }
 
 fn move_photo_with(
     mover: Mover,
     entry: &PhotoEntry,
-    parent: &Path,
     metadata: Option<PhotoMetadata>,
     technical: Option<TechnicalMeta>,
     edits: Option<EditSettings>,
 ) -> Result<TrashedPhoto> {
-    let owned = owned_sidecars(&entry.path, parent);
+    // Decided before the photo leaves the folder (SwiftUI's `exclusivelyOwnedSidecars`).
+    let owned = crate::sidecar_ownership::exclusively_owned_sidecars(&entry.path);
     let dest = mover.trash(&entry.path)?;
     let mut sidecars = Vec::new();
     for candidate in owned {
@@ -236,37 +205,6 @@ pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn has_other_photo_with_same_stem(parent: &Path, trashed_photo: &Path) -> bool {
-    let Some(stem) = trashed_photo
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-    else {
-        return false;
-    };
-    let Ok(rd) = std::fs::read_dir(parent) else {
-        return false;
-    };
-    for ent in rd.flatten() {
-        let p = ent.path();
-        if p == trashed_photo || !p.is_file() {
-            continue;
-        }
-        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if name.starts_with('.') || is_trash_sidecar_name(name) {
-            continue;
-        }
-        if let Some(other_stem) = p.file_stem().and_then(|s| s.to_str())
-            && other_stem.eq_ignore_ascii_case(&stem)
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn unique_trash_dest(trash_dir: &Path, original: &Path, stamp: u128) -> PathBuf {
@@ -482,7 +420,7 @@ mod tests {
         edits: Option<EditSettings>,
     ) -> Result<TrashedPhoto> {
         let parent = entry.path.parent().unwrap();
-        move_photo_with(Mover::folder(parent), entry, parent, metadata, technical, edits)
+        move_photo_with(Mover::folder(parent), entry, metadata, technical, edits)
     }
 
     /// Puts a scratch file in the user's real Trash and takes it straight back out; run by hand

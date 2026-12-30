@@ -1,500 +1,435 @@
-//! SwiftUI's `CameraRawSettings` JSON and how it maps to Rust's [`EditSettings`].
+//! SwiftUI's `CameraRawSettings` JSON (Models/IPTCMetadata.swift; synthesized `Codable`, so the
+//! keys are the Swift property names) mapped to and from [`EditSettings`].
 //!
-//! SwiftUI stores the develop look as a synthesized-`Codable` `CameraRawSettings` object: one
-//! optional member per control, in Adobe Camera Raw units (`exposure2012` in EV, the other
-//! sliders as integers, `temperature` in Kelvin or `incrementalTemperature` for non-RAW files),
-//! with `nil` meaning neutral. Develop templates (`Templates/Develop/<UUID>.json`), version
-//! catalogs and metadata sidecars embed it.
+//! The JSON appears in develop version catalogs (`snapshot.settings`) and develop templates.
+//! Values go through the same code as the XMP `crs:`/`aaphoto:` fields, so white balance,
+//! HSL, film and tone curves mean exactly what they mean in a sidecar. The crop is SwiftUI's
+//! upright sensor-frame rectangle (`decodedFromACR`), converted with the photo's geometry.
 //!
-//! The mapping here follows how `metadata::xmp` reads the same values from a photo's `crs:` and
-//! `aaphoto:` XMP, so a look carries over the same way through a template or a photo. Members
-//! Rust can't model (masks, watermarks, anonymizer, skin tone, layer order) are left exactly as
-//! they are: [`camera_raw_from_edits`] rewrites only the members whose Rust value changed and
-//! never writes anything SwiftUI's decoder would drop. SwiftUI refuses to save a template whose
-//! settings don't survive its own decode (`TemplateJSONPreservation.develop`), so this matters.
+//! Writing merges into the existing object: a key (or a nested key such as one HSL channel) is
+//! rewritten only when this app's value differs from what it reads out of it. Masks, watermarks,
+//! the anonymizer, Skin Tone, SDR settings and future keys survive untouched. A neutral value is
+//! written as an absent key (SwiftUI's `nil`), so identity settings encode as `{}`.
+//!
+//! This is the one SwiftUI-develop ↔ Rust mapping: version catalogs use [`to_edit_settings`] and
+//! [`from_edit_settings`]; develop templates use the [`CameraRawJson`] functions on top of them.
 
-use crate::edits::{CropRect, DEFAULT_TONE_CURVE, EditSettings};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+use crate::edits::EditSettings;
+use crate::metadata::develop_xmp::{self, DevelopGeometry, EdgeRect, PacketScan, WritePlan};
+
+/// `(JSON key, XMP property, kind)` for the flat scalar keys.
+const SCALARS: &[(&str, &str, Kind)] = &[
+    ("version", "crs:Version", Kind::Str),
+    ("processVersion", "crs:ProcessVersion", Kind::Str),
+    ("whiteBalance", "crs:WhiteBalance", Kind::Str),
+    ("temperature", "crs:Temperature", Kind::Int),
+    ("tint", "crs:Tint", Kind::Int),
+    ("incrementalTemperature", "crs:IncrementalTemperature", Kind::Int),
+    ("incrementalTint", "crs:IncrementalTint", Kind::Int),
+    ("exposure2012", "crs:Exposure2012", Kind::Double),
+    ("contrast2012", "crs:Contrast2012", Kind::Int),
+    ("highlights2012", "crs:Highlights2012", Kind::Int),
+    ("shadows2012", "crs:Shadows2012", Kind::Int),
+    ("whites2012", "crs:Whites2012", Kind::Int),
+    ("blacks2012", "crs:Blacks2012", Kind::Int),
+    ("saturation", "crs:Saturation", Kind::Int),
+    ("vibrance", "crs:Vibrance", Kind::Int),
+    ("sharpness", "crs:Sharpness", Kind::Int),
+    ("clarity2012", "crs:Clarity2012", Kind::Int),
+    ("dehaze", "crs:Dehaze", Kind::Int),
+    ("hasSettings", "crs:HasSettings", Kind::Bool),
+    ("hdrEditMode", "crs:HDREditMode", Kind::Int),
+    ("hdrMaxValue", "crs:HDRMaxValue", Kind::Str),
+    ("sdrBrightness", "crs:SDRBrightness", Kind::Int),
+    ("sdrContrast", "crs:SDRContrast", Kind::Int),
+    ("sdrClarity", "crs:SDRClarity", Kind::Int),
+    ("sdrHighlights", "crs:SDRHighlights", Kind::Int),
+    ("sdrShadows", "crs:SDRShadows", Kind::Int),
+    ("sdrWhites", "crs:SDRWhites", Kind::Int),
+    ("sdrBlend", "crs:SDRBlend", Kind::Int),
+    ("globalDensity", "aaphoto:GlobalDensity", Kind::Int),
+    ("highlightReconstruction", "aaphoto:HighlightReconstruction", Kind::Int),
+    ("rawDecodeProfile", "aaphoto:RAWDecodeProfile", Kind::Str),
+    ("asShotNeutralTemperature", "crs:AsShotTemperature", Kind::Double),
+    ("asShotNeutralTint", "crs:AsShotTint", Kind::Double),
+];
+
+const FILM: &[(&str, &str)] = &[
+    ("grain", "aaphoto:FilmGrain"),
+    ("grainCoarseness", "aaphoto:FilmGrainCoarseness"),
+    ("halation", "aaphoto:FilmHalation"),
+    ("bloom", "aaphoto:FilmBloom"),
+    ("vignette", "aaphoto:FilmVignette"),
+    ("edgeBlur", "aaphoto:FilmEdgeBlur"),
+];
+
+/// SwiftUI `HSLAdjustments` channel keys and their `crs:` color names.
+const HSL_CHANNELS: &[(&str, &str)] = &[
+    ("red", "Red"),
+    ("yellow", "Yellow"),
+    ("green", "Green"),
+    ("cyan", "Aqua"),
+    ("blue", "Blue"),
+    ("magenta", "Magenta"),
+    ("skinTone", "SkinTone"),
+];
+
+const HSL_COMPONENTS: &[(&str, &str)] = &[
+    ("hueShift", "HueAdjustment"),
+    ("saturation", "SaturationAdjustment"),
+    ("luminance", "LuminanceAdjustment"),
+];
+
+const CURVES: &[(&str, &str)] = &[
+    ("master", "crs:ToneCurvePV2012"),
+    ("red", "crs:ToneCurvePV2012Red"),
+    ("green", "crs:ToneCurvePV2012Green"),
+    ("blue", "crs:ToneCurvePV2012Blue"),
+];
+
+/// Keys never written into a snapshot (SwiftUI clears them before persisting).
+const AS_SHOT_KEYS: &[&str] = &["asShotNeutralTemperature", "asShotNeutralTint"];
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Str,
+    Int,
+    Double,
+    Bool,
+}
+
+fn xmp_value(v: &Value, kind: Kind) -> Option<String> {
+    match (kind, v) {
+        (Kind::Str, Value::String(s)) => Some(s.clone()),
+        (Kind::Bool, Value::Bool(b)) => Some(if *b { "True" } else { "False" }.into()),
+        (Kind::Int | Kind::Double, Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn json_value(s: &str, kind: Kind) -> Option<Value> {
+    let s = s.trim();
+    match kind {
+        Kind::Str => Some(Value::String(s.to_string())),
+        Kind::Bool => Some(Value::Bool(s.eq_ignore_ascii_case("true"))),
+        Kind::Int => s
+            .trim_start_matches('+')
+            .parse::<f64>()
+            .ok()
+            .map(|v| json!(v.round() as i64)),
+        Kind::Double => s.trim_start_matches('+').parse::<f64>().ok().map(|v| json!(v)),
+    }
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The develop settings a CameraRawSettings object describes. Crops need `geometry`; without it
+/// the rectangle is taken as axis-aligned in the display frame.
+pub fn to_edit_settings(json: &Value, is_raw: bool, geometry: Option<DevelopGeometry>) -> EditSettings {
+    let _ = is_raw; // White balance is self-describing (absolute vs incremental keys).
+    let empty = Map::new();
+    let obj = json.as_object().unwrap_or(&empty);
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    for (key, prop, kind) in SCALARS {
+        if let Some(v) = obj.get(*key).and_then(|v| xmp_value(v, *kind)) {
+            attrs.push((prop.to_string(), v));
+        }
+    }
+    if let Some(film) = obj.get("filmEmulation").and_then(Value::as_object) {
+        for (key, prop) in FILM {
+            if let Some(v) = film.get(*key).and_then(|v| xmp_value(v, Kind::Double)) {
+                attrs.push((prop.to_string(), v));
+            }
+        }
+    }
+    if let Some(hsl) = obj.get("hslAdjustments").and_then(Value::as_object) {
+        for (channel, color) in HSL_CHANNELS {
+            let Some(c) = hsl.get(*channel).and_then(Value::as_object) else { continue };
+            for (key, prefix) in HSL_COMPONENTS {
+                if let Some(v) = c.get(*key).and_then(|v| xmp_value(v, Kind::Int)) {
+                    attrs.push((format!("crs:{prefix}{color}"), v));
+                }
+            }
+        }
+    }
+    let mut children = String::new();
+    if let Some(curves) = obj.get("toneCurve").and_then(Value::as_object) {
+        for (key, prop) in CURVES {
+            let Some(points) = curves.get(*key).and_then(Value::as_array) else { continue };
+            children.push_str(&format!("<{prop}><rdf:Seq>"));
+            for p in points {
+                let x = p.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+                let y = p.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+                children.push_str(&format!(
+                    "<rdf:li>{}, {}</rdf:li>",
+                    (x * 255.0).round() as i64,
+                    (y * 255.0).round() as i64
+                ));
+            }
+            children.push_str(&format!("</rdf:Seq></{prop}>"));
+        }
+    }
+    let mut xml = String::from(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" \
+         xmlns:aaphoto=\"http://aagedal.me/ns/photo/1.0/\"",
+    );
+    for (name, value) in &attrs {
+        xml.push_str(&format!(" {name}=\"{}\"", escape(value)));
+    }
+    xml.push('>');
+    xml.push_str(&children);
+    xml.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
+    let mut e = crate::metadata::xmp::parse_xmp(&xml).edits.unwrap_or_default();
+    e.xmp_provenance = Default::default();
+
+    // Crop: SwiftUI's upright sensor-frame rect.
+    e.crop = Default::default();
+    e.straighten_degrees = 0.0;
+    if let Some(crop) = obj.get("crop").and_then(Value::as_object) {
+        let f = |k: &str, d: f64| crop.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let rect = EdgeRect {
+            top: f("top", 0.0),
+            left: f("left", 0.0),
+            bottom: f("bottom", 1.0),
+            right: f("right", 1.0),
+        };
+        let angle = f("angle", 0.0);
+        let has_crop = crop.get("hasCrop").and_then(Value::as_bool).unwrap_or(true);
+        if has_crop {
+            match geometry {
+                Some(g) => {
+                    let (c, straighten) = develop_xmp::swift_to_rust(rect, angle, g, 0, false, false);
+                    e.crop = c;
+                    e.straighten_degrees = straighten;
+                }
+                None => {
+                    e.crop = develop_xmp::crop_rect_from_edges(rect);
+                    e.straighten_degrees = -angle as f32;
+                }
+            }
+        }
+    }
+    e
+}
+
+/// SwiftUI's encoding of `e`, one entry per top-level key (nested objects for crop, HSL, film
+/// and curves). Only the keys this app models; absent means unset.
+fn encode(
+    e: &EditSettings,
+    is_raw: bool,
+    geometry: Option<DevelopGeometry>,
+    existing: Option<&Map<String, Value>>,
+) -> Map<String, Value> {
+    let plan = WritePlan::full(is_raw, geometry);
+    let attrs = develop_xmp::develop_attrs(e, &plan, &scan_of(existing));
+    let get = |prop: &str| attrs.iter().find(|(n, _)| n == prop).map(|(_, v)| v.as_str());
+    let mut out = Map::new();
+    for (key, prop, kind) in SCALARS {
+        if AS_SHOT_KEYS.contains(key) {
+            continue;
+        }
+        if let Some(v) = get(prop).and_then(|v| json_value(v, *kind)) {
+            out.insert(key.to_string(), v);
+        }
+    }
+    // As Shot is SwiftUI's `nil` white balance.
+    if out.get("whiteBalance").and_then(Value::as_str) == Some("As Shot") {
+        out.remove("whiteBalance");
+    }
+    let mut film = Map::new();
+    for (key, prop) in FILM {
+        if let Some(v) = get(prop).and_then(|v| json_value(v, Kind::Double)) {
+            film.insert(key.to_string(), v);
+        }
+    }
+    if !film.is_empty() {
+        out.insert("filmEmulation".into(), Value::Object(film));
+    }
+    let mut hsl = Map::new();
+    for (channel, color) in HSL_CHANNELS {
+        let mut c = Map::new();
+        for (key, prefix) in HSL_COMPONENTS {
+            if let Some(v) = get(&format!("crs:{prefix}{color}")).and_then(|v| json_value(v, Kind::Int))
+                && v.as_i64() != Some(0)
+            {
+                c.insert(key.to_string(), v);
+            }
+        }
+        if !c.is_empty() {
+            hsl.insert(channel.to_string(), Value::Object(c));
+        }
+    }
+    if !hsl.is_empty() {
+        out.insert("hslAdjustments".into(), Value::Object(hsl));
+    }
+    let mut curves = Map::new();
+    for (prop, points) in develop_xmp::curve_children(e) {
+        let Some((key, _)) = CURVES.iter().find(|(_, p)| *p == prop) else { continue };
+        let pts: Vec<Value> = points
+            .iter()
+            .filter_map(|p| {
+                let (x, y) = p.split_once(',')?;
+                let x: f64 = x.trim().parse().ok()?;
+                let y: f64 = y.trim().parse().ok()?;
+                Some(json!({"x": x / 255.0, "y": y / 255.0}))
+            })
+            .collect();
+        curves.insert(key.to_string(), Value::Array(pts));
+    }
+    if !curves.is_empty() {
+        out.insert("toneCurve".into(), Value::Object(curves));
+    }
+    if get("crs:HasCrop") == Some("True") {
+        let (rect, angle) = match geometry {
+            Some(g) => develop_xmp::rust_to_swift(
+                e.crop,
+                e.straighten_degrees,
+                g,
+                e.rotation_quarter_turns,
+                e.flip_horizontal,
+                e.flip_vertical,
+            ),
+            None => {
+                let c = e.crop.sanitized();
+                (
+                    EdgeRect {
+                        top: c.y as f64,
+                        left: c.x as f64,
+                        bottom: (c.y + c.h) as f64,
+                        right: (c.x + c.w) as f64,
+                    },
+                    -(e.straighten_degrees as f64),
+                )
+            }
+        };
+        let r6 = |v: f64| (v * 1e6).round() / 1e6;
+        out.insert(
+            "crop".into(),
+            json!({
+                "top": r6(rect.top), "left": r6(rect.left),
+                "bottom": r6(rect.bottom), "right": r6(rect.right),
+                "angle": r6(angle), "hasCrop": true,
+            }),
+        );
+    }
+    out
+}
+
+/// The CameraRawSettings object for `e`, merged into `existing` (see the module docs).
+pub fn from_edit_settings(
+    e: &EditSettings,
+    existing: Option<&Value>,
+    is_raw: bool,
+    geometry: Option<DevelopGeometry>,
+) -> Value {
+    let existing = existing.and_then(Value::as_object);
+    let new = encode(e, is_raw, geometry, existing);
+    let Some(existing) = existing else {
+        return Value::Object(new);
+    };
+    let as_read = encode(
+        &to_edit_settings(&Value::Object(existing.clone()), is_raw, geometry),
+        is_raw,
+        geometry,
+        Some(existing),
+    );
+    Value::Object(merge(existing, &new, &as_read))
+}
+
+/// What the encoder needs from the object being rewritten: its version strings and as-shot
+/// white balance (the reference for absolute Kelvin).
+fn scan_of(existing: Option<&Map<String, Value>>) -> PacketScan {
+    let mut scan = PacketScan::default();
+    if let Some(obj) = existing {
+        let text = |k: &str| obj.get(k).and_then(Value::as_str).map(str::to_string);
+        scan.version = text("version");
+        scan.process_version = text("processVersion");
+        scan.as_shot_temperature = obj.get("asShotNeutralTemperature").and_then(Value::as_f64);
+        scan.as_shot_tint = obj.get("asShotNeutralTint").and_then(Value::as_f64);
+    }
+    scan
+}
+
+// ---------------------------------------------------------------------------------------------
+// Develop templates (`Templates/Develop/<UUID>.json`)
+// ---------------------------------------------------------------------------------------------
 
 /// A `CameraRawSettings` JSON object.
 pub type CameraRawJson = Map<String, Value>;
 
-/// SwiftUI `HSLAdjustments` channels with their index in `EditSettings::hsl`
-/// (`HSL_CHANNEL_NAMES`). SwiftUI writes `cyan` as ACR's `Aqua`; Rust's orange and purple have
-/// no SwiftUI channel, and SwiftUI's `skinTone` has no Rust one.
-const HSL_CHANNELS: [(&str, usize); 6] = [
-    ("red", 0),
-    ("yellow", 2),
-    ("green", 3),
-    ("cyan", 4),
-    ("blue", 5),
-    ("magenta", 7),
-];
-
-/// Integer sliders: SwiftUI key and the Rust range `metadata::xmp` clamps to.
-const INT_SLIDERS: [(&str, f32, f32); 12] = [
-    ("contrast2012", -100.0, 100.0),
-    ("highlights2012", -100.0, 100.0),
-    ("shadows2012", -100.0, 100.0),
-    ("whites2012", -100.0, 100.0),
-    ("blacks2012", -100.0, 100.0),
-    ("saturation", -100.0, 100.0),
-    ("vibrance", -100.0, 100.0),
-    ("globalDensity", -100.0, 100.0),
-    ("sharpness", 0.0, 100.0),
-    ("clarity2012", -100.0, 100.0),
-    ("dehaze", -100.0, 100.0),
-    ("highlightReconstruction", 0.0, 100.0),
-];
-
-fn slider(e: &EditSettings, key: &str) -> f32 {
-    match key {
-        "contrast2012" => e.contrast,
-        "highlights2012" => e.highlights,
-        "shadows2012" => e.shadows,
-        "whites2012" => e.whites,
-        "blacks2012" => e.blacks,
-        "saturation" => e.saturation,
-        "vibrance" => e.vibrance,
-        "globalDensity" => e.density,
-        "sharpness" => e.sharpness,
-        "clarity2012" => e.clarity,
-        "dehaze" => e.dehaze,
-        "highlightReconstruction" => e.highlight_recovery,
-        _ => 0.0,
-    }
-}
-
-fn slider_mut<'a>(e: &'a mut EditSettings, key: &str) -> Option<&'a mut f32> {
-    Some(match key {
-        "contrast2012" => &mut e.contrast,
-        "highlights2012" => &mut e.highlights,
-        "shadows2012" => &mut e.shadows,
-        "whites2012" => &mut e.whites,
-        "blacks2012" => &mut e.blacks,
-        "saturation" => &mut e.saturation,
-        "vibrance" => &mut e.vibrance,
-        "globalDensity" => &mut e.density,
-        "sharpness" => &mut e.sharpness,
-        "clarity2012" => &mut e.clarity,
-        "dehaze" => &mut e.dehaze,
-        "highlightReconstruction" => &mut e.highlight_recovery,
-        _ => return None,
-    })
-}
-
-/// `FilmEmulationSettings` members: key, Rust range, and the Rust field.
-const FILM: [(&str, f32, f32); 6] = [
-    ("grain", 0.0, 100.0),
-    ("grainCoarseness", 0.0, 100.0),
-    ("halation", 0.0, 100.0),
-    ("bloom", 0.0, 100.0),
-    ("vignette", -100.0, 100.0),
-    ("edgeBlur", 0.0, 100.0),
-];
-
-fn film(e: &EditSettings, key: &str) -> f32 {
-    match key {
-        "grain" => e.grain_amount,
-        "grainCoarseness" => e.grain_size,
-        "halation" => e.halation,
-        "bloom" => e.bloom,
-        "vignette" => e.vignette_amount,
-        "edgeBlur" => e.edge_blur,
-        _ => 0.0,
-    }
-}
-
-fn film_mut<'a>(e: &'a mut EditSettings, key: &str) -> Option<&'a mut f32> {
-    Some(match key {
-        "grain" => &mut e.grain_amount,
-        "grainCoarseness" => &mut e.grain_size,
-        "halation" => &mut e.halation,
-        "bloom" => &mut e.bloom,
-        "vignette" => &mut e.vignette_amount,
-        "edgeBlur" => &mut e.edge_blur,
-        _ => return None,
-    })
-}
-
-/// The reference white balance `metadata::xmp` uses when a file has no as-shot Kelvin value.
-const REFERENCE_KELVIN: f32 = 5500.0;
-
-fn kelvin_to_slider(kelvin: f32) -> f32 {
-    let mired_delta = (1_000_000.0 / kelvin) - (1_000_000.0 / REFERENCE_KELVIN);
-    (-mired_delta / 1.5).clamp(-100.0, 100.0)
-}
-
-fn slider_to_kelvin(slider: f32) -> i64 {
-    let mired = 1_000_000.0 / REFERENCE_KELVIN - slider * 1.5;
-    (1_000_000.0 / mired.max(20.0)).clamp(2000.0, 50_000.0).round() as i64
-}
-
-fn num(map: &CameraRawJson, key: &str) -> Option<f32> {
-    map.get(key)
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite())
-        .map(|v| v as f32)
-}
-
-fn obj<'a>(map: &'a CameraRawJson, key: &str) -> Option<&'a CameraRawJson> {
-    map.get(key).and_then(Value::as_object)
+/// A template keeps white balance as absolute Kelvin when it was captured from a RAW file;
+/// rewriting it keeps that form.
+fn absolute_white_balance(settings: &CameraRawJson) -> bool {
+    settings.contains_key("temperature") && !settings.contains_key("incrementalTemperature")
 }
 
 /// The Rust settings for `settings`, starting from the defaults.
 pub fn edits_from_camera_raw(settings: &CameraRawJson) -> EditSettings {
-    let mut edits = EditSettings::default();
-    overlay_camera_raw(settings, &mut edits);
-    edits
+    to_edit_settings(
+        &Value::Object(settings.clone()),
+        absolute_white_balance(settings),
+        None,
+    )
 }
 
-/// Sets every Rust control SwiftUI can express from `settings`. An absent member resets its
+/// Sets every Rust control SwiftUI can express from `settings`; an absent member resets its
 /// control to neutral. Rust-only controls (split toning, noise reduction, orange and purple
 /// HSL, rotation, layers, ...) are left alone.
-pub fn overlay_camera_raw(s: &CameraRawJson, e: &mut EditSettings) {
-    let defaults = EditSettings::default();
-    e.exposure = num(s, "exposure2012").unwrap_or(0.0).clamp(-5.0, 5.0);
-    for (key, lo, hi) in INT_SLIDERS {
-        if let Some(slot) = slider_mut(e, key) {
-            *slot = num(s, key).map(|v| v.clamp(lo, hi)).unwrap_or(0.0);
+pub fn overlay_camera_raw(settings: &CameraRawJson, e: &mut EditSettings) {
+    let s = edits_from_camera_raw(settings);
+    e.exposure = s.exposure;
+    e.contrast = s.contrast;
+    e.highlights = s.highlights;
+    e.shadows = s.shadows;
+    e.whites = s.whites;
+    e.blacks = s.blacks;
+    e.saturation = s.saturation;
+    e.vibrance = s.vibrance;
+    e.density = s.density;
+    e.sharpness = s.sharpness;
+    e.clarity = s.clarity;
+    e.dehaze = s.dehaze;
+    e.highlight_recovery = s.highlight_recovery;
+    e.temperature = s.temperature;
+    e.tint = s.tint;
+    for (i, name) in crate::edits::HSL_CHANNEL_NAMES.iter().enumerate() {
+        // SwiftUI has no orange or purple band.
+        if !matches!(*name, "Orange" | "Purple") {
+            e.hsl[i] = s.hsl[i];
         }
     }
-
-    let as_shot = s
-        .get("whiteBalance")
-        .and_then(Value::as_str)
-        .is_some_and(|m| m.eq_ignore_ascii_case("as shot"));
-    e.temperature = if let Some(v) = num(s, "incrementalTemperature") {
-        v.clamp(-100.0, 100.0)
-    } else if let Some(kelvin) = num(s, "temperature").filter(|k| *k > 500.0 && !as_shot) {
-        kelvin_to_slider(kelvin)
-    } else {
-        0.0
-    };
-    e.tint = if let Some(v) = num(s, "incrementalTint") {
-        v.clamp(-100.0, 100.0)
-    } else if let Some(tint) = num(s, "tint").filter(|_| !as_shot) {
-        (tint / 1.5).clamp(-100.0, 100.0)
-    } else {
-        0.0
-    };
-
-    let hsl = obj(s, "hslAdjustments");
-    for (name, idx) in HSL_CHANNELS {
-        let channel = hsl.and_then(|h| obj(h, name));
-        let get = |key: &str| {
-            channel
-                .and_then(|c| num(c, key))
-                .map(|v| v.clamp(-100.0, 100.0))
-                .unwrap_or(0.0)
-        };
-        e.hsl[idx].hue = get("hueShift");
-        e.hsl[idx].saturation = get("saturation");
-        e.hsl[idx].luminance = get("luminance");
-    }
-
-    let curves = obj(s, "toneCurve");
-    for (name, target) in [
-        ("master", &mut e.tone_curve),
-        ("red", &mut e.tone_curve_r),
-        ("green", &mut e.tone_curve_g),
-        ("blue", &mut e.tone_curve_b),
-    ] {
-        *target = curves
-            .and_then(|c| c.get(name))
-            .and_then(sample_curve)
-            .unwrap_or(DEFAULT_TONE_CURVE);
-    }
-
-    let (crop, angle) = crop_from(s);
-    e.crop = crop;
-    e.straighten_degrees = angle;
-
-    let film_settings = obj(s, "filmEmulation");
-    for (key, lo, hi) in FILM {
-        let fallback = film(&defaults, key);
-        if let Some(slot) = film_mut(e, key) {
-            *slot = film_settings
-                .and_then(|f| num(f, key))
-                .map(|v| v.clamp(lo, hi))
-                .unwrap_or(fallback);
-        }
-    }
-
-    e.hdr_enabled = num(s, "hdrEditMode").is_some_and(|v| v != 0.0);
-    e.hdr_headroom_stops = s
-        .get("hdrMaxValue")
-        .and_then(Value::as_str)
-        .and_then(|t| t.trim().parse::<f32>().ok())
-        .filter(|v| v.is_finite())
-        .map(|v| v.clamp(0.5, 4.0))
-        .unwrap_or(defaults.hdr_headroom_stops);
+    e.tone_curve = s.tone_curve;
+    e.tone_curve_r = s.tone_curve_r;
+    e.tone_curve_g = s.tone_curve_g;
+    e.tone_curve_b = s.tone_curve_b;
+    e.crop = s.crop;
+    e.straighten_degrees = s.straighten_degrees;
+    e.grain_amount = s.grain_amount;
+    e.grain_size = s.grain_size;
+    e.halation = s.halation;
+    e.bloom = s.bloom;
+    e.vignette_amount = s.vignette_amount;
+    e.edge_blur = s.edge_blur;
+    e.hdr_enabled = s.hdr_enabled;
+    e.hdr_headroom_stops = s.hdr_headroom_stops;
 }
 
-/// SwiftUI `ToneCurvePoint`s (`x`, `y` in 0...1) sampled at Rust's five fixed inputs.
-fn sample_curve(points: &Value) -> Option<[f32; 5]> {
-    let mut pts: Vec<(f32, f32)> = points
-        .as_array()?
-        .iter()
-        .filter_map(|p| {
-            let p = p.as_object()?;
-            Some((
-                num(p, "x")?.clamp(0.0, 1.0),
-                num(p, "y")?.clamp(0.0, 1.0),
-            ))
-        })
-        .collect();
-    if pts.len() < 2 {
-        return None;
-    }
-    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let sample = |tx: f32| -> f32 {
-        if tx <= pts[0].0 {
-            return pts[0].1;
-        }
-        if tx >= pts[pts.len() - 1].0 {
-            return pts[pts.len() - 1].1;
-        }
-        for w in pts.windows(2) {
-            let ((x0, y0), (x1, y1)) = (w[0], w[1]);
-            if tx >= x0 && tx <= x1 {
-                let t = (tx - x0) / (x1 - x0).max(1e-5);
-                return (y0 + (y1 - y0) * t).clamp(0.0, 1.0);
-            }
-        }
-        tx
-    };
-    Some([
-        sample(0.0),
-        sample(0.25),
-        sample(0.5),
-        sample(0.75),
-        sample(1.0),
-    ])
-}
-
-/// SwiftUI keeps the crop as the upright rectangle (`CameraRawCrop`), which is also how Rust's
-/// `CropRect` reads a crop; the two agree exactly when there is no straighten angle.
-fn crop_from(s: &CameraRawJson) -> (CropRect, f32) {
-    let Some(c) = obj(s, "crop") else {
-        return (CropRect::default(), 0.0);
-    };
-    if c.get("hasCrop").and_then(Value::as_bool) == Some(false) {
-        return (CropRect::default(), 0.0);
-    }
-    let angle = num(c, "angle").unwrap_or(0.0).clamp(-45.0, 45.0);
-    let left = num(c, "left").unwrap_or(0.0).clamp(0.0, 0.98);
-    let top = num(c, "top").unwrap_or(0.0).clamp(0.0, 0.98);
-    let right = num(c, "right").unwrap_or(1.0).clamp(left + 0.02, 1.0);
-    let bottom = num(c, "bottom").unwrap_or(1.0).clamp(top + 0.02, 1.0);
-    let rect = CropRect {
-        x: left,
-        y: top,
-        w: right - left,
-        h: bottom - top,
-    }
-    .sanitized();
-    (rect, angle)
-}
-
-fn round_to(value: f32, decimals: i32) -> f64 {
-    let scale = 10f64.powi(decimals);
-    (f64::from(value) * scale).round() / scale
-}
-
-fn put_int(map: &mut CameraRawJson, key: &str, value: f32) {
-    let rounded = value.round() as i64;
-    if rounded == 0 {
-        map.remove(key);
-    } else {
-        map.insert(key.to_string(), Value::from(rounded));
-    }
-}
-
-fn int_changed(new: f32, old: f32) -> bool {
-    new.round() as i64 != old.round() as i64
-}
-
-/// Replaces `map[key]` with `child`, or removes it when `child` is empty.
-fn put_object(map: &mut CameraRawJson, key: &str, child: CameraRawJson) {
-    if child.is_empty() {
-        map.remove(key);
-    } else {
-        map.insert(key.to_string(), Value::Object(child));
-    }
-}
-
-/// `base` with every member whose Rust control differs from what `base` already says
-/// rewritten from `edits`. Members that still match keep SwiftUI's exact values, and members
-/// Rust can't model are kept as they are. Pass an empty `base` for a new template.
+/// `e` as `CameraRawSettings`, merged into `base` (members whose Rust value didn't change keep
+/// their bytes).
 pub fn camera_raw_from_edits(e: &EditSettings, base: &CameraRawJson) -> CameraRawJson {
-    let mut out = base.clone();
-    let was = edits_from_camera_raw(base);
-
-    if (e.exposure - was.exposure).abs() > 0.005 {
-        let value = round_to(e.exposure.clamp(-5.0, 5.0), 2);
-        if value == 0.0 {
-            out.remove("exposure2012");
-        } else {
-            out.insert("exposure2012".into(), Value::from(value));
-        }
+    let existing = (!base.is_empty()).then(|| Value::Object(base.clone()));
+    match from_edit_settings(e, existing.as_ref(), absolute_white_balance(base), None) {
+        Value::Object(map) => map,
+        _ => Map::new(),
     }
-    for (key, lo, hi) in INT_SLIDERS {
-        let new = slider(e, key).clamp(lo, hi);
-        if int_changed(new, slider(&was, key)) {
-            put_int(&mut out, key, new);
-        }
-    }
-
-    if int_changed(e.temperature, was.temperature) || int_changed(e.tint, was.tint) {
-        let neutral = e.temperature.round() == 0.0 && e.tint.round() == 0.0;
-        let absolute =
-            base.contains_key("temperature") && !base.contains_key("incrementalTemperature");
-        if absolute {
-            // Keep a RAW template's Kelvin form so SwiftUI still applies it to RAW files.
-            if neutral {
-                out.remove("temperature");
-                out.remove("tint");
-                out.insert("whiteBalance".into(), Value::from("As Shot"));
-            } else {
-                out.insert(
-                    "temperature".into(),
-                    Value::from(slider_to_kelvin(e.temperature)),
-                );
-                out.insert("tint".into(), Value::from((e.tint * 1.5).round() as i64));
-                out.insert("whiteBalance".into(), Value::from("Custom"));
-            }
-        } else {
-            out.remove("temperature");
-            out.remove("tint");
-            put_int(&mut out, "incrementalTemperature", e.temperature);
-            put_int(&mut out, "incrementalTint", e.tint);
-            if !neutral {
-                out.insert("whiteBalance".into(), Value::from("Custom"));
-            } else if out.get("whiteBalance").and_then(Value::as_str) == Some("Custom") {
-                out.remove("whiteBalance");
-            }
-        }
-    }
-
-    let mut hsl = obj(&out, "hslAdjustments").cloned().unwrap_or_default();
-    let mut hsl_touched = false;
-    for (name, idx) in HSL_CHANNELS {
-        let (new, old) = (e.hsl[idx], was.hsl[idx]);
-        if int_changed(new.hue, old.hue)
-            || int_changed(new.saturation, old.saturation)
-            || int_changed(new.luminance, old.luminance)
-        {
-            hsl_touched = true;
-            let mut channel = Map::new();
-            put_int(&mut channel, "hueShift", new.hue.clamp(-100.0, 100.0));
-            put_int(&mut channel, "saturation", new.saturation.clamp(-100.0, 100.0));
-            put_int(&mut channel, "luminance", new.luminance.clamp(-100.0, 100.0));
-            put_object(&mut hsl, name, channel);
-        }
-    }
-    if hsl_touched {
-        put_object(&mut out, "hslAdjustments", hsl);
-    }
-
-    let mut curves = obj(&out, "toneCurve").cloned().unwrap_or_default();
-    let mut curves_touched = false;
-    for (name, new, old) in [
-        ("master", e.tone_curve, was.tone_curve),
-        ("red", e.tone_curve_r, was.tone_curve_r),
-        ("green", e.tone_curve_g, was.tone_curve_g),
-        ("blue", e.tone_curve_b, was.tone_curve_b),
-    ] {
-        if new.iter().zip(old.iter()).any(|(a, b)| (a - b).abs() > 1e-3) {
-            curves_touched = true;
-            let identity = new
-                .iter()
-                .zip(DEFAULT_TONE_CURVE.iter())
-                .all(|(a, b)| (a - b).abs() < 1e-3);
-            if identity {
-                curves.remove(name);
-            } else {
-                let points = DEFAULT_TONE_CURVE
-                    .iter()
-                    .zip(new.iter())
-                    .map(|(x, y)| {
-                        let mut p = Map::new();
-                        p.insert("x".into(), Value::from(round_to(*x, 4)));
-                        p.insert("y".into(), Value::from(round_to(y.clamp(0.0, 1.0), 4)));
-                        Value::Object(p)
-                    })
-                    .collect();
-                curves.insert(name.to_string(), Value::Array(points));
-            }
-        }
-    }
-    if curves_touched {
-        put_object(&mut out, "toneCurve", curves);
-    }
-
-    let crop_changed = (e.crop.x - was.crop.x).abs() > 1e-4
-        || (e.crop.y - was.crop.y).abs() > 1e-4
-        || (e.crop.w - was.crop.w).abs() > 1e-4
-        || (e.crop.h - was.crop.h).abs() > 1e-4
-        || (e.straighten_degrees - was.straighten_degrees).abs() > 1e-3;
-    if crop_changed {
-        if e.crop.is_full() && e.straighten_degrees.abs() < 1e-3 {
-            out.remove("crop");
-        } else {
-            let mut crop = Map::new();
-            crop.insert("left".into(), Value::from(round_to(e.crop.x, 6)));
-            crop.insert("top".into(), Value::from(round_to(e.crop.y, 6)));
-            crop.insert("right".into(), Value::from(round_to(e.crop.x + e.crop.w, 6)));
-            crop.insert("bottom".into(), Value::from(round_to(e.crop.y + e.crop.h, 6)));
-            if e.straighten_degrees.abs() >= 1e-3 {
-                crop.insert(
-                    "angle".into(),
-                    Value::from(round_to(e.straighten_degrees.clamp(-45.0, 45.0), 6)),
-                );
-            }
-            crop.insert("hasCrop".into(), Value::Bool(true));
-            out.insert("crop".into(), Value::Object(crop));
-        }
-    }
-
-    let mut film_settings = obj(&out, "filmEmulation").cloned().unwrap_or_default();
-    let mut film_touched = false;
-    for (key, lo, hi) in FILM {
-        let new = film(e, key).clamp(lo, hi);
-        if (new - film(&was, key)).abs() > 0.05 {
-            film_touched = true;
-            let value = round_to(new, 1);
-            // A nil coarseness means SwiftUI's own default, so it is always written explicitly.
-            if value == 0.0 && key != "grainCoarseness" {
-                film_settings.remove(key);
-            } else {
-                film_settings.insert(key.to_string(), Value::from(value));
-            }
-        }
-    }
-    if film_touched {
-        put_object(&mut out, "filmEmulation", film_settings);
-    }
-
-    if e.hdr_enabled != was.hdr_enabled {
-        if e.hdr_enabled {
-            out.insert("hdrEditMode".into(), Value::from(1));
-        } else {
-            out.remove("hdrEditMode");
-        }
-    }
-    if (e.hdr_headroom_stops - was.hdr_headroom_stops).abs() > 0.01 {
-        let stops = round_to(e.hdr_headroom_stops.clamp(0.5, 4.0), 2);
-        out.insert(
-            "hdrMaxValue".into(),
-            Value::from(crate::swift_codable::format_swift_double(stops)),
-        );
-    }
-
-    if !out.is_empty() && !out.contains_key("hasSettings") {
-        out.insert("hasSettings".into(), Value::Bool(true));
-    }
-    out
 }
 
 /// A digest of `settings` that ignores key order and number spelling, so the same settings
@@ -536,18 +471,120 @@ pub fn fingerprint(settings: &CameraRawJson) -> String {
         .collect()
 }
 
+/// Keys whose encoding changed take the new value (nested objects merge key by key); everything
+/// else in `existing` is kept as it was.
+fn merge(existing: &Map<String, Value>, new: &Map<String, Value>, as_read: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = existing.clone();
+    let keys: std::collections::BTreeSet<&String> = new.keys().chain(as_read.keys()).collect();
+    for key in keys {
+        let (n, r) = (new.get(key), as_read.get(key));
+        if n == r {
+            continue;
+        }
+        match (n, out.get(key), r) {
+            (Some(Value::Object(n)), Some(Value::Object(old)), r) => {
+                let empty = Map::new();
+                let r = r.and_then(Value::as_object).unwrap_or(&empty);
+                let merged = merge(old, n, r);
+                out.insert(key.clone(), Value::Object(merged));
+            }
+            (Some(n), _, _) => {
+                out.insert(key.clone(), n.clone());
+            }
+            (None, Some(Value::Object(old)), Some(Value::Object(r))) => {
+                // Everything this app reads from the object was reset: drop those keys only.
+                let merged = merge(old, &Map::new(), r);
+                if merged.is_empty() {
+                    out.remove(key);
+                } else {
+                    out.insert(key.clone(), Value::Object(merged));
+                }
+            }
+            (None, _, _) => {
+                out.remove(key);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    fn map(value: Value) -> CameraRawJson {
+    fn swift_settings() -> Value {
+        json!({
+            "blacks2012": 11,
+            "exposure2012": 0.19,
+            "hasSettings": true,
+            "processVersion": "15.4",
+            "saturation": -10,
+            "temperature": 4480,
+            "tint": 9,
+            "version": "15.4",
+            "whiteBalance": "Custom",
+            "asShotNeutralTemperature": 5200.0,
+            "hslAdjustments": {"red": {"saturation": 20}, "skinTone": {"hueShift": 4}},
+            "filmEmulation": {"grain": 30.0},
+            "toneCurve": {"master": [{"x": 0.0, "y": 0.0}, {"x": 0.5, "y": 0.6}, {"x": 1.0, "y": 1.0}]},
+            "localAdjustments": [{"id": "6D1F1C1E-0000-4000-8000-000000000001"}],
+            "watermarkLayers": [],
+            "sdrBrightness": 12
+        })
+    }
+
+    #[test]
+    fn reads_the_same_values_as_the_xmp_fields() {
+        let e = to_edit_settings(&swift_settings(), true, None);
+        assert!((e.exposure - 0.19).abs() < 1e-6);
+        assert_eq!(e.blacks, 11.0);
+        assert_eq!(e.saturation, -10.0);
+        // A 4480 K white balance under a 5200 K as-shot neutral renders cooler.
+        assert!(e.temperature < 0.0, "{}", e.temperature);
+        assert_eq!(e.hsl[0].saturation, 20.0);
+        assert!(e.grain_amount > 0.0);
+    }
+
+    #[test]
+    fn untouched_settings_survive_and_a_change_merges() {
+        let existing = swift_settings();
+        let mut e = to_edit_settings(&existing, true, None);
+        let same = from_edit_settings(&e, Some(&existing), true, None);
+        assert_eq!(same, existing);
+
+        e.exposure = 1.0;
+        e.hsl[0].saturation = 0.0;
+        let out = from_edit_settings(&e, Some(&existing), true, None);
+        assert_eq!(out["exposure2012"], 1.0);
+        // The red channel was reset; Skin Tone (not modelled here) is kept.
+        assert!(out["hslAdjustments"].get("red").is_none());
+        assert_eq!(out["hslAdjustments"]["skinTone"]["hueShift"], 4);
+        for key in ["localAdjustments", "watermarkLayers", "sdrBrightness", "temperature", "toneCurve"] {
+            assert_eq!(out[key], existing[key], "{key}");
+        }
+    }
+
+    #[test]
+    fn crop_round_trips_through_the_upright_sensor_frame() {
+        let geom = DevelopGeometry { sensor_w: 6000, sensor_h: 4000, orientation: 6 };
+        let settings = json!({"crop": {"top": 0.1, "left": 0.2, "bottom": 0.8, "right": 0.9,
+                                       "angle": 3.5, "hasCrop": true}});
+        let e = to_edit_settings(&settings, true, Some(geom));
+        let back = encode(&e, true, Some(geom), None);
+        let crop = &back["crop"];
+        for (k, v) in [("top", 0.1), ("left", 0.2), ("bottom", 0.8), ("right", 0.9), ("angle", 3.5)] {
+            assert!((crop[k].as_f64().unwrap() - v).abs() < 1e-3, "{k}: {crop}");
+        }
+    }
+
+    // Develop templates (the shape of a real SwiftUI template's settings, values made up).
+
+    fn template_map(value: Value) -> CameraRawJson {
         value.as_object().cloned().unwrap()
     }
 
-    /// The shape of a real SwiftUI develop template's settings (values made up).
-    fn swift_settings() -> CameraRawJson {
-        map(json!({
+    fn template_settings() -> CameraRawJson {
+        template_map(json!({
             "blacks2012": -12, "version": "16.2", "temperature": 6200, "whiteBalance": "Custom",
             "saturation": 8, "shadows2012": 35, "processVersion": "15.4",
             "crop": {"left": 0.1, "top": 0.05, "angle": 0, "right": 0.9, "bottom": 0.95, "hasCrop": true},
@@ -566,33 +603,33 @@ mod tests {
     }
 
     #[test]
-    fn swift_settings_map_like_their_xmp() {
-        let e = edits_from_camera_raw(&swift_settings());
+    fn template_settings_map_like_their_xmp() {
+        let e = edits_from_camera_raw(&template_settings());
         assert!((e.exposure - 0.35).abs() < 1e-6);
         assert_eq!((e.contrast, e.highlights, e.shadows), (10.0, -40.0, 35.0));
         assert_eq!((e.whites, e.blacks, e.clarity, e.dehaze), (20.0, -12.0, 12.0, 5.0));
         assert_eq!((e.saturation, e.vibrance, e.sharpness), (8.0, 14.0, 40.0));
         // 6200 K against the 5500 K reference, as `metadata::xmp` converts crs:Temperature.
-        assert!((e.temperature - kelvin_to_slider(6200.0)).abs() < 1e-4);
+        assert!((crate::edits::temperature_slider_to_kelvin(e.temperature) - 6200.0).abs() < 5.0);
         assert!(e.temperature > 0.0);
         assert!((e.tint - 4.0).abs() < 1e-4);
         assert_eq!((e.hsl[0].hue, e.hsl[0].saturation), (-4.0, 10.0));
         assert!((e.crop.x - 0.1).abs() < 1e-6 && (e.crop.w - 0.8).abs() < 1e-6);
-        assert!((e.tone_curve[2] - 0.6).abs() < 1e-6);
+        assert!((e.tone_curve[2] - 0.6).abs() < 1e-2, "{:?}", e.tone_curve);
         assert_eq!((e.grain_amount, e.halation), (20.0, 10.0));
         assert!(!e.hdr_enabled);
     }
 
     #[test]
-    fn unchanged_settings_are_written_back_verbatim() {
-        let base = swift_settings();
+    fn unchanged_template_settings_are_written_back_verbatim() {
+        let base = template_settings();
         let edits = edits_from_camera_raw(&base);
         assert_eq!(camera_raw_from_edits(&edits, &base), base);
     }
 
     #[test]
-    fn changed_controls_rewrite_only_their_members() {
-        let base = swift_settings();
+    fn changed_template_controls_rewrite_only_their_members() {
+        let base = template_settings();
         let mut edits = edits_from_camera_raw(&base);
         edits.exposure = -1.234;
         edits.contrast = 0.0;
@@ -618,13 +655,15 @@ mod tests {
     }
 
     #[test]
-    fn new_settings_use_incremental_white_balance_and_plain_members() {
+    fn new_template_settings_use_incremental_white_balance_and_plain_members() {
         let mut edits = EditSettings::default();
         assert!(camera_raw_from_edits(&edits, &Map::new()).is_empty());
 
         edits.temperature = -20.0;
-        edits.crop = CropRect { x: 0.2, y: 0.0, w: 0.6, h: 1.0 };
+        edits.crop = crate::edits::CropRect { x: 0.2, y: 0.0, w: 0.6, h: 1.0 };
         edits.tone_curve_b = [0.0, 0.2, 0.5, 0.8, 1.0];
+        // Coarseness goes with a grain amount, as in the XMP.
+        edits.grain_amount = 15.0;
         edits.grain_size = 60.0;
         edits.hdr_enabled = true;
         let out = camera_raw_from_edits(&edits, &Map::new());
@@ -632,7 +671,7 @@ mod tests {
         assert_eq!(out["whiteBalance"], json!("Custom"));
         assert_eq!(out["crop"]["hasCrop"], json!(true));
         assert_eq!(out["toneCurve"]["blue"].as_array().unwrap().len(), 5);
-        assert_eq!(out["filmEmulation"], json!({"grainCoarseness": 60.0}));
+        assert_eq!(out["filmEmulation"], json!({"grain": 15.0, "grainCoarseness": 60.0}));
         assert_eq!(out["hdrEditMode"], json!(1));
         assert_eq!(out["hasSettings"], json!(true));
         assert!(out.values().all(|v| !v.is_null()));
@@ -640,17 +679,32 @@ mod tests {
         let back = edits_from_camera_raw(&out);
         assert_eq!(back.temperature, -20.0);
         assert!((back.crop.x - 0.2).abs() < 1e-6 && (back.crop.w - 0.6).abs() < 1e-6);
-        assert!((back.tone_curve_b[1] - 0.2).abs() < 1e-4);
+        assert!((back.tone_curve_b[1] - 0.2).abs() < 1e-2);
         assert!(back.hdr_enabled);
     }
 
     #[test]
+    fn overlay_keeps_what_swiftui_cannot_express() {
+        let mut e = EditSettings::default();
+        e.hsl[1].saturation = 30.0; // orange
+        e.split_shadow_sat = 40.0;
+        e.rotation_quarter_turns = 1;
+        overlay_camera_raw(&template_settings(), &mut e);
+        assert_eq!(e.hsl[1].saturation, 30.0);
+        assert_eq!(e.split_shadow_sat, 40.0);
+        assert_eq!(e.rotation_quarter_turns, 1);
+        assert_eq!(e.hsl[0].saturation, 10.0);
+        assert!((e.exposure - 0.35).abs() < 1e-6);
+    }
+
+    #[test]
     fn fingerprints_ignore_key_order_and_number_spelling() {
-        let a = map(json!({"exposure2012": 1.0, "crop": {"top": 0, "left": 0.5}}));
+        let a = template_map(json!({"exposure2012": 1.0, "crop": {"top": 0, "left": 0.5}}));
         let b: CameraRawJson =
             serde_json::from_str(r#"{"crop":{"left":0.5,"top":0.0},"exposure2012":1}"#).unwrap();
         assert_eq!(fingerprint(&a), fingerprint(&b));
-        let c = map(json!({"exposure2012": 1.5, "crop": {"top": 0, "left": 0.5}}));
+        let c = template_map(json!({"exposure2012": 1.5, "crop": {"top": 0, "left": 0.5}}));
         assert_ne!(fingerprint(&a), fingerprint(&c));
     }
+
 }

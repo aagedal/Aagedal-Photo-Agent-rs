@@ -144,9 +144,10 @@ impl PhotoApp {
                     "Render and Sign: enable Content Credentials in the Export drawer, then export".to_string();
                 cx.notify();
             }
+            // SwiftUI's Add New Mask is a circular radial (ellipse) mask.
             Command::AddNewMask => {
                 if self.mode == ViewMode::Edit {
-                    self.add_mask_layer(MaskKind::Brush, false, window, cx);
+                    self.add_mask_layer(MaskKind::Radial, false, window, cx);
                 }
             }
             Command::RemoveOrResetSelectedEditLayer => {
@@ -246,6 +247,12 @@ impl PhotoApp {
                 cx.notify();
             }
             DevelopGesture::RemoveSelectedLayer => self.delete_selected_layer(window, cx),
+            DevelopGesture::PasteWithCrop => {
+                let mask = self.selective_edit_mask;
+                self.selective_edit_mask.geometry = true;
+                self.paste_edits_to_selection(window, cx);
+                self.selective_edit_mask = mask;
+            }
         }
     }
 

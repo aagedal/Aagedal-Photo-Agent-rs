@@ -181,6 +181,8 @@ pub enum DevelopGesture {
     BrushSofter,
     BrushHarder,
     RemoveSelectedLayer,
+    /// ⇧⌘V / ⌥V: paste develop settings including crop and geometry (⌘V leaves them).
+    PasteWithCrop,
 }
 
 /// Visual color category for keycaps in the interactive keyboard layout map.
@@ -502,6 +504,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
             DevelopGesture::BrushSofter => ("Soft", "Softer brush", Editing),
             DevelopGesture::BrushHarder => ("Hard", "Harder brush", Editing),
             DevelopGesture::RemoveSelectedLayer => ("−Layer", "Remove or reset selected layer", Editing),
+            DevelopGesture::PasteWithCrop => ("PsCrop", "Paste develop settings with crop", Editing),
         },
         ShortcutAction::ToggleLoupeEdits => ("Edits", "Show / hide edits", Editing),
     }
@@ -837,14 +840,17 @@ fn builtin_gesture(
         if cmd_only && key == "c" {
             return Some(A::CopyEdits);
         }
-        if (cmd_only || m == KeyMods::COMMAND | KeyMods::SHIFT) && key == "v" {
+        if cmd_only && key == "v" {
             return Some(A::PasteEdits);
+        }
+        if m == KeyMods::COMMAND | KeyMods::SHIFT && key == "v" {
+            return Some(A::Develop(DevelopGesture::PasteWithCrop));
         }
         if m == KeyMods::OPTION
             && key == "v"
             && profile.command_for(chord) == Some(Command::ShowVariableReference)
         {
-            return Some(A::PasteEdits);
+            return Some(A::Develop(DevelopGesture::PasteWithCrop));
         }
     }
 
@@ -1286,7 +1292,9 @@ mod tests {
         assert_eq!(resolve("j", "", Edit), Some(A::Develop(DevelopGesture::AddRadialMask)));
         assert_eq!(resolve("j", "shift", Edit), Some(A::ToggleClippingOverlay));
         assert_eq!(resolve("c", "cmd", Edit), Some(A::CopyEdits));
-        assert_eq!(resolve("v", "opt", Edit), Some(A::PasteEdits));
+        assert_eq!(resolve("v", "cmd", Edit), Some(A::PasteEdits));
+        assert_eq!(resolve("v", "opt", Edit), Some(A::Develop(DevelopGesture::PasteWithCrop)));
+        assert_eq!(resolve("v", "cmd-shift", Edit), Some(A::Develop(DevelopGesture::PasteWithCrop)));
         assert_eq!(resolve("v", "opt", Browser), Some(A::ToggleVariablesDrawer));
         assert_eq!(resolve("enter", "", Browser), Some(A::OpenInDefaultApp));
         assert_eq!(resolve("/", "shift-cmd", Browser), Some(A::ToggleShortcutsHelp));

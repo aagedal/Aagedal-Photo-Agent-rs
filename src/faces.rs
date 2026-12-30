@@ -903,6 +903,85 @@ impl FaceDatabase {
         changed
     }
 
+    /// SwiftUI `createSeparateGroups(forFaces:)` ("Add N to Separate Groups"): each face leaves
+    /// its group for a user-created group of its own, appended at the end.
+    pub fn create_separate_groups(&mut self, face_ids: &[FaceId]) -> Vec<GroupId> {
+        let mut ids: Vec<FaceId> = Vec::new();
+        for fid in face_ids {
+            if self.detections.iter().any(|d| d.id == *fid) && !ids.contains(fid) {
+                ids.push(*fid);
+            }
+        }
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        self.remove_faces_from_groups(&ids);
+        let mut created = Vec::with_capacity(ids.len());
+        for fid in ids {
+            let mut group = FaceCluster::new(FaceId::new(), None, vec![fid]);
+            group.user_created = true;
+            group.representative_face_id = Some(fid);
+            if let Some(d) = self.detections.iter_mut().find(|d| d.id == fid) {
+                d.cluster_id = group.id;
+            }
+            created.push(group.id);
+            self.clusters.push(group);
+        }
+        self.note_user_edit();
+        created
+    }
+
+    /// SwiftUI `splitAllUnmatchedIntoGroups` ("Add All Faces to Separate Groups"): every
+    /// unnamed, auto-made singleton becomes user-created, so it leaves the Unmatched pool.
+    pub fn split_all_unmatched_into_groups(&mut self) -> bool {
+        let mut changed = false;
+        for c in &mut self.clusters {
+            if c.name.is_none() && !c.user_created && c.face_ids.len() == 1 {
+                c.user_created = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
+    /// SwiftUI `ungroupMultiple` ("Ungroup All"): each group keeps its first face, loses its
+    /// name and user-created flag, and every other face becomes an Unmatched singleton.
+    pub fn ungroup_multiple(&mut self, group_ids: &[GroupId]) -> bool {
+        let mut changed = false;
+        for gid in group_ids {
+            let Some(gi) = self.clusters.iter().position(|c| c.id == *gid) else {
+                continue;
+            };
+            if self.clusters[gi].face_ids.len() <= 1 {
+                continue;
+            }
+            let first = self.clusters[gi].face_ids[0];
+            let remaining: Vec<FaceId> = self.clusters[gi].face_ids.drain(1..).collect();
+            let group = &mut self.clusters[gi];
+            group.name = None;
+            group.user_created = false;
+            if group.representative_face_id.is_some_and(|r| r != first) {
+                group.representative_face_id = Some(first);
+            }
+            for fid in remaining {
+                let mut single = FaceCluster::new(FaceId::new(), None, vec![fid]);
+                single.representative_face_id = Some(fid);
+                if let Some(d) = self.detections.iter_mut().find(|d| d.id == fid) {
+                    d.cluster_id = single.id;
+                }
+                self.clusters.push(single);
+            }
+            changed = true;
+        }
+        if changed {
+            self.note_user_edit();
+        }
+        changed
+    }
+
     /// SwiftUI `confirmMatches` ("This Match Is Right").
     pub fn confirm_matches(&mut self, face_ids: &[FaceId]) -> bool {
         let mut changed = false;
@@ -1152,6 +1231,7 @@ impl FaceDatabase {
     }
 
     /// Merge several groups into `target_id`.
+    #[allow(dead_code)] // the overview's batch merge; groups now merge by drag and drop
     pub fn merge_multiple_clusters(&mut self, source_ids: &[GroupId], target_id: GroupId) -> usize {
         let mut merged = 0;
         for &sid in source_ids {
@@ -2389,6 +2469,48 @@ mod tests {
             2,
             "taken-out face does not rejoin its old group"
         );
+    }
+
+    #[test]
+    fn separate_groups_split_unmatched_and_ungroup_all() {
+        let mut db = FaceDatabase::new();
+        for (i, p) in ["a.jpg", "b.jpg", "c.jpg"].iter().enumerate() {
+            db.merge_photo_candidates(p, vec![cand(0.1, i as f32, 0.9)], 0.8);
+        }
+        db.merge_photo_candidates("d.jpg", vec![cand(0.1, 90.0, 0.9)], 0.8);
+        let big = db.clusters.iter().find(|c| c.face_ids.len() == 3).unwrap().id;
+        db.rename_cluster(big, "Ola");
+        let faces = db.cluster(big).unwrap().face_ids.clone();
+
+        // Add 2 to Separate Groups: two new user-created singletons, rejections noted.
+        let made = db.create_separate_groups(&faces[1..]);
+        assert_eq!(made.len(), 2);
+        for (g, f) in made.iter().zip(&faces[1..]) {
+            let c = db.cluster(*g).unwrap();
+            assert!(c.user_created && c.face_ids == vec![*f]);
+            assert!(db.detection(*f).unwrap().has_rejected(big));
+        }
+
+        // Add All Faces to Separate Groups flips only the auto-made unnamed singletons.
+        let lone = db.clusters.iter().find(|c| c.face_ids.len() == 1 && !c.user_created && c.name.is_none());
+        let lone = lone.unwrap().id;
+        assert!(db.split_all_unmatched_into_groups());
+        assert!(db.cluster(lone).unwrap().user_created);
+        assert!(!db.split_all_unmatched_into_groups());
+
+        // Ungroup All: the first face stays, unnamed; the rest become Unmatched singletons.
+        db.move_detections_to_cluster(&faces[1..], big);
+        db.set_representative_face(big, faces[2]);
+        assert!(db.ungroup_multiple(&[big]));
+        let c = db.cluster(big).unwrap();
+        assert_eq!(c.face_ids, vec![faces[0]]);
+        assert!(c.name.is_none() && !c.user_created);
+        assert_eq!(c.representative_face_id, Some(faces[0]));
+        for f in &faces[1..] {
+            let g = db.cluster(group_of(&db, *f)).unwrap();
+            assert!(g.face_ids.len() == 1 && !g.user_created && g.name.is_none());
+        }
+        assert!(!db.ungroup_multiple(&[big]));
     }
 
     #[test]

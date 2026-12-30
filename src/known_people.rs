@@ -603,6 +603,11 @@ impl KnownPeopleDatabase {
 
     // ── Thumbnails ──────────────────────────────────────────────────────────────────────────
 
+    /// The person's picture (`thumbnails/<id>.jpg`), shown by the face review queue.
+    pub fn person_thumbnail_path(&self, person_id: PersonId) -> Option<PathBuf> {
+        self.root.as_ref().map(|r| r.join("thumbnails").join(format!("{person_id}.jpg")))
+    }
+
     pub fn embedding_thumbnail_path(&self, embedding_id: FaceId) -> Option<PathBuf> {
         self.root
             .as_ref()

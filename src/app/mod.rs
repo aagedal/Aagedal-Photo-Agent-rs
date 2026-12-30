@@ -109,8 +109,7 @@ use crate::shortcuts::{
 use crate::similarity::VisualFingerprint;
 use crate::structured_import::{
     AppBackupBundle, FlattenedKeywordEntry, MetadataImportMergeMode, StructuredImportPreview,
-    StructuredKeywordList, StructuredMetadataBatch, load_structured_keyword_lists,
-    load_structured_person_shown, save_structured_keyword_lists, search_structured_keywords,
+    StructuredKeywordList, StructuredMetadataBatch, search_structured_keywords,
     toggle_structured_entry,
 };
 use crate::teams::{
@@ -178,6 +177,7 @@ mod loupe_compare;
 mod map_geo;
 mod mention_hint;
 mod scopes_workspace;
+mod structured_lists;
 mod types;
 mod ui_analysis;
 mod ui_browser;
@@ -195,6 +195,12 @@ mod writer;
 
 use self::detached_scope::{DetachedScopeContext, DetachedScopeWindow, DetachedScopeWindowId};
 use self::mention_hint::InlineMentionHintState;
+use self::structured_lists::StructuredListsState;
+pub(crate) use self::structured_lists::{
+    APPROVED_KEYWORDS_TITLE, KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, StructuredListKind,
+    StructuredListRequest, StructuredListRequestKind, lists_storage_unavailable,
+    save_approved_keywords_mode_setting, save_categories_as_keywords_setting,
+};
 pub use self::types::SortField;
 use self::types::*;
 use self::writer::*;
@@ -477,6 +483,8 @@ pub struct PhotoApp {
     keyword_tree: Vec<KeywordCategory>,
     pub(crate) structured_keyword_lists: Vec<StructuredKeywordList>,
     pub(crate) structured_person_shown: StructuredKeywordList,
+    /// Load state, baseline and revision of the two structured list files.
+    pub(crate) structured_lists: StructuredListsState,
     active_keyword_list_idx: usize,
     pub(crate) include_parent_keyword: bool,
     pub(crate) include_keyword_synonyms: bool,
@@ -904,8 +912,8 @@ impl PhotoApp {
         });
         let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
-        let structured_keyword_lists = load_structured_keyword_lists(&legacy_keyword_tree);
-        let structured_person_shown = load_structured_person_shown();
+        let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
+            StructuredListsState::load(&ws.approved_keywords);
         let known_people = KnownPeopleDatabase::load();
         let mission_store = load_mission_store();
         let today = chrono::Local::now().date_naive();
@@ -1159,8 +1167,10 @@ impl PhotoApp {
             show_inspector_contact: ws.show_inspector_contact,
             show_inspector_loc_created: ws.show_inspector_loc_created,
             show_inspector_loc_shown: ws.show_inspector_loc_shown,
-            structured_person_shown_categories_as_keywords: ws
-                .structured_person_shown_categories_as_keywords,
+            structured_person_shown_categories_as_keywords:
+                self::structured_lists::categories_as_keywords_setting(
+                    ws.structured_person_shown_categories_as_keywords,
+                ),
             metadata_field_order: if ws.metadata_field_order.is_empty() {
                 MetadataFieldId::DEFAULT_ORDER.to_vec()
             } else {
@@ -1169,8 +1179,10 @@ impl PhotoApp {
             metadata_field_requirements: ws.metadata_field_requirements.clone(),
             headline_min_len: ws.headline_min_len,
             description_min_len: ws.description_min_len,
-            approved_keywords_mode: ws.approved_keywords_mode,
-            approved_keywords: ws.approved_keywords.clone(),
+            approved_keywords_mode: self::structured_lists::approved_keywords_mode_setting(
+                ws.approved_keywords_mode,
+            ),
+            approved_keywords,
             custom_vars: load_custom_variables(),
             default_creator: ws.default_creator.clone(),
             default_copyright: ws.default_copyright.clone(),
@@ -1187,6 +1199,7 @@ impl PhotoApp {
             keyword_tree: legacy_keyword_tree,
             structured_keyword_lists,
             structured_person_shown,
+            structured_lists,
             active_keyword_list_idx: 0,
             include_parent_keyword: ws.include_parent_keywords,
             include_keyword_synonyms: ws.include_keyword_synonyms,
@@ -1546,6 +1559,7 @@ impl PhotoApp {
             app.load_directory(dir, window, cx);
         }
         app.schedule_face_model_auto_download(window, cx);
+        app.start_structured_list_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -1713,27 +1727,6 @@ impl PhotoApp {
             Some(DevelopSettingsSubtab::MaskingModels),
             cx,
         );
-    }
-
-    pub(crate) fn open_settings_structured_list(
-        &mut self,
-        is_person: bool,
-        focus_name: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = if is_person {
-            SettingsTab::StructuredPersonShown
-        } else {
-            SettingsTab::Keywords
-        };
-        if let Some(ref name) = focus_name {
-            self.status_message = if is_person {
-                format!("Opened Person Names for '{name}'")
-            } else {
-                format!("Opened Structured Keywords for '{name}'")
-            };
-        }
-        self.open_settings_window_inner(tab, None, None, cx);
     }
 
     pub(crate) fn open_template_editor_at(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
@@ -1917,17 +1910,22 @@ impl PhotoApp {
             && let Some(kw_list) = crate::lightroom::build_structured_keyword_list(catalog)
         {
             let count = kw_list.count_nodes();
-            if let Some(existing) = self
-                .structured_keyword_lists
-                .iter_mut()
-                .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
-            {
-                *existing = kw_list;
-            } else {
-                self.structured_keyword_lists.push(kw_list);
+            let saved = self.update_keyword_lists(|lists| {
+                if let Some(existing) = lists
+                    .iter_mut()
+                    .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
+                {
+                    existing.nodes = kw_list.nodes;
+                } else {
+                    lists.push(kw_list);
+                }
+            });
+            match saved {
+                Ok(()) => report.keyword_nodes_imported = count,
+                Err(err) => report
+                    .errors
+                    .push(err.message(self::structured_lists::KEYWORD_LISTS_TITLE)),
             }
-            save_structured_keyword_lists(&self.structured_keyword_lists);
-            report.keyword_nodes_imported = count;
         }
 
         // 2. Add existing catalog root folders to sidebar Favorites
@@ -2045,9 +2043,13 @@ impl PhotoApp {
             self.custom_vars = bundle.custom_vars;
             save_custom_variables(&self.custom_vars);
         }
+        let mut list_save_error = None;
         if !bundle.structured_keyword_lists.is_empty() {
-            self.structured_keyword_lists = bundle.structured_keyword_lists;
-            save_structured_keyword_lists(&self.structured_keyword_lists);
+            let mut lists = bundle.structured_keyword_lists;
+            crate::swift_lists::adopt_legacy_rust_keyword_lists(&mut lists);
+            if let Err(err) = self.update_keyword_lists(|current| *current = lists) {
+                list_save_error = Some(err.message(self::structured_lists::KEYWORD_LISTS_TITLE));
+            }
         }
         if !bundle.team_store.teams.is_empty() {
             self.team_store = bundle.team_store;
@@ -2079,7 +2081,10 @@ impl PhotoApp {
         self.auto_match_known_people = ws.auto_match_known_people;
         self.face_tiled_detection = ws.face_tiled_detection;
         self.save_workspace_settings();
-        self.status_message = "Restored complete Aagedal Photo Agent backup".to_string();
+        self.status_message = match list_save_error {
+            Some(err) => format!("Restored backup, except Structured Keywords: {err}"),
+            None => "Restored complete Aagedal Photo Agent backup".to_string(),
+        };
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
     }
@@ -2676,7 +2681,9 @@ impl PhotoApp {
                 }
             }
             InlineMentionTriggerKind::Keyword => {
-                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                // SwiftUI's policy is only active with a non-empty list (`isActive`).
+                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
+                    && !self.approved_keywords.is_empty();
                 let approved_set: HashSet<String> = self
                     .approved_keywords
                     .iter()
@@ -2826,7 +2833,8 @@ impl PhotoApp {
                     }
                 }
                 InlineMentionTriggerKind::Keyword => {
-                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
+                        && !self.approved_keywords.is_empty();
                     let approved_set: HashSet<String> = self
                         .approved_keywords
                         .iter()

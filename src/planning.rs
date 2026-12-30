@@ -1,6 +1,5 @@
 use crate::metadata::PhotoMetadata;
 use crate::teams::TeamStore;
-use crate::templates::app_config_dir;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -144,15 +143,10 @@ impl PlanningTimelineHoursMode {
     }
 }
 
+/// Contact, person and mission ids are uppercase UUIDs, as SwiftUI's `mission_plans.json` and
+/// `mission_context.json` require.
 fn generate_contact_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("c-{ts:x}-{n}")
+    crate::swift_codable::new_uuid()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -224,6 +218,8 @@ pub struct MissionPerson {
     pub role: Option<String>,
     pub category: Option<String>,
     pub known_person_id: Option<u64>,
+    /// SwiftUI Known People UUID (`MissionPerson.knownPersonID`), kept so it round-trips.
+    pub swift_known_person_id: Option<String>,
 }
 
 impl Default for MissionPerson {
@@ -234,6 +230,7 @@ impl Default for MissionPerson {
             role: None,
             category: None,
             known_person_id: None,
+            swift_known_person_id: None,
         }
     }
 }
@@ -257,6 +254,7 @@ impl MissionPerson {
             role: trimmed_role,
             category: trimmed_cat,
             known_person_id: None,
+            swift_known_person_id: None,
         }
     }
 
@@ -277,14 +275,7 @@ impl MissionPerson {
 }
 
 fn generate_person_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("p-{ts:x}-{n}")
+    crate::swift_codable::new_uuid()
 }
 
 #[derive(Deserialize)]
@@ -844,10 +835,13 @@ impl PlannedMission {
 
     pub fn make_folder_context(&self, linked_at: i64) -> FolderMissionContext {
         let active_contacts = self.non_empty_contacts();
+        let (scheduled_start, scheduled_end) = crate::mission_compat::mission_schedule_unix_ms(self);
         FolderMissionContext {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: self.id.clone(),
             mission_title: self.display_title(),
+            scheduled_start: Some(scheduled_start),
+            scheduled_end: Some(scheduled_end),
             prioritized_people: self.prioritized_people.clone(),
             shoot_notes: self.shoot_notes.clone(),
             contact: active_contacts.first().cloned(),
@@ -970,6 +964,9 @@ pub struct FolderMissionContext {
     pub schema_version: u32,
     pub mission_id: String,
     pub mission_title: String,
+    /// Scheduled mission start/end (Unix ms), SwiftUI `scheduledStart` / `scheduledEnd`.
+    pub scheduled_start: Option<i64>,
+    pub scheduled_end: Option<i64>,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
     pub shoot_notes: String,
@@ -988,6 +985,8 @@ impl Default for FolderMissionContext {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             mission_id: generate_mission_id(),
             mission_title: String::new(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
@@ -1037,31 +1036,20 @@ pub fn legacy_folder_mission_context_path(folder: &Path) -> PathBuf {
         .join(FolderMissionContext::FILE_NAME)
 }
 
+/// Writes SwiftUI's `FolderMissionContext` schema under the folder reservation, keeping keys
+/// this app doesn't model (see `crate::mission_compat`).
 pub fn save_folder_mission_context(ctx: &FolderMissionContext, folder: &Path) -> std::io::Result<()> {
-    let path = folder_mission_context_path(folder);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(ctx)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    crate::mission_compat::save_context(ctx, folder)
 }
 
 fn load_folder_mission_context_direct(folder: &Path) -> Option<FolderMissionContext> {
     let primary = folder_mission_context_path(folder);
-    if let Ok(bytes) = std::fs::read(&primary)
-        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
-    {
+    if let Some(ctx) = crate::mission_compat::load_context_file(&primary) {
         return Some(ctx);
     }
     // Transparently read and migrate legacy `.face_data/mission_context.json` sidecars.
     let legacy = legacy_folder_mission_context_path(folder);
-    if let Ok(bytes) = std::fs::read(&legacy)
-        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
-    {
+    if let Some(ctx) = crate::mission_compat::load_context_file(&legacy) {
         let _ = save_folder_mission_context(&ctx, folder);
         return Some(ctx);
     }
@@ -1110,14 +1098,7 @@ pub fn format_minute_hhmm(minute: i32) -> String {
 }
 
 pub fn generate_mission_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("m-{ts:x}-{n}")
+    crate::mission_compat::new_mission_id()
 }
 
 /// User-editable Quick Mission Preset persisted in `MissionPlanStore` (PR #149).
@@ -1506,6 +1487,8 @@ impl MissionPlanStore {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: generate_mission_id(),
             mission_title: folder_title_fallback.to_string(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
@@ -1885,33 +1868,23 @@ pub fn month_title(year: i32, month: u32) -> String {
         .unwrap_or_else(|| format!("{year}-{month:02}"))
 }
 
+/// The legacy Rust `missions.json`, imported once into SwiftUI's `mission_plans.json`.
+/// (`rust_state_dir()` is the legacy config dir, or a sandbox under the data-dir override.)
 pub fn missions_file_path() -> PathBuf {
-    app_config_dir().join("missions.json")
+    crate::app_paths::rust_state_dir().join("missions.json")
 }
 
+/// Loads missions from SwiftUI's shared `mission_plans.json` (importing the legacy Rust
+/// `missions.json` once). See `crate::mission_compat`.
 pub fn load_mission_store() -> MissionPlanStore {
-    let path = missions_file_path();
-    let Ok(bytes) = std::fs::read(&path) else {
-        return MissionPlanStore::default();
-    };
-    let mut store: MissionPlanStore = serde_json::from_slice(&bytes).unwrap_or_default();
-    for m in &mut store.missions {
-        m.normalize_contacts();
-    }
-    store.sort_missions();
-    store
+    crate::mission_compat::shared().load()
 }
 
+/// Saves missions to SwiftUI's shared `mission_plans.json`, merging with changes SwiftUI made
+/// since the last load.
 pub fn save_mission_store(store: &MissionPlanStore) {
-    let path = missions_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(store) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+    if let Err(err) = crate::mission_compat::shared().save(store) {
+        eprintln!("[missions] save failed: {err:#}");
     }
 }
 
@@ -2402,6 +2375,8 @@ mod tests {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: mid.clone(),
             mission_title: "Summit".into(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: vec![MissionPerson::new("Newer External Name", None, None)],
             shoot_notes: String::new(),
             contact: None,

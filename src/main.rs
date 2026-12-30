@@ -26,6 +26,7 @@ mod macos_edr;
 mod mcp;
 mod metadata;
 mod metadata_tools;
+mod mission_compat;
 mod pdf;
 mod planning;
 mod rename;

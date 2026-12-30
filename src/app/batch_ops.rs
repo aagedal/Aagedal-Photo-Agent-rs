@@ -2372,6 +2372,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        crate::swift_transfer_prefs::remember_import_options(&self.ingest_config);
         let cfg = self.ingest_config.clone();
         let sources = self.ingest_sources.clone();
         let template = cfg

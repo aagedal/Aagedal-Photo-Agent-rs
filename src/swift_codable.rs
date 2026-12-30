@@ -398,6 +398,58 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
+// Bookmarks
+// ---------------------------------------------------------------------------
+
+/// The folder a SwiftUI bookmark (`URL.bookmarkData`) points to, resolved without UI or
+/// mounting volumes. Rust isn't sandboxed, so it needs the path only, not the security scope.
+/// `None` off macOS, where bookmarks can't be resolved.
+#[cfg(target_os = "macos")]
+pub fn bookmark_path(bytes: &[u8]) -> Option<PathBuf> {
+    use core_foundation::base::TCFType;
+    use core_foundation::data::CFData;
+    use core_foundation::url::CFURL;
+    use core_foundation_sys::base::{Boolean, CFRelease, kCFAllocatorDefault};
+    use core_foundation_sys::error::CFErrorRef;
+    use core_foundation_sys::url::{
+        CFURLCreateByResolvingBookmarkData, kCFURLBookmarkResolutionWithoutMountingMask,
+        kCFURLBookmarkResolutionWithoutUIMask,
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    let data = CFData::from_buffer(bytes);
+    let mut stale: Boolean = 0;
+    let mut error: CFErrorRef = std::ptr::null_mut();
+    // SAFETY: all pointers are valid for the call; the returned URL follows the create rule.
+    let url = unsafe {
+        CFURLCreateByResolvingBookmarkData(
+            kCFAllocatorDefault,
+            data.as_concrete_TypeRef(),
+            kCFURLBookmarkResolutionWithoutUIMask | kCFURLBookmarkResolutionWithoutMountingMask,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut stale,
+            &mut error,
+        )
+    };
+    if url.is_null() {
+        if !error.is_null() {
+            // SAFETY: the error was returned under the create rule.
+            unsafe { CFRelease(error as _) };
+        }
+        return None;
+    }
+    // SAFETY: non-null URL returned under the create rule.
+    unsafe { CFURL::wrap_under_create_rule(url) }.to_path()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn bookmark_path(_bytes: &[u8]) -> Option<PathBuf> {
+    None
+}
+
+// ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
 
@@ -496,5 +548,34 @@ mod tests {
             assert_eq!(base64_decode(&base64_encode(sample)).unwrap(), sample);
         }
         assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bookmarks_resolve_to_their_folder() {
+        use core_foundation::base::TCFType;
+        use core_foundation::data::CFData;
+        use core_foundation::url::CFURL;
+        use core_foundation_sys::url::CFURLCreateBookmarkData;
+        let dir = std::env::temp_dir().join(format!("apa-bookmark-{}", new_uuid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = CFURL::from_path(&dir, true).unwrap();
+        // SAFETY: valid URL; the returned data follows the create rule.
+        let data = unsafe {
+            CFURLCreateBookmarkData(
+                std::ptr::null(),
+                url.as_concrete_TypeRef(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!data.is_null());
+        let bytes = unsafe { CFData::wrap_under_create_rule(data) }.bytes().to_vec();
+        let resolved = bookmark_path(&bytes).unwrap();
+        assert_eq!(resolved.canonicalize().unwrap(), dir.canonicalize().unwrap());
+        assert_eq!(bookmark_path(b"not a bookmark"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -210,7 +210,7 @@ swift_enum!(ExportLocationMode, default FormatSubfolder, {
     CustomSubfolder => "customSubfolder", FormatSubfolder => "formatSubfolder",
 });
 swift_enum!(ImportFileTypeFilter, default Both, { RawOnly => "RAW Only", JpegOnly => "JPEG Only", Both => "Both" });
-swift_enum!(ImportConflictPolicy, default SkipExisting, {
+swift_enum!(ImportConflictPolicy, default RenameWithSuffix, {
     SkipExisting => "skipExisting", RenameWithSuffix => "renameWithSuffix", Overwrite => "overwrite",
 });
 swift_enum!(ImportDateFolderGrouping, default None, { None => "none", Year => "year", Month => "month" });

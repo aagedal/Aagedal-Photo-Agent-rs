@@ -46,6 +46,7 @@ mod swift_codable;
 mod swift_lists;
 mod swift_defaults;
 mod swift_settings;
+mod swift_transfer_prefs;
 mod teams;
 mod template_autocomplete;
 mod template_preview;

@@ -10,6 +10,16 @@ sports/face features earlier ports skipped) in four areas:
 | [gap-sports.md](gap-sports.md) | Jersey OCR engine, jersey review queue, Match Setup, Teams, Planning/MCP team tools | S1–S25 |
 | [gap-person-names.md](gap-person-names.md) | Person Names ↔ Known People / Teams links, team import, Move to Category, Lists watcher | P0-1 … P3-3 |
 | [gap-metadata.md](gap-metadata.md) | Inline @/# mentions, left-to-right names, provenance, dictation, white balance | M1–M16 |
+| [gap-ui-shortcuts.md](gap-ui-shortcuts.md) | Keyboard model and shortcuts, menu bar, window structure, Settings, context menus | U1–U30 |
 
 Each report has a SwiftUI spec with file:line references, an inventory of what Rust already
 has, prioritized work items and a suggested implementation order.
+
+## Transparent upgrade
+
+The Rust app must be a transparent upgrade from the SwiftUI app: it reads and writes SwiftUI's
+data in SwiftUI's formats and locations (see `src/app_paths.rs`, `src/swift_defaults.rs`), and
+keeps SwiftUI's buttons, menus and keyboard shortcuts. Legacy Rust files in
+`~/Library/Application Support/aagedal-photo-agent/` are one-time migration sources only.
+Set `AAGEDAL_PHOTO_AGENT_DATA_DIR` to a scratch directory in tests and dev runs so they never
+write a real user's SwiftUI data.

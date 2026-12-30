@@ -2681,7 +2681,9 @@ impl PhotoApp {
                 }
             }
             InlineMentionTriggerKind::Keyword => {
-                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                // SwiftUI's policy is only active with a non-empty list (`isActive`).
+                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
+                    && !self.approved_keywords.is_empty();
                 let approved_set: HashSet<String> = self
                     .approved_keywords
                     .iter()
@@ -2831,7 +2833,8 @@ impl PhotoApp {
                     }
                 }
                 InlineMentionTriggerKind::Keyword => {
-                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict;
+                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
+                        && !self.approved_keywords.is_empty();
                     let approved_set: HashSet<String> = self
                         .approved_keywords
                         .iter()

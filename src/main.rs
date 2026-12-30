@@ -54,6 +54,7 @@ mod swift_json;
 mod swift_url;
 mod team_storage;
 mod teams;
+mod teams_person_names;
 mod template_autocomplete;
 mod template_preview;
 mod templates;

@@ -1764,23 +1764,17 @@ impl PhotoApp {
                                                 "Add to Structured Keywords"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    if let Some(first) =
-                                                        app.structured_keyword_lists.first_mut()
-                                                    {
-                                                        first.add_root_entry(&kw_list, None);
-                                                        save_structured_keyword_lists(
-                                                            &app.structured_keyword_lists,
-                                                        );
-                                                    }
-                                                }
                                                 app.active_chip_popover = None;
-                                                app.open_settings_structured_list(
-                                                    false,
-                                                    Some(kw_list.clone()),
+                                                let name = kw_list.clone();
+                                                app.request_structured_list(
+                                                    StructuredListKind::Keywords,
+                                                    if in_list {
+                                                        StructuredListRequestKind::ShowEntry(name)
+                                                    } else {
+                                                        StructuredListRequestKind::Add(name)
+                                                    },
                                                     cx,
                                                 );
-                                                cx.notify();
                                             }))
                                             .child(if in_list { "Show" } else { "+ List" }),
                                     )
@@ -2495,20 +2489,17 @@ impl PhotoApp {
                                                 "Add to Person Names"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    app.structured_person_shown
-                                                        .add_root_entry(&p_list, None);
-                                                    crate::structured_import::save_structured_person_shown(
-                                                        &app.structured_person_shown,
-                                                    );
-                                                }
                                                 app.active_chip_popover = None;
-                                                app.open_settings_structured_list(
-                                                    true,
-                                                    Some(p_list.clone()),
+                                                let name = p_list.clone();
+                                                app.request_structured_list(
+                                                    StructuredListKind::PersonNames,
+                                                    if in_list {
+                                                        StructuredListRequestKind::ShowEntry(name)
+                                                    } else {
+                                                        StructuredListRequestKind::Add(name)
+                                                    },
                                                     cx,
                                                 );
-                                                cx.notify();
                                             }))
                                             .child(if in_list { "Show" } else { "+ List" }),
                                     )

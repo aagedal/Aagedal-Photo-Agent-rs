@@ -186,10 +186,10 @@ fn enabled_sync_filenames(settings: &DeviceSyncSettings) -> Vec<&'static str> {
     if settings.sync_teams {
         files.push("teams.json");
     }
-    if settings.sync_keywords {
-        files.push("structured_keywords.json");
-        files.push("structured_person_shown.json");
-    }
+    // `sync_keywords` no longer adds files: Person Names and the keyword lists live in SwiftUI's
+    // Lists folder (`app_paths::SharedLibrary::Lists`), which iCloud Drive syncs when
+    // `keywordLists.iCloudEnabled` is on and which the list watcher reloads. Syncing the old
+    // `structured_*.json` files would only bring back one-time migration sources.
     if settings.sync_shortcuts {
         files.push("shortcuts.json");
     }

@@ -713,11 +713,13 @@ pub struct PlannedMission {
     pub include_gps: bool,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
-    // TODO(S18): SwiftUI keeps `matchConfiguration {mode, homeTeamID, awayTeamID, snapshots}`
-    // here and seeds `.face_data/match_roster.json` from it (`match_roster::MatchRoster`,
-    // `match_setup::MatchSetupDraft` are the pieces to reuse). Port it together with the
-    // `mission_plans.json` format (gap-data-compat D15) rather than into this Rust-only schema.
+    /// Home/away team ids the planning UI edits; kept in step with `match_configuration`.
     pub match_team_ids: Vec<String>,
+    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly.
+    // TODO(S18): seed `.face_data/match_roster.json` from it (`match_roster::MatchRoster`,
+    // `match_setup::MatchSetupDraft`), as SwiftUI's `makeMatchRoster(for:)` does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_configuration: Option<crate::mission_compat::MissionMatchConfiguration>,
     pub shoot_notes: String,
     /// Legacy primary contact person (kept synced for backward compatibility with older JSON).
     pub contact: MissionContact,
@@ -742,6 +744,7 @@ impl Default for PlannedMission {
             include_gps: true,
             prioritized_people: Vec::new(),
             match_team_ids: Vec::new(),
+            match_configuration: None,
             shoot_notes: String::new(),
             contact: MissionContact::default(),
             contacts: Vec::new(),
@@ -1115,6 +1118,9 @@ pub struct QuickMissionPreset {
     pub color_hex: String,
     pub default_event: String,
     pub default_keywords: Vec<String>,
+    /// SwiftUI `matchMode`: missions made from this preset start with a match setup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_mode: Option<crate::match_roster::MatchMode>,
 }
 
 impl Default for QuickMissionPreset {
@@ -1126,6 +1132,7 @@ impl Default for QuickMissionPreset {
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             default_event: String::new(),
             default_keywords: Vec::new(),
+            match_mode: None,
         }
     }
 }
@@ -1139,6 +1146,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             default_event: "Press Conference".to_string(),
             default_keywords: vec!["press conference".to_string(), "news".to_string()],
+            match_mode: None,
         },
         QuickMissionPreset {
             id: "preset-sports".to_string(),
@@ -1147,6 +1155,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Green.hex().to_string(),
             default_event: "Match".to_string(),
             default_keywords: vec!["sports".to_string()],
+            match_mode: Some(crate::match_roster::MatchMode::Team),
         },
         QuickMissionPreset {
             id: "preset-portrait".to_string(),
@@ -1155,6 +1164,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Purple.hex().to_string(),
             default_event: "Portrait".to_string(),
             default_keywords: vec!["portrait".to_string()],
+            match_mode: None,
         },
         QuickMissionPreset {
             id: "preset-breaking".to_string(),
@@ -1163,6 +1173,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Red.hex().to_string(),
             default_event: "Breaking News".to_string(),
             default_keywords: vec!["breaking news".to_string()],
+            match_mode: None,
         },
     ]
 }
@@ -1206,6 +1217,9 @@ impl MissionPlanStore {
         m.color_hex = preset.color_hex.clone();
         m.metadata.event = preset.default_event.clone();
         m.metadata.keywords = preset.default_keywords.clone();
+        m.match_configuration = preset
+            .match_mode
+            .map(crate::mission_compat::MissionMatchConfiguration::new);
         self.upsert(m.clone());
         m
     }

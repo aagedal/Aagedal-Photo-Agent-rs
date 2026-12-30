@@ -30,11 +30,13 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde_json::{Map, Value, json};
 
+use crate::match_roster::{MatchMode, TeamSide};
 use crate::metadata::{CreatorContactInfo, DigitalSourceType, PhotoMetadata};
 use crate::planning::{
     FolderMissionContext, MissionContact, MissionPerson, MissionPlanStore, PlannedMission,
     QuickMissionPreset,
 };
+use crate::teams::Team;
 use crate::swift_codable::{
     SwiftJsonFormat, date_from_value, iso8601, iso8601_from_unix_ms, iso8601_now, new_uuid,
     normalize_uuid, to_swift_json, uuid_from_seed, write_atomic,
@@ -508,6 +510,100 @@ fn iptc_from_json(value: Option<&Value>) -> PhotoMetadata {
 }
 
 // ---------------------------------------------------------------------------
+// Match setup (PlannedMission.matchConfiguration)
+// ---------------------------------------------------------------------------
+
+/// SwiftUI `MissionMatchConfiguration`: a mission's optional match (two teams) or event
+/// (one startlist) setup, which SwiftUI seeds into a linked folder's `match_roster.json`
+/// (`makeMatchRoster(for:)`).
+///
+/// The team snapshots are kept as stored: `mission_plans.json` is encoded with ISO 8601 dates,
+/// so a snapshot's `createdAt` / `updatedAt` are strings here, unlike in `Teams/teams/*.json`.
+/// Use [`Self::team`] and [`Self::set_team`] for typed access. Unknown keys round-trip in
+/// `extra`.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissionMatchConfiguration {
+    #[serde(default)]
+    pub mode: MatchMode,
+    #[serde(rename = "homeTeamID", default, skip_serializing_if = "Option::is_none")]
+    pub home_team_id: Option<String>,
+    #[serde(rename = "awayTeamID", default, skip_serializing_if = "Option::is_none")]
+    pub away_team_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_team_snapshot: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_team_snapshot: Option<Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+// The typed team accessors are for seeding match rosters from missions (S18).
+#[allow(dead_code)]
+impl MissionMatchConfiguration {
+    /// A setup with no teams chosen yet (`QuickMissionPreset.makeMission`).
+    pub fn new(mode: MatchMode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
+    /// The home and away team ids that are set, in that order.
+    pub fn team_ids(&self) -> Vec<String> {
+        [&self.home_team_id, &self.away_team_id]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// SwiftUI `isConfigured`: at least one team snapshot.
+    pub fn is_configured(&self) -> bool {
+        self.home_team_snapshot.is_some() || self.away_team_snapshot.is_some()
+    }
+
+    /// The snapshot for `side`, decoded.
+    pub fn team(&self, side: TeamSide) -> Option<Team> {
+        let snapshot = match side {
+            TeamSide::Home => self.home_team_snapshot.as_ref(),
+            TeamSide::Away => self.away_team_snapshot.as_ref(),
+        }?;
+        serde_json::from_value(snapshot.clone()).ok()
+    }
+
+    /// Sets `side` to `team` (id and snapshot), or clears it.
+    pub fn set_team(&mut self, side: TeamSide, team: Option<&Team>) {
+        let id = team.and_then(|t| normalize_uuid(&t.id));
+        let snapshot = team.and_then(|t| serde_json::to_value(t).ok()).map(|mut v| {
+            // `Team` writes Foundation reference seconds; this file wants ISO 8601.
+            if let Some(map) = v.as_object_mut() {
+                for key in ["createdAt", "updatedAt"] {
+                    if let Some(date) = map.get(key).and_then(date_from_value) {
+                        map.insert(key.into(), json!(iso8601(date)));
+                    }
+                }
+            }
+            v
+        });
+        match side {
+            TeamSide::Home => {
+                self.home_team_id = id;
+                self.home_team_snapshot = snapshot;
+            }
+            TeamSide::Away => {
+                self.away_team_id = id;
+                self.away_team_snapshot = snapshot;
+            }
+        }
+    }
+}
+
+fn match_configuration_of(map: &Map<String, Value>) -> Option<MissionMatchConfiguration> {
+    serde_json::from_value(map.get("matchConfiguration")?.clone()).ok()
+}
+
+// ---------------------------------------------------------------------------
 // PlannedMission (D15)
 // ---------------------------------------------------------------------------
 
@@ -541,6 +637,7 @@ pub fn mission_from_json(value: &Value) -> Option<PlannedMission> {
         mission.contacts = vec![legacy];
     }
     mission.match_team_ids = match_team_ids_of(map);
+    mission.match_configuration = match_configuration_of(map);
     apply_schedule(&mut mission, start, end);
     mission.normalize_contacts();
     Some(mission)
@@ -602,44 +699,46 @@ fn mission_known_keys(mission: &PlannedMission, base: &Map<String, Value>) -> Ma
         }),
     );
 
-    // Match setup: SwiftUI keeps team ids plus team snapshots. Keep the snapshots of ids that
-    // didn't change; ids that aren't UUIDs (legacy Rust teams) go to an extension key.
-    if match_team_ids_of(base) == mission.match_team_ids {
+    // Match setup: SwiftUI keeps team ids plus team snapshots. `match_configuration` is the
+    // typed copy; `match_team_ids` is what the planning UI edits. Snapshots of team ids that
+    // didn't change are kept; ids that aren't UUIDs (legacy Rust teams) go to an extension key.
+    let ids_changed = match_team_ids_of(base) != mission.match_team_ids;
+    if !ids_changed && match_configuration_of(base) == mission.match_configuration {
         return map; // unchanged: leave SwiftUI's match setup exactly as it is
     }
-    let uuid_ids: Vec<String> = mission
-        .match_team_ids
-        .iter()
-        .filter_map(|id| normalize_uuid(id))
-        .collect();
-    if uuid_ids.len() == mission.match_team_ids.len() {
-        map.insert("rustMatchTeamIDs".into(), Value::Null);
-        let mut config = base
-            .get("matchConfiguration")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        if uuid_ids.is_empty() && config.is_empty() {
-            map.insert("matchConfiguration".into(), Value::Null);
-        } else {
-            for (i, key) in ["homeTeamID", "awayTeamID"].iter().enumerate() {
-                let snapshot = key.replace("ID", "Snapshot");
-                let new_id = uuid_ids.get(i).cloned();
-                let old_id = string_of(&config, &[key]).and_then(|s| normalize_uuid(&s));
-                if new_id != old_id {
-                    config.remove(&snapshot);
+    let mut config = mission.match_configuration.clone();
+    if ids_changed {
+        let uuid_ids: Vec<String> = mission
+            .match_team_ids
+            .iter()
+            .filter_map(|id| normalize_uuid(id))
+            .collect();
+        if uuid_ids.len() == mission.match_team_ids.len() {
+            map.insert("rustMatchTeamIDs".into(), Value::Null);
+            if !(uuid_ids.is_empty() && config.is_none()) {
+                let c = config.get_or_insert_with(MissionMatchConfiguration::default);
+                for (i, side) in [TeamSide::Home, TeamSide::Away].into_iter().enumerate() {
+                    let new_id = uuid_ids.get(i).cloned();
+                    let (id, snapshot) = match side {
+                        TeamSide::Home => (&mut c.home_team_id, &mut c.home_team_snapshot),
+                        TeamSide::Away => (&mut c.away_team_id, &mut c.away_team_snapshot),
+                    };
+                    if new_id != id.as_deref().and_then(normalize_uuid) {
+                        *snapshot = None;
+                    }
+                    *id = new_id;
                 }
-                match new_id {
-                    Some(id) => config.insert(key.to_string(), json!(id)),
-                    None => config.remove(*key),
-                };
             }
-            config.entry("mode".to_string()).or_insert_with(|| json!("team"));
-            map.insert("matchConfiguration".into(), Value::Object(config));
+        } else {
+            map.insert("rustMatchTeamIDs".into(), json!(mission.match_team_ids));
         }
-    } else {
-        map.insert("rustMatchTeamIDs".into(), json!(mission.match_team_ids));
     }
+    map.insert(
+        "matchConfiguration".into(),
+        config
+            .and_then(|c| serde_json::to_value(c).ok())
+            .unwrap_or(Value::Null),
+    );
     map
 }
 
@@ -657,6 +756,9 @@ fn preset_from_json(value: &Value) -> Option<QuickMissionPreset> {
         color_hex: string_of(map, &["colorHex"]).unwrap_or_else(|| "#2563EB".into()),
         default_event: string_of(map, &["defaultEvent"]).unwrap_or_default(),
         default_keywords: string_list(map.get("keywords")),
+        match_mode: map
+            .get("matchMode")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 
@@ -668,6 +770,13 @@ fn preset_known_keys(preset: &QuickMissionPreset) -> Map<String, Value> {
     map.insert("durationMinutes".into(), json!(preset.duration_minutes.clamp(15, 24 * 60)));
     map.insert("keywords".into(), json!(preset.default_keywords));
     map.insert("defaultEvent".into(), opt_text(&preset.default_event));
+    map.insert(
+        "matchMode".into(),
+        preset
+            .match_mode
+            .and_then(|m| serde_json::to_value(m).ok())
+            .unwrap_or(Value::Null),
+    );
     map
 }
 
@@ -1216,6 +1325,81 @@ mod tests {
     }
 
     #[test]
+    fn match_configuration_and_preset_match_mode_are_typed_and_lossless() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        let mut disk: Value = serde_json::from_str(&swift_plans()).unwrap();
+        disk["missions"][0]["matchConfiguration"]["futureKey"] = json!({"kept": true});
+        std::fs::write(&file.path, serde_json::to_string(&disk).unwrap()).unwrap();
+
+        let mut store = file.load();
+        let config = store.missions[0].match_configuration.clone().unwrap();
+        assert_eq!(config.mode, MatchMode::Team);
+        assert_eq!(config.home_team_id, None);
+        assert_eq!(config.team_ids(), vec!["7FE3DB33-9A3F-4165-B84C-ACC82FE082BE".to_string()]);
+        assert_eq!(config.team(TeamSide::Away).unwrap().name, "Away");
+        assert_eq!(config.extra["futureKey"], json!({"kept": true}));
+        assert_eq!(store.quick_presets[0].match_mode, Some(MatchMode::Team));
+
+        // Typed edit: switch to an event with a home startlist (ISO dates in this file).
+        let mut team = Team {
+            id: "1a2b3c4d-1111-4a5b-8c9d-000000000101".into(),
+            name: "Startlist".into(),
+            ..Team::default()
+        };
+        team.created_at = Some(Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap());
+        let mut edited = config.clone();
+        edited.mode = MatchMode::Event;
+        edited.set_team(TeamSide::Home, Some(&team));
+        store.missions[0].match_configuration = Some(edited);
+        store.quick_presets[0].match_mode = None;
+        let mut sports = store.create_from_preset(
+            &QuickMissionPreset {
+                match_mode: Some(MatchMode::Event),
+                ..QuickMissionPreset::default()
+            },
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
+            600,
+        );
+        assert_eq!(
+            sports.match_configuration.as_ref().map(|c| c.mode),
+            Some(MatchMode::Event)
+        );
+        sports.title = "Relay".into();
+        store.upsert(sports);
+        file.save(&store).unwrap();
+
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let mission = &saved["missions"][0]["matchConfiguration"];
+        assert_eq!(mission["mode"], "event");
+        assert_eq!(mission["homeTeamID"], "1A2B3C4D-1111-4A5B-8C9D-000000000101");
+        assert_eq!(mission["homeTeamSnapshot"]["createdAt"], "2026-12-01T08:00:00Z");
+        assert_eq!(mission["awayTeamSnapshot"]["name"], "Away");
+        assert_eq!(mission["futureKey"], json!({"kept": true}));
+        assert!(saved["quickPresets"][0].get("matchMode").is_none());
+        let relay = saved["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["title"] == "Relay")
+            .unwrap();
+        assert_eq!(relay["matchConfiguration"], json!({"mode": "event"}));
+
+        // The planning UI's team-id edits still drop only the snapshot of the changed side.
+        let mut store = file.load();
+        let m = &mut store.missions[0];
+        assert_eq!(m.match_team_ids.len(), 2);
+        m.match_team_ids[1] = "2B3C4D5E-2222-4B6C-9D0E-000000000202".into();
+        file.save(&store).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let config = &saved["missions"][0]["matchConfiguration"];
+        assert_eq!(config["homeTeamSnapshot"]["name"], "Startlist");
+        assert!(config.get("awayTeamSnapshot").is_none());
+        assert_eq!(config["awayTeamID"], "2B3C4D5E-2222-4B6C-9D0E-000000000202");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn legacy_missions_json_is_imported_once() {
         let dir = temp_dir();
         let legacy = dir.join("missions.json");
@@ -1264,6 +1448,12 @@ mod tests {
         let original: Value = serde_json::from_str(&original_text).unwrap();
         let store = file.load();
         assert_eq!(store.missions.len(), original["missions"].as_array().unwrap().len());
+        for mission in original["missions"].as_array().unwrap() {
+            if let Some(config) = mission.get("matchConfiguration").filter(|c| !c.is_null()) {
+                let typed = match_configuration_of(mission.as_object().unwrap()).unwrap();
+                assert_eq!(&serde_json::to_value(&typed).unwrap(), config, "typed match setup is lossless");
+            }
+        }
         file.save(&store).unwrap();
         let saved: Value = serde_json::from_slice(&std::fs::read(&file.path).unwrap()).unwrap();
         assert_eq!(original["missions"], saved["missions"], "untouched missions must be unchanged");

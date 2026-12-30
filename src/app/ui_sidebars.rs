@@ -1182,6 +1182,10 @@ impl PhotoApp {
                                                             color_hex: m.color_hex.clone(),
                                                             default_event: m.metadata.event.clone(),
                                                             default_keywords: m.metadata.keywords.clone(),
+                                                            match_mode: m
+                                                                .match_configuration
+                                                                .as_ref()
+                                                                .map(|c| c.mode),
                                                         };
                                                         let pname = preset.title.clone();
                                                         app.mission_store.quick_presets.push(preset);

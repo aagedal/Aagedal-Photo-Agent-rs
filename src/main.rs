@@ -32,6 +32,7 @@ mod person_names_team_import;
 mod person_names_vocabulary;
 mod planning;
 mod rename;
+mod reservation_lock;
 mod settings_window;
 mod shortcuts;
 mod similarity;

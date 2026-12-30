@@ -759,8 +759,12 @@ fn preset_from_json(value: &Value) -> Option<QuickMissionPreset> {
     })
 }
 
-fn preset_known_keys(preset: &QuickMissionPreset) -> Map<String, Value> {
+fn preset_known_keys(preset: &QuickMissionPreset, base: &Map<String, Value>) -> Map<String, Value> {
     let mut map = Map::new();
+    // SwiftUI's synthesized `QuickMissionPreset` decoder requires `shootNotes`; Rust has no
+    // editor for it, so keep the stored notes or write an empty string.
+    let notes = base.get("shootNotes").and_then(Value::as_str).unwrap_or_default();
+    map.insert("shootNotes".into(), json!(notes));
     map.insert("id".into(), json!(swift_uuid(&preset.id)));
     map.insert("title".into(), json!(preset.title));
     map.insert("colorHex".into(), json!(preset.color_hex));
@@ -949,7 +953,7 @@ impl MissionPlanFile {
             &mut baseline.presets,
             &mut baseline.seen_presets,
             |p| serde_json::to_value(p).unwrap_or(Value::Null),
-            |p, _| preset_known_keys(p),
+            |p, base| preset_known_keys(p, base),
         );
         doc.insert("schemaVersion".into(), json!(1));
         doc.insert("missions".into(), Value::Array(missions));
@@ -1023,7 +1027,7 @@ impl MissionPlanFile {
             .filter(|p| !p.id.starts_with("preset-"))
         {
             if !preset_ids.contains(&swift_uuid(&preset.id)) {
-                presets.push(Value::Object(preset_known_keys(preset)));
+                presets.push(Value::Object(preset_known_keys(preset, &Map::new())));
             }
         }
         doc.insert("schemaVersion".into(), json!(1));
@@ -1285,6 +1289,19 @@ mod tests {
         assert!(normalize_uuid(rust_new["id"].as_str().unwrap()).is_some());
         assert!(rust_new["startDate"].as_str().unwrap().ends_with('Z'));
         assert_eq!(saved["quickPresets"][0]["matchMode"], "team");
+        assert_eq!(saved["quickPresets"][0]["shootNotes"], "");
+
+        // A preset made in Rust carries the `shootNotes` SwiftUI's decoder requires.
+        let mut store = file.load();
+        store.quick_presets.push(crate::planning::QuickMissionPreset {
+            id: "AAAAAAAA-0000-4000-8000-0000000000F1".into(),
+            title: "Rust preset".into(),
+            ..Default::default()
+        });
+        file.save(&store).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        let rust_preset = saved["quickPresets"].as_array().unwrap().iter().find(|p| p["title"] == "Rust preset").unwrap();
+        assert_eq!(rust_preset["shootNotes"], "");
 
         // Deleting in Rust removes it; untouched missions stay byte-identical.
         let mut store = file.load();

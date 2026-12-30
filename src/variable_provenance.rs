@@ -5,7 +5,11 @@
 //! `VariableListSeparatorSettings`, `VariableAffixSettingsStore`, and `VariableSpanResolver`).
 //!
 //! Provenance is persisted strictly in `<folder>/.photo_metadata/<filename>.meta.json` and is
-//! never written into embedded IPTC or `.xmp` files.
+//! never written into embedded IPTC or `.xmp` files. That file is SwiftUI's `MetadataSidecar`:
+//! it is edited through [`crate::metadata_sidecar::modify`], and the in-memory model here
+//! (UTF-8 byte offsets, Rust field keys, Unix seconds) is converted to SwiftUI's
+//! `MetadataVariableProvenance` shape (UTF-16 offsets, `MetadataFieldID` keys, ISO-8601 dates)
+//! at that boundary.
 
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::structured_import::canonical_keyword_key;
@@ -16,16 +20,13 @@ use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
-
-fn next_uid(prefix: &str) -> String {
-    let seq = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
-    let secs = Utc::now().timestamp();
-    format!("{prefix}-{secs}-{seq}")
+/// A new id in SwiftUI's `UUID().uuidString` form: SwiftUI decodes span, snapshot and affix
+/// rule ids as `UUID`, so anything else makes it reject the whole record.
+fn next_uid(_kind: &str) -> String {
+    crate::metadata_sidecar::new_uuid_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -1497,59 +1498,413 @@ impl VariableSpanResolver {
 // 5. Sidecar Persistence in `.photo_metadata/<filename>.meta.json` (PR #162)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct PhotoMetaSidecarEnvelope {
-    pub schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variable_provenance: Option<MetadataVariableProvenance>,
+/// Rust field key ↔ SwiftUI `MetadataFieldID` raw value, the keys SwiftUI's
+/// `MetadataVariableProvenance.fields` and history snapshots use.
+const SWIFT_FIELD_KEYS: &[(&str, &str)] = &[
+    ("headline", "title"),
+    ("description", "description"),
+    ("extended_description", "extendedDescription"),
+    ("creator_job_title", "creatorJobTitle"),
+    ("caption_writer", "descriptionWriter"),
+    ("credit", "credit"),
+    ("copyright", "copyright"),
+    ("rights_usage_terms", "rightsUsageTerms"),
+    ("date_created", "dateCreated"),
+    ("city", "city"),
+    ("sublocation", "sublocation"),
+    ("state", "provinceState"),
+    ("country", "country"),
+    ("event", "event"),
+    ("job_id", "jobId"),
+    ("instructions", "instructions"),
+    ("source", "source"),
+];
+
+pub fn swift_field_key(rust_key: &str) -> Option<&'static str> {
+    SWIFT_FIELD_KEYS.iter().find(|(r, _)| *r == rust_key).map(|(_, s)| *s)
 }
 
-pub fn photo_provenance_sidecar_path(photo_path: &Path) -> Option<PathBuf> {
-    let parent = photo_path.parent()?;
-    let fname = photo_path.file_name()?.to_str()?;
-    Some(
-        parent
-            .join(".photo_metadata")
-            .join(format!("{fname}.meta.json")),
-    )
+pub fn rust_field_key(swift_key: &str) -> Option<&'static str> {
+    SWIFT_FIELD_KEYS.iter().find(|(_, s)| *s == swift_key).map(|(r, _)| *r)
 }
 
+/// UTF-8 byte offset → UTF-16 units (SwiftUI's `NSRange`), clamped to a char boundary.
+fn utf16_offset(text: &str, byte: usize) -> i64 {
+    let mut byte = byte.min(text.len());
+    while !text.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    text[..byte].encode_utf16().count() as i64
+}
+
+/// UTF-16 units → UTF-8 byte offset, clamped to the text.
+fn utf8_offset(text: &str, units: i64) -> usize {
+    let mut seen = 0i64;
+    for (i, c) in text.char_indices() {
+        if seen >= units {
+            return i;
+        }
+        seen += c.len_utf16() as i64;
+    }
+    text.len()
+}
+
+fn sidecar_id(id: &str) -> String {
+    if crate::metadata_sidecar::is_uuid_string(id) {
+        id.to_uppercase()
+    } else {
+        crate::metadata_sidecar::uuid_from_seed(id)
+    }
+}
+
+fn field_to_sidecar(field: &FieldVariableProvenance) -> crate::metadata_sidecar::SidecarFieldProvenance {
+    use crate::metadata_sidecar::{SidecarCoordinate, SidecarFieldProvenance, SidecarProvenanceSpan};
+    let text = &field.last_resolved_text;
+    SidecarFieldProvenance {
+        last_resolved_text: text.clone(),
+        spans: field
+            .spans
+            .iter()
+            .map(|span| {
+                let location = utf16_offset(text, span.location);
+                SidecarProvenanceSpan {
+                    id: sidecar_id(&span.id),
+                    location,
+                    length: utf16_offset(text, span.end_location()) - location,
+                    variable_token: span.variable_token.clone(),
+                    prefix: span.prefix.clone(),
+                    suffix: span.suffix.clone(),
+                    has_custom_affixes: span.has_custom_affixes,
+                    resolved_value: span.resolved_value.clone(),
+                    rendered_text: span.rendered_text.clone(),
+                    source_coordinate: span
+                        .source_coordinate
+                        .map(|c| SidecarCoordinate { latitude: c.latitude, longitude: c.longitude }),
+                    template_name: span.template_name.clone(),
+                    resolved_at: crate::metadata_sidecar::iso8601(span.resolved_at_unix),
+                    extra: Default::default(),
+                }
+            })
+            .collect(),
+        extra: Default::default(),
+    }
+}
+
+fn field_from_sidecar(field: &crate::metadata_sidecar::SidecarFieldProvenance) -> FieldVariableProvenance {
+    let text = &field.last_resolved_text;
+    let spans = field
+        .spans
+        .iter()
+        .map(|span| {
+            let start = utf8_offset(text, span.location.max(0));
+            let end = utf8_offset(text, span.location.max(0) + span.length.max(0));
+            VariableProvenanceSpan {
+                id: span.id.clone(),
+                location: start,
+                length: end.saturating_sub(start),
+                variable_token: span.variable_token.clone(),
+                prefix: span.prefix.clone(),
+                suffix: span.suffix.clone(),
+                has_custom_affixes: span.has_custom_affixes,
+                resolved_value: span.resolved_value.clone(),
+                rendered_text: span.rendered_text.clone(),
+                source_coordinate: span.source_coordinate.map(|c| VariableProvenanceCoordinate {
+                    latitude: c.latitude,
+                    longitude: c.longitude,
+                }),
+                template_name: span.template_name.clone(),
+                resolved_at_unix: crate::metadata_sidecar::parse_iso8601(&span.resolved_at).unwrap_or(0),
+            }
+        })
+        .collect();
+    FieldVariableProvenance::new(text.clone(), spans)
+}
+
+/// The SwiftUI-shaped record for this provenance. Field keys become `MetadataFieldID` raw
+/// values and offsets UTF-16 units.
+pub fn provenance_to_sidecar(
+    provenance: &MetadataVariableProvenance,
+) -> crate::metadata_sidecar::SidecarVariableProvenance {
+    use crate::metadata_sidecar::{SidecarProvenanceHistoryEntry, SidecarVariableProvenance};
+    let key = |k: &str| swift_field_key(k).map_or_else(|| k.to_string(), str::to_string);
+    SidecarVariableProvenance {
+        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION as i64,
+        fields: provenance
+            .fields
+            .iter()
+            .filter(|(_, f)| !f.spans.is_empty())
+            .map(|(k, f)| (key(k), field_to_sidecar(f)))
+            .collect(),
+        history_snapshots: provenance
+            .history_snapshots
+            .iter()
+            .map(|h| SidecarProvenanceHistoryEntry {
+                id: sidecar_id(&h.id),
+                timestamp: crate::metadata_sidecar::iso8601(h.timestamp_unix),
+                reason: h.reason.clone(),
+                field_key: key(&h.field_key),
+                previous_text: h.previous_text.clone(),
+                previous_provenance: field_to_sidecar(&h.previous_provenance),
+                extra: Default::default(),
+            })
+            .collect(),
+        extra: Default::default(),
+    }
+}
+
+/// This app's provenance from the SwiftUI record. Live fields this app does not track (for
+/// example `webStatementOfRights`) are skipped here and kept in the file by
+/// [`save_photo_provenance`].
+pub fn provenance_from_sidecar(
+    record: &crate::metadata_sidecar::SidecarVariableProvenance,
+) -> MetadataVariableProvenance {
+    let key = |k: &str| rust_field_key(k).map_or_else(|| k.to_string(), str::to_string);
+    MetadataVariableProvenance {
+        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION,
+        fields: record
+            .fields
+            .iter()
+            .filter_map(|(k, f)| rust_field_key(k).map(|r| (r.to_string(), field_from_sidecar(f))))
+            .collect(),
+        history_snapshots: record
+            .history_snapshots
+            .iter()
+            .map(|h| VariableProvenanceHistoryEntry {
+                id: h.id.clone(),
+                timestamp_unix: crate::metadata_sidecar::parse_iso8601(&h.timestamp).unwrap_or(0),
+                reason: h.reason.clone(),
+                field_key: key(&h.field_key),
+                previous_text: h.previous_text.clone(),
+                previous_provenance: field_from_sidecar(&h.previous_provenance),
+            })
+            .collect(),
+    }
+}
+
+/// Variable provenance from the photo's SwiftUI sidecar, or from the snake_case envelope older
+/// Rust builds wrote.
 pub fn load_photo_provenance(photo_path: &Path) -> Option<MetadataVariableProvenance> {
-    let path = photo_provenance_sidecar_path(photo_path)?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    let env: PhotoMetaSidecarEnvelope = serde_json::from_str(&text).ok()?;
-    env.variable_provenance
+    let mut sidecar = crate::metadata_sidecar::load(photo_path).ok()??;
+    if let Some(legacy) = sidecar.take_legacy_rust_provenance() {
+        return serde_json::from_value::<MetadataVariableProvenance>(legacy)
+            .ok()?
+            .normalized_for_persistence();
+    }
+    sidecar
+        .variable_provenance
+        .as_ref()
+        .map(provenance_from_sidecar)
         .and_then(|p| p.normalized_for_persistence())
 }
 
+/// Stores variable provenance in the photo's SwiftUI sidecar without touching its other keys.
+/// `None` clears the provenance only; the file itself is never deleted.
 pub fn save_photo_provenance(photo_path: &Path, provenance: Option<&MetadataVariableProvenance>) {
-    let Some(path) = photo_provenance_sidecar_path(photo_path) else {
-        return;
-    };
     let normalized = provenance.and_then(|p| p.normalized_for_persistence());
-    if normalized.is_none() {
-        let _ = std::fs::remove_file(&path);
-        return;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let env = PhotoMetaSidecarEnvelope {
-        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION,
-        variable_provenance: normalized,
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&env) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+    let result = crate::metadata_sidecar::modify(photo_path, |sidecar| {
+        let _ = sidecar.take_legacy_rust_provenance();
+        let previous = sidecar.variable_provenance.take();
+        let mut record = normalized.as_ref().map(provenance_to_sidecar);
+        // Keep SwiftUI's live provenance for fields this app does not track.
+        if let Some(previous) = previous {
+            let untracked: Vec<_> = previous
+                .fields
+                .into_iter()
+                .filter(|(k, f)| rust_field_key(k).is_none() && !f.spans.is_empty())
+                .collect();
+            if !untracked.is_empty() {
+                let target = record.get_or_insert_with(|| crate::metadata_sidecar::SidecarVariableProvenance {
+                    schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION as i64,
+                    fields: BTreeMap::new(),
+                    history_snapshots: Vec::new(),
+                    extra: Default::default(),
+                });
+                target.fields.extend(untracked);
+            }
+            if let Some(target) = record.as_mut() {
+                target.extra = previous.extra;
+            }
         }
+        sidecar.variable_provenance = record;
+    });
+    if let Err(e) = result {
+        eprintln!("Could not save variable provenance for {}: {e}", photo_path.display());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sidecar_photo(tag: &str) -> std::path::PathBuf {
+        crate::metadata_sidecar::tests::temp_folder(tag).join("IMG_1.jpg")
+    }
+
+    /// A description "Tromsø 🌧 · {city}" with "Bodø" resolved at the end.
+    fn non_ascii_provenance() -> MetadataVariableProvenance {
+        let text = "Tromsø 🌧 · Bodø".to_string();
+        let location = text.find("Bodø").unwrap();
+        let span = VariableProvenanceSpan {
+            id: "span-1-1".to_string(),
+            location,
+            length: "Bodø".len(),
+            variable_token: "{city}".to_string(),
+            resolved_value: "Bodø".to_string(),
+            rendered_text: "Bodø".to_string(),
+            resolved_at_unix: 1_791_137_759,
+            ..Default::default()
+        };
+        let field = FieldVariableProvenance::new(text.clone(), vec![span]);
+        let mut provenance = MetadataVariableProvenance::default();
+        provenance.fields.insert("headline".to_string(), field.clone());
+        provenance.history_snapshots.push(VariableProvenanceHistoryEntry {
+            id: "hist-1-2".to_string(),
+            timestamp_unix: 1_791_137_700,
+            reason: "replaced".to_string(),
+            field_key: "caption_writer".to_string(),
+            previous_text: text,
+            previous_provenance: field,
+        });
+        provenance
+    }
+
+    #[test]
+    fn template_apply_without_variables_keeps_the_swift_sidecar() {
+        let photo = sidecar_photo("novars");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+
+        save_photo_provenance(&photo, None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            crate::metadata_sidecar::tests::SWIFT_FIXTURE,
+            "clearing provenance that was never there must not touch the file"
+        );
+
+        save_photo_provenance(&photo, Some(&non_ascii_provenance()));
+        save_photo_provenance(&photo, None);
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let before: serde_json::Value =
+            serde_json::from_str(crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+        for key in ["history", "imageMetadataSnapshot", "metadata", "pendingChanges", "someFutureKey", "voiceMemoTranscript"] {
+            assert_eq!(after[key], before[key], "{key}");
+        }
+        assert!(after.get("variableProvenance").is_none());
+
+        // No sidecar and nothing to store: no file appears.
+        let bare = sidecar_photo("bare");
+        save_photo_provenance(&bare, None);
+        assert!(!crate::metadata_sidecar::sidecar_path(&bare).unwrap().exists());
+    }
+
+    #[test]
+    fn provenance_is_stored_in_swift_shape_with_utf16_offsets() {
+        let photo = sidecar_photo("utf16");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+        let provenance = non_ascii_provenance();
+        save_photo_provenance(&photo, Some(&provenance));
+
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let record = &json["variableProvenance"];
+        assert_eq!(record["schemaVersion"], 1);
+        let span = &record["fields"]["title"]["spans"][0];
+        // "Tromsø 🌧 · " is 12 UTF-16 units (the emoji is a surrogate pair) but 16 UTF-8 bytes.
+        assert_eq!(span["location"], 12);
+        assert_eq!(span["length"], 4);
+        assert_eq!(span["variableToken"], "{city}");
+        assert_eq!(span["hasCustomAffixes"], false);
+        assert_eq!(span["resolvedAt"], "2026-10-04T18:15:59Z");
+        assert!(crate::metadata_sidecar::is_uuid_string(span["id"].as_str().unwrap()));
+        let history = &record["historySnapshots"][0];
+        assert_eq!(history["fieldKey"], "descriptionWriter");
+        assert_eq!(history["timestamp"], "2026-10-04T18:15:00Z");
+        assert_eq!(history["previousProvenance"]["spans"][0]["location"], 12);
+        assert_eq!(json["someFutureKey"], "kept");
+
+        let loaded = load_photo_provenance(&photo).unwrap();
+        let field = &loaded.fields["headline"];
+        let span = &field.spans[0];
+        assert_eq!(&field.last_resolved_text[span.location..span.end_location()], "Bodø");
+        assert_eq!(span.resolved_at_unix, 1_791_137_759);
+        assert_eq!(loaded.history_snapshots[0].field_key, "caption_writer");
+        assert_eq!(loaded.history_snapshots[0].timestamp_unix, 1_791_137_700);
+
+        // Saving what was loaded keeps the ids SwiftUI already knows.
+        let id = record["fields"]["title"]["spans"][0]["id"].clone();
+        save_photo_provenance(&photo, Some(&loaded));
+        let again: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(again["variableProvenance"]["fields"]["title"]["spans"][0]["id"], id);
+    }
+
+    #[test]
+    fn swift_fields_this_app_does_not_track_survive_a_save() {
+        let photo = sidecar_photo("untracked");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"schemaVersion":1,"version":1,"sourceFile":"IMG_1.jpg","pendingChanges":false,
+               "variableProvenance":{"schemaVersion":1,"historySnapshots":[],"fields":{
+                 "webStatementOfRights":{"lastResolvedText":"https://x","spans":[{
+                   "id":"8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11","location":0,"length":9,
+                   "variableToken":"{url}","prefix":"","suffix":"","hasCustomAffixes":false,
+                   "resolvedValue":"https://x","renderedText":"https://x",
+                   "resolvedAt":"2026-10-04T18:15:59Z"}]}}}}"#,
+        )
+        .unwrap();
+        assert!(load_photo_provenance(&photo).is_none());
+
+        save_photo_provenance(&photo, Some(&non_ascii_provenance()));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let fields = &json["variableProvenance"]["fields"];
+        assert_eq!(fields["webStatementOfRights"]["spans"][0]["variableToken"], "{url}");
+        assert!(fields["title"].is_object());
+
+        save_photo_provenance(&photo, None);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let fields = json["variableProvenance"]["fields"].as_object().unwrap();
+        assert_eq!(fields.keys().collect::<Vec<_>>(), vec!["webStatementOfRights"]);
+    }
+
+    #[test]
+    fn legacy_rust_envelope_is_read_and_rewritten_as_swift() {
+        let photo = sidecar_photo("legacy");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        let legacy = serde_json::json!({
+            "schema_version": 1,
+            "variable_provenance": serde_json::to_value(non_ascii_provenance()).unwrap(),
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let loaded = load_photo_provenance(&photo).unwrap();
+        assert_eq!(loaded.fields["headline"].spans[0].rendered_text, "Bodø");
+
+        save_photo_provenance(&photo, Some(&loaded));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(json.get("variable_provenance").is_none());
+        assert!(json.get("schema_version").is_none());
+        assert_eq!(json["sourceFile"], "IMG_1.jpg");
+        assert_eq!(json["variableProvenance"]["fields"]["title"]["spans"][0]["location"], 12);
+    }
+
+    #[test]
+    fn utf16_offsets_convert_both_ways() {
+        let text = "a🌧ø";
+        assert_eq!(utf16_offset(text, 0), 0);
+        assert_eq!(utf16_offset(text, 1), 1);
+        assert_eq!(utf16_offset(text, 5), 3);
+        assert_eq!(utf16_offset(text, 3), 1, "inside the emoji clamps back");
+        assert_eq!(utf16_offset(text, 99), 4);
+        assert_eq!(utf8_offset(text, 3), 5);
+        assert_eq!(utf8_offset(text, 4), 7);
+        assert_eq!(utf8_offset(text, 99), 7);
+    }
 
     #[test]
     fn list_separator_settings_format_people_titles_and_fallbacks() {

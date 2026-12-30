@@ -28,6 +28,7 @@ mod lightroom;
 mod macos_edr;
 mod mcp;
 mod metadata;
+mod metadata_sidecar;
 mod metadata_tools;
 mod pdf;
 mod planning;
